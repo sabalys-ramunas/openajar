@@ -1263,7 +1263,7 @@ What the agent does:
 | `browser_screenshot(proof="checkout after the fix", full_page, width)` | keeps the shot as proof (see below); `width=390` shows the phone layout |
 | `ui_check(url="http://localhost:3000")` | studio's page checks (`tools_more("studio")`), on the VM's dev server; while the environment cannot be reached they fail with `environment_not_ready` and never check the node instead |
 | `environment()` | state, time left, cost so far, listening ports (a shared one with its `link`), git (branch, ahead, dirty, `pushed`: each branch at its commit on the remote now, `deleted`: branches it deleted, `compare`: GitHub's form for the pushed branch, `pull_requests`), proofs, the agent's `note`, the last calls (a command's `exit_code`, a refusal's `error`), and always the agent's `open` and `saved` environments by title |
-| `environment_pull_request(title, body, base, draft)` | opens the pull request for a branch this environment pushed, with the node's GitHub token, and returns its `url` (see below) |
+| `environment_pull_request(title, body, base, draft, commit, close)` | opens the pull request for a branch this environment pushed, with the node's GitHub token, and returns its `url`; `commit` commits and pushes first, `close` closes after (see below) |
 | `environment_port(port)`, `environment_port(ports=[...], same_numbers=true)` | a link on your own computer to a server on the VM, or several with the VM's own port numbers (see [Ports](#ports)) |
 | `environment_checkpoint(note)`, `environment_rollback(checkpoint)` | a cheap undo with git (see [Checkpoints](#checkpoints)) |
 | `environment_close(discard, final, note, forget)` | refuses with `unsaved_work` while any repository under `/work` has work that is not on a remote (changed or new files, commits on any branch, stashes); then deletes the VM, its terminal and its browser; `machine` says `deleted` only once the provider has no such server (`deleting` while the node still deletes it). `saves` says what became of the saves; `note` and `forget` are in [Keeping an environment](#keeping-an-environment) |
@@ -1574,6 +1574,13 @@ never a token. Without a login (or when GitHub cannot be asked), commits are by 
 
 After `git push origin <branch>`, `environment_pull_request(title, body=None, base=None,
 draft=False)` opens the pull request on GitHub and returns its `url`, which the agent gives you.
+`commit="<message>"` does the commit and the push in the same call: every change git does not ignore
+(`git add -A`; `committed.files` lists each one with its status), on the branch checked out, or on a
+new `openajar/<the title's words>` branch when that is the one the environment was opened on (`branch`
+names another), pushed through the git gateway with its usual rules. `push=true` pushes without a
+commit. `close=true` closes the environment once the pull request is open, as `environment_close()`
+would (`closed` says how it went; a refusal such as `unsaved_work` leaves it open and the pull request
+stands). One call instead of three.
 The VM has no `gh` and no credential: the node opens it through GitHub's API with the token the
 git gateway pushes with (a token declared for the repository or its owner first, else the GitHub
 login of openajar local, `openajar setup github`; a deploy key cannot open one). It works only for

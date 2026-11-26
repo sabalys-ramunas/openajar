@@ -627,7 +627,7 @@ The default list is the loop of an agent on its own computer:
 | `browser_navigate`, `browser_snapshot`, `browser_act`, `browser_wait`, `browser_tabs`, `browser_dialog` | its browser, tabs and dialogs: read the page as an outline, act by reference |
 | `browser_wait_handback` | waits while you have taken the browser over |
 | `browser_screenshot(proof=...)`, `browser_record` | a screenshot or a video kept as proof, at desktop or phone width |
-| `environment_pull_request(title)` | opens the pull request for the pushed branch, with its proofs |
+| `environment_pull_request(title)` | opens the pull request for the pushed branch, with its proofs (`commit=` commits and pushes first, `close=true` closes after) |
 | `environment_checkpoint(note)`, `environment_rollback` | an undo point before a risky step, and going back to it |
 | `environment_port(port)` | a link for you to a dev server on the machine |
 | `login`, `approval_wait` | signs in on the page with a login you bound to that computer (the model never sees it); waits for your answer to an approval |

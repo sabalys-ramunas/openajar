@@ -574,3 +574,68 @@ async def test_environment_pull_request_tool_records_the_pull_request(node):
     env = await node["call"]("environment")
     assert env["git"]["pull_requests"] == [{"url": got["url"], "number": 7, "branch": "sale", "base": "main"}]
     assert any(c["tool"] == "environment_pull_request" and c["ok"] for c in env["calls"])
+
+
+def _git(*args, cwd):
+    import subprocess
+
+    env = {"PATH": os.environ["PATH"], "HOME": str(cwd), "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+           "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout
+
+
+def test_the_ship_script_commits_what_git_does_not_ignore_and_pushes_a_new_branch(tmp_path):
+    """environment_pull_request(commit=...): every change git does not ignore, a new branch when the agent is
+    on the branch it opened on, the files it committed listed, and the push to origin."""
+    import subprocess
+
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    _git("init", "-q", "--bare", "-b", "main", str(remote), cwd=tmp_path)
+    _git("clone", "-q", str(remote), str(work), cwd=tmp_path)
+    (work / ".gitignore").write_text("node_modules/\n")
+    (work / "app.js").write_text("one\n")
+    _git("add", "-A", cwd=work)
+    _git("commit", "-qm", "first", cwd=work)
+    _git("push", "-q", "origin", "main", cwd=work)
+    (work / "app.js").write_text("two\n")
+    (work / "new.txt").write_text("new\n")
+    (work / "node_modules").mkdir()
+    (work / "node_modules" / "x.js").write_text("ignored\n")
+    script = pulls.ship_script(str(work), branch=None, base="main", new_branch=pulls.branch_for("Sale runs: Monday!"),
+                               commit=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+           "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    done = subprocess.run(["sh", "-c", script], input="The sale runs until Monday\n", env=env, capture_output=True,
+                          text=True, check=False)
+    got = pulls._ship_lines(done.stdout)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert got["branch"] == "openajar/sale-runs-monday" and got["pushed"] and len(got["commit"]) == 12
+    assert sorted(got["files"]) == ["A new.txt", "M app.js"]  # node_modules is ignored, so never committed
+    assert "openajar/sale-runs-monday" in _git("branch", "--list", cwd=remote)
+    assert _git("log", "-1", "--format=%s", "openajar/sale-runs-monday", cwd=remote).strip() == "The sale runs until Monday"
+    # on that branch now: the next ship stays on it, and with nothing to commit it only pushes
+    again = subprocess.run(["sh", "-c", script], input="more\n", env=env, capture_output=True, text=True, check=False)
+    assert again.returncode == 0 and pulls._ship_lines(again.stdout)["files"] == []
+
+
+async def test_environment_pull_request_commits_pushes_and_closes_in_one_call(node, monkeypatch):
+    gh = FakeGitHub()
+    out = await opened(node)
+    mgr = node["mgr"]
+    mgr.store.update(out["id"], lambda e: setattr(e, "repo", "github.com/me/shop"))
+    mgr.github_transport = httpx.MockTransport(gh.handler)
+    node["rt"].register("git", SimpleNamespace(gateway=FakeGateway([cred("git:shop-token")], {"git:shop-token": "t"})))
+    asked = {}
+
+    async def shipped(mgr_, env, *, message, branch, title, grant_id):
+        asked.update(message=message, branch=branch, title=title)
+        mgr_.store.update(env.id, lambda e: setattr(e, "own_branches", ["sale"]))  # as the git gateway records a push
+        return {"branch": "sale", "commit": "abc123def456", "files": ["M src/price.js"], "pushed": True}
+
+    monkeypatch.setattr(pulls, "commit_and_push", shipped)
+    got = await node["call"]("environment_pull_request", title="Thirty percent off", commit="Take 30% off", close=True)
+    assert asked == {"message": "Take 30% off", "branch": None, "title": "Thirty percent off"}
+    assert got["url"] == "https://github.com/me/shop/pull/7" and got["branch"] == "sale"
+    assert got["committed"] == {"commit": "abc123def456", "files": ["M src/price.js"]}
+    assert got["closed"]["state"] in ("closed", "closing") and "The environment is clos" in got["next"]
+    assert mgr.get(out["id"]).state in ("closed", "closing")

@@ -17,6 +17,8 @@ The token stays on the node: it goes in the request's header and is scrubbed fro
 from __future__ import annotations
 
 import logging
+import re
+import shlex
 from typing import Any
 
 from openajar.core.errors import InvalidRequest, OpenajarError, PolicyDenied
@@ -26,6 +28,7 @@ log = logging.getLogger("openajar.environments")
 API = "https://api.github.com"
 TIMEOUT_S = 20.0
 TITLE_MAX = 256
+BRANCH_RE = re.compile(r"^(?!.*\.\.)(?!/)(?!.*//)[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}(?<![./])$")
 BODY_MAX = 60_000
 
 
@@ -237,3 +240,89 @@ async def _open_or_update(http: Any, repo: str, auth: dict, token: str, head: st
                                     f"{_why(changed, token)})")
         pr = {**pr, **changed.json()}
     return pr, False
+
+
+# ------------------------------------------------------------------ commit and push for the agent
+SHIP_TIMEOUT_S = 180.0
+FILES_SHOWN = 100
+SHIP_EXITS = {
+    90: "the repository's folder {w} is not there",
+    91: "git could not switch to the branch {b} (a change in the way: commit or stash it, or pass another branch)",
+    92: "git add failed",
+    93: "git commit failed",
+    94: "git push failed",
+}
+
+
+def branch_for(title: str) -> str:
+    """A new branch's name from the pull request's title: openajar/<its words, lowercase, with dashes>."""
+    words = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48].rstrip("-")
+    return f"openajar/{words or 'change'}"
+
+
+def ship_script(workdir: str, *, branch: str | None, base: str | None, new_branch: str, commit: bool) -> str:
+    """Commit every change that git does not ignore (the message on stdin) and push, on `branch`, or on the
+    branch checked out unless that is the one the environment was opened on (`base`), else on a new one.
+    Prints `branch <name>`, `file <status>\t<path>` per file it committed, `commit <sha>` and `pushed`."""
+    q = shlex.quote
+    lines = ["set -u", f"cd {q(workdir)} 2>/dev/null || exit 90",
+             f"want={q(branch or '')}; base={q(base or '')}; fresh={q(new_branch)}",
+             "cur=$(git symbolic-ref --short -q HEAD || true)",
+             'if [ -n "$want" ]; then b=$want; elif [ -z "$cur" ] || [ "$cur" = "$base" ]; then b=$fresh; else b=$cur; fi',
+             'if [ "$b" != "$cur" ]; then',
+             ('  if git show-ref --verify -q "refs/heads/$b"; then git checkout -q "$b" || exit 91;'
+              ' else git checkout -q -b "$b" || exit 91; fi'),
+             "fi",
+             'echo "branch $b"']
+    if commit:
+        lines += ["git add -A || exit 92",
+                  "git diff --cached --name-status | sed 's/^/file /'",
+                  "git diff --cached --quiet || git commit -q -F - || exit 93"]
+    lines += ['echo "commit $(git rev-parse HEAD)"',
+              'git push -q -u origin "HEAD:refs/heads/$b" 2>&1 || exit 94',
+              "echo pushed"]
+    return "\n".join(lines) + "\n"
+
+
+def _ship_lines(out: str) -> dict:
+    got: dict = {"files": []}
+    for line in (out or "").splitlines():
+        key, _, rest = line.partition(" ")
+        if key == "branch":
+            got["branch"] = rest.strip()
+        elif key == "file":
+            status, _, path = rest.partition("\t")
+            got["files"].append(f"{status.strip()} {path.strip()}")
+        elif key == "commit":
+            got["commit"] = rest.strip()[:12]
+        elif line.strip() == "pushed":
+            got["pushed"] = True
+    return got
+
+
+async def commit_and_push(mgr: Any, env: Any, *, message: str | None, branch: str | None, title: str,
+                          grant_id: str | None) -> dict:
+    """environment_pull_request(commit=..., push=true): every change git does not ignore committed with
+    `message` (with none: only a push), and the branch pushed through the git gateway, whose push rules
+    hold as for the agent's own git push. Returns {branch, commit, files: ["A path", "M path", ...],
+    pushed}; PullRequestFailed with git's words when a step fails."""
+    if message is not None and not str(message).strip():
+        raise InvalidRequest("commit is the commit message, like \"Fix the cart total\"")
+    if branch is not None and not BRANCH_RE.match(branch):
+        raise InvalidRequest("branch is a git branch name, like fix-cart-total")
+    if not env.repo or not env.workdir:
+        raise InvalidRequest("this environment has no repository to commit in")
+    script = ship_script(env.workdir, branch=branch, base=env.branch if env.ref is None else env.ref,
+                         new_branch=branch_for(title), commit=message is not None)
+    res = await mgr.envs().exec(env.terminal_lane, script, stdin=str(message or "").strip() + "\n",
+                                timeout_s=SHIP_TIMEOUT_S, grant_id=grant_id)
+    got = _ship_lines(res.stdout or "")
+    if res.exit_code != 0 or not got.get("pushed"):
+        why = SHIP_EXITS.get(res.exit_code or 0, f"exit {res.exit_code}").format(w=env.workdir, b=got.get("branch"))
+        said = ((res.stdout or "").strip().splitlines()[-6:] + (res.stderr or "").strip().splitlines()[-6:])
+        raise PullRequestFailed(f"{why}, so no pull request was opened: {' | '.join(s for s in said if s)[-600:]}. "
+                                "Fix it with terminal_exec (git status shows where it is), then call this again")
+    files = got["files"]
+    if len(files) > FILES_SHOWN:
+        got["files"] = [*files[:FILES_SHOWN], f"and {len(files) - FILES_SHOWN} more"]
+    return got

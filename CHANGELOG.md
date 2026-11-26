@@ -6,6 +6,14 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `environment_pull_request(commit="<message>", close=true)` commits every change git does not ignore,
+  pushes (on a new `openajar/<title>` branch when you are on the branch it opened on), opens the pull
+  request with its proofs and closes the environment, in one call; `committed.files` lists what it
+  committed. `push=true` pushes without a commit. Every check of a push and a pull request holds as
+  before.
+
 ### Changed
 
 - Tool results are one line of JSON instead of indented by two: the same keys and values in about a fifth

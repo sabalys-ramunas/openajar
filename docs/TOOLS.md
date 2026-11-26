@@ -184,7 +184,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`environment_forget`](#environment_forget) | terminals | read | Delete saves and their disk snapshots (they bill each month): every save of `title`, or one save_id |
 | [`environment_open`](#environment_open) | core | vm | Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on instead of the user's laptop |
 | [`environment_port`](#environment_port) | core | read | A dev server on your VM as a link on the human's own computer, forwarded over the environment's SSH connection until it closes |
-| [`environment_pull_request`](#environment_pull_request) | core | read | Open a pull request on GitHub for a branch your environment pushed, with the node's GitHub token (the VM has no gh and no credential) |
+| [`environment_pull_request`](#environment_pull_request) | core | read | Open a pull request on GitHub for a branch your environment pushed, with the node's token (the VM has no gh) |
 | [`environment_rollback`](#environment_rollback) | core | read | Put every repository under /work back to a checkpoint: its branch at the checkpoint's HEAD, the index at that HEAD, the files as they were (new files git does not ignore are removed) |
 | [`environment_save`](#environment_save) | core | read | Save the environment now, without closing it: commits and stashes no remote has, changed and new files git does not ignore, running services, and with keep "save" a disk snapshot (services pause for it) |
 | [`environment_upload`](#environment_upload) | core | exec | A one-use link (15 minutes) that puts a .tar.gz of your local checkout (uncommitted changes too) on the environment's machine |
@@ -996,17 +996,20 @@ A dev server on your VM as a link on the human's own computer, forwarded over th
 
 Toolset: `core`. Effect: `read`. Needs the `environments` service.
 
-Open a pull request on GitHub for a branch your environment pushed, with the node's GitHub token (the VM has no gh and no credential). Only a branch this environment created; it never merges. Your proofs (screenshots, recordings) go in its Proof section, stored on the repository's agentos-proofs branch, never in the diff. One already open for the branch comes back with its Proof section brought up to date. Give the human its url. pull_request_failed: no token on the node, or GitHub refused.
+Open a pull request on GitHub for a branch your environment pushed, with the node's token (the VM has no gh). Only a branch this environment created; it never merges. commit="<message>" first commits every change git does not ignore and pushes; close=true then closes the environment. Your proofs go in its Proof section. Give the human its url. pull_request_failed: no token on the node, or GitHub or git refused.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `title` | `str` | yes | The pull request's title. |
-| `body` | `str \| None` | no (default None) | Its description (Markdown): what changed, how it was tested. |
-| `base` | `str \| None` | no (default None) | The branch to merge into (default: the repository's default branch). |
-| `draft` | `bool` | no (default False) | Open it as a draft. |
-| `branch` | `str \| None` | no (default None) | Which pushed branch (default: the newest one this environment pushed). |
-| `proofs` | `bool \| list[str] \| None` | no (default None) | false leaves the proofs out; a list of proof ids or titles shows only those. |
+| `title` | `str` | yes | Its title. |
+| `body` | `str \| None` | no (default None) | Markdown: what changed, how it was tested. |
+| `base` | `str \| None` | no (default None) | The branch to merge into (default: the repository's). |
+| `draft` | `bool` | no (default False) | As a draft. |
+| `branch` | `str \| None` | no (default None) | Which branch (default: the newest pushed; with commit, the current one or a new one). |
+| `proofs` | `bool \| list[str] \| None` | no (default None) | false: none; a list of proof ids or titles: only those. |
 | `on` | `str \| None` | no (default None) | The on environment_open gave. |
+| `commit` | `str \| None` | no (default None) | A commit message: commit all and push first. |
+| `push` | `bool` | no (default False) | Push the current branch first. |
+| `close` | `bool` | no (default False) | Close the environment after. |
 
 ## environment_rollback
 
