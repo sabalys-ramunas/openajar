@@ -454,3 +454,74 @@ async def test_hetzner_asks_after_an_action_every_second_at_first(monkeypatch):
     await p.aclose()
     assert slept[:hetzner.ACTION_FAST_POLLS] == [1.0] * hetzner.ACTION_FAST_POLLS and slept[-1] == 3.0
 
+
+# ------------------------------------------------------------------ the calls before a server is made
+
+
+def _slow_cloud(tmp_path, *, image_fails: bool = False, probe=None, firewall_s: float = 0.2):
+    from openajar.vms.provider import FakeProvider
+
+    class SlowCloud(FakeProvider):
+        """Each call before the server is one API round trip (0.2 s here)."""
+
+        async def ensure_firewall(self, name, labels, ssh_from):
+            await asyncio.sleep(firewall_s)
+            return await super().ensure_firewall(name, labels, ssh_from)
+
+        async def resolve_image(self, image):
+            await asyncio.sleep(0.2)
+            if image_fails:
+                raise VmError("no snapshot named dev; build it with `openajar vm image build dev`")
+            return await super().resolve_image(image)
+
+        async def create_ssh_key(self, name, public_key, labels):
+            await asyncio.sleep(0.2)
+            return await super().create_ssh_key(name, public_key, labels)
+
+        async def locations(self):
+            await asyncio.sleep(0.2)
+            return await super().locations()
+
+    return _bare_vms(tmp_path, provider=SlowCloud(), probe=probe)
+
+
+async def test_the_calls_before_a_server_is_made_go_at_once(tmp_path):
+    vms, envs, prov = _slow_cloud(tmp_path)
+    try:
+        await vms.plan("dev/a", ttl_minutes=60)  # the types, read once (the reaper keeps them fresh)
+        t = time.monotonic()
+        rec = await vms.create("dev/a", ttl_minutes=60, wait_s=0)
+        took = time.monotonic() - t
+        assert rec.provider_id in prov.servers and prov.keys == {}  # the key went once the server existed
+        assert took < 0.6, took  # three round trips of 0.2 s at once, then the key's: not four in a row
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
+
+async def test_a_failure_before_the_server_says_its_own_words_and_leaves_no_key(tmp_path):
+    vms, envs, prov = _slow_cloud(tmp_path, image_fails=True)
+    try:
+        with pytest.raises(VmError, match="no snapshot named dev"):
+            await vms.create("dev/a", ttl_minutes=60, wait_s=0)
+        assert prov.keys == {} and prov.servers == {}
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
+
+async def test_an_open_cancelled_before_the_server_leaves_no_ssh_key(tmp_path):
+    """environment_close while "VM create" still waits for the firewall: the key comes only after the
+    calls beside it, so a cancel among them leaves none at the provider."""
+    vms, envs, prov = _slow_cloud(tmp_path, firewall_s=1.0)
+    try:
+        await vms.plan("dev/a", ttl_minutes=60)
+        task = asyncio.create_task(vms.create("dev/a", ttl_minutes=60, wait_s=0))
+        await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert prov.keys == {} and prov.servers == {}
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+

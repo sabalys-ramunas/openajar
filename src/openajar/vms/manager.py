@@ -39,6 +39,7 @@ from openajar.core.models import LaneState, parse_lane_id, utcnow
 from openajar.env.models import RemoteHost, RemoteVia
 from openajar.vms import capacity, following, netwall, providers, reaping, repos, ssh
 from openajar.vms import keys as vmkeys
+from openajar.vms.addresses import EXIT_IP_URLS, lookup_public_ips
 from openajar.vms.images import image_script
 from openajar.vms.models import (
     HOME_ID_FILE,
@@ -60,8 +61,6 @@ log = logging.getLogger("openajar.vms")
 OVERDUE_ALERT = timedelta(minutes=10)     # a live VM this far past its limit pushes a notification
 SNAPSHOT_WAIT_S = 1200.0  # how long a snapshot the provider still makes is waited for
 SNAPSHOT_POLL_S = 5.0
-EXIT_IP_URLS = ("https://api.ipify.org", "https://ipinfo.io/ip")
-EXIT_IP6_URLS = ("https://api6.ipify.org", "https://v6.ipinfo.io/ip")
 MAX_DELETE_BACKOFF_S = 600
 BOOT_POLL_S = 3.0                         # between SSH probes while a VM boots
 IMAGE_BUILD_MAX = timedelta(hours=2)      # a build VM older than this is deleted by any reaper
@@ -78,23 +77,6 @@ def _label_value(text: str) -> str:
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
-
-
-async def lookup_public_ips() -> list[str]:
-    """This computer's public IPv4 address and, when it has one, its IPv6 address, as the internet
-    sees them: each asked over its own address family. [] when nothing answered."""
-    out: list[str] = []
-    for local, urls in (("0.0.0.0", EXIT_IP_URLS), ("::", EXIT_IP6_URLS)):
-        for url in urls:
-            try:
-                transport = httpx.AsyncHTTPTransport(local_address=local)
-                async with httpx.AsyncClient(timeout=10, transport=transport) as c:
-                    r = await c.get(url, headers={"User-Agent": "openajar-vms", "Accept": "text/plain"})
-                out.append(str(ipaddress.ip_address(r.text.strip())))
-                break
-            except (httpx.HTTPError, ValueError, OSError):
-                continue
-    return out
 
 
 def _give_launcher(envs: Any) -> None:
@@ -518,12 +500,10 @@ class VmManager(Pausing):
         prov = self.provider()
         k = vmkeys.make(self.dir, rec.id)
         labels = {**self._labels(rec.id, rec.lane_id), **netwall.labels(rec.network)}  # docker reads its wall's mode
-        fw = await netwall.firewall_for(prov, rec.network, f"agentos-{self.node}-{self.home_id}", self._labels(),
-                                        self._ssh_from, on=self.settings.firewall) or None
-        image = await prov.resolve_image(rec.image)
-        key_id = await prov.create_ssh_key(f"agentos-{rec.id}", k.client_pub, labels)
+        fw, image, zones, types = await self._before_create(rec)
+        key_id = await prov.create_ssh_key(f"agentos-{rec.id}", k.client_pub, labels)  # only now: it is left behind
         tries = capacity.plan_tries((rec.server_type, rec.price_hourly_eur), list(rec.fallbacks), rec.location,
-                                    await self._zones(), await self._types_or_none())
+                                    zones, types)
         tried: list[tuple[str, str]] = []
 
         async def make(server_type: str, location: str) -> Any:
@@ -547,6 +527,22 @@ class VmManager(Pausing):
         rec.port, rec.ssh_user, rec.via = server.ssh_port, server.ssh_user, getattr(server, "via", None)
         self.store.put(rec)
         return rec
+
+    async def _before_create(self, rec: VmRecord) -> tuple:
+        """What a server is made with, asked of the provider at once (each is an API call on Hetzner, and
+        none depends on another): its firewall, the image, the locations and the types. The first failure
+        in that order is raised. The throwaway SSH key, the one call that leaves something behind, is made
+        by the caller once they all answered, so a failure or a cancel among them leaves no key."""
+        prov = self.provider()
+        got = await asyncio.gather(
+            netwall.firewall_for(prov, rec.network, f"agentos-{self.node}-{self.home_id}", self._labels(),
+                                 self._ssh_from, on=self.settings.firewall),
+            prov.resolve_image(rec.image), self._zones(), self._types_or_none(), return_exceptions=True)
+        failed = next((g for g in got if isinstance(g, BaseException)), None)
+        if failed is not None:
+            raise failed
+        fw, image, zones, types = got
+        return fw or None, image, zones, types
 
     def _remote(self, rec: VmRecord) -> RemoteHost:
         d = self.dir / rec.id
