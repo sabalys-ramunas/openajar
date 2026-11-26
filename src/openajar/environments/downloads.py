@@ -245,7 +245,8 @@ class Downloads:
         return {"url": url, "expires_at": clock.iso_or_none(datetime.fromtimestamp(expires, UTC), z=True),
                 "path": target, "kind": dl.kind, "files": dl.files, "bytes": dl.bytes, "sha256": dl.sha256,
                 "max_bytes": DOWNLOAD_BYTES_MAX, "fetch": fetch, "unpack": UNPACK,
-                "next": (f"In your own shell (not terminal_exec), in the folder it goes into: {fetch} && {UNPACK}. "
+                "next": (f"In your own shell (not terminal_exec), in the folder it goes into: openajar fetch \"<url>\" "
+                         f"(without openajar on your PATH: {fetch} && {UNPACK}). "
                          f"It unpacks {what} there. The link works once, for 15 minutes")}
 
     def take_download(self, workspace: str, name: str, token: str | None) -> _Download:

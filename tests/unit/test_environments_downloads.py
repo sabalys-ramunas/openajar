@@ -122,6 +122,7 @@ async def test_a_file_comes_off_the_machine_once_with_safe_headers_and_is_record
     assert got["url"].startswith(f"http://localhost:{node['rt'].get('config').mcp_port}/view/env/{out['id']}/download?t=")
     assert got["fetch"] == f'curl --fail-with-body -o out.tgz "{got["url"]}"' and got["unpack"] == "tar -xzf out.tgz"
     assert got["fetch"] in got["next"] and "tar -xzf out.tgz" in got["next"] and "—" not in got["next"]
+    assert 'openajar fetch "<url>"' in got["next"]  # one command an allow rule names (U7-13); the curl line stays
     assert dl["packs"] == [(f"env/{out['id']}", "/work", ["report.txt"])]
     assert len(leftovers(node, out["id"])) == 1  # packed, waiting on the node
 
@@ -298,7 +299,9 @@ def _bridge(loop: asyncio.AbstractEventLoop, apps: dict[str, object]) -> httpx.M
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
                 r = await c.request(request.method, request.url.raw_path.decode(), headers=request.headers,
                                     content=request.content)
-                return httpx.Response(r.status_code, headers=r.headers, content=r.content)
+                # r.content is decoded already: a gzipped answer (the API's GZip, past 500 bytes) is not gzip here
+                headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-encoding", "content-length")}
+                return httpx.Response(r.status_code, headers=headers, content=r.content)
 
         return asyncio.run_coroutine_threadsafe(go(), loop).result(30)
 

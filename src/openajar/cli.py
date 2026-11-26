@@ -133,6 +133,42 @@ def errors(
             typer.echo(f"{item.code:<26} {item.meaning[:90]}")
 
 
+@app.command("send")
+def send_command(
+    url: Annotated[str, typer.Argument(help="The link environment_upload gave.")],
+    paths: Annotated[list[str] | None, typer.Argument(
+        help="Only these files or folders (default: this folder: in a git checkout what git does not ignore).")] = None,
+) -> None:
+    """Send this folder (or the paths given) to an environment, through an upload link: packs, sends, cleans up."""
+    from openajar.client import transfer
+
+    try:
+        out = transfer.send(url, list(paths or []))
+    except transfer.TransferError as e:
+        raise fail(f"send: {e}") from None
+    more = f" (and {out['more']} more)" if out.get("more") else ""
+    typer.echo(f"Sent {out.get('files')} files, {out.get('bytes')} bytes, into {out.get('dest')}: "
+               f"{', '.join(out.get('paths') or [])}{more}")
+    if out.get("next"):
+        typer.echo(str(out["next"]))
+
+
+@app.command("fetch")
+def fetch_command(
+    url: Annotated[str, typer.Argument(help="The link environment_download gave.")],
+    to: Annotated[Path | None, typer.Option("--to", help="Unpack into this folder (default: this one).")] = None,
+) -> None:
+    """Fetch a file or folder from an environment, through a download link: downloads, unpacks here, cleans up."""
+    from openajar.client import transfer
+
+    try:
+        out = transfer.fetch(url, to=to)
+    except transfer.TransferError as e:
+        raise fail(f"fetch: {e}") from None
+    typer.echo(f"Unpacked {out['files']} files ({out['bytes']} bytes packed) into {out['into']}: "
+               f"{', '.join(out['paths'])}{' ...' if out['files'] > len(out['paths']) else ''}")
+
+
 # `openajar setup`: the guided setup of local mode (openajar.setup.cli)
 app.command("setup")(setup_command)
 # `openajar mcp`: a stdio MCP server for any MCP client (openajar.local.mcp_command)

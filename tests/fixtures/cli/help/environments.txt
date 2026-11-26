@@ -36,6 +36,10 @@
 │              steps.                                                          │
 │ resume       Resume a saved environment now, held by no chat, and give its   │
 │              live view.                                                      │
+│ send         Send this folder (or the paths given) to an environment,        │
+│              through an upload link: packs, sends, cleans up.                │
+│ fetch        Fetch a file or folder from an environment, through a download  │
+│              link: downloads, unpacks here, cleans up.                       │
 │ repo         Connect private repositories: a key or token in the vault, and  │
 │              the declaration for env.                                        │
 │ secret       API keys the app in an environment uses: the machine holds a    │
