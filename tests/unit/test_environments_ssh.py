@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import stat
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from test_environments import node, opened  # noqa: F401  (node is a fixture)
@@ -277,3 +278,94 @@ def test_entries_are_replaced_and_removed_alone(tmp_path):
     with pytest.raises(ValueError):
         sshaccess.make_key(home, "../x")
 
+
+
+def _remote(tmp_path, via=None):
+    from types import SimpleNamespace
+
+    kh = tmp_path / "kh"
+    kh.write_text("openajar-vm_1 ssh-ed25519 AAAAhost\n")
+    return SimpleNamespace(host="192.0.2.9", port=22, user="root", known_hosts=str(kh), vm_id="vm_1", via=via)
+
+
+@pytest.fixture
+def request_cleanup():
+    done: list = []
+    yield done
+    for f in done:
+        f()
+
+
+def test_the_entry_shares_one_connection_in_the_environments_own_folder(tmp_path, request_cleanup):
+    """S4-13: every `ssh openajar-<id>` was a new login (114 ms); a session on a shared one is about 15 ms."""
+    import shutil
+    import tempfile
+
+    home = Path(tempfile.mkdtemp(prefix="oa", dir="/tmp"))  # a socket's path must be short: no pytest tmp_path
+    request_cleanup.append(lambda: shutil.rmtree(home, ignore_errors=True))
+    key, _ = sshaccess.make_key(home, "eaaaa")
+    sshaccess.write_entry(home, "eaaaa", _remote(tmp_path), key)
+    text = sshaccess.config_path(home).read_text()
+    sock = home / "ssh" / "eaaaa" / "cm"
+    assert sshaccess.control_path(home, "eaaaa") == sock
+    for line in ("ControlMaster auto", f"ControlPath {sock}", f"ControlPersist {sshaccess.CONTROL_PERSIST_S}"):
+        assert f"\n  {line}\n" in text, line
+    assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
+
+
+def test_a_deep_home_puts_the_socket_in_a_private_folder_of_its_own(tmp_path, monkeypatch):
+    """A unix socket's path holds 104 bytes on macOS, and ssh binds a longer one first."""
+    fallback = tmp_path / "t"
+    fallback.mkdir()
+    monkeypatch.setattr(sshaccess, "CONTROL_FALLBACK", str(fallback))
+    home = tmp_path / ("d" * 90)
+    sock = sshaccess.control_path(home, "eaaaa")
+    assert sock.parent == fallback / f"openajar-ssh-{__import__('os').getuid()}"
+    assert sock != sshaccess.control_path(tmp_path / ("e" * 90), "eaaaa")  # another node's home: another socket
+    key, _ = sshaccess.make_key(home, "eaaaa")
+    sshaccess.write_entry(home, "eaaaa", _remote(tmp_path), key)
+    assert f"ControlPath {sock}\n" in sshaccess.config_path(home).read_text()
+
+
+def test_a_socket_folder_others_can_open_gets_no_shared_connection(tmp_path, monkeypatch):
+    fallback = tmp_path / "t"
+    (fallback / f"openajar-ssh-{__import__('os').getuid()}").mkdir(parents=True, mode=0o777)
+    (fallback / f"openajar-ssh-{__import__('os').getuid()}").chmod(0o777)
+    monkeypatch.setattr(sshaccess, "CONTROL_FALLBACK", str(fallback))
+    home = tmp_path / ("d" * 90)
+    key, _ = sshaccess.make_key(home, "eaaaa")
+    sshaccess.write_entry(home, "eaaaa", _remote(tmp_path), key)
+    assert "ControlMaster" not in sshaccess.config_path(home).read_text()
+
+
+def test_a_machine_through_a_hop_shares_its_connection_too(tmp_path):
+    from types import SimpleNamespace
+
+    via = SimpleNamespace(host="198.51.100.4", port=22, user="me", key_path="/k/m/id", known_hosts="/k/m/kh",
+                          host_alias="openajar-machine-home")
+    home = tmp_path / "h"
+    key, _ = sshaccess.make_key(home, "eaaaa")
+    sshaccess.write_entry(home, "eaaaa", _remote(tmp_path, via), key)
+    text = sshaccess.config_path(home).read_text()
+    assert "\n  ProxyCommand ssh " in text and "-W %h:%p" in text and "\n  ControlMaster auto\n" in text
+
+
+def test_the_shared_connection_ends_with_the_entry(tmp_path, monkeypatch):
+    """A master outlived the key otherwise: ControlPersist kept a way in after the close."""
+    import os
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "ssh.log"
+    (bin_dir / "ssh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {log}\n')
+    (bin_dir / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    home = tmp_path / "h"
+    key, _ = sshaccess.make_key(home, "eaaaa")
+    sshaccess.write_entry(home, "eaaaa", _remote(tmp_path), key)
+    sock = sshaccess.control_path(home, "eaaaa")
+    sock.write_text("")  # stands in for the master's socket
+    assert sshaccess.remove_entry(home, "eaaaa") is True
+    args = log.read_text().split("\n")
+    assert "-O" in args and args[args.index("-O") + 1] == "exit" and f"ControlPath={sock}" in args
+    assert not sock.exists()

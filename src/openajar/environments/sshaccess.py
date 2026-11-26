@@ -17,6 +17,10 @@ reaches the VM over SSH. When an environment is ready the node gives the agent t
   StrictHostKeyChecking is yes against a known_hosts file of one line under the entry's own alias).
   `openajar setup ssh` puts `Include ~/.openajar/ssh/config` at the top of ~/.ssh/config, so plain
   `ssh openajar-<id>` works; without it the command is `ssh -F ~/.openajar/ssh/config openajar-<id>`.
+  The entry shares one connection among the agent's commands (ControlMaster auto, its socket in the
+  environment's own folder, ControlPersist CONTROL_PERSIST_S): a command after the first opens a
+  session on it, about 15 ms instead of a new login, through a hop (`ProxyCommand`) too. The
+  connection ends with the entry (`ssh -O exit`), so it never outlives the key.
 
 The entry and the key go when the environment closes, fails, or is saved and its VM deleted, and come
 back when it is resumed (a new machine, a new key). A server node writes none: there the agent is on
@@ -28,11 +32,14 @@ What runs over this ssh is not in openajar's call log: the node sees that a sess
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import os
 import re
 import shlex
 import shutil
+import stat
+import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -50,6 +57,10 @@ WRAPPER = "/usr/local/lib/agentos-env/agent-ssh"
 SESSIONS = "/run/agentos-ssh"
 BEGIN, END = "# >>> agentos environment ", "# <<< agentos environment "
 _ID_OK = re.compile(r"^[a-z0-9]{4,40}$")
+CONTROL_PERSIST_S = 300  # the agent's shared connection stays this long after its last command
+# sockaddr_un holds 104 bytes on macOS (108 on Linux), and ssh first binds `<path>.<16 random characters>`
+CONTROL_PATH_MAX = 104 - 18
+CONTROL_FALLBACK = "/tmp"  # a home whose folder is too deep for a socket: a private folder here instead
 
 # Port forwards stay off on both ends: the machine's key is `restrict` (a -R would let code on the VM
 # reach this computer's loopback, where the node listens), and the entry has ClearAllForwardings, so
@@ -161,7 +172,40 @@ def _q(value: str) -> str:
     return f'"{value}"' if any(c.isspace() for c in value) else value
 
 
-def entry(env_id: str, remote: Any, key: Path, known_hosts: Path) -> str:
+def control_path(home: Path, env_id: str) -> Path:
+    """The socket of the agent's shared connection: in the environment's own folder (it goes with it), or,
+    when that path is too long for a socket, in a private folder of this user's under /tmp."""
+    p = ssh_dir(home) / env_id / "cm"
+    if len(str(p).encode()) <= CONTROL_PATH_MAX:
+        return p
+    tag = hashlib.sha256(f"{Path(home).resolve()}|{env_id}".encode()).hexdigest()[:12]
+    return Path(CONTROL_FALLBACK) / f"openajar-ssh-{os.getuid()}" / tag
+
+
+def _control_dir(path: Path) -> bool:
+    """The socket's folder is there and this user's alone (0700): else no shared connection."""
+    d = path.parent
+    try:
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+        st = os.lstat(d)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def end_shared(path: Path) -> None:
+    """End the agent's shared connection now (`ssh -O exit`), so it never outlives its key or entry."""
+    if not path.exists():
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["ssh", "-F", "/dev/null", "-o", f"ControlPath={str(path).replace('%', '%%')}", "-O", "exit",
+                        "openajar-env"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, check=False)
+    with contextlib.suppress(OSError):
+        path.unlink()
+
+
+def entry(env_id: str, remote: Any, key: Path, known_hosts: Path, control: Path | None = None) -> str:
     name = alias(env_id)
     via = []
     if getattr(remote, "via", None) is not None:  # a container on the person's own machine: through that machine
@@ -187,6 +231,9 @@ def entry(env_id: str, remote: Any, key: Path, known_hosts: Path) -> str:
              "  UpdateHostKeys no",
              "  ServerAliveInterval 15",
              "  ServerAliveCountMax 4",
+             *(["  ControlMaster auto",
+                f"  ControlPath {_q(str(control).replace('%', '%%'))}",
+                f"  ControlPersist {CONTROL_PERSIST_S}"] if control is not None else []),
              f"{END}{env_id}"]
     return "\n".join(lines) + "\n"
 
@@ -254,14 +301,18 @@ def write_entry(home: Path, env_id: str, remote: Any, key: Path) -> None:
     pieces = [(eid, t) for eid, t in _blocks(text) if eid != env_id]
     if pieces and not pieces[-1][1].endswith("\n"):
         pieces[-1] = (pieces[-1][0], pieces[-1][1] + "\n")
-    pieces.append((env_id, entry(env_id, remote, key, kh)))
+    control = control_path(home, env_id)
+    pieces.append((env_id, entry(env_id, remote, key, kh, control if _control_dir(control) else None)))
     _write_config(home, pieces)
 
 
 def remove_entry(home: Path, env_id: str) -> bool:
-    """The entry, its key and its known_hosts go. True when there was an entry."""
+    """The entry, its key and its known_hosts go, and its shared connection ends first. True when there
+    was an entry."""
     path = config_path(home)
     had = False
+    if _ID_OK.match(env_id):
+        end_shared(control_path(home, env_id))
     with contextlib.suppress(OSError):
         pieces = _blocks(path.read_text())
         had = any(eid == env_id for eid, _ in pieces)
