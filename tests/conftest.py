@@ -252,3 +252,15 @@ def _no_ssh_masters(monkeypatch):
     from openajar.vms import sshmux
 
     monkeypatch.setattr(sshmux.MUX, "enabled", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_ssh_log_reads(monkeypatch):
+    """No test reads an environment's ssh commands from a real machine (openajar.environments.sshaccess):
+    the read answers as a machine that does not; a test of it fakes the read itself."""
+    from openajar.environments import sshaccess
+
+    async def nothing(self, env, script, *, timeout_s):
+        return 255, ""
+
+    monkeypatch.setattr(sshaccess.SshAccess, "ssh_machine_run", nothing)

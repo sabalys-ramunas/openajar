@@ -7,6 +7,7 @@ The fake machine answers the node's commands (no SSH here)."""
 from __future__ import annotations
 
 import stat
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 
@@ -99,7 +100,7 @@ async def test_ready_writes_the_entry_and_the_result_says_how_to_use_it(local, u
     assert sshaccess.FORWARDS_COMMENT in entry and entry.index(sshaccess.FORWARDS_COMMENT) < entry.index(
         "ClearAllForwardings yes")
     assert "\u2014" not in out["ssh"]["port_forwards"] + sshaccess.FORWARDS_COMMENT
-    assert "Your own shell reaches it too: ssh.command" in out["next"] and "not in openajar's call log" in out["next"]
+    assert "Your own shell reaches it too: ssh.command" in out["next"] and "openajar logs those commands as ssh calls" in out["next"]
     assert "—" not in out["next"]
     # with the Include: plain ssh, and environment() says the same
     assert sshaccess.add_include(home)
@@ -369,3 +370,181 @@ def test_the_shared_connection_ends_with_the_entry(tmp_path, monkeypatch):
     args = log.read_text().split("\n")
     assert "-O" in args and args[args.index("-O") + 1] == "exit" and f"ControlPath={sock}" in args
     assert not sock.exists()
+
+
+# ---------------------------------------------------------------- the agent's ssh commands in the call log
+
+
+def _wrapper(tmp_path) -> tuple[Path, Path]:
+    """The forced command with its folders under tmp_path, run here with the system's sh."""
+    logs, sessions = tmp_path / "log", tmp_path / "run"
+    text = sshaccess.AGENT_SSH.replace(sshaccess.LOG_DIR, str(logs)).replace(sshaccess.SESSIONS, str(sessions))
+    path = tmp_path / "agent-ssh"
+    path.write_text(text)
+    path.chmod(0o755)
+    return path, logs
+
+
+def _ssh(wrapper: Path, command: str | None, stdin: bytes = b"") -> subprocess.CompletedProcess:
+    import os
+
+    env = {"PATH": os.environ["PATH"], "SHELL": "/bin/sh", "HOME": str(wrapper.parent)}
+    if command is not None:
+        env["SSH_ORIGINAL_COMMAND"] = command
+    return subprocess.run([str(wrapper)], input=stdin, capture_output=True, env=env, timeout=20, check=False)
+
+
+def _read(logs: Path, acked=(), paused=None) -> tuple[list[str], list, bool]:
+    script = sshaccess.log_read_script(acked, paused).replace(sshaccess.LOG_DIR, str(logs))
+    out = subprocess.run(["sh", "-c", script], capture_output=True, timeout=20, check=True).stdout.decode()
+    return sshaccess.parse_log(out)
+
+
+def test_the_forced_command_runs_what_was_asked_unchanged_and_writes_it_down(tmp_path):
+    wrapper, logs = _wrapper(tmp_path)
+    tricky = "printf '%s|' \"a b\" 'c\"d' $((1+2)) é; echo; echo err >&2; cat; exit 3"
+    r = _ssh(wrapper, tricky, stdin=b"from stdin\n")
+    assert (r.returncode, r.stdout, r.stderr) == (3, "a b|c\"d|3|é|\nfrom stdin\n".encode(), b"err\n")
+    parts, cmds, complete = _read(logs)
+    assert complete and len(parts) == 1
+    start, end = cmds
+    assert start.end is None and start.command == tricky and start.exit_code is None
+    assert end.key == start.key and end.exit_code == 3 and end.command == tricky and end.end >= end.start
+    # a read takes each part until the node says it has it: then it goes
+    again = _read(logs)
+    assert again[0] == parts and len(again[1]) == 2
+    assert _read(logs, acked=parts)[:2] == ([], [])
+
+
+def test_the_forced_command_keeps_exit_codes_and_the_login_shell(tmp_path):
+    wrapper, logs = _wrapper(tmp_path)
+    assert _ssh(wrapper, "true").returncode == 0
+    assert _ssh(wrapper, "exit 255").returncode == 255
+    assert _ssh(wrapper, "kill -s TERM $$").returncode == 128 + 15  # killed by a signal: 128 + its number
+    shell = _ssh(wrapper, None, stdin=b"echo in-shell; exit 4\n")  # `ssh host` with no command
+    assert shell.returncode == 4 and b"in-shell" in shell.stdout
+    _, cmds, _ = _read(logs)
+    ends = [c for c in cmds if c.end is not None]
+    assert [(c.shown, c.exit_code) for c in ends] == [("true", 0), ("exit 255", 255), ("kill -s TERM $$", 143),
+                                                      ("(a login shell)", 4)]
+    sftp = sshaccess.SshCommand("1", 1.0, 2.0, 0, "/usr/lib/openssh/sftp-server")
+    assert sftp.shown == "(sftp: scp or sftp)"
+
+
+def test_a_pause_refuses_every_session_and_says_why(tmp_path):
+    wrapper, logs = _wrapper(tmp_path)
+    marker = tmp_path / "ran"
+    _read(logs, paused="commands over ssh are refused: this node is frozen")
+    r = _ssh(wrapper, f"touch {marker}")
+    assert r.returncode == 126 and b"openajar: commands over ssh are refused: this node is frozen" in r.stderr
+    assert not marker.exists()
+    _read(logs)  # cleared
+    assert _ssh(wrapper, f"touch {marker}").returncode == 0 and marker.exists()
+
+
+def test_a_log_line_that_is_not_one_is_left_out():
+    import base64
+
+    good = base64.b64encode(b"ls").decode()
+    text = (f"@@ h.1.2\nS 7 100.5 {good}\nE 7 100.5 101.25 0 {good}\nE 8 nope 1 0 {good}\nS 9 5 !!!\n"
+            f"junk\nE 10 3 4 x {good}\n")
+    parts, cmds, complete = sshaccess.parse_log(text)
+    assert parts == ["h.1.2"] and not complete  # no `@@ end`: the read was cut short, nothing is removed
+    assert [(c.pid, c.start, c.end, c.exit_code) for c in cmds] == [("7", 100.5, None, None), ("7", 100.5, 101.25, 0),
+                                                                     ("10", 3.0, 4.0, None)]
+    assert sshaccess.parse_log("S 1 1700000000.%N\n@@ end")[1][0].start == 1700000000.0  # a date without %N
+
+
+def _machine_log(*commands: tuple[str, int]) -> str:
+    import base64
+
+    lines = ["@@ h.1700000000.1"]
+    for i, (cmd, rc) in enumerate(commands):
+        b = base64.b64encode(cmd.encode()).decode()
+        t = 1_700_000_000 + i
+        lines += [f"S {100 + i} {t}.250000000 {b}", f"E {100 + i} {t}.250000000 {t + 1}.5 {rc} {b}"]
+    return "\n".join([*lines, "@@ end", ""])
+
+
+async def test_ssh_commands_land_in_the_call_log_redacted_with_the_chat_once(local, monkeypatch):
+    from datetime import UTC, datetime
+
+    out = await opened(local, repo="example.test/me/shop")
+    mgr = local["mgr"]
+    secret = "gh" + "p_" + "Zq81xW" * 6  # put together here: no secret in the source
+    text = _machine_log(("pytest -x tests/", 1), (f"git push https://x:{secret}@example.test/me/shop", 0))
+    scripts: list[str] = []
+
+    async def machine(env, script, *, timeout_s):
+        scripts.append(script)
+        return 0, text
+
+    monkeypatch.setattr(mgr, "ssh_machine_run", machine)
+    shown: list = []
+    monkeypatch.setattr(local["envs"], "mirror_tap", lambda lane, cmd, cwd: shown.append(cmd) or Tap(shown),
+                        raising=False)
+    env = mgr.get(out["id"])
+    assert await mgr.ssh_log(env) == 2
+    assert await mgr.ssh_log(mgr.get(out["id"])) == 0  # the same part again: once
+    assert "rm -f -- h.1700000000.1" in scripts[1]  # and then it goes from the machine
+    calls = [c for c in mgr.get(out["id"]).calls if c.tool == "ssh"]
+    assert (calls[0].summary, calls[0].exit_code, calls[0].ok) == ("pytest -x tests/", 1, True)
+    assert secret not in calls[1].summary and "git push" in calls[1].summary
+    assert calls[0].at == datetime.fromtimestamp(1_700_000_000.25, UTC)
+    assert calls[0].chat == sshaccess.chat_tag(env.binding) and calls[0].chat.startswith("chat-")
+    assert env.binding not in calls[0].chat
+    got = await local["call"]("environment", on=out["on"])
+    row = next(c for c in got["calls"] if c["tool"] == "ssh")
+    assert row["chat"] == calls[0].chat and "exit_code" in row
+    # the live view's terminal showed both, each with its end
+    assert shown[0] == "(ssh) pytest -x tests/" and shown.count("end") == 2
+
+
+class Tap:
+    def __init__(self, seen):
+        self.seen = seen
+
+    def end(self, res, *, cancelled=False):
+        self.seen.append("end")
+
+
+async def test_a_frozen_environment_pauses_its_ssh(local, monkeypatch):
+    out = await opened(local, repo="example.test/me/shop")
+    mgr = local["mgr"]
+    env = mgr.get(out["id"])
+    assert mgr.ssh_paused(env) is None
+
+    class Freeze:
+        def frozen_for(self, lane_id, workspace=None):
+            return object() if lane_id == env.terminal_lane else None
+
+        def message(self, lane_id, rec):
+            return f"{lane_id} is frozen by the owner."
+
+    plain = mgr._get
+    monkeypatch.setattr(mgr, "_get", lambda name: Freeze() if name == "freeze" else plain(name))
+    why = mgr.ssh_paused(env)
+    assert why == f"commands over ssh are refused: {env.terminal_lane} is frozen by the owner."
+    scripts: list[str] = []
+
+    async def machine(env, script, *, timeout_s):
+        scripts.append(script)
+        return 0, "@@ end\n"
+
+    monkeypatch.setattr(mgr, "ssh_machine_run", machine)
+    await mgr.ssh_log(env)
+    assert sshaccess.PAUSED in scripts[0] and "frozen by the owner" in scripts[0]
+
+
+async def test_the_last_commands_are_read_before_the_machine_goes(local, monkeypatch):
+    out = await opened(local, repo="example.test/me/shop")
+    mgr = local["mgr"]
+    reads: list[str] = []
+
+    async def machine(env, script, *, timeout_s):
+        reads.append(env.id)
+        return 0, _machine_log(("make release", 0))
+
+    monkeypatch.setattr(mgr, "ssh_machine_run", machine)
+    await local["call"]("environment_close", on=out["on"])
+    assert reads and any(c.tool == "ssh" and c.summary == "make release" for c in mgr.get(out["id"]).calls)

@@ -187,6 +187,7 @@ class Call(BaseModel):
     exit_code: int | None = None              # a command's exit code (terminal_exec): ok is the tool's own answer
     error: str | None = None                  # the error's code when the call was refused or failed
     client: str | None = None                 # the MCP client that made it ("claude-code 2.1.3"), when it said
+    chat: str | None = None                   # an `ssh` call: the chat that held the environment then (sshaccess.chat_tag)
 
 
 class Push(BaseModel):

@@ -263,7 +263,7 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
         """Stop the reaper, the bring-ups and the tunnels. The VMs stay: a restart of the node must
         not end an agent's work. The next start brings the tunnels back."""
         tasks = [t for t in (self._reaper, *self._tasks.values(), *self._warming, *self.side_tasks(),
-                                       *self.recording_tasks()) if t is not None]
+                                       *self.recording_tasks(), *self.ssh_followers()) if t is not None]
         for t in tasks:
             t.cancel()
         for t in tasks:
@@ -419,20 +419,21 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
 
     def record_call(self, lane_id: str, tool: str, *, ok: bool, summary: str = "",
                     scrub: list[str] | tuple[str, ...] = (), exit_code: int | None = None,
-                    error: str | None = None) -> None:
+                    error: str | None = None, at: datetime | None = None, chat: str | None = None) -> None:
         """One call on an environment's lane, for environment()'s last calls: `ok` is the tool's own
-        answer, `exit_code` a command's (terminal_exec), `error` the code of a refusal or a failure."""
+        answer, `exit_code` a command's (terminal_exec), `error` the code of a refusal or a failure. `at`:
+        when it started, for one read later (the agent's own ssh, sshaccess), and `chat`, who held it then."""
         found = self.lane_env(lane_id)
         if found is None:
             return
         now = self._clock()
-        call = Call(at=now, tool=tool, summary=self._scrub(summary, scrub), ok=ok, exit_code=exit_code, error=error,
-                    client=current_client())
+        call = Call(at=at or now, tool=tool, summary=self._scrub(summary, scrub), ok=ok, exit_code=exit_code,
+                    error=error, client=None if at is not None else current_client(), chat=chat)
 
         def change(env: Environment) -> bool:
             if not env.open:
                 return False
-            env.last_call_at = now
+            env.last_call_at = max(call.at, env.last_call_at) if env.last_call_at else call.at
             env.calls.append(call)
             del env.calls[:-CALLS_KEPT]
             if env.unsaved_noticed and ok:
@@ -603,6 +604,7 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
             e.closed_reason = e.closed_reason or why
 
         env = self.store.update(env.id, closing)
+        await self.ssh_last(env)  # the agent's last ssh commands into the call log, while the machine answers
         self.ssh_down(env)  # the agent's `ssh openajar-<id>` goes first: its machine is going
         self.drop_downloads(env.id)  # its download links end, and their archives go (openajar.environments.downloads)
         await self.stop_browser_start(env.id)  # a browser still starting (bringup.start_browser) is not waited for

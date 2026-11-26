@@ -394,9 +394,9 @@ async def _talk(proc: asyncio.subprocess.Process, data: bytes) -> bytes:
     return await proc.stdout.read()
 
 
-async def run(remote: RemoteHost, script: str, *, timeout_s: float = 900.0) -> tuple[int, str]:
+async def run(remote: RemoteHost, script: str, *, timeout_s: float = 900.0, keep: int = 4000) -> tuple[int, str]:
     """Run a shell script on the VM (image builds, a job's status, the kernel's oom kills), over the
-    VM's shared connection when one is up (openajar.vms.sshmux). Returns (exit code, the last 4000
+    VM's shared connection when one is up (openajar.vms.sshmux). Returns (exit code, the last `keep`
     characters of its output). The timeout holds over a shared connection too: the master keeps a
     killed client's pipes until the script ends, so this waits for the ssh process, not its pipes,
     and ends what the script started on the VM (stop_script) before its session goes back."""
@@ -430,7 +430,7 @@ async def run(remote: RemoteHost, script: str, *, timeout_s: float = 900.0) -> t
     if lease is not None:
         out = lease.clean(out)
         lease.release()
-    return proc.returncode or 0, out.decode(errors="replace")[-4000:]
+    return proc.returncode or 0, out.decode(errors="replace")[-keep:]
 
 
 RUN_STOP_WAIT_S = 1.0  # how long the stop waits for a script that has not written its process group yet

@@ -188,7 +188,7 @@ class Views:
         jobs = {self._scrub(r["cmd"]) for r in out}  # as record_call writes a summary
         for i, c in enumerate(env.calls):
             summary = self._scrub(c.summary)
-            if c.tool == "terminal_exec":
+            if c.tool in ("terminal_exec", "ssh"):  # the agent's own ssh too (openajar.environments.sshaccess)
                 out.append({"id": f"exec-{i}", "cmd": summary, "state": "exited" if c.ok else "failed",
                             "started_at": clock.iso_or_none(c.at, z=True), "exit_code": c.exit_code})
             elif c.tool == "terminal_job_start" and c.ok and summary not in jobs:
@@ -273,6 +273,8 @@ class Views:
             out["error"] = c.error
         if c.client:
             out["client"] = c.client  # which MCP client made it: chats of one agent share a computer by its title
+        if c.chat:
+            out["chat"] = c.chat  # an ssh command: the chat that held the environment when it ran
         return out
 
     def links(self, env: Environment) -> dict:

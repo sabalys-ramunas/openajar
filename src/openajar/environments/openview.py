@@ -143,7 +143,7 @@ def _with_ssh(mgr: EnvironmentManager, env: Environment, out: dict) -> None:
     out["ssh"] = ssh
     if "next" in out:
         out["next"] += (". Your own shell reaches it too: ssh.command, and ssh.rsync moves many files at once "
-                        "(not in openajar's call log)")
+                        "(openajar logs those commands as ssh calls)")
 
 
 def _bigger_words(bigger: list[dict]) -> str:
