@@ -10,7 +10,7 @@ without `on` goes to the session's own machine (a client that sends `mcp-session
 sends none (MCP 2026-07-28, stdio) is refused with which_environment while its agent has a machine
 open, since another chat's could be the one picked. Any other `on` (an account lane,
 "workspace/name") is left exactly as it was. `route()` returns the environment it chose, and the
-wrapper adds `environment: {id, title}` to the call's result. Studio's page checks (STUDIO) get the
+wrapper adds `environment: {id, title}` to the call's result, once per handle (or session) and machine. Studio's page checks (STUDIO) get the
 environment's browser proxy, so `ui_check(url="http://localhost:3000", on=...)` checks the VM's
 port 3000. After the call, `after()` counts it on the environment (last call, the recent calls
 list, the MCP client that made it).
@@ -19,7 +19,10 @@ list, the MCP client that made it).
 from __future__ import annotations
 
 import contextlib
+import contextvars
+import hashlib
 import logging
+from collections import OrderedDict
 from collections.abc import Iterator
 from typing import Any
 
@@ -111,9 +114,29 @@ def env_ref(env: Any) -> dict[str, str]:
     return {"id": env.id, "title": env.title}
 
 
+# which environment a call went to is said once per chat: on the first routed result for each handle (or,
+# for a call without one, each session or grant) and machine, not on every call (S4-12: it was in every
+# terminal_exec result). A node restart forgets it, so the next call says it once more.
+NAMED_KEPT = 4096
+_named: OrderedDict[tuple[str, str], None] = OrderedDict()
+_name_it: contextvars.ContextVar[bool] = contextvars.ContextVar("openajar_env_name_it", default=True)
+
+
+def _first_naming(caller: str, env_id: str) -> bool:
+    key = (caller, env_id)
+    if key in _named:
+        _named.move_to_end(key)
+        return False
+    _named[key] = None
+    while len(_named) > NAMED_KEPT:
+        _named.popitem(last=False)
+    return True
+
+
 def with_env(result: Any, env: Any) -> Any:
-    """`result` with `environment: {id, title}` when route() chose `env` (a dict result only)."""
-    if env is None or not isinstance(result, dict) or "environment" in result:
+    """`result` with `environment: {id, title}` when route() chose `env` (a dict result only), the first
+    time this caller's calls reach it (_first_naming)."""
+    if env is None or not isinstance(result, dict) or "environment" in result or not _name_it.get():
         return result
     return {**result, "environment": env_ref(env)}
 
@@ -229,6 +252,9 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
         svc.refuse_gone(env)  # its machine stopped: machine_gone, with how the title goes on (a job's output still reads)
     if tool not in ON_ONLY and callable(getattr(svc, "refuse_link_down", None)):
         svc.refuse_link_down(env)  # its link dropped and is coming back: environment_not_ready, nothing ran
+    caller = (hashlib.sha256(" ".join(on.split()).encode()).hexdigest() if is_handle(on)
+              else binding(session, grant_id))  # the handle itself is never kept, as the node keeps only its sha256
+    _name_it.set(_first_naming(caller, env.id))
     kwargs["on"] = env.browser_lane if kind == "browser" else env.terminal_lane
     links = getattr(svc, "_desk_links", None)  # the desktop brings the browser forward (openajar.environments.desklink)
     if links is not None:

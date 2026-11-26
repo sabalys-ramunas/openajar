@@ -63,6 +63,9 @@ async def test_two_stateless_chats_each_hold_their_own_and_never_reach_the_other
     with pytest.raises(ToolCallError, match="^no_environment"):
         await node["call"]("terminal_exec", on=a["id"] + ".aaaaaaaaaaaaaaaa", cmd="pwd", session=NONE)
     assert [c.summary for c in node["mgr"].get(a["id"]).calls if c.tool == "terminal_exec"] == ["pwd"]
+    # said once per handle: the next calls with it do not repeat which machine it is (S4-12)
+    again = await node["call"]("terminal_exec", on=a["on"], cmd="pwd", session=NONE)
+    assert again["exit_code"] == 0 and "environment" not in again
 
 
 async def test_a_call_without_on_is_refused_even_with_one_machine_open(node):  # noqa: F811

@@ -22,6 +22,8 @@ All notable changes to openajar are recorded here. The format follows
   (they keep a call alive while it sends progress; 120 s on any other client), so a 7-minute build is two
   reads instead of four. A job still running when the wait ends comes back as the last lines of its output,
   with where the skipped part starts.
+- A terminal, file or browser result names its environment (`environment: {id, title}`) once per handle
+  (or session) and machine, on the first call, not on every call.
 
 ## [0.8.1] - 2026-11-27
 
