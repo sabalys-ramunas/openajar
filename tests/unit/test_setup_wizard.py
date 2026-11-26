@@ -156,6 +156,10 @@ def world(tmp_path, monkeypatch):
                "register": SimpleNamespace(register_clients=w.register_clients),
                "paths": SimpleNamespace(default_home=lambda: user / ".openajar", DEFAULT_PORT=7410)}
     monkeypatch.setattr(steps, "local", lambda name: modules[name])
+    from openajar.environments import warm_cli
+
+    w.warm_price = None  # what one warm machine costs an hour here (None: no plan, so no question)
+    monkeypatch.setattr(warm_cli, "_plan_price", lambda home: w.warm_price)
     _keep_fields(monkeypatch)
     # The web app: the tests run as from a checkout that built it, so the web step asks nothing (the
     # web step's own tests below take the build away).
@@ -285,6 +289,19 @@ def test_step_by_step_asks_each_setting(world):
     assert "Environments: single use, deleted when the work is done." in out
     assert ("register", 7410, True, False, True) in world.calls
     assert ("test_vm",) not in world.calls and "No test VM" in out
+
+
+def test_step_by_step_asks_once_before_a_warm_machine_bills(world):
+    world.docker = (False, False, False)
+    world.gh_installed = False
+    world.warm_price = 0.0106
+    r = run(input="2\n1\n" + HZ_TOKEN + "\n3\n2\n1\n" + PASTED + "\nn\n25\n6\n3\n2\ny\ny\nn\ny\nn\nn\n")
+    out = r.output
+    assert r.exit_code == 0, out
+    assert "EUR 0.0106 an hour, about EUR 0.31 a day if no agent takes it" in out and "Keep one warm?" in out
+    assert "Warm pool: on, one machine" in out
+    assert tomllib.loads((world.home / "environments.toml").read_text())["warm_paid"] is True
+    assert "All set. One warm machine bills while it waits" in out
 
 
 def test_yes_with_docker_asks_nothing_and_never_opens_a_test_vm(world):

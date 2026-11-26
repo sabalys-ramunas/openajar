@@ -103,8 +103,15 @@ class EnvSettings(BaseModel):
     prepared_builds: bool = True                          # build a prepared machine for a repository that says how
     prepared_days: int = Field(default=14, ge=1, le=3650)  # one no open used for this long is deleted
     prepared_max: int = Field(default=5, ge=0, le=50)     # prepared machines on this node, at most
-    warm: int = Field(default=0, ge=0, le=10)             # machines kept booted for the next open (each one bills)
+    # Machines kept booted for the next open. None: the default (openajar.environments.warmpool.pool_target): one on a
+    # provider that costs nothing (Docker, a machine of your own), and one on a provider that bills by the hour
+    # (Hetzner, DigitalOcean, Morph) once the owner said yes (warm_paid); 0 turns the pool off.
+    warm: int | None = Field(default=None, ge=0, le=10)
+    warm_paid: bool = False                               # the owner said yes to a warm machine that bills (setup)
     warm_minutes: int = Field(default=50, ge=5, le=1440)  # an unclaimed warm machine is deleted after this
+    # What warm machines may book in a day (since midnight here), every hour one waits counted as a started
+    # hour (an open that took one: up to the open). None: no daily cap; the month's budget still holds.
+    warm_daily_eur: float | None = Field(default=0.30, ge=0)
     # The replay of each environment's browser (openajar.environments.replay): frames kept on the node.
     replay: bool = True                                   # its browser holds no account and no vault entry
     replay_days: int = Field(default=14, ge=1, le=365)    # kept this long after the environment closed

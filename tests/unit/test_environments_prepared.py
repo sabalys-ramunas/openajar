@@ -787,10 +787,53 @@ async def _warm(node, n=1):
     return made
 
 
-async def test_the_pool_is_off_by_default(node):
-    assert EnvSettings().warm == 0
+async def test_the_pool_waits_for_a_yes_where_machines_bill(node):
+    """A provider that bills by the hour (the fake one does): no warm machine until the owner said yes."""
+    assert EnvSettings().warm is None and not EnvSettings().warm_paid
     node.mgr.session_hint(node.token)
+    for t in list(node.mgr._pool_tasks()):
+        await t
     assert await node.mgr.fill_pool() == [] and not node.mgr.warm_vms()
+    target = await node.mgr.pool_target()
+    assert target["target"] == 0 and "not said yes" in target["why"] and target["price_hourly_eur"] > 0
+    assert node.mgr._known_off()  # later hints start nothing
+    node.mgr.settings = EnvSettings(warm_paid=True)
+    assert len(await node.mgr.fill_pool()) == 1
+
+
+async def test_a_free_provider_keeps_one_warm_machine_by_default(node):
+    for name in list(node.prov.prices):
+        node.prov.prices[name] = 0.0
+    [vm_id] = await node.mgr.fill_pool()
+    assert node.vms.store.get(vm_id).live
+    view = node.mgr.pool_view()
+    assert view["target"] == 1 and "cost nothing" in view["why"] and view["today_eur"] == 0.0
+    assert await node.mgr.fill_pool() == []  # one is enough
+    node.mgr.settings = EnvSettings(warm=0)  # the owner's 0 turns it off
+    assert await node.mgr.pool_reap() == [vm_id]
+
+
+async def test_the_pool_books_at_most_its_daily_cap(node):
+    """Every hour a machine waits is a started hour: a cap of two hours' price lets two machines a day."""
+    price = (await node.mgr._pool_plan())["price_hourly_eur"]
+    node.mgr.settings = EnvSettings(warm=1, warm_daily_eur=round(2.5 * price, 4))
+    [first] = await node.mgr.fill_pool()
+    assert node.mgr.pool_day_eur() == pytest.approx(price)
+    await node.vms.destroy(first, reason="test")  # gone unclaimed: the next one may come
+    [second] = await node.mgr.fill_pool()
+    await node.vms.destroy(second, reason="test")
+    assert node.mgr.pool_day_eur() == pytest.approx(2 * price)
+    assert await node.mgr.fill_pool() == []  # a third would pass the cap
+    assert node.mgr.pool_view()["daily_cap_eur"] == pytest.approx(2.5 * price)
+
+
+async def test_a_claimed_warm_machine_counts_today_up_to_its_open(node):
+    node.reads["text"] = None
+    [vm_id] = await _warm(node)
+    out = await node.call("environment_open", title="Shop", repo=REPO)
+    assert node.mgr.get(out["id"]).vm_id == vm_id
+    rec = node.vms.store.get(vm_id)
+    assert node.mgr.pool_day_eur() >= rec.price_hourly_eur  # its hour as a warm machine, not its environment's life
 
 
 async def test_an_open_claims_a_matching_warm_machine(node):
@@ -988,6 +1031,14 @@ async def test_the_cli_builds_lists_and_forgets_a_prepared_machine(node, cli):
     res = await cli.run("prepared", "forget", REPO)
     assert res.exit_code == 0 and "Forgot 1 prepared machine of example.test/me/shop" in res.output
     assert not node.prov.snapshots
+
+
+async def test_the_cli_shows_the_warm_pool_and_what_it_booked_today(node, cli):
+    [vm_id] = await _warm(node)
+    res = await cli.run("warm")
+    assert res.exit_code == 0, res.output
+    assert "Warm pool: 1 warm of 1 (warm = 1 in environments.toml)." in res.output and vm_id in res.output
+    assert "Today: EUR 0.0060 booked for warm machines, at most EUR 0.30 a day (warm_daily_eur)." in res.output
 
 
 async def test_the_cli_says_when_there_is_nothing_to_prepare(node, cli):

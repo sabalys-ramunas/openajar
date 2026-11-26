@@ -652,6 +652,9 @@ def limits(ctx: Ctx) -> None:
     ctx.keep = keep_words(saved)
     ui.say(f"Limits: {ctx.limits}.")
     ui.say(f"Environments: {ctx.keep}.")
+    from openajar.environments.warm_cli import offer
+
+    offer(home, answer=None, echo=ui.say, ask=lambda q: ui.confirm(q, default=False), interactive=not ctx.quick)
 
 
 # How an environment stays after the work (environments.toml default_keep and allow_keep_live).
@@ -920,7 +923,12 @@ def summary(ctx: Ctx) -> None:
     if ctx.todo:
         ui.say(f"Almost done. Still to do: {', '.join(dict.fromkeys(ctx.todo))} (see above).", bold=True)
     else:
-        ui.say("All set. Nothing bills until an agent opens a VM.", bold=True)
+        from openajar.environments.models import load_settings
+
+        warm = load_settings(ctx.home).warm_paid  # the owner said yes to one warm machine (environments.warm_cli)
+        ui.say("All set. " + ("One warm machine bills while it waits (at most the daily cap); nothing else bills "
+                              "until an agent opens a VM." if warm else "Nothing bills until an agent opens a VM."),
+               bold=True)
     for what, words in (("VMs", ctx.vms), ("GitHub", ctx.github), ("Limits", ctx.limits),
                         ("Keeping", ctx.keep), ("Service", ctx.service_url), ("Web app", ctx.web), ("SSH", ctx.ssh)):
         if words:

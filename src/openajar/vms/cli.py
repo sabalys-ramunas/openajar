@@ -64,6 +64,8 @@ def _run(coro):
 def setup(token_stdin: Annotated[bool, typer.Option("--token-stdin", help="Read the token from stdin.")] = False,
           provider: Annotated[str, typer.Option("--provider", help="hetzner (default), morph, or digitalocean "
                                                 "(experimental).")] = "hetzner",
+          warm: Annotated[bool | None, typer.Option("--warm/--no-warm", help="Keep one machine warm for the next "
+                                                    "open (it bills while it waits; asked when not given).")] = None,
           ) -> None:
     """Store a cloud API token for this node and check it: a Hetzner Cloud token (read and write), with
     --provider morph a Morph Cloud API key, or with --provider digitalocean a DigitalOcean API token
@@ -91,16 +93,18 @@ def setup(token_stdin: Annotated[bool, typer.Option("--token-stdin", help="Read 
     settings = load_settings(_home())
     if provider == "morph":
         _setup_morph(token, settings)
-        return
-    if provider == "digitalocean":
+    elif provider == "digitalocean":
         _setup_digitalocean(token, settings)
-        return
-    _run(HetznerProvider(token, api_url=settings.api_url).check())
-    path = _home() / TOKEN_FILE
-    write_private(path, token + "\n")
-    typer.echo(f"Saved to {path} (mode 600). The token works.")
-    typer.echo("Next: `openajar vm types` to check the profiles in vms.toml, then restart agentosd so its "
-               "reaper picks the provider up.")
+    else:
+        _run(HetznerProvider(token, api_url=settings.api_url).check())
+        path = _home() / TOKEN_FILE
+        write_private(path, token + "\n")
+        typer.echo(f"Saved to {path} (mode 600). The token works.")
+        typer.echo("Next: `openajar vm types` to check the profiles in vms.toml, then restart agentosd so its "
+                   "reaper picks the provider up.")
+    from openajar.environments.warm_cli import offer
+
+    offer(_home(), answer=warm)  # one machine warm for the next open: it bills, so the owner says yes first
 
 
 def _setup_morph(token: str, settings) -> None:

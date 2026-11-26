@@ -740,6 +740,8 @@ def setup(build: Annotated[bool, typer.Option("--build", help="Build the docker 
                                                             "minutes).")] = False,
           pull: Annotated[bool, typer.Option("--pull", help="Download the docker provider's prebuilt image for this "
                                                           "version (builds it here when it cannot).")] = False,
+          warm: Annotated[bool | None, typer.Option("--warm/--no-warm", help="Keep one machine warm for the next "
+                                                    "open (asked once where machines bill by the hour).")] = None,
           ) -> None:
     """Check what environments need on this node, and say what is missing.
 
@@ -823,6 +825,9 @@ def setup(build: Annotated[bool, typer.Option("--build", help="Build the docker 
     lines.append(("note", "limits", _limit_words(env_settings) + " (`openajar environments allow` changes them)"))
     for status, what, words in lines:
         typer.echo(f"{status:<8} {what:<18} {words}")
+    if problem is None:  # one machine warm for the next open: asked once where it bills (warm_cli)
+        from openajar.environments.warm_cli import offer
+        offer(home, answer=warm)
     if any(st == "missing" for st, _w, _x in lines if _w.startswith("provider")):
         raise typer.Exit(1)
 
