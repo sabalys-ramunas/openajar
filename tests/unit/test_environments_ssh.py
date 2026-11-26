@@ -455,6 +455,11 @@ def test_a_log_line_that_is_not_one_is_left_out():
     assert [(c.pid, c.start, c.end, c.exit_code) for c in cmds] == [("7", 100.5, None, None), ("7", 100.5, 101.25, 0),
                                                                      ("10", 3.0, 4.0, None)]
     assert sshaccess.parse_log("S 1 1700000000.%N\n@@ end")[1][0].start == 1700000000.0  # a date without %N
+    # the kernel's uptime in centiseconds, placed by the machine's boot time the read prints
+    b = base64.b64encode(b"make\n").decode()
+    _, [s, e], _ = sshaccess.parse_log(f"@@ boot 1700000000\nS 4 u12345 {b}\nE 4 u12345 u12600 2 {b}\n@@ end\n")
+    assert (s.start, e.end, e.exit_code, e.command) == (1700000123.45, 1700000126.0, 2, "make")
+    assert sshaccess.parse_log(f"S 4 u12345 {b}\n")[1] == []  # no boot time: not placed
 
 
 def _machine_log(*commands: tuple[str, int]) -> str:

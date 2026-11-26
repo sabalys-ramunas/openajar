@@ -92,13 +92,15 @@ FORWARDS_WORDS = ("off: ssh -L, -R and -D do nothing here. For a dev server, env
 # it as sshd would: a login shell, the sftp server (scp uses SFTP now), or the command through the user's
 # shell (rsync, git, a plain command). It runs as a child, not exec'd, so its end and exit status are
 # known; the session's exit status is the command's (one killed by a signal gives 128 + its number). It
-# starts few processes (a date at each end, base64 once): LOG_DIR is made 0700 by authorize_script, so a
-# line is one builtin printf. No
-# signal is trapped, so a dropped connection ends a terminal session as it would without this script
-# (the kernel hangs up the session's leader, then its foreground group); for a session with a terminal a
-# watcher writes the end then, with `-` for the unknown exit status. The node reads LOG_DIR into its
-# call log and empties it (log_read_script). The command is written in base64, so no quoting of the
-# agent's can break a line; at most LOG_CMD_MAX bytes of it.
+# starts one process of its own (base64): the session note and each line are builtin redirections (the
+# node makes LOG_DIR, 0700, when it authorizes the key), and a moment is the kernel's uptime in
+# centiseconds (`u<n>`, read with the builtin read; the node adds the boot time, LOG_READ prints it), or
+# `date +%s` where there is no /proc. No signal is trapped, so a dropped connection ends a terminal session
+# as it would without this script (the kernel hangs up the session's leader, then its foreground group);
+# for a session with a terminal a watcher writes the end then, with `-` for the unknown exit status. The
+# node reads LOG_DIR into its call log and empties it (log_read_script). The command is written in
+# base64 (with the newline the here-document adds), so no quoting of the agent's can break a line; at
+# most LOG_CMD_MAX bytes of it.
 LOG_DIR = "/var/lib/openajar-ssh"
 LOG_CMD_MAX = 3000
 PAUSED = f"{LOG_DIR}/paused"
@@ -106,28 +108,31 @@ AGENT_SSH = f"""#!/bin/sh
 # openajar: the agent's own ssh into this machine (openajar local). Each session is noted in {SESSIONS},
 # so the node counts it as work when it decides the machine is idle; what it runs goes to openajar's
 # call log through {LOG_DIR}; then it runs as asked.
-mkdir -p {SESSIONS} 2>/dev/null && touch {SESSIONS}/last {SESSIONS}/s.$$ 2>/dev/null
+[ -d {SESSIONS} ] || mkdir -p {SESSIONS} 2>/dev/null
+{{ : > {SESSIONS}/last; : > {SESSIONS}/s.$$; }} 2>/dev/null
 c=${{SSH_ORIGINAL_COMMAND:-}}
 if [ -f {PAUSED} ]; then
   echo "openajar: $(head -c 400 {PAUSED})" >&2
-  rm -f {SESSIONS}/s.$$
   exit 126
 fi
 d={LOG_DIR}
 note() {{ printf '%s\\n' "$1" >> "$d/calls"; }} 2>/dev/null
-now() {{ date +%s.%N 2>/dev/null || date +%s; }}
-t0=$(now)
+tick() {{ if read -r t _ < /proc/uptime; then t="u${{t%.*}}${{t#*.}}"; else t=$(date +%s); fi; }} 2>/dev/null
+tick; t0=$t
 b=
 if [ -n "$c" ]; then
-  if [ ${{#c}} -le {LOG_CMD_MAX} ]; then b=$(printf '%s' "$c" | base64 -w0 2>/dev/null)
-  else b=$(printf '%s' "$c" | head -c {LOG_CMD_MAX} | base64 -w0 2>/dev/null); fi
-  [ -n "$b" ] || b=$(printf '%s' "$c" | head -c {LOG_CMD_MAX} | base64 | tr -d '\\n')
+  if [ ${{#c}} -le {LOG_CMD_MAX} ]; then b=$(base64 -w0 2>/dev/null <<OPENAJAR_CMD
+$c
+OPENAJAR_CMD
+)
+  fi
+  [ -n "$b" ] || b=$(printf '%s\\n' "$c" | head -c {LOG_CMD_MAX} | base64 | tr -d '\\n')
 fi
 note "S $$ $t0 $b"
 if [ -t 0 ]; then
   ( trap '' HUP INT QUIT TERM
     while kill -0 $$ 2>/dev/null; do sleep 1; done
-    if [ -e "$d/done.$$" ]; then rm -f "$d/done.$$"; else note "E $$ $t0 $(now) - $b"; fi
+    if [ -e "$d/done.$$" ]; then rm -f "$d/done.$$"; else tick; note "E $$ $t0 $t - $b"; fi
   ) </dev/null >/dev/null 2>&1 &
   w=1
 fi
@@ -143,9 +148,8 @@ case "$c" in
   *) "${{SHELL:-/bin/sh}}" -c "$c" ;;
 esac
 rc=$?
-note "E $$ $t0 $(now) $rc $b"
+tick; note "E $$ $t0 $t $rc $b"
 [ -n "${{w:-}}" ] && : > "$d/done.$$" 2>/dev/null
-rm -f {SESSIONS}/s.$$
 exit $rc
 """
 
@@ -168,6 +172,7 @@ def log_read_script(acked: Iterable[str] = (), paused: str | None = None) -> str
     return (f"umask 077; mkdir -p {LOG_DIR} && cd {LOG_DIR} || exit 0\n{gate}\n"
             + (f"rm -f -- {names}\n" if names else "")
             + '[ -s calls ] && mv -f calls "h.$(date +%s).$$"\n'
+            'echo "@@ boot $(sed -n \'s/^btime //p\' /proc/stat 2>/dev/null)"\n'
             'for f in h.*; do [ -f "$f" ] || continue; echo "@@ $f"; cat "$f"; done\necho "@@ end"\n')
 
 
@@ -203,8 +208,12 @@ def chat_tag(binding: str | None) -> str | None:
     return "chat-" + hashlib.sha256(binding.encode()).hexdigest()[:8]
 
 
-def _moment(word: str) -> float | None:
-    """`date +%s.%N`, or `%s` (a date without %N prints it as it is)."""
+def _moment(word: str, boot: int | None) -> float | None:
+    """`u<centiseconds since boot>` (with the machine's boot time), `date +%s` or `+%s.%N` (a date without %N
+    prints it as it is). A line written before the machine restarted (a part a save kept) is placed by the
+    new boot time: off, but kept."""
+    if word.startswith("u"):
+        return boot + int(word[1:]) / 100 if boot is not None and word[1:].isdigit() else None
     head = word.split(".", 1)
     try:
         return float(word) if head[-1].isdigit() else float(head[0])
@@ -220,6 +229,7 @@ def parse_log(text: str) -> tuple[list[str], list[SshCommand], bool]:
     parts: list[str] = []
     out: list[SshCommand] = []
     complete = False
+    boot: int | None = None
     for line in (text or "").splitlines():
         w = line.split()
         if not w:
@@ -227,13 +237,15 @@ def parse_log(text: str) -> tuple[list[str], list[SshCommand], bool]:
         if w[0] == "@@":
             if len(w) > 1 and w[1] == "end":
                 complete = True
+            elif len(w) > 2 and w[1] == "boot" and w[2].isdigit():
+                boot = int(w[2])
             elif len(w) > 1 and _PART_RE.match(w[1]):
                 parts.append(w[1])
             continue
         if w[0] == "S" and len(w) in (3, 4):
-            start, end, code, raw = _moment(w[2]), None, None, w[3] if len(w) == 4 else ""
+            start, end, code, raw = _moment(w[2], boot), None, None, w[3] if len(w) == 4 else ""
         elif w[0] == "E" and len(w) in (5, 6):
-            start, end, raw = _moment(w[2]), _moment(w[3]), w[5] if len(w) == 6 else ""
+            start, end, raw = _moment(w[2], boot), _moment(w[3], boot), w[5] if len(w) == 6 else ""
             code = int(w[4]) if w[4].isdigit() else None  # `-`: a terminal session that hung up
         else:
             continue
@@ -243,7 +255,7 @@ def parse_log(text: str) -> tuple[list[str], list[SshCommand], bool]:
             command = base64.b64decode(raw, validate=True).decode(errors="replace")
         except (binascii.Error, ValueError):
             continue
-        out.append(SshCommand(w[1], start, end, code, command))
+        out.append(SshCommand(w[1], start, end, code, command.removesuffix("\n")))  # the here-document's
     return parts, out, complete
 
 
