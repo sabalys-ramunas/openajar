@@ -300,11 +300,11 @@ class WarmPool:
             tools = await self._wait_setup(SimpleNamespace(terminal_lane=lane, id=vm_id))  # type: ignore[arg-type]
             await envs.exec(lane, machine.apt_ready(), timeout_s=machine.APT_READY_S)
             swap = await envs.exec(lane, machine.SWAP_ON, timeout_s=machine.SWAP_ON_S)
-            if self.settings.browser == "vm":
-                await self._warm_browser(vm_id, lane)
             if vms.store.get(vm_id).lane_id == lane:  # not claimed meanwhile: an open may skip what ran here
                 self._prepped()[vm_id] = {"tools": tools, "swap": machine.swap_words(swap.stdout or "")}
             log.info("warm pool: %s ready for an open", vm_id)
+            if self.settings.browser == "vm":  # after: an open that takes it meanwhile does not wait for this
+                await self._warm_browser(vm_id, lane)
 
     def _prepped(self) -> dict[str, dict]:
         """Warm machines whose prework ran to its end: {vm id: {tools, swap}}, what the setup check and swap
