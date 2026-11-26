@@ -10,6 +10,7 @@ it, a GitHub token sealed in the vault) and never printed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import re
 import shutil
@@ -745,6 +746,55 @@ def agents(ctx: Ctx) -> None:
     for line in done:
         if not line.startswith(("Agent grant ", "  revoked ")):
             ui.say(f"  {line}")
+    if claude:
+        allow_rules(ctx)
+
+
+RULES_ASKED = "claude-allow-rules"  # in OPENAJAR_HOME: "yes" or "no", the person's answer, so a whole run asks once
+
+
+def allow_rules(ctx: Ctx) -> None:
+    """Offer, once, Claude Code allow rules for `ssh openajar-<id>`, `openajar send` and `openajar fetch`
+    (openajar.client.claude_rules), so an agent with nobody to click allow is not stopped on them. Asked again
+    by `openajar setup agents`; never written without a yes (not in --yes mode)."""
+    from openajar.client import claude_rules
+    from openajar.client.claude import profiles
+
+    ui = ctx.ui
+    wanted = claude_rules.rules(ctx.home)
+    todo = [p for p in profiles(Path.home()) if claude_rules.missing(p, wanted)]
+    if not todo:
+        return
+    mark = ctx.home / RULES_ASKED
+    with contextlib.suppress(OSError):
+        if mark.read_text().strip() == "no" and ctx.only != "agents":
+            return
+    where = ", ".join(shown_settings(claude_rules.settings_path(p)) for p in todo)
+    ui.say("Claude Code asks you before each `ssh openajar-<id>` and each `openajar send` or `openajar fetch` an "
+           "agent runs. openajar logs those commands, and send and fetch take only this computer's openajar links.")
+    if ui.yes:
+        ui.say("Not allowed without asking (--yes asks nothing): `openajar setup agents` offers it.")
+        return
+    yes = ui.confirm(f"Let your agents run them without asking? (allow rules in {where})", default=True)
+    with contextlib.suppress(OSError):
+        mark.write_text("yes\n" if yes else "no\n")
+    if not yes:
+        ui.say("Not added. `openajar setup agents` offers it again.")
+        return
+    for p in todo:
+        try:
+            claude_rules.add(p, wanted)
+        except OSError as e:
+            ui.say(f"  {e}")
+            continue
+        ui.say(f"  Allowed in {shown_settings(claude_rules.settings_path(p))}: {', '.join(wanted)}")
+
+
+def shown_settings(path: Path) -> str:
+    try:
+        return "~/" + str(path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
 
 
 def restart_if_running(ctx: Ctx) -> None:
