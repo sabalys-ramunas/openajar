@@ -370,6 +370,13 @@ It may also name a server type (`cpx42`) or one of your `vms.toml` profiles. The
 may ask for is `max_size` (default `xlarge`; `openajar environments allow --max-size large`); past
 it the open is refused with `environment_limit`.
 
+For a build or a test suite the agent asks `size="build"`: the open picks the largest size your
+limits allow (`max_size`, and what the month's budget still has room for at the asked hours), and
+`machine.build` says which and its price an hour. A build uses every core: on Hetzner CPython's
+`make -j` took 117 s on a cx23 (2 CPU), 63 s on a cx33 (4) and 29.5 s on a cx43 (8), and the
+Pygments suite with `pytest -n` 20.0, 15.0 and 10.1 s. It is the agent's argument, never a guess
+from the repository.
+
 ### 2. The image
 
 Without one, each VM starts from Ubuntu 24.04 and installs git, curl, build tools, Node 22 and

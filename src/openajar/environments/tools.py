@@ -25,6 +25,7 @@ from openajar.environments.manager import EnvironmentManager, check_ref, check_t
 from openajar.environments.models import ID_RE, SIZES, WORKSPACE, Environment
 from openajar.environments.picking import handle_env, lease_of, new_handle
 from openajar.environments.routing import env_ref
+from openajar.environments.sizing import BUILD_SIZE
 
 WAIT_MAX_S = 200.0  # a call never runs past about 240 s: a client gives up at 300 (openajar.core.progress)
 CALLS_SHOWN = 10
@@ -349,8 +350,8 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
             repo finds that repo's environment (several: a list to pick from).
         repo: To clone, like github.com/me/shop. Leave it out for an empty /work.
         ref: A branch, tag or commit (default: the default branch).
-        size: small (2 CPU, 4 GB), medium (4, 8), large (8, 16), xlarge (16, 32), or a server type
-            like cpx42. Only when the work needs more.
+        size: small (2 CPU, 4 GB), medium (4, 8), large (8, 16), xlarge (16, 32), a type like cpx42,
+            or build (builds and test suites: the largest allowed). Only when needed.
         hours: How long it may live (default 2); it closes sooner when idle.
         wait_s: Seconds to wait for ready, 0 to 200.
         keep: save (default: saved when idle or closed, its title resumes it), none (deleted when done),
@@ -370,6 +371,9 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
         from openajar.git.wire import parse_remote
 
         repo = parse_remote(repo).slug
+    build = str(size or "").strip().lower() == BUILD_SIZE  # a build or a test suite: the largest size allowed
+    if build:
+        size = await mgr.size_for_build(hours=hours, keep=keep)
     # the call's own argument errors first: a size past the limit is never hidden by an attach
     await mgr.check_open_args(size=size, hours=hours, keep=keep)
     level = mgr.network_for_open(network, repo)  # narrowed only, never widened (openajar.environments.network)
@@ -410,6 +414,10 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
     with contextlib.suppress(Exception):  # a convenience: the environment works without it
         bigger = await mgr.bigger_sizes(env)
     out = _open_result(ctx, mgr, env, handle, bigger, opened=opened, applied=applied, differs=differs)
+    if build:
+        out["machine"]["build"] = (f"size build: {size}, the largest this node allows, at EUR "
+                                   f"{env.price_hourly_eur or 0:.4f} an hour; run the build with every core (make "
+                                   "-j$(nproc), pytest -n auto)")
     if gone:
         out["replaced"] = gone
         how = ("resumed the title's newest save" if opened == "resumed" else

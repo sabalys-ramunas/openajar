@@ -647,3 +647,25 @@ async def test_an_image_build_stops_at_once_when_its_server_goes(tmp_path, monke
         await vms.shutdown()
         await envs.shutdown()
 
+
+# ------------------------------------------------------------------ size="build": the largest the owner allows
+
+
+async def test_a_build_gets_the_largest_size_the_limits_allow_and_says_its_price(node):  # noqa: F811
+    from openajar.environments.models import EnvSettings
+
+    out = await opened(node, repo="github.com/me/shop", size="build", wait_s=30)
+    m = out["machine"]
+    assert m["size"] == "large" and m["server_type"] == "cpx42"  # the fake cloud sells no xlarge
+    assert m["build"] == ("size build: large, the largest this node allows, at EUR 0.0400 an hour; run the build "
+                          "with every core (make -j$(nproc), pytest -n auto)")
+    node["mgr"].settings = EnvSettings(default_keep="none", max_size="medium")
+    assert await node["mgr"].size_for_build(hours=None, keep=None) == "medium"
+    node["mgr"].settings = EnvSettings(default_keep="none", monthly_eur=0.05)  # 0.04 is booked: only small fits
+    assert await node["mgr"].size_for_build(hours=1, keep=None) == "small"
+
+
+async def test_the_size_argument_names_build(node):  # noqa: F811
+    from openajar.environments.tools import environment_open
+
+    assert "or build (builds and test suites: the largest allowed)" in environment_open.__doc__

@@ -971,7 +971,7 @@ Your own cloud computer: a VM with a terminal, a browser and the repo, to build 
 | `title` | `str \| None` | no (default None) | A few words people see, like "Black Friday page"; it names the computer. Without it, repo finds that repo's environment (several: a list to pick from). |
 | `repo` | `str \| None` | no (default None) | To clone, like github.com/me/shop. Leave it out for an empty /work. |
 | `ref` | `str \| None` | no (default None) | A branch, tag or commit (default: the default branch). |
-| `size` | `str \| None` | no (default None) | small (2 CPU, 4 GB), medium (4, 8), large (8, 16), xlarge (16, 32), or a server type like cpx42. Only when the work needs more. |
+| `size` | `str \| None` | no (default None) | small (2 CPU, 4 GB), medium (4, 8), large (8, 16), xlarge (16, 32), a type like cpx42, or build (builds and test suites: the largest allowed). Only when needed. |
 | `hours` | `float \| None` | no (default None) | How long it may live (default 2); it closes sooner when idle. |
 | `wait_s` | `float` | no (default 240) | Seconds to wait for ready, 0 to 200. |
 | `keep` | `str \| None` | no (default None) | save (default: saved when idle or closed, its title resumes it), none (deleted when done), live (kept running if allowed). |

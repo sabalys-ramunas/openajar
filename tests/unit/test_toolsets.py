@@ -82,7 +82,10 @@ CORE_MAX_TOOLS = 30  # the environment loop (28) and the two meta tools: docs/de
 # the open's id once. Measured 7,013 for 30 tools, plus about 2%.
 # 7,175 for environment_port's ports and same_numbers (2026-11-22, about 25 tokens, its description cut to make
 # room): a page whose code calls its API on another localhost port broke silently behind a one-port link
-CORE_MAX_TOKENS = 7175
+# 7,185 for environment_open's size "build" (2026-11-27, about 8 tokens, the size line cut to make room): an agent
+# asks for the largest machine the owner allows for a build or a test suite (CPython's make -j: 117 s on 2 cores,
+# 29.5 s on 8) by an argument it can see, not a guess
+CORE_MAX_TOKENS = 7185
 
 CORE_TOOLS = {
     "environment_open", "environment", "environment_save", "environment_close", "environment_upload",
