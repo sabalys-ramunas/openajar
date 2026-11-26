@@ -3,6 +3,7 @@ saved yet, the summary, the detail and the links. A mixin of EnvironmentManager.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from datetime import UTC, datetime
 from typing import Any
@@ -26,6 +27,10 @@ def only_modes(unsaved: dict) -> bool:
     files, modes = unsaved.get("dirty_files") or [], set(unsaved.get("mode_only") or [])
     return (bool(files) and len(files) < UNSAVED_LIST_MAX and all(f in modes for f in files)
             and not any(unsaved.get(k) for k in ("unpushed", "stashes", "unreadable", "loose_files")))
+
+
+async def _none(value: list | None = None) -> list | None:
+    return value
 
 
 class Views:
@@ -207,16 +212,19 @@ class Views:
     async def detail(self, env: Environment, *, calls: int = 50) -> dict:
         """EnvDetail of the contract, and what environment() returns to an agent. A machine that stopped for good
         (openajar.environments.liveness) shows as state gone, with `machine_gone`, and nothing is asked of it."""
-        repos = None
+        repos, ports = None, None
         if env.gone_at is None and env.open and env.state != "starting" and env.vm_id and not self.link_down(env.id):  # type: ignore[attr-defined]
-            repos = await self.git_repos(env)
+            repos, ports = await asyncio.gather(  # two commands on the machine, at once
+                self.git_repos(env), self.ports(env) if env.state == "ready" else _none([]))
             if repos is None and env.state == "ready" and await self.machine_gone(env, cause="environment()"):  # type: ignore[attr-defined]
                 env = self.store.get(env.id)  # type: ignore[attr-defined]
         if env.gone_at is not None:
             return self._gone_detail(env, calls=calls)
         out = self.summary(env)
+        if ports is None:
+            ports = await self.ports(env) if env.state == "ready" else []
+        out["ports"] = ports
         main = main_repo(repos, env.workdir)
-        out["ports"] = await self.ports(env) if env.state in ("ready",) else []
         out["git"] = {"branch": (main or {}).get("branch") or env.branch, "ahead": (main or {}).get("ahead", 0),
                       "dirty": (main or {}).get("dirty", 0), **self.push_lists(env)}
         out["branch"] = out["git"]["branch"]  # the branch checked out now, not the one it was cloned on
