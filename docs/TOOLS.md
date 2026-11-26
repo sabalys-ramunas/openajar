@@ -254,7 +254,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`studio_status`](#studio_status) | studio | read | What studio can do here, read once: local or node, the engines (Chromium, Firefox, WebKit) and which are installed, the named devices, whether fonts are pinned, the store's size and kept runs, and for anything missing the command that adds it |
 | [`system_check`](#system_check) | studio | read | Is this page on the design system? The design system part of ui_check alone, with adherence: the share of colours, spacing, radius and type on a token, controls outside the known components, and (through the provenance probe) values that only look like a token |
 | [`terminal_create`](#terminal_create) | terminals | exec | Create a terminal `workspace/name` on the node |
-| [`terminal_exec`](#terminal_exec) | core | exec | Run one shell command (bash) on your environment's machine (or a terminal) and wait for it; binary output comes back base64 |
+| [`terminal_exec`](#terminal_exec) | core | exec | Run one shell command (bash) on your environment's machine (or a terminal) and wait for it |
 | [`terminal_install`](#terminal_install) | terminals | install_overlay | Install programs into a terminal from a pinned source: apt (the node's signed apt sources, as its root inside its overlay), pip (pypi.org) or npm (registry.npmjs.org) |
 | [`terminal_job_cancel`](#terminal_job_cancel) | core | exec | Stop a running job: SIGTERM to every process it started, SIGKILL a few seconds later |
 | [`terminal_job_read`](#terminal_job_read) | core | read | Read a job's output after your byte offsets (-N: the last N bytes), waiting for more while it runs; stdout_bytes is the size so far |
@@ -1826,7 +1826,7 @@ Create a terminal `workspace/name` on the node. Agents may create sandbox (throw
 
 Toolset: `core`. Effect: `exec`. Needs the `envs` service.
 
-Run one shell command (bash) on your environment's machine (or a terminal) and wait for it; binary output comes back base64. Processes it starts end with it: use terminal_job_start for a dev server and for anything longer than timeout_s.
+Run one shell command (bash) on your environment's machine (or a terminal) and wait for it. Returns stdout, stderr and exit_code; other fields only when they apply. Processes it starts end with it: use terminal_job_start for a dev server and for anything longer than timeout_s.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1835,7 +1835,7 @@ Run one shell command (bash) on your environment's machine (or a terminal) and w
 | `timeout_s` | `float` | no (default 60) | At most 200; then it is stopped. |
 | `stdin` | `str \| None` | no (default None) | Text for its standard input. |
 | `cwd` | `str \| None` | no (default None) | Default: the repository's (a relative one starts there); on a terminal, its home. |
-| `max_bytes` | `int` | no (default 16000) | stdout and stderr together, at most 131072; past it the middle is cut, marked. |
+| `max_bytes` | `int` | no (default 6000) | Characters of output (6000; at most 131072); past it the middle is cut, marked. |
 
 ## terminal_install
 
@@ -1872,8 +1872,8 @@ Read a job's output after your byte offsets (-N: the last N bytes), waiting for 
 | `on` | `str \| None` | no (default None) | Your on. |
 | `stdout_offset` | `int` | no (default 0) | The last next_stdout_offset. |
 | `stderr_offset` | `int` | no (default 0) | The last next_stderr_offset. |
-| `wait_s` | `float` | no (default 1) | At most 30; 120 with until_exit or until_port. |
-| `max_bytes` | `int` | no (default 16000) | Output cap. |
+| `wait_s` | `float` | no (default 1) | At most 30; 280 with until_exit or until_port. |
+| `max_bytes` | `int` | no (default 6000) | Characters of output (6000). |
 | `base64_output` | `bool` | no (default False) | Output as base64. |
 | `until_exit` | `bool` | no (default False) | Wait for its end. |
 | `until_port` | `int` | no (default 0) | Wait for this port to listen, like 3000. |
@@ -1891,8 +1891,8 @@ Start a shell command on your environment's machine (or a terminal) in the backg
 | `cwd` | `str \| None` | no (default None) | The folder, as terminal_exec's (by default the repository's). |
 | `env` | `dict[str, str] \| None` | no (default None) | Variables to add. |
 | `timeout_s` | `float \| None` | no (default None) | Default: the node's maximum. |
-| `sync` | `dict[str, Any] \| None` | no (default None) | For openajar run, which uploads with terminal_upload (terminals toolset) first: leave it out. |
-| `source` | `dict[str, Any] \| None` | no (default None) | For openajar run, with sync. |
+| `sync` | `dict[str, Any] \| None` | no (default None) | openajar run's: leave it out. |
+| `source` | `dict[str, Any] \| None` | no (default None) | openajar run's, with sync. |
 
 ## terminal_jobs
 

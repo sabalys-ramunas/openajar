@@ -145,7 +145,14 @@ async def test_waiting_for_the_end_of_a_long_job_gives_its_start_and_its_end(env
     r = await t["terminal_job_read"](ctx, job=job["id"], until_exit=True, wait_s=30)
     out = r["stdout"]
     assert r["state"] == "exited" and r["exit_code"] == 2 and "boom" in r["stderr"]
-    assert out.startswith("START\n1\n") and out.endswith("100000\nDONE\n") and len(out) < 16_400
+    # a read is the job's state and output: what terminal_job_start gave and never changes is in terminal_jobs
+    assert not {"id", "terminal", "cmd", "cwd", "started_at", "timeout_s", "by", "sync", "source", "encoding",
+                "signal", "oom_killed", "stdout_dropped"} & set(r)
+    [row] = [j for j in await t["terminal_jobs"](ctx, on="dev/run") if j["id"] == job["id"]]
+    assert row["cmd"].startswith("echo START") and row["terminal"] == "dev/run" and row["started_at"]
+    assert out.startswith("START\n1\n") and out.endswith("100000\nDONE\n")
+    # 6,000 characters by default, counted as the agent reads them (a newline is two), stderr included
+    assert len(json.dumps(out)) + len(json.dumps(r["stderr"])) < 6_100 and "bigger max_bytes" in r["note"]
     assert r["next_stdout_offset"] == r["stdout_bytes"] > 500_000
     skipped = re.search(r"\[openajar: (\d+) bytes skipped here, of (\d+) in all; read them with stdout_offset="
                         r"(\d+)\]\n", out)
@@ -167,7 +174,7 @@ async def test_cancel_stops_the_job_and_says_so(env):
     job = await t["terminal_job_start"](ctx, on="dev/run", cmd="echo started; sleep 30")
     await t["terminal_job_read"](ctx, job=job["id"], wait_s=2)
     done = await t["terminal_job_cancel"](ctx, job=job["id"])
-    assert done["state"] == "cancelled" and done["exit_code"] is None or done["signal"]
+    assert done["state"] == "cancelled" and done.get("exit_code") is None or done["signal"]
     assert ctx.calls[-1]["effect"] == Effect.EXEC and "Cancel job" in ctx.calls[-1]["summary"]
     assert env.envs.state("dev/run").value in ("warm", "cold")
 
@@ -379,3 +386,43 @@ async def test_agents_lanes_stay_private_and_under_the_caps(env):
         await t["terminal_create"](ctx, on="dev/huge", memory_mb=10**6)
     with pytest.raises(PolicyDenied, match="never shares the node filesystem"):
         await t["terminal_create"](ctx, on="dev/shared", filesystem="shared")
+
+
+async def test_job_start_and_cancel_leave_out_what_the_caller_sent_and_the_defaults(env):
+    """terminal_job_start returns the job's id, where and how long it runs, not the command it was just
+    given nor fields at their default; terminal_jobs keeps every field."""
+    t, ctx = tools(env), Ctx(env)
+    job = await t["terminal_job_start"](ctx, on="dev/run", cmd="sleep 30")
+    assert set(job) == {"id", "terminal", "state", "timeout_s"}  # no cwd given: it runs in the terminal's home
+    done = await t["terminal_job_cancel"](ctx, job=job["id"])
+    assert done["state"] == "cancelled" and "cmd" not in done and "note" in done
+    [row] = [j for j in await t["terminal_jobs"](ctx, on="dev/run") if j["id"] == job["id"]]
+    assert row["cmd"] == "sleep 30" and "stdout_dropped" in row
+
+
+async def test_until_exit_of_a_job_still_running_gives_the_end_of_its_output(env):
+    """A wait that ends before the job does gives each stream's last lines (U7-14: the agent asked for the
+    tail itself, three reads in a row), with where the skipped part starts."""
+    t, ctx = tools(env), Ctx(env)
+    job = await t["terminal_job_start"](ctx, on="dev/run", cmd="seq 1 20000; echo NOW; sleep 30")
+    r = await t["terminal_job_read"](ctx, job=job["id"], until_exit=True, wait_s=2)
+    assert r["state"] == "running" and r["stdout"].endswith("20000\nNOW\n") and len(r["stdout"]) <= 2000
+    assert r["stdout"][0].isdigit() and "1\n2\n3\n" not in r["stdout"]  # from a line's start, not the first lines
+    assert "still runs" in r["note"] and "stdout_offset=0" in r["note"]
+    assert r["next_stdout_offset"] == r["stdout_bytes"]
+    whole = await t["terminal_job_read"](ctx, job=job["id"], max_bytes=1 << 20)  # a plain read: all after the offset
+    assert whole["stdout"].startswith("1\n2\n3\n")
+    await t["terminal_job_cancel"](ctx, job=job["id"])
+
+
+def test_until_exit_waits_longer_for_a_client_that_keeps_a_call_alive(monkeypatch):
+    from openajar.env import tools as env_tools
+
+    class Elicitor:
+        def __init__(self, client):
+            self.client = client
+
+    for client, most in (("claude-code 2.1.3", 280), ("codex-mcp-client 0.40", 280), ("someclient 1.0", 120),
+                         (None, 120)):
+        monkeypatch.setattr("openajar.core.tools.current_elicitor", lambda c=client: Elicitor(c))
+        assert env_tools._exit_wait_most() == most

@@ -67,7 +67,8 @@ class Machine:
         self.ran: list[tuple[str, str | None]] = []
         self.ran_in: list[tuple[str, str | None, str | None]] = []  # with what went to the command's stdin
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         self.ran.append((cmd, grant_id))
         self.ran_in.append((cmd, grant_id, stdin))
         out = ""

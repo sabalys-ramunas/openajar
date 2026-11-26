@@ -6,6 +6,23 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Tool results are one line of JSON instead of indented by two: the same keys and values in about a fifth
+  fewer characters.
+- `terminal_exec` returns stdout, stderr and exit_code, and any other field only when it applies (duration_s
+  from 10 s, the full sizes and a `note` on reading the middle when the output was cut, timed_out, signal,
+  oom, a base64 encoding). Its output is at most 6,000 characters of the result by default (a newline counts
+  two), its start and its end; `max_bytes` still asks for more. `echo ok` came back as 339 characters for 3
+  of output.
+- `terminal_job_read` gives the job's state and output, not again what `terminal_job_start` returned
+  (`terminal_jobs` still lists every field), within 6,000 characters by default. `terminal_job_start` and
+  `terminal_job_cancel` leave out fields at their default and the command they were just given.
+- `terminal_job_read(until_exit=true)` and `until_port` wait up to 280 s in one call on Claude Code and Codex
+  (they keep a call alive while it sends progress; 120 s on any other client), so a 7-minute build is two
+  reads instead of four. A job still running when the wait ends comes back as the last lines of its output,
+  with where the skipped part starts.
+
 ## [0.8.1] - 2026-11-27
 
 This version stops openajar from losing your work, and makes downloads work in an environment's browser.

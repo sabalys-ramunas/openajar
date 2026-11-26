@@ -1258,7 +1258,7 @@ What the agent does:
 |---|---|
 | `environment_open(title, repo, ref, size, hours, keep, signins, network)` | rents the VM, clones `repo` into `/work/<name>`, opens the browser; returns the workdir and the browser's live view link for you. With `repo` and no `title` it finds that repository's one open or saved environment (several: `environment_choice`, with each title to pick from; none: a new one named after the repository) |
 | `file_read(path, offset, limit)`, `file_edit(path, old, new)`, `file_write(path, content)` | the repository's files on the VM, with line numbers (`file_read(paths=[...])` reads several in one call); an edit replaces exact text that occurs once (a relative path starts in the repository) |
-| `terminal_exec(cmd, cwd, max_bytes)`, `terminal_job_start`, `terminal_job_read(until_exit, until_port)`, `terminal_job_cancel` | commands and dev servers on the VM (`on`: the handle your environment_open gave; the job tools take it too and check it names the job's machine, though the job id alone is enough); in every agent's tool list. A command's output comes back within 16 KB by default (the middle is cut, with the full sizes). `shell_open` and the rest are `tools_more("terminals")`. See [Waiting and memory](#waiting-and-memory) |
+| `terminal_exec(cmd, cwd, max_bytes)`, `terminal_job_start`, `terminal_job_read(until_exit, until_port)`, `terminal_job_cancel` | commands and dev servers on the VM (`on`: the handle your environment_open gave; the job tools take it too and check it names the job's machine, though the job id alone is enough); in every agent's tool list. A command's result is stdout, stderr and exit_code, and other fields only when they apply (duration_s from 10 s, timed_out, signal, oom, the full sizes and a `note` when the middle is cut); its output comes back within 6,000 characters of the result by default (a newline counts two), its start and its end. A job's read gives its state and output, not again what `terminal_job_start` returned (`terminal_jobs` has that). `shell_open` and the rest are `tools_more("terminals")`. See [Waiting and memory](#waiting-and-memory) |
 | `browser_navigate(url)`, `browser_snapshot`, `browser_act` | the environment's browser, a desktop window; `localhost` is the VM |
 | `browser_screenshot(proof="checkout after the fix", full_page, width)` | keeps the shot as proof (see below); `width=390` shows the phone layout |
 | `ui_check(url="http://localhost:3000")` | studio's page checks (`tools_more("studio")`), on the VM's dev server; while the environment cannot be reached they fail with `environment_not_ready` and never check the node instead |
@@ -1373,17 +1373,22 @@ your account browsers (a post on `personal/x`, say) asks you as before.
 - **Waiting for a dev server.** `terminal_job_read(job, until_port=3000, wait_s=120)` returns as soon
   as something listens on port 3000 on the VM (`listening: true`; a server on `0.0.0.0`,
   `127.0.0.1` or `::1` counts), or when the job ends first (`listening: false`, its exit code, and
-  stdout and stderr are the end of its output), or at `wait_s` (at most 120; call again to wait
+  stdout and stderr are the end of its output), or at `wait_s` (at most 280 on Claude Code and Codex,
+  which keep a call alive while it sends progress, and 120 on any other client; call again to wait
   longer). The waiting is one command on the VM that reads its listening sockets
   (`/proc/net/tcp`), not a loop of calls, and the call sends progress while it waits. No `sleep`
   loops in `terminal_exec`.
-- **Waiting for a job to end.** `terminal_job_read(job, until_exit=true, wait_s=120)` returns when
-  the job ends. When more is left after your offset than `max_bytes` (16 KB by default), stdout and
+- **Waiting for a job to end.** `terminal_job_read(job, until_exit=true, wait_s=280)` returns when
+  the job ends (`wait_s` as for a port). When more is left after your offset than `max_bytes` (6,000
+  characters of the result by default, stdout and stderr together, a newline counting two), stdout and
   stderr are each its start and its end, cut at line ends, as `terminal_exec` keeps them, with a marker
   between them (`[openajar: 6452946 bytes skipped here, of 6468895 in all; read them with
   stdout_offset=3992]`) and the same words in `note`. `next_stdout_offset` is then the end; a read
-  at the offset the marker names pages through what was skipped. A read without `until_exit`, and
-  one with `base64_output`, always gives the bytes right after your offset.
+  at the offset the marker names pages through what was skipped. When the wait ends and the job still
+  runs, each stream is its last lines (about 2,000 bytes), and `note` says where the skipped part
+  starts, so a wait in a loop reads what the job prints now. A read without `until_exit`, and one with
+  `base64_output`, always gives the bytes right after your offset; of a job that ended, `note` says how
+  many bytes are left after the offsets it returns.
 - **Out of memory.** When the VM's kernel kills a process for memory, `terminal_job_read` and
   `terminal_exec` say so: `oom` lists each kill since the job or command started (`pid`, `name`,
   `rss_mb`, `at`, `machine_mb`: the machine's memory, and `in_job`: whether it was one of this job's

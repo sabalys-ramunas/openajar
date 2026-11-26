@@ -90,15 +90,81 @@ class Capture:
         return out
 
 
-def fit(out: Capture, err: Capture, budget: int) -> tuple[Capture, Capture]:
-    """stdout and stderr within `budget` bytes in all, for a result an agent's client takes inline.
-    stderr (where errors are) keeps what it has up to a quarter of the budget, or more when stdout
-    leaves room; stdout gets the rest."""
-    kept_out, kept_err = len(out.head) + len(out.tail), len(err.head) + len(err.tail)
-    if kept_out + kept_err <= budget:
+# what a byte costs in the JSON text an agent reads (pydantic_core.to_json): \b \t \n \f \r, a quote and
+# a backslash two characters, another control character six (\u001b), anything else one
+_TWO = tuple(bytes([c]) for c in (0x08, 0x09, 0x0A, 0x0C, 0x0D, 0x22, 0x5C))
+_SIX = tuple(bytes([c]) for c in range(0x20) if bytes([c]) not in _TWO)
+_COST = bytes(2 if bytes([c]) in _TWO else 6 if c < 0x20 else 1 for c in range(256))
+
+
+def escaped_len(data: bytes | bytearray) -> int:
+    """How many characters `data` takes as a JSON string (openajar.mcp.registry writes results as JSON)."""
+    return len(data) + sum(data.count(c) for c in _TWO) + 5 * sum(data.count(c) for c in _SIX)
+
+
+def prefix_within(data: bytes, room: int) -> int:
+    """How many bytes from the start of `data` fit in `room` characters of JSON text."""
+    if escaped_len(data) <= room:
+        return len(data)
+    total = 0
+    for i, cost in enumerate(data.translate(_COST)):
+        total += cost
+        if total > room:
+            return i
+    return len(data)
+
+
+def suffix_within(data: bytes, room: int) -> int:
+    """Where the end of `data` that fits in `room` characters of JSON text starts."""
+    if escaped_len(data) <= room:
+        return 0
+    costs, total = data.translate(_COST), 0
+    for i in range(len(costs) - 1, -1, -1):
+        total += costs[i]
+        if total > room:
+            return i + 1
+    return 0
+
+
+def rooms(cost_out: int, cost_err: int, budget: int) -> tuple[int, int]:
+    """stdout's and stderr's share of `budget` characters, as fit shares it: stderr (where errors are)
+    keeps what it has up to a quarter, or more when stdout leaves room; stdout gets the rest."""
+    if cost_out + cost_err <= budget:
+        return budget - cost_err, cost_err
+    err_room = min(cost_err, max(budget // 4, budget - cost_out))
+    return max(budget - err_room, 1), max(err_room, 1)
+
+
+def _cost(cap: Capture) -> int:
+    return escaped_len(cap.head) + escaped_len(cap.tail)
+
+
+def _shrunk_to(cap: Capture, room: int) -> Capture:
+    """`cap` kept within `room` characters of JSON text: its start and its end, as Capture.shrunk."""
+    cost, kept = _cost(cap), len(cap.head) + len(cap.tail)
+    out, tries = cap, 0
+    while cost > room and tries < 4:  # escaping is uneven: shrink by the ratio, then check again
+        kept = max(1, kept * room // cost)
+        out, tries = cap.shrunk(kept), tries + 1
+        cost = _cost(out)
+    return out
+
+
+def fit(out: Capture, err: Capture, budget: int, *, chars: bool = False) -> tuple[Capture, Capture]:
+    """stdout and stderr within `budget` bytes in all, for a result an agent's client takes inline; with
+    `chars`, within `budget` characters counted as the agent reads them (a JSON string: a newline is
+    two), as terminal_exec counts. stderr keeps its share (rooms), stdout gets the rest."""
+    if not chars:
+        kept_out, kept_err = len(out.head) + len(out.tail), len(err.head) + len(err.tail)
+        if kept_out + kept_err <= budget:
+            return out, err
+        out_room, err_room = rooms(kept_out, kept_err, budget)
+        return out.shrunk(out_room), err.shrunk(err_room)
+    cost_out, cost_err = _cost(out), _cost(err)
+    if cost_out + cost_err <= budget:
         return out, err
-    err_room = min(kept_err, max(budget // 4, budget - kept_out))
-    return out.shrunk(max(budget - err_room, 1)), err.shrunk(max(err_room, 1))
+    out_room, err_room = rooms(cost_out, cost_err, budget)
+    return _shrunk_to(out, out_room), _shrunk_to(err, err_room)
 
 
 def _trim_utf8_end(b: bytes) -> tuple[bytes, bytes]:
@@ -197,10 +263,10 @@ async def run(rt: LaneRuntime, argv: list[str], *, timeout_s: float, stdin: byte
               cwd: str | None = None, kind: str = "exec", stdin_file: BinaryIO | None = None,
               budget: int | None = None, stdout_file: BinaryIO | None = None,
               stdout_limit: int | None = None, oom_check: bool = False, tap: Any = None,
-              stop: asyncio.Event | None = None) -> ExecResult:
+              stop: asyncio.Event | None = None, chars: bool = False) -> ExecResult:
     """`stdin_file` (an open file) is the workload's stdin as it is, for input too large to hold in
     memory (a sync's tar archive); `stdin` is fed from memory. `max_bytes` is kept of each stream;
-    `budget`, when given, bounds both together (fit). `stdout_file` (an open file) takes all of
+    `budget`, when given, bounds both together (fit; in characters of the agent's JSON with `chars`). `stdout_file` (an open file) takes all of
     stdout instead, for output too large to hold (an archive out of the lane): past `stdout_limit`
     bytes the workload is ended, nothing more is written, and the result has stdout_bytes over the
     limit and truncated set. `oom_check`: on a VM, a command that failed, or printed a sign of a kill
@@ -285,7 +351,7 @@ async def run(rt: LaneRuntime, argv: list[str], *, timeout_s: float, stdin: byte
     if oom_check and (exit_code != 0 or sig_name or (signs is not None and signs.seen)):
         kills = await rt.oom_kills(wl.wid, elapsed_s=duration, final=True)
     if budget is not None:
-        out, err = fit(out, err, budget)
+        out, err = fit(out, err, budget, chars=chars)
     so, so_enc = encode_output(out)
     se, se_enc = encode_output(err)
     return ExecResult(

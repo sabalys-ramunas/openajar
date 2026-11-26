@@ -253,7 +253,8 @@ class Machine:
         self.token_left = ""
         self.ports = 'LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=7,fd=20))\n'
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         self.ran.append((lane_id, cmd, stdin))
         out, code = "ran\n", 0
         if cmd == machine.SETUP_STATE:

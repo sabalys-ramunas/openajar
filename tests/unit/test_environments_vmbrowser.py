@@ -153,7 +153,8 @@ class FakeMachine:
         self.asked: list[dict] = []
         self.ran: list[str] = []
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         self.ran.append(cmd)
         if cmd == vmbrowser.READY_CHECK:
             return ExecResult(exit_code=0 if self.installed else 1, stdout="", stderr="", duration_s=0.01)

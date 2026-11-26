@@ -64,7 +64,8 @@ class Machines(LocalMachines):
         self.setups: list[str] = []
         self.unreachable_checks = 0      # setup checks whose ssh fails first (exit 255), as while sshd starts
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         if cmd == pausing.TOKEN_SCRUB:
             disk = self.disk_of(lane_id)
             return await asyncio.to_thread(self.run, ["bash", "-c", cmd], disk, None)

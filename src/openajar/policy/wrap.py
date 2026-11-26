@@ -240,7 +240,7 @@ def wrap_tool(spec: ToolSpec, runtime: Any, *,
             except OpenajarError:
                 log.warning("bad taint_tags config for %s", spec.name)
         end("ok", result=result)
-        return _scrub_result(routing.finish(runtime, spec.name, result, picked, since), token)
+        return _scrub_result(routing.finish(runtime, spec.name, result, picked, since, kwargs), token)
 
     call.__signature__ = public_sig  # type: ignore[attr-defined]
     call.__name__ = spec.name

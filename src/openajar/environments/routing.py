@@ -128,10 +128,24 @@ def now(runtime: Any) -> Any:
     return clock() if callable(clock) else None
 
 
-def finish(runtime: Any, tool: str, result: Any, env: Any, since: Any = None) -> Any:
+def _job_info(runtime: Any, arguments: dict[str, Any] | None) -> Any:
+    """The job a terminal_job_read named (its result no longer repeats where and when it started)."""
+    get = getattr(runtime, "get", None)
+    envs = get("envs") if callable(get) else None
+    job = (arguments or {}).get("job")
+    if envs is None or not isinstance(job, str):
+        return None
+    try:
+        return envs.job(job).info
+    except Exception:  # noqa: BLE001 - a job that is gone names no host
+        return None
+
+
+def finish(runtime: Any, tool: str, result: Any, env: Any, since: Any = None,
+           arguments: dict[str, Any] | None = None) -> Any:
     """with_env, and on a command's result `network.blocked_now` when the environment's proxy refused a
     host while it ran: curl over HTTPS shows only "CONNECT tunnel failed, response 403", so the result
-    names the host and the owner's command (evals, 2026-11-18)."""
+    names the host and the owner's command (evals, 2026-11-18). `arguments`: the call's (a job read's job)."""
     result = with_env(result, env)
     if tool not in NETWORK_TOOLS or not isinstance(result, dict) or "network" in result:
         return result
@@ -140,13 +154,14 @@ def finish(runtime: Any, tool: str, result: Any, env: Any, since: Any = None) ->
     if not callable(blocked_since):
         return result
     try:
-        if env is None:  # a job read without `on`: the job's own lane
-            found = svc.env_of_lane(result.get("lane"))
-            env = found[0] if found else None
         if tool == "terminal_job_read":
-            from datetime import datetime
-
-            since = datetime.fromisoformat(str(result.get("started_at")))
+            info = _job_info(runtime, arguments)
+            if info is None:
+                return result
+            if env is None:  # a job read without `on`: the job's own lane
+                found = svc.env_of_lane(info.lane)
+                env = found[0] if found else None
+            since = info.started_at
         hosts = blocked_since(env, since) if env is not None else []
     except (TypeError, ValueError, AttributeError):
         return result

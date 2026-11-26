@@ -210,13 +210,15 @@ def allow_all_wrap(spec: ToolSpec, runtime: Runtime) -> Call:
         with env_routing.studio_proxy(runtime, spec.name, arguments, session=None, grant_id=None):
             since = env_routing.now(runtime) if spec.name in env_routing.NETWORK_TOOLS else None
             if freeze is None:
-                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since)
+                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since,
+                                          arguments)
             lane_id = arguments.get(spec.lane_arg) if spec.lane_arg else None
             ws = arguments.get("workspace")
             extra = {"workspace": ws} if isinstance(ws, str) and ws else {}
             with freeze.guard(tool=spec.name, lane_id=lane_id if isinstance(lane_id, str) else None, chain=(),
                               **extra):
-                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since)
+                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since,
+                                          arguments)
 
     return call
 

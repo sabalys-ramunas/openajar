@@ -72,7 +72,8 @@ class DrawingMachine(FakeMachine):
         return {"config": json.loads(json.dumps(config)),
                 "prefs": {k: prefs[k] for k in req.get("report_prefs") or [] if k in prefs}, "build": self.build}
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         if cmd == vmbrowser.READY_CHECK:
             self.ran.append(cmd)
             if not self.installed:
