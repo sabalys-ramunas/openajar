@@ -17,6 +17,8 @@ All notable changes to openajar are recorded here. The format follows
   request with its proofs and closes the environment, in one call; `committed.files` lists what it
   committed. `push=true` pushes without a commit. Every check of a push and a pull request holds as
   before.
+- Machines have `pip`: the image installs python3-pip, and a machine from an older image gets pip through
+  uv as it comes up. pip installs as on any dev box (`/etc/pip.conf` allows it outside a venv).
 
 ### Changed
 

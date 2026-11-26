@@ -110,7 +110,8 @@ def _setup_here(tmp_path: Path, installed: set[str]) -> tuple[subprocess.Complet
     return out, log
 
 
-PKGS = {"ca-certificates", "curl", "git", "build-essential", "pkg-config", "python3", "python3-venv", "iproute2",
+PKGS = {"ca-certificates", "curl", "git", "build-essential", "pkg-config", "python3", "python3-venv", "python3-pip",
+        "iproute2",
         "procps", "jq", "unzip", "rsync", "less"}
 
 

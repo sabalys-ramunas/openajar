@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-PROBE_S = 30.0
+PROBE_S = 90.0  # the pip top-up's 60 s at most, then the facts
 
 # (the name the agent reads, the program, its version argument)
 TOOLS = (("python", "python3", "--version"), ("pip", "pip", "--version"), ("uv", "uv", "--version"),
@@ -20,9 +20,19 @@ TOOLS = (("python", "python3", "--version"), ("pip", "pip", "--version"), ("uv",
          ("go", "go", "version"), ("rust", "rustc", "--version"), ("cargo", "cargo", "--version"),
          ("docker", "docker", "--version"), ("make", "make", "--version"), ("gcc", "gcc", "--version"))
 
+# a machine from an image made before setup.sh had python3-pip (a `dev` snapshot, an older docker image) has no
+# pip: a real one from PyPI through uv, best effort, before the facts are read (U7-12: three of three data runs
+# met "pip: command not found"). pip installs as setup.sh lets it (/etc/pip.conf), on a machine that is the
+# agent's own and thrown away.
+PIP_TOP_UP = """if ! command -v pip >/dev/null 2>&1 && command -v uv >/dev/null 2>&1; then
+  timeout 60 uv pip install --system --break-system-packages --quiet pip >/dev/null 2>&1 || true
+fi
+[ -f /etc/pip.conf ] || printf '[global]\\nbreak-system-packages = true\\n' > /etc/pip.conf 2>/dev/null || true
+"""
+
 # cores and memory as a container sees them too (the docker provider and your own machine limit them with
 # cgroups, which nproc and /proc/meminfo do not show); free disk where the repository goes
-PROBE = """set -u
+PROBE = PIP_TOP_UP + """set -u
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 echo "arch $(uname -m)"
 echo "uid $(id -u)"
