@@ -34,7 +34,6 @@ All notable changes to openajar are recorded here. The format follows
   `sed -n` or `| tail` in a command that runs something is the fast way; a whole file still goes through
   `file_read` and `file_edit`. They name `edits`, the one-call pull request, the longer waits and
   `openajar job wait`, and `tools_more("ui_check")` for page checks (it returns only ui_check's arguments).
-
 - Tool results are one line of JSON instead of indented by two: the same keys and values in about a fifth
   fewer characters.
 - `terminal_exec` returns stdout, stderr and exit_code, and any other field only when it applies (duration_s
@@ -54,6 +53,24 @@ All notable changes to openajar are recorded here. The format follows
   `new` work as before.
 - A terminal, file or browser result names its environment (`environment: {id, title}`) once per handle
   (or session) and machine, on the first call, not on every call.
+- An environment's browser works its own app at machine speed. On localhost, a private address or the
+  machine's own address, `browser_act` clicks with no look, no overshoot and no held button, types the text in
+  at once (a newline or a tab still a real Enter or Tab), takes a select's option at once and scrolls with a
+  jump: a fill of 200 characters went from about 53 s to under a second, a click from about 4.5 s to about 1 s
+  (measured on localhost, docs/ENVIRONMENTS.md "Fast hands on your own app"). Whether a page is the app is
+  decided from its address and the address of the frame the element is in, so a public site named like
+  localhost or a payment frame inside the app keeps the human hands, as does every other site.
+  `fast_hands = false` in environments.toml keeps the human hands on your app too.
+- An act's read-back no longer always waits 2.5 s when the element itself does not change (a Save or Add
+  button that stays as it was): it ends once the page has had no request in flight and no change for 300 ms,
+  on every site. A click like that on a real site went from about 4.5 s to about 2 s; a page that keeps
+  loading or changing still waits the 2.5 s, and an element that changes is read back as before.
+- `browser_snapshot` outlines are shorter, so more of a long page fits in one: a link's target is on the
+  link's own line (`link "Next" [ref=e3] -> /next`) instead of a `- /url:` line under it, `[cursor=pointer]`
+  shows only where it is what makes an element actionable, and a nameless wrapper of a single element is left
+  out. Pages that fitted before take 8 to 13% fewer tokens with the same refs; the saved Hacker News front
+  page now fits whole (227 refs, was 178), Wikipedia's article shows 238 refs (was 170). Flow tests, site API
+  discovery, the pilot and keep-alive visits read both the new form and the old one.
 
 ## [0.8.1] - 2026-11-27
 

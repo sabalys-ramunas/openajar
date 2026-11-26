@@ -647,6 +647,46 @@ A VM with the browser and one page open uses about 1 GB of memory (measured on t
 The smallest size (`small`, 2 CPU and 4 GB, a Hetzner cx23) leaves room for a typical dev server; a
 heavy build next to a big dev server wants `size="medium"`.
 
+#### Fast hands on your own app
+
+The browser's hands are a person's (`openajar.node.human`): a look before each click, a wheel to scroll,
+a glide and a held press, keys typed at about 5 a second. A site cannot tell them from a person, and that
+is the point on a real site. On the environment's own app no site is watching, so there `browser_act`
+works at machine speed: a click has no look, no overshoot and no held button, text goes in at once (each
+run of text as one insertion, as Playwright's `fill` does, with a newline or a tab as a real Enter or Tab
+key), a native select takes its option at once, a scroll jumps instead of wheeling, and the pointer does
+not drift between acts.
+
+What counts as the app is decided from the address of the page and of the frame the element is in, both
+of which must be the app's: loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`), a private network
+(10/8, 172.16/12, 192.168/16, IPv6 `fc00::/7`), or the machine's own address. A name is decided by what it
+resolves to, so a public site named `localhost.example.com` keeps the human hands, and so does a public
+frame inside the app (a payment form). Every other page keeps the human hands exactly as before.
+
+```toml
+fast_hands = false   # human hands on your own app too (the default is true)
+```
+
+Measured on this Mac with a real headless Camoufox on localhost (n = 8 each, median and range, load 90 to
+250 on a shared host):
+
+| `browser_act` on localhost | before | fast hands | fast hands off |
+|---|---|---|---|
+| click, the button itself does not change | 4.47 s (3.86 to 5.35) | 0.97 s (0.86 to 1.28) | 1.94 s (1.70 to 2.31) |
+| click, the button changes | 2.05 s (1.84 to 6.77) | 1.18 s (0.90 to 2.41) | 2.19 s (1.64 to 4.45) |
+| fill, 24 characters | 8.14 s (6.73 to 9.43) | 0.99 s (0.74 to 1.61) | 6.92 s (5.90 to 9.25) |
+| fill, 200 characters | 52.8 s (49.1 to 58.5) | 0.80 s (0.70 to 1.20) | 49.7 s (45.1 to 53.0) |
+| select | 3.83 s (3.52 to 4.28) | 1.02 s (0.91 to 1.20) | 3.57 s (3.23 to 3.97) |
+
+The last column is `fast_hands = false`: the human hands with only the read-back's early end (below), which
+is what every real site gets now. A real site keeps its pace: a fill of 24 characters in wikipedia.org's search box took 8.99 s (8.35 to 10.64)
+before and 10.60 s (8.14 to 10.79) after (n = 3, load 150 to 180).
+
+Everywhere, also on real sites, an act's read-back (whether the target's own state changed) ends once the
+target has not changed and the page has been quiet for 300 ms (no request in flight and no change to the
+page), instead of always waiting out its 2.5 s. A page that keeps loading or changing still waits the 2.5 s,
+and a target that changes is read back as before.
+
 ### 3. Git: keys and declared repositories
 
 The VM never holds a git key or your token. Clone, fetch and push go from the VM through an SSH
@@ -922,7 +962,7 @@ A check the agent can click. In any browser, an environment's or an account's, a
 a ref, and the browser is not held for it:
 
 ```
-- checkbox "Verify you are human (Cloudflare check)" [ref=c1] [cursor=pointer]
+- checkbox "Verify you are human (Cloudflare check)" [ref=c1]
 - text: a site's check on this browser. Click c1 once (browser_act); an image puzzle after it is for your human
 ```
 
