@@ -297,10 +297,44 @@ class WarmPool:
         else:
             return
         with contextlib.suppress(Exception):
-            await self._wait_setup(SimpleNamespace(terminal_lane=lane, id=vm_id))  # type: ignore[arg-type]
+            tools = await self._wait_setup(SimpleNamespace(terminal_lane=lane, id=vm_id))  # type: ignore[arg-type]
             await envs.exec(lane, machine.apt_ready(), timeout_s=machine.APT_READY_S)
-            await envs.exec(lane, machine.SWAP_ON, timeout_s=machine.SWAP_ON_S)
+            swap = await envs.exec(lane, machine.SWAP_ON, timeout_s=machine.SWAP_ON_S)
+            if self.settings.browser == "vm":
+                await self._warm_browser(vm_id, lane)
+            if vms.store.get(vm_id).lane_id == lane:  # not claimed meanwhile: an open may skip what ran here
+                self._prepped()[vm_id] = {"tools": tools, "swap": machine.swap_words(swap.stdout or "")}
             log.info("warm pool: %s ready for an open", vm_id)
+
+    def _prepped(self) -> dict[str, dict]:
+        """Warm machines whose prework ran to its end: {vm id: {tools, swap}}, what the setup check and swap
+        said. The bring-up of an open that claims one skips those steps (warm_prework)."""
+        return self.__dict__.setdefault("_warm_prepped", {})
+
+    def warm_prework(self, env: Environment) -> dict | None:
+        """What the prework of the warm machine `env` claimed already did, else None (a cold machine, or a
+        warm one claimed before its prework ended: the bring-up does all of it)."""
+        return self._prepped().pop(env.vm_id or "", None) if env.warm_claimed else None
+
+    async def _warm_browser(self, vm_id: str, lane: str) -> None:
+        """The environment's browser runs on the machine (browser = "vm"): its stack and the desktop's are made
+        sure of here, and their files read once (vmbrowser_ctl's warm action), so the first browser call of the
+        open that takes this machine starts the browser from a warm disk. Measured on Hetzner (M0): after a warm
+        open the first browser_navigate waited 24 to 26 s, where a cold open's waited 10 s. Never raises."""
+        vb = self.vm_browsers()
+        ns = SimpleNamespace(id=vm_id, terminal_lane=lane, created_at=self._clock(), title="")
+        try:
+            await vb._ensure_browser(ns)
+            if vb.wants_desktop():
+                await vb.ensure_desktop(ns)
+            out = await vb.ctl(ns, "warm", timeout_s=240)
+            log.info("warm pool: %s read its browser's files (%s MB in %.1f s)", vm_id,
+                     round((out.get("bytes") or 0) / 1e6), float(out.get("seconds") or 0))
+        except Exception as e:  # noqa: BLE001 - the open starts the browser as on a cold machine
+            log.info("warm pool: %s: the browser was not warmed (%s)", vm_id, getattr(e, "message", e))
+        finally:
+            vb.builds.pop(vm_id, None)
+            vb.camoufox.pop(vm_id, None)
 
     async def _drop_warm(self, rec: Any, why: str) -> None:
         async with self._pool_lock():
@@ -312,6 +346,7 @@ class WarmPool:
             fresh = self.vms().store.get(rec.id)
             if not fresh.live or not is_warm(fresh):
                 return
+            self._prepped().pop(rec.id, None)
             await self.vms().destroy(rec.id, reason=f"warm machine: {why}")
             log.info("warm pool: %s deleted: %s", rec.id, why)
 
@@ -322,9 +357,10 @@ class WarmPool:
         environment; None when there is none."""
         async with self._pool_lock():
             vms = self.vms()
-            found = next((r for r in self.warm_vms() if r.state == "ready" and r.image == plan["image"]
-                          and r.server_type == plan["server_type"] and r.location == plan["location"]
-                          and r.network == plan.get("network", "full")), None)
+            fits = [r for r in self.warm_vms() if r.state == "ready" and r.image == plan["image"]
+                    and r.server_type == plan["server_type"] and r.location == plan["location"]
+                    and r.network == plan.get("network", "full")]
+            found = next((r for r in fits if r.id in self._prepped()), fits[0] if fits else None)  # its prework done first
             if found is None:
                 return None
             old = found.lane_id
@@ -347,7 +383,9 @@ class WarmPool:
                     await envs.remove(old, vm_ok=True)
             if not envs.has(env.terminal_lane):
                 envs.create_remote(env.terminal_lane, vms.remote(rec))
-            await self._relabel(rec)
+            task = asyncio.create_task(self._relabel(rec), name=f"environments-warm-relabel-{rec.id}")
+            self._pool_tasks().add(task)  # an API call on Hetzner: the open does not wait for it
+            task.add_done_callback(self._pool_tasks().discard)
             log.info("environment %s: claimed warm machine %s (warm for %.0f s)", env.id, rec.id,
                      (self._clock() - rec.created_at).total_seconds())
             return rec

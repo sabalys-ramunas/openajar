@@ -169,14 +169,19 @@ class BringUp:
                     raise EnvironmentFailed("the node restarted before the machine was rented")
                 env = await steps.run("VM create", self._rent(env, plan))
             await steps.run("VM ready", self._wait_vm(env))
+            warm = self.warm_prework(self.store.get(env_id))  # a warm machine ran the setup check, apt and swap
+
+            async def checked() -> bool:
+                return warm["tools"] if warm is not None else await steps.run("setup check", self._wait_setup(env))
+
             # the tunnels need only SSH: they connect while the setup check runs (their git config waits for it)
             connected = asyncio.Event()
-            setup = asyncio.ensure_future(steps.run("setup check", self._wait_setup(env)))
+            setup = asyncio.ensure_future(checked())
             tunnel = asyncio.ensure_future(steps.run("tunnels and git",
                                                      self._start_tunnel(env, after=setup, connected=connected)))
             try:
                 tools = await setup
-                await self._set_up_work(env, steps, tunnel, connected, tools=tools)
+                await self._set_up_work(env, steps, tunnel, connected, tools=tools, warm=warm)
             finally:
                 for t in (setup, tunnel):
                     if not t.done():
@@ -295,18 +300,22 @@ class BringUp:
             self.store.update(env.id, noted)
 
     async def _set_up_work(self, env: Environment, steps: Steps, tunnel: Any, connected: asyncio.Event, *,
-                           tools: bool = True) -> None:
+                           tools: bool = True, warm: dict | None = None) -> None:
         """Once the setup check is done: the browser, the clone and the rest at once, each a few seconds to
         a minute of its own. The browser waits for the tunnels to connect (`connected`: they started beside the
         setup check, and its traffic goes over them) and the machine's network settings after them; the clone
         of a repository the git gateway serves, or of a machine whose network is not full, waits for `tunnel`
         (the tunnels and the VM's git config) too; a public one is cloned straight from its host, so it starts
-        at once. `ready` waits for all of it. What needs no tunnel starts with them: the apt wrappers, swap, the
-        pnpm top-up (only where the setup check found no pnpm) and,
+        at once. `ready` waits for all of it. What needs no tunnel starts with them: the apt wrappers, swap (both
+        done already on a warm machine: `warm`), the pnpm top-up (only where the setup check found no pnpm) and,
         in local mode, the agent's own ssh (openajar.environments.sshaccess). A resume waits for the browser
         and the tools first: its services start in it."""
-        early = [tunnel, asyncio.ensure_future(steps.run("apt ready", self._apt_ready(env))),
-                 asyncio.ensure_future(steps.run("swap", self._swap(env)))]
+        early = [tunnel]
+        if warm is None:
+            early += [asyncio.ensure_future(steps.run("apt ready", self._apt_ready(env))),
+                      asyncio.ensure_future(steps.run("swap", self._swap(env)))]
+        elif warm.get("swap"):
+            self.store.update(env.id, lambda e: setattr(e.machine, "swap", warm["swap"]))
         if tools:
             early.append(asyncio.ensure_future(steps.run("tools top-up", self._top_up(env))))
         if self.ssh_wanted():

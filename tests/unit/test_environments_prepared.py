@@ -860,6 +860,50 @@ async def test_an_open_claims_a_matching_warm_machine(node):
     assert len(node.prov.made_in) == 2  # the warm one the open took, and the refill: the open rented none
 
 
+async def test_an_open_of_a_warm_machine_skips_what_its_prework_did(node):
+    """The setup check, apt and swap ran on the warm machine: the open goes straight to the tunnels."""
+    node.reads["text"] = None
+    [vm_id] = await _warm(node)
+    assert vm_id in node.mgr._prepped()
+    out = await node.call("environment_open", title="Shop", repo=REPO)
+    env = node.mgr.get(out["id"])
+    assert env.vm_id == vm_id and out["state"] == "ready"
+    ran = node.machine.cmds(env.terminal_lane)
+    assert machine.SETUP_STATE not in ran and machine.SWAP_ON not in ran
+    assert "setup check" not in [s.get("step") for s in (env.bringup or {}).get("steps", [])] and env.machine.swap
+    assert vm_id not in node.mgr._prepped()
+
+
+async def test_a_warm_machine_reads_its_browser_once_where_the_browser_runs_on_it(node, monkeypatch):
+    from openajar.environments.models import EnvSettings as Settings
+
+    did: list[str] = []
+
+    class FakeBrowsers:
+        def __init__(self):
+            self.builds, self.camoufox = {}, {}
+
+        async def _ensure_browser(self, env):
+            did.append(f"browser {env.terminal_lane[:9]}")
+
+        def wants_desktop(self):
+            return True
+
+        async def ensure_desktop(self, env):
+            did.append("desktop")
+
+        async def ctl(self, env, action, **kw):
+            did.append(action)
+            return {"ok": True, "bytes": 5_000_000, "seconds": 1.2}
+
+    monkeypatch.setattr(node.mgr, "vm_browsers", lambda: FakeBrowsers())
+    node.mgr.settings = Settings(warm=1, browser="vm")
+    await node.mgr.fill_pool()
+    for t in list(node.mgr._pool_tasks()):
+        await t
+    assert did == ["browser env/warm-", "desktop", "warm"]
+
+
 async def test_a_limited_open_never_takes_a_warm_machine(node):
     """A warm machine is made with the full network: an open whose network is limited or none rents its own."""
     node.reads["text"] = None
