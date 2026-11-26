@@ -2011,7 +2011,7 @@ node.
 - `environment_close(discard=true)` makes no save, and its `saves` says so: `made` is null and
   `left` lists the earlier saves that stay.
 
-**Closing in seconds.** An agent's close of a kept one waits at most 2 seconds, then answers
+**Closing in seconds.** An agent's close of a kept one waits at most half a second, then answers
 `state: "closing"` while the node goes on in the background: the file part, then the disk snapshot
 (31 to 200 s on Hetzner), then the delete. Nothing is lost on the way, and the snapshot is always
 made, so the title can always be resumed:

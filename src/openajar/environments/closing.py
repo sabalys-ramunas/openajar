@@ -33,7 +33,7 @@ from openajar.core.errors import OpenajarError
 from openajar.environments.models import Environment
 from openajar.environments.picking import is_let_go, same_title
 
-CLOSE_WAIT_S = 2.0           # an agent's close of a keep "save" one answers after this at most
+CLOSE_WAIT_S = 0.5           # an agent's close of a keep "save" one answers after this at most
 OPEN_WAITS_FOR_SAVE_S = 150.0  # an open of a title whose save runs waits this long for it at most
 POLL_S = 1.0
 
