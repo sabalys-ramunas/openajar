@@ -1,0 +1,13 @@
+
+ Usage: openajar job [OPTIONS] COMMAND [ARGS]...
+
+ An environment's background jobs, from a shell.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help          Show this message and exit.                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ wait  Wait for an environment's job to end, then print the end of its output │
+│       and its exit code.                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+

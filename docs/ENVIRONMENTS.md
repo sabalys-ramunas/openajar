@@ -1394,6 +1394,10 @@ your account browsers (a post on `personal/x`, say) asks you as before.
   starts, so a wait in a loop reads what the job prints now. A read without `until_exit`, and one with
   `base64_output`, always gives the bytes right after your offset; of a job that ended, `note` says how
   many bytes are left after the offsets it returns.
+- **Waiting with no model turns.** `openajar job wait <job id>` in your own shell (Claude Code: a
+  background Bash command) waits for the job's end and prints the end of its output and its exit
+  code, with no tool calls meanwhile; the job stays an openajar job (in `terminal_jobs`, counted as
+  use, its output kept on the node).
 - **Out of memory.** When the VM's kernel kills a process for memory, `terminal_job_read` and
   `terminal_exec` say so: `oom` lists each kill since the job or command started (`pid`, `name`,
   `rss_mb`, `at`, `machine_mb`: the machine's memory, and `in_job`: whether it was one of this job's

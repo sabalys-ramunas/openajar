@@ -18,6 +18,7 @@ def mount_features(app: typer.Typer) -> None:
 
     mounts = (
         ("openajar.client.cli", None, None),  # connect, disconnect, nodes, status (on the Mac)
+        ("openajar.client.jobwait", None, "job"),  # job wait: an environment's job from a shell, no model turns
         ("openajar.vault.cli", None, "vault"),
         ("openajar.git.cli", None, "git"),  # git key add|list|remove, git remote allow|list|deny
         ("openajar.policy.cli", None, "policy"),
