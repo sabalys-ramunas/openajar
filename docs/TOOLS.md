@@ -74,6 +74,27 @@ Call any openajar tool by name with its arguments, also one not in your list (se
 | `name` | `str` | yes | The tool to call, for example terminal_jobs (terminals toolset). |
 | `arguments` | `dict` | no | The tool's arguments, as you would pass them. |
 
+## Your own shell or terminal_exec
+
+In local mode the holder of an environment also gets `ssh` in environment_open's result: its own shell reaches
+the machine as `ssh openajar-<id>`, with scp, rsync and git over it. Both ways are logged.
+
+- Use ssh and rsync for many files (a whole checkout, a build's output) and for long interactive work in a
+  shell. After the first command a session on the entry's shared connection takes about 15 ms.
+  `openajar send <url>` and `openajar fetch <url>` move files through environment_upload's and
+  environment_download's links in one command an allow rule names.
+- Use terminal_exec when you have no shell of your own (a server node gives no `ssh`, nor does a client that
+  cannot run commands), for a command whose result you want with its exit code in one answer, and where
+  openajar's rules must hold: only the chat holding the `on` handle reaches the machine, and every call is
+  checked by policy. terminal_job_start keeps a dev server running past the chat, on the live view and for
+  resume. file_read and file_edit check what they change.
+- What differs over ssh: each command is in the environment's call log as an `ssh` call (its text, start,
+  exit status and the holding chat, read from the machine every 5 s and before a close) and shows in the live
+  view's terminal, but not its output. A frozen environment, or one whose agent's grant was revoked, refuses
+  every ssh session. Any program running as you on this computer can use the key, so the one-chat rule does
+  not hold over ssh, and a session never waits for a person (in an agent's own environment terminal_exec
+  does not either).
+
 ## Removed tool names
 
 0.4.0 renamed these tools (no tool name says lane any more) and merged three into another, and

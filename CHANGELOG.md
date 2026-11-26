@@ -23,6 +23,22 @@ All notable changes to openajar are recorded here. The format follows
 - Machines have `pip`: the image installs python3-pip, and a machine from an older image gets pip through
   uv as it comes up. pip installs as on any dev box (`/etc/pip.conf` allows it outside a venv).
 
+- What an agent runs over its own `ssh openajar-<id>` is in the environment's call log: each command's text,
+  start, exit status and the chat that held the environment show as `ssh` calls in `environment()` and the web
+  app, redacted like every call, and in the live view's terminal as `(ssh) <command>`. openajar reads them from
+  the machine every 5 seconds and once more before a close. Login shells, scp, sftp, rsync and exit codes work
+  as before; a frozen environment, or one whose agent's grant was revoked, refuses every ssh session with the
+  reason. Output is not logged, and any program running as you can use the key, so the one-chat rule does not
+  hold over ssh (docs/TOOLS.md and docs/ENVIRONMENTS.md say when to use ssh and when terminal_exec).
+- `openajar send <url> [paths...]` and `openajar fetch <url>`: an environment's upload and download links in
+  one plain command each. send packs what the shell line packs (or only the paths given) to a temp file of its
+  own, sends it and removes it; fetch takes a download, unpacks it here (or `--to`) and removes it. Both take
+  only an openajar link of this computer. environment_upload and environment_download name them first and keep
+  the shell lines for a computer without openajar on its PATH.
+- `openajar setup agents` offers, once and only on a yes, Claude Code allow rules for `ssh openajar-*`,
+  `openajar send` and `openajar fetch` in every Claude Code profile, so an agent with nobody to click allow is
+  not stopped on them. rsync and scp keep asking: both can run a command on your computer.
+
 ### Changed
 
 - `environment_open`'s result keeps what the agent needs next: `next` is about half as long, `machine` is
@@ -71,6 +87,17 @@ All notable changes to openajar are recorded here. The format follows
   out. Pages that fitted before take 8 to 13% fewer tokens with the same refs; the saved Hacker News front
   page now fits whole (227 refs, was 178), Wikipedia's article shows 238 refs (was 170). Flow tests, site API
   discovery, the pilot and keep-alive visits read both the new form and the old one.
+- The agent's ssh entry shares one connection among its commands (`ControlMaster auto`, the socket in
+  `~/.openajar/ssh/<id>/`, `ControlPersist 300`), through a hop too: after the first, a command takes about
+  15 ms instead of a new login (114 ms). The connection ends before the entry and its key go.
+- terminal_exec, file reads and writes, a job's status and the node's own checks on an environment share one
+  ssh connection per machine instead of a new login each: a master that hangs or refuses is noticed and left
+  alone, and ssh's words about it never reach a result; a timeout still holds and ends what the command
+  started; a cancelled call ends its processes on the machine; the connection ends with the machine's lane and
+  when the node stops. `OPENAJAR_SSH_MUX=0` turns it off.
+- A job's reader ends as soon as it has sent a finished job's end, and a read waiting for a job's end answers
+  before the job's files on the machine are removed. `environment()` asks the machine for git and ports at
+  once, and a call asks the visibility filter about its own tool only.
 
 ## [0.8.1] - 2026-11-27
 

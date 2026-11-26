@@ -1341,7 +1341,8 @@ node can clone) gets there two ways. The agent commits it to a branch, pushes it
 1. `environment_upload(dest)` gives a signed link on
    the node's own address (for an agent on your Mac, `http://localhost:7400` through its tunnel),
    good once and for 15 minutes, and two commands.
-2. The agent runs them in its own shell, in the folder with its code. In a git checkout `pack`
+2. The agent runs `openajar send "<url>"` in its own shell, in the folder with its code (paths after
+   the link send only those), or, without openajar on its PATH, the two commands. In a git checkout `pack`
    takes the tracked and new files and leaves out what git ignores; in a plain folder it takes all
    of it but `node_modules`, `.env`, `.git`, `.venv` and `__pycache__`. The archive goes to the temp
    folder, never into the folder it packs. `send` puts it on the node with curl, so the bytes never
@@ -1364,6 +1365,37 @@ no link that leaves the folder, no device or fifo (Python's tarfile data filter,
 file refuses the whole archive before the VM sees any of it. The link ends when the environment
 closes or the node restarts, and a used, expired or changed one gets a 403. For a few small files
 without a shell of its own, the agent still has `terminal_upload` and a job's sync.
+
+`openajar send` packs the same files to a temp file of its own, sends them, waits for a busy node and
+removes the file; `openajar fetch "<url>"` does the same for an `environment_download` link and
+unpacks it into the current folder (or `--to`) with the data filter. Each takes only an upload or
+download link of openajar on this computer, so an allow rule for it sends nothing anywhere else, and
+`openajar setup agents` offers those rules in Claude Code (below).
+
+### Your own shell or terminal_exec
+
+In local mode the chat that holds an environment also gets `ssh` in `environment_open`'s result: its
+own shell reaches the machine as `ssh openajar-<id>`, with scp, rsync and git over it
+([LOCAL.md](LOCAL.md#your-own-shell-ssh-openajar-id)). Both ways are logged; choose by the work:
+
+| Use | When |
+|---|---|
+| ssh, rsync, `openajar send` and `openajar fetch` | many files (a whole checkout, a build's output), long interactive work in a shell, an agent's own habits. After the first command, a session on the entry's shared connection (`ControlMaster`) takes about 15 ms. |
+| `terminal_exec` and the other tools | no shell of your own (a server node gives no `ssh`, nor does a remote client), a command whose result and exit code you want in one answer, a dev server that must keep running past the chat (`terminal_job_start`: the live view, the idle rule and resume see it), an edit that must match first (`file_edit`), and wherever openajar's rules must hold: only the chat with the `on` handle reaches the machine, and policy checks each call. |
+
+What runs over ssh is in the environment's call log as `ssh` calls: the command (at most 3,000
+bytes, redacted as every call is), its start, its exit status and the chat that held the
+environment, read from the machine every 5 seconds and once more before a close. The live view's
+terminal shows each as `(ssh) <command>` with its exit code. A login shell shows as one call, and
+neither what is typed in it nor any command's output is logged. While the environment is frozen, or
+the grant of the agent that opened it is revoked, every ssh session is refused with the reason. What
+ssh cannot do: tell one chat on this computer from another (any program running as you can use the
+key), or wait for a person (in an agent's own environment `terminal_exec` never does either).
+
+`openajar setup agents` offers, once, Claude Code allow rules for `ssh openajar-*`, `openajar send`
+and `openajar fetch`, so an agent with nobody to click allow is not stopped on them. rsync and scp
+keep asking: `rsync -e` and `scp -o ProxyCommand=` run a command on this computer, which no allow rule
+can tell apart.
 
 One chat holds a live machine (the owner's rule of 2026-11-16: "only one agent chat should have
 access to the same machine at the same time, even if it is the same project"). `environment_open`
