@@ -26,7 +26,7 @@ from openajar.node.interaction.dialogs import (
 )
 from openajar.node.interaction.pages import _consume, _open_pages, _url_of
 from openajar.node.interaction.readback import _state, diff_state
-from openajar.node.interaction.urls import _strip_fragment, normalize_ref
+from openajar.node.interaction.urls import _strip_fragment, fast_hands_for, normalize_ref
 from openajar.node.snapshot import is_check_ref
 
 Page = Any           # playwright.async_api.Page
@@ -78,6 +78,12 @@ class ActMixin:
         choosers_before = guard.chooser_count(page) if guard is not None else 0
         marks = _download_mark(page, kind, text)
         target = await self._resolve(page, ref)
+        # fast hands on the environment's own app (human.fast_hands), the human plan everywhere else
+        with human.fast_hands(await fast_hands_for(page, target)):
+            return await self._act_on(page, ref, kind, text, target, guard, pages_before, choosers_before)
+
+    async def _act_on(self, page: Page, ref: str, kind: ActionKind, text: str | None, target: ElementHandle,
+                      guard: DialogGuard | None, pages_before: set[Any], choosers_before: int) -> ActionResult:
         url_before = page.url
         before = await _state(target)
         if before is None:

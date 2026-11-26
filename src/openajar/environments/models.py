@@ -70,6 +70,10 @@ class EnvSettings(BaseModel):
     # and Files, the agent's commands in a terminal window; openajar.environments.vmbrowser). false: the
     # browser alone fills the screen, as before.
     desktop: bool = True
+    # Fast hands (openajar.node.human.fast_hands): on the environment's own app (localhost, the machine's private
+    # and own addresses) browser_act clicks, types and selects at machine speed. false: human pace there too.
+    # Every other site keeps human input either way.
+    fast_hands: bool = True
     # Keeping an environment (openajar.environments.saving, docs/design/environments.md "Keeping").
     default_keep: Keep = "save"                           # environment_open's keep when the agent names none
     allow_keep_live: bool = False                         # keep "live" bills the machine all month: opt in

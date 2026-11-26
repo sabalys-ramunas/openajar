@@ -145,7 +145,29 @@ def _share(page: Page, share: float) -> float:
     return min(1.0, share * math.exp(lane_offset(page)))
 
 
+# Fast hands (interaction.urls.fast_hands_for): on an environment's own app (localhost, its private addresses),
+# where no site watches the input, browser_act clicks, types and selects at machine speed: no look pause, no
+# wheel steps, no overshoot, no held press, no drift afterwards, the text typed at once. Set for one act;
+# everything else (every real site) keeps the human plan below unchanged.
+_FAST: contextvars.ContextVar[bool] = contextvars.ContextVar("openajar_fast_hands", default=False)
+
+
+@contextmanager
+def fast_hands(on: bool) -> Iterator[None]:
+    token = _FAST.set(on)
+    try:
+        yield
+    finally:
+        _FAST.reset(token)
+
+
+def is_fast() -> bool:
+    return _FAST.get()
+
+
 async def _pause(page: Page, lo: int, hi: int) -> None:
+    if _FAST.get():
+        return
     lo, hi = _locate(page, lo, hi)
     await page.wait_for_timeout(_draw_ms(lo, hi))
 
@@ -393,6 +415,10 @@ async def scroll_into_view(page: Page, target: Target) -> bool:
         return False
     if _fully_visible(box, vh):
         return True
+    if _FAST.get():  # at once, no wheel
+        await quietly(target.scroll_into_view_if_needed(timeout=2_000))
+        box = await target.bounding_box()
+        return box is not None and (_fully_visible(box, vh) or _comfortable(box, vh))
     area = await quietly(target.evaluate(_SCROLL_AREA_JS))
     await _rest_pointer(page, area)
     last_y, stuck = None, 0
@@ -512,7 +538,8 @@ async def _glide_onto(page: Page, target: Target) -> None:
     await still(page)
     for _ in range(3):
         x, y = await _aim(page, target)
-        await _overshoot(page, x, y)
+        if not _FAST.get():
+            await _overshoot(page, x, y)
         agent_pointer.told(page, x, y)
         await page.mouse.move(x, y)  # Camoufox humanize makes this a curved, human-speed path
         POINTERS[page] = (x, y)
@@ -558,6 +585,10 @@ async def click(page: Page, target: Target) -> None:
 
 async def _press_release(page: Page) -> None:
     agent_pointer.told_here(page, "press")
+    if _FAST.get():
+        await page.mouse.down()
+        await page.mouse.up()
+        return
     clock = _Pace(page)
     await clock.call(page.mouse.down(), "button", 0)
     try:
@@ -709,7 +740,9 @@ def allow_idle(session: Any, allowed: Callable[[], bool]) -> None:
 
 
 def begin_idle(page: Page) -> None:
-    """After an agent's action: the hand rests on the mouse until the next one."""
+    """After an agent's action: the hand rests on the mouse until the next one (not after fast hands)."""
+    if _FAST.get():
+        return
     try:
         allowed = IDLE_LANES.get(page.context)
     except (AttributeError, TypeError):  # a test's stand-in page has no context
@@ -902,9 +935,14 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     an emoji picker does: Firefox turns `keyboard.type` of such a character into two (seen on
     Instagram's caption). A Lithuanian letter is a real key press on a lane's X keyboard
     (xkeyboard.py). Any other character the US layout has no key for goes through `keyboard.type`,
-    which inserts it as text."""
+    which inserts it as text.
+
+    With fast hands (the environment's own app) the text goes in at once: _type_fast."""
     await still(page)
     agent_pointer.told_here(page, "type")
+    if _FAST.get():
+        await _type_fast(page, text, before_key)
+        return
     hands = _Hands(page, before_key)
     try:
         for kind, ch in _keystrokes(text, typos):
@@ -923,9 +961,31 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     await page.wait_for_timeout(random.randint(70, 190))
 
 
+_FAST_KEYS = {"\n": "Enter", "\r": "Enter", "\t": "Tab"}
+
+
+async def _type_fast(page: Page, text: str, before_key: Callable[[], Awaitable[None]] | None) -> None:
+    """Fast hands: each run of text goes in as one text insertion (an input event per run, as Playwright's
+    fill), and a newline or a tab between runs is a real Enter or Tab key, as it is when typed by hand."""
+    if before_key is not None:
+        await before_key()
+    run: list[str] = []
+    for ch in text:
+        key = _FAST_KEYS.get(ch)
+        if key is None:
+            run.append(ch)
+            continue
+        if run:
+            await page.keyboard.insert_text("".join(run))
+            run = []
+        await page.keyboard.press(key)
+    if run:
+        await page.keyboard.insert_text("".join(run))
+
+
 async def press(page: Page, key: str) -> None:
-    """A short look, then one real key press held for a human length of time."""
+    """A short look, then one real key press held for a human length of time (at once with fast hands)."""
     await still(page)
     await _pause(page, 120, 380)
     await _check_before_press()
-    await page.keyboard.press(key, delay=random.randint(50, 130))
+    await page.keyboard.press(key, delay=0 if _FAST.get() else random.randint(50, 130))

@@ -9,7 +9,7 @@ import random
 from typing import Any
 
 from openajar.core.errors import InvalidRequest
-from openajar.node.human import _pause, click, press, quietly
+from openajar.node.human import _pause, click, is_fast, press, quietly
 
 Page = Any    # playwright.async_api.Page
 Target = Any  # playwright.async_api.Locator | playwright.async_api.ElementHandle
@@ -163,6 +163,9 @@ async def select_option(page: Page, target: Target, label: str) -> None:
         shown = ", ".join(repr(o["label"]) for o in options[:20])
         raise InvalidRequest(f"no option labelled {label!r}. Options: {shown}")
     if index == info["selectedIndex"]:
+        return
+    if is_fast():  # fast hands on the environment's own app: the option at once, as the app's own tests pick it
+        await target.select_option(index=index)
         return
     if info["multiple"] or info["size"] > 1:
         option = await target.evaluate_handle("(el, i) => el.options[i]", index)

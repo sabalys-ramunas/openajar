@@ -624,8 +624,10 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
             except Exception:  # the gateway checks that the environment is open as well
                 log.exception("environment %s: could not close its git listener", env.id)
         from openajar.node.interaction import VM_PROXIED_LANES
+        from openajar.node.interaction.urls import set_fast_hands
 
         VM_PROXIED_LANES.discard(env.browser_lane)
+        set_fast_hands(env.browser_lane, False)
         await self._remove_browser(env)
         await ended(self, env.id)  # its shared ports close, and the node's copy of its sign-ins goes
         cost, vm_state = await self._delete_machine(env, reason)

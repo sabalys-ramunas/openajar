@@ -139,7 +139,8 @@ async def browser_act(
 ) -> dict[str, Any] | str:
     """Act on an element by its ref from your latest snapshot, with human input. Actions: click,
     hover, scroll (wheel it into view), type, fill (clear, then type), select (an option by its label),
-    press (a key such as Enter); type, fill, select and press need `text`. Send acts one at a time:
+    press (a key such as Enter); type, fill, select and press need `text`. On your environment's own app
+    (localhost, the machine's private addresses) the input is at machine speed. Send acts one at a time:
     calls sent together run in no set order. `changed` (when it can be read back) says whether the
     target's own state changed; a label changing nearby is not proof. With snapshot set, the result is
     this as one JSON line, then the outline. A click that publishes can return approval_pending: wait

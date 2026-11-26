@@ -424,8 +424,11 @@ class BringUp:
         self._tunnels[env.id] = tunnel
         self._wrap_proxies_loader()
         from openajar.node.interaction import VM_PROXIED_LANES
+        from openajar.node.interaction.urls import set_fast_hands
 
         VM_PROXIED_LANES.add(env.browser_lane)  # its localhost is the VM's: a page there may open it
+        # its own app gets machine-speed input (human.fast_hands) unless the owner turned it off
+        set_fast_hands(env.browser_lane, self.settings.fast_hands, (rec.host or "",) if rec is not None else ())
         if gateway is not None:
             await self._git_setup(env)
 
