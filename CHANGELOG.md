@@ -30,6 +30,11 @@ All notable changes to openajar are recorded here. The format follows
   `links` has no note (environment() keeps it). `environment()` leaves out what is empty, what the open
   already gave the chat (facts, ssh, lanes, when it was created and ready, the prepared machine) and the
   bring-up's steps once the machine is ready.
+- The environment skill and the server instructions no longer forbid a read inside a command: `grep -n`,
+  `sed -n` or `| tail` in a command that runs something is the fast way; a whole file still goes through
+  `file_read` and `file_edit`. They name `edits`, the one-call pull request, the longer waits and
+  `openajar job wait`, and `tools_more("ui_check")` for page checks (it returns only ui_check's arguments).
+
 - Tool results are one line of JSON instead of indented by two: the same keys and values in about a fifth
   fewer characters.
 - `terminal_exec` returns stdout, stderr and exit_code, and any other field only when it applies (duration_s
