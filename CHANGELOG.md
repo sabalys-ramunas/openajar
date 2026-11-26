@@ -6,6 +6,40 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A warm machine by default where machines cost nothing (Docker, a machine of your own): the next open takes it
+  and starts at the tunnels. On Hetzner, DigitalOcean or Morph a warm machine bills while it waits, so it comes
+  only after you say yes once: `openajar vm setup`, `openajar environments setup` and `openajar setup` ask, with
+  what one costs an hour and a day (`--warm` and `--no-warm` answer without a terminal). Whatever the count, the
+  warm pool books at most EUR 0.30 a day (`warm_daily_eur` in environments.toml), every hour a machine waits
+  counted as a started hour, inside your limits at once and your month's budget. `openajar environments warm`
+  shows what is warm, why that many, and what it booked today.
+- `environment_open(size="build")`, for a build or a test suite: the largest size your limits allow (`max_size`,
+  and what the month's budget has room for), and `machine.build` says which and its price an hour. Measured on
+  Hetzner: CPython's `make -j` took 117 s on 2 CPU, 63 s on 4 and 29.5 s on 8.
+
+### Changed
+
+- Opens are faster where they waited one step after another. The repository's check runs while the machine
+  is planned (once the grant may open one), the calls to the provider before a server is made go at once, a
+  booting machine is asked every second (a Hetzner action too, at first), the bring-up goes on the moment the
+  machine answers, the tunnels connect while the setup check runs, and a public repository's clone and the
+  browser do not wait for the VM's git config. A Docker machine is ready as soon as its sshd greets, not after
+  three fixed checks. Hetzner, DigitalOcean and Morph keep one connection to their API instead of a new one per
+  call, and the reaper reads the provider's server types before they go stale, so no open waits for them.
+- An open that takes a warm machine skips what the machine did while it waited (the setup check, apt, swap),
+  and the provider's labels follow it in the background. Where the browser runs on the machine, a warm machine
+  has its browser and desktop made sure of and their files read once, so the first browser call after the open
+  does not wait for a cold disk.
+
+### Fixed
+
+- A server that vanishes at the provider, or stops, while it boots is noticed within 15 s (the boot asks the
+  provider while it probes SSH) instead of after the whole 5-minute boot wait, and is replaced once by a new one
+  for the same machine (both started hours are booked). A prepared machine's build whose machine did not come
+  up is tried once more on a new machine.
+
 ## [0.8.1] - 2026-11-27
 
 This version stops openajar from losing your work, and makes downloads work in an environment's browser.
