@@ -40,6 +40,7 @@ from openajar.env.models import RemoteHost, RemoteVia
 from openajar.vms import capacity, following, netwall, providers, reaping, repos, ssh
 from openajar.vms import keys as vmkeys
 from openajar.vms.addresses import EXIT_IP_URLS, lookup_public_ips
+from openajar.vms.booting import Booting
 from openajar.vms.images import image_script
 from openajar.vms.models import (
     HOME_ID_FILE,
@@ -52,7 +53,7 @@ from openajar.vms.models import (
     load_settings,
 )
 from openajar.vms.pausing import Pausing
-from openajar.vms.provider import NOT_OURS, Provider, ServerSpec, boot_error_words, server_state
+from openajar.vms.provider import NOT_OURS, Provider, ServerSpec
 from openajar.vms.reaping import ENV_SAVE_GRACE  # noqa: F401 - its home was here (environments.saving, tests)
 from openajar.vms.store import VmStore
 
@@ -62,7 +63,6 @@ OVERDUE_ALERT = timedelta(minutes=10)     # a live VM this far past its limit pu
 SNAPSHOT_WAIT_S = 1200.0  # how long a snapshot the provider still makes is waited for
 SNAPSHOT_POLL_S = 5.0
 MAX_DELETE_BACKOFF_S = 600
-BOOT_POLL_S = 3.0                         # between SSH probes while a VM boots
 IMAGE_BUILD_MAX = timedelta(hours=2)      # a build VM older than this is deleted by any reaper
 OFFERS_TTL = timedelta(minutes=30)        # server types and prices are read again after this
 LISTED_FRESH = timedelta(minutes=1)       # what has room now (listed_now) is read again after this
@@ -86,7 +86,7 @@ def _give_launcher(envs: Any) -> None:
 
         envs.remote_launcher = SshLauncher()
 
-class VmManager(Pausing):
+class VmManager(Pausing, Booting):
     def __init__(self, home: Path, *, runtime: Any = None, provider: Provider | None = None,
                  settings: VmSettings | None = None, node_name: str | None = None, probe=None,
                  public_ip: str | None = None, clock=utcnow, follow_ip: bool = False,
@@ -487,7 +487,7 @@ class VmManager(Pausing):
             self._publish(rec, "failed")
             raise
         self._publish(rec, "created")
-        task = asyncio.create_task(self._boot(rec.id), name=f"vm-boot-{rec.id}")
+        task = asyncio.create_task(self._boot(rec.id, cloud_config), name=f"vm-boot-{rec.id}")
         self._boots[rec.id] = task
         task.add_done_callback(lambda _t, i=rec.id: self._boots.pop(i, None))
         wait = self.settings.boot_timeout_s if wait_s is None else max(0.0, wait_s)
@@ -555,58 +555,6 @@ class VmManager(Pausing):
         """How to reach the VM over SSH (its pinned key and host key), for a node service that holds
         a connection of its own to it (the tunnels of an agent environment)."""
         return self._remote(rec)
-
-    async def wait_booted(self, vm_id: str, timeout_s: float) -> bool:
-        """Wait up to timeout_s for the boot of `vm_id` (its SSH probe) to end, so a caller that waits
-        for the VM wakes the moment it is ready instead of at its next poll. False when no boot of it
-        runs (nothing was waited for)."""
-        task = self._boots.get(vm_id)
-        if task is None or task.done():
-            return False
-        await asyncio.wait({task}, timeout=timeout_s)
-        return True
-
-    async def _boot(self, vm_id: str) -> None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.settings.boot_timeout_s
-        rec = self.store.get(vm_id)
-        prov = self.provider()
-        last = ""
-        try:
-            while loop.time() < deadline:
-                rec = self.store.get(vm_id)
-                if rec.state != "booting":
-                    return  # destroyed while booting
-                if not rec.host:
-                    s = await prov.get_server(rec.provider_id or "")
-                    if s is None:
-                        raise VmError("the server disappeared while booting")
-                    if s.ipv4:
-                        rec.host, rec.port, rec.via = s.ipv4, s.ssh_port, getattr(s, "via", None)
-                        self.store.put(rec)
-                if rec.host:
-                    ok, last = await self._probe(self._remote(rec), timeout_s=15)
-                    if ok:
-                        break
-                await asyncio.sleep(BOOT_POLL_S)
-            else:
-                raise VmError(f"SSH did not answer within {self.settings.boot_timeout_s} s ({last or 'no answer'})")
-            rec = self.store.get(vm_id)
-            if rec.state != "booting":
-                return
-            self._envs().create_remote(rec.lane_id, self._remote(rec))
-            rec.state, rec.ready_at = "ready", self._clock()
-            self.store.put(rec)
-            self._publish(rec, "ready")
-            log.info("VM %s ready for lane %s at %s", rec.id, rec.lane_id, rec.host)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            rec = self.store.get(vm_id)
-            rec.error = f"{boot_error_words(e)}; {await server_state(prov, rec.provider_id)}"
-            self.store.put(rec)
-            log.warning("VM %s failed to boot: %s", vm_id, rec.error)
-            await self._delete(rec, "failed to boot", final_state="failed")
 
     # ================================================================ delete
     def find(self, ref: str) -> VmRecord:
@@ -745,23 +693,11 @@ class VmManager(Pausing):
         try:
             say(f"creating build VM {rec.id} ({rec.server_type} in {rec.location} from {base})")
             rec = await self._make_server(rec)
-            remote = self._remote(rec)
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + self.settings.boot_timeout_s
-            say(f"waiting for SSH on {rec.host}")
-            while True:
-                if not remote.host:
-                    s = await prov.get_server(rec.provider_id or "")
-                    if s is not None and s.ipv4:
-                        rec.host = s.ipv4
-                        self.store.put(rec)
-                        remote = self._remote(rec)
-                ok, last = (await self._probe(remote, timeout_s=15)) if remote.host else (False, "no IP yet")
-                if ok:
-                    break
-                if loop.time() > deadline:
-                    raise VmError(f"SSH did not answer within {self.settings.boot_timeout_s} s ({last})")
-                await asyncio.sleep(BOOT_POLL_S)
+            say(f"waiting for SSH on {rec.host or 'its address'}")
+            up = await self._ssh_up(rec.id, asyncio.get_running_loop().time() + self.settings.boot_timeout_s)
+            if up is None:
+                raise VmError("the build VM was deleted while it booted")
+            rec, remote = up, self._remote(up)
             say("running the setup script (several minutes)")
             prefix = getattr(prov, "script_prefix", "")  # Morph keeps the machine's SSH keys (openajar.vms.morph)
             code, output = await ssh.run(remote, prefix + (script or image_script()), timeout_s=1800)

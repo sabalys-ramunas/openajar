@@ -236,6 +236,9 @@ class VmRecord(BaseModel):
     # it go after the grace and tells the owner once (R1 #2). 0.8.0 and 0.7.0 ignore both.
     held_s: float = 0.0
     overdue_told: bool = False
+    # servers that went while it booted and were replaced by a new one for this record (openajar.vms.booting):
+    # each billed its started hour, so billed_hours counts them
+    replaced: int = 0
 
     @property
     def live(self) -> bool:
@@ -245,7 +248,7 @@ class VmRecord(BaseModel):
         """Hours started since creation: what the provider bills, at most."""
         end = self.deleted_at or now
         secs = max(0.0, (end - self.created_at).total_seconds())
-        return max(1, int(-(-secs // 3600)))
+        return max(1, int(-(-secs // 3600))) + self.replaced
 
     def cost_eur(self, now: datetime) -> float | None:
         if self.price_hourly_eur is None:

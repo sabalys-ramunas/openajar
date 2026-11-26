@@ -525,3 +525,125 @@ async def test_an_open_cancelled_before_the_server_leaves_no_ssh_key(tmp_path):
         await vms.shutdown()
         await envs.shutdown()
 
+
+async def test_a_booting_vm_is_probed_every_second(tmp_path):
+    """SSH refuses at once while the VM boots; a probe each second notices it up to 2 s sooner than every 3 s."""
+    from openajar.vms import booting as m
+
+    tries: list[float] = []
+
+    async def late(remote, *, timeout_s=15):
+        tries.append(time.monotonic())
+        return len(tries) >= 3, "Connection refused"
+
+    assert m.BOOT_POLL_S <= 1.0
+    vms, envs, _ = _slow_cloud(tmp_path, probe=late)
+    try:
+        rec = await vms.create("dev/a", ttl_minutes=60, wait_s=10)
+        assert rec.state == "ready" and len(tries) == 3 and tries[-1] - tries[0] < 2.5
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
+
+# ------------------------------------------------------------------ a server that goes while it boots (U2-11)
+
+
+def _vanishing(tmp_path, monkeypatch, *, gone: str = "404", times: int = 1):
+    """A cloud whose first `times` servers never answer SSH and go away (a 404, or stopped with gone="off")
+    a moment after they are made; later ones boot."""
+    from openajar.vms import booting
+
+    monkeypatch.setattr(booting, "SERVER_CHECK_S", 0.05)
+    monkeypatch.setattr(booting, "BOOT_POLL_S", 0.01)
+    bad: set[str] = set()
+
+    async def probe(remote, *, timeout_s=15):
+        return remote.host not in bad, "ssh: connect to host: Operation timed out"
+
+    vms, envs, prov = _bare_vms(tmp_path, probe=probe)
+    made = prov.create_server
+    count = 0
+
+    async def create_server(spec):
+        nonlocal count
+        s = await made(spec)
+        count += 1
+        if count <= times:
+            bad.add(s.ipv4)
+
+            async def go():
+                await asyncio.sleep(0.05)
+                if gone == "404":
+                    prov.servers.pop(s.id, None)
+                else:
+                    prov.servers[s.id].status = gone
+
+            asyncio.get_running_loop().create_task(go())
+        return s
+
+    prov.create_server = create_server
+    vms.settings = vms.settings.model_copy(update={"boot_timeout_s": 30})
+    return vms, envs, prov
+
+
+@pytest.mark.parametrize("gone", ["404", "off"])
+async def test_a_server_that_goes_while_it_boots_is_replaced_at_once(tmp_path, monkeypatch, gone):
+    from test_vms import Clock
+
+    vms, envs, prov = _vanishing(tmp_path, monkeypatch, gone=gone)
+    try:
+        t = time.monotonic()
+        rec = await vms.create("dev/a", ttl_minutes=60, wait_s=10)
+        assert time.monotonic() - t < 2.0  # not the 30 s boot timeout
+        assert rec.state == "ready" and rec.replaced == 1, rec
+        assert len(prov.servers) == 1 and rec.provider_id in prov.servers
+        if gone == "off":  # the stopped one still existed: deleted by its id, read back just before
+            assert len(prov.deleted) == 1
+        assert rec.cost_eur(Clock()()) == 2 * rec.price_hourly_eur  # both started hours are billed
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
+
+async def test_a_second_server_that_goes_fails_the_boot_at_once(tmp_path, monkeypatch):
+    vms, envs, _prov = _vanishing(tmp_path, monkeypatch, times=2)
+    try:
+        t = time.monotonic()
+        rec = await vms.create("dev/a", ttl_minutes=60, wait_s=10)
+        assert time.monotonic() - t < 2.0
+        assert rec.state == "failed" and "no such server any more" in rec.error and rec.replaced == 1
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
+
+async def test_a_boot_picked_up_again_is_never_replaced(tmp_path, monkeypatch):
+    """A paused machine's resume and a boot the reaper picks up after a restart have no cloud-config:
+    a new server would not hold what that one held, so the boot fails at once instead."""
+    vms, envs, _prov = _vanishing(tmp_path, monkeypatch)
+    try:
+        rec = await vms.create("dev/a", ttl_minutes=60, wait_s=0)
+        task = vms._boots[rec.id]
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        t = time.monotonic()
+        await vms._boot(rec.id)
+        fresh = vms.store.get(rec.id)
+        assert time.monotonic() - t < 2.0 and fresh.state == "failed" and fresh.replaced == 0
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
+
+async def test_an_image_build_stops_at_once_when_its_server_goes(tmp_path, monkeypatch):
+    vms, envs, _prov = _vanishing(tmp_path, monkeypatch)
+    try:
+        t = time.monotonic()
+        with pytest.raises(VmError, match="no such server any more"):
+            await vms.build_image("dev", script="true")
+        assert time.monotonic() - t < 2.0
+    finally:
+        await vms.shutdown()
+        await envs.shutdown()
+
