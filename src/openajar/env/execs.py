@@ -103,6 +103,11 @@ def _cleaned(cap: Capture, session: SharedSession) -> Capture:
     return out
 
 
+def _collected(fut: asyncio.Future) -> None:
+    if not fut.cancelled():
+        fut.exception()
+
+
 # what a byte costs in the JSON text an agent reads (pydantic_core.to_json): \b \t \n \f \r, a quote and
 # a backslash two characters, another control character six (\u001b), anything else one
 _TWO = tuple(bytes([c]) for c in (0x08, 0x09, 0x0A, 0x0C, 0x0D, 0x22, 0x5C))
@@ -333,6 +338,7 @@ async def run(rt: LaneRuntime, argv: list[str], *, timeout_s: float, stdin: byte
     signs = oom.Signs() if oom_check else None  # a "Killed" line or an exit code 137 in the output
     readers = asyncio.gather(to_file() if stdout_file is not None else _pump(proc.stdout, out, signs, tap, "o"),
                              _pump(proc.stderr, err, signs, tap, "e"), feed())
+    readers.add_done_callback(_collected)  # a cancelled call leaves them unawaited: their end is no error
     timed_out = abandoned = False
     try:
         try:
