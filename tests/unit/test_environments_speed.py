@@ -251,3 +251,36 @@ async def test_a_grant_that_may_not_open_one_never_probes_the_repository(node, m
     await asyncio.sleep(0.05)
     assert probed == [] and not mgr.store.open()
 
+
+# ------------------------------------------------------------------ the provider's types, read before an open needs them
+
+
+async def test_the_reaper_keeps_the_server_types_fresh_so_no_open_waits_for_them(tmp_path):
+    from test_vms import Clock
+
+    from openajar.core.runtime import Runtime
+    from openajar.vms.manager import OFFERS_TTL, VmManager
+    from openajar.vms.models import VmSettings
+    from openajar.vms.provider import FakeProvider
+
+    class Counting(FakeProvider):
+        reads = 0
+
+        async def server_types(self):
+            Counting.reads += 1
+            return await super().server_types()
+
+    clock = Clock()
+    vms = VmManager(tmp_path, runtime=Runtime(), provider=Counting(), settings=VmSettings(), node_name="n1",
+                    clock=clock)
+    await vms.fresh_offers()  # the reaper's first round, a second after the node starts
+    assert Counting.reads == 1
+    await vms.plan("env/eabcdefghjk", ttl_minutes=60)
+    await vms.fresh_offers()
+    assert Counting.reads == 1  # the open used them; still fresh
+    clock.advance(seconds=OFFERS_TTL.total_seconds() - 60)  # stale within two rounds: read again now
+    await vms.fresh_offers()
+    assert Counting.reads == 2
+    clock.advance(seconds=OFFERS_TTL.total_seconds() - 1)
+    await vms.plan("env/eabcdefghjk", ttl_minutes=60)
+    assert Counting.reads == 2 and vms._offers is not None and clock() - vms._offers[0] < OFFERS_TTL
