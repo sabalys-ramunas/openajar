@@ -13,7 +13,9 @@
   plus an optional extra binder such as openajar.policy's) for the duration of the request, with
   the MCP session id and the `?toolsets=` the URL asks for (openajar.mcp.toolsets). Each HTTP request
   also carries an event in its scope (CLIENT_GONE_KEY), set when the client disconnects or the
-  request ends: a tool call still running for it is cancelled (openajar.mcp.registry.call_tool).
+  request ends: a tool call still running for it is cancelled (openajar.mcp.registry.call_tool). A DELETE
+  that ends an MCP session tells the environments service (`session_ended`): that chat has ended, so the
+  machines it held are let go, and the next chat's environment_open of the title takes one at once.
 - Everything else goes to `root_app` when given (the built panel: public static files and the
   page shell, never data), else to the bearer-guarded MCP app as well.
 - ASGI lifespan reaches every mounted app (the MCP session manager, the panel's live-update
@@ -265,7 +267,8 @@ class BearerAuth:
 
     def __init__(self, app: ASGIApp, token: str, *, accept: TokenCheck | None = None,
                  bind: TokenBinder | None = None, explain: TokenRefusal | None = None,
-                 on_session: Callable[[str], None] | None = None):
+                 on_session: Callable[[str], None] | None = None,
+                 on_session_end: Callable[[str], None] | None = None):
         if not token:
             raise ValueError("mcp_token is empty; run `openajar node init` first")
         self.app = app
@@ -275,6 +278,7 @@ class BearerAuth:
         self._bind = bind
         self._bind_session = bind is not None and _takes_session(bind)
         self._on_session = on_session  # a new MCP session began (its first POST carries no session id)
+        self._on_session_end = on_session_end  # its client ended an MCP session (a DELETE the server took)
 
     def _supplied(self, scope: Scope) -> bytes | None:
         header = b""
@@ -363,10 +367,23 @@ class BearerAuth:
                     gone.set()
                 return message
 
+            ending = _header(scope, b"mcp-session-id") if scope.get("method") == "DELETE" else None
+            status: list[int] = []
+
+            async def sent(message: dict) -> None:
+                if message.get("type") == "http.response.start":
+                    status.append(int(message.get("status") or 0))
+                await send(message)
+
             try:
-                await self.app(scope, watched, send)
+                await self.app(scope, watched, sent if ending else send)
             finally:
                 gone.set()  # the request is over: a tool call still running for it answers nobody
+            if ending and status and 200 <= status[0] < 300 and self._on_session_end is not None:
+                try:  # the chat ended: the machines it held are let go (openajar.environments.picking)
+                    self._on_session_end(ending)
+                except Exception:
+                    log.warning("the session-end hint failed", exc_info=True)
 
 
 def sdk_transport_security(hosts: Iterable[str]) -> TransportSecuritySettings:
@@ -415,6 +432,17 @@ def _session_hint(runtime: Runtime) -> Callable[[str], None]:
     return hint
 
 
+def _session_end(runtime: Runtime) -> Callable[[str], None]:
+    """A chat's MCP session ended: the environments service lets go of the machines it held."""
+    def ended(session: str) -> None:
+        envs = runtime.get("environments") if runtime.has("environments") else None
+        fn = getattr(envs, "session_ended", None)
+        if callable(fn):
+            fn(session)
+
+    return ended
+
+
 def build_app(
     runtime: Runtime,
     mcp: MCPServer,
@@ -434,7 +462,7 @@ def build_app(
     mcp_app = mcp.streamable_http_app(streamable_http_path=MCP_PATH, host=config.mcp_host,
                                       transport_security=sdk_transport_security(hosts))
     guarded = BearerAuth(mcp_app, config.mcp_token, accept=accept_token, bind=bind_token, explain=explain_token,
-                         on_session=_session_hint(runtime))
+                         on_session=_session_hint(runtime), on_session_end=_session_end(runtime))
     routes: list[tuple[str, ASGIApp]] = []
     if api_app is not None:
         routes += [(API_PREFIX, api_app), (SITES_PREFIX, api_app)]
