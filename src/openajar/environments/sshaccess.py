@@ -62,8 +62,7 @@ _ID_OK = re.compile(r"^[a-z0-9]{4,40}$")
 # A LocalCommand that prints a warning would run for every scp and rsync too.
 FORWARDS_COMMENT = ("# Port forwards (ssh -L, -R, -D) are off for this host and are ignored. For a dev server, "
                     "environment_port(port) gives a local link.")
-FORWARDS_WORDS = ("off: ssh -L, -R and -D do nothing on this host. For a dev server on the machine, "
-                  'tools_call(name="environment_port", arguments={"on": "<your on>", "port": 3000}) gives you a '
+FORWARDS_WORDS = ("off: ssh -L, -R and -D do nothing here. For a dev server, environment_port(port=3000) gives a "
                   "local http://127.0.0.1:<port>/ link")
 
 # The forced command of the agent's key: note the session (its own pid, which the asked command keeps
@@ -337,15 +336,12 @@ def ssh_field(home: Path, env: Environment) -> dict:
     host = alias(env.id)
     w = env.workdir or "/work"
     if included(home):
-        ssh, scp, rsync = "ssh", "scp", "rsync -az"
+        ssh, rsync = "ssh", "rsync -az"
     else:
         cfg = shown_path(config_path(home))
-        ssh, scp, rsync = f"ssh -F {cfg}", f"scp -F {cfg}", f"rsync -az -e 'ssh -F {cfg}'"
-    return {"host": host, "command": f"{ssh} {host}",
-            "examples": [f"{ssh} {host} 'cd {w} && git status'",
-                         f"{rsync} --exclude node_modules --exclude .git ./ {host}:{w}/",
-                         f"{scp} {host}:{w}/dist.tgz ."],
-            "port_forwards": FORWARDS_WORDS}
+        ssh, rsync = f"ssh -F {cfg}", f"rsync -az -e 'ssh -F {cfg}'"
+    return {"command": f"{ssh} {host}", "rsync": f"{rsync} --exclude node_modules --exclude .git ./ {host}:{w}/",
+            "port_forwards": FORWARDS_WORDS}  # scp and git go over `command`'s host as well
 
 
 # ------------------------------------------------------------------ the manager's side

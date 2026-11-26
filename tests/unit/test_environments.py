@@ -201,16 +201,16 @@ async def test_open_never_asks_then_rents_clones_and_is_ready(node):
     assert end.effect == "vm" and end.status == "ok"
     assert out["workdir"] == "/work/shop" and out["branch"] == "main" and out["repo"] == "example.test/me/shop"
     assert "lanes" not in out  # `on` reaches it: a lane's name in the result was taken for one (round 4)
-    assert out["machine"]["provider"] == "fake"
+    assert "provider" not in out["machine"] and out["machine"]["server_type"]  # environment() has the provider
     # the node's own live view, never a page of the web app (the public repository has none)
     assert set(out["links"]) == {"browser"} and "/environments/" not in str(out["links"]["browser"])
     # the agent finds its terminal without guessing: the tools it needs are named, and where the rest are
     # a Python repository's agent is not told to run npm (the id is random and may spell it)
     assert "npm" not in out["next"].replace(out["id"], "")
-    for words in ("calls without `on` go here", 'terminal_exec(cmd="git status") runs a command, in /work/shop too',
-                  "file_read", "file_edit", "proof=", "environment_pull_request(title)",
-                  "terminal_job_start(", "terminal_job_read", "in your list", 'tools_more("terminals")',
-                  'tools_more("studio")', "links.browser"):
+    for words in ("calls without `on` go here", 'terminal_exec(cmd="git status") runs a command in /work/shop',
+                  "file_read", "file_edit", "proof=", "environment_pull_request(title)", 'commit="<message>"',
+                  "close=true", "terminal_job_start(", "terminal_job_read", "In your list", 'tools_more("terminals")',
+                  'tools_more("ui_check")', "links.browser", "environment_upload()", "environment_download(path)"):
         assert words in out["next"], words
     # the VM is the environment's, its browser lane was made by the node, with the tunnel as its proxy
     rec = node["vms"].store.get(node["mgr"].get(out["id"]).vm_id)
@@ -568,7 +568,7 @@ async def test_environment_reads_ports_git_and_calls(node):
     assert st["id"] == out["id"] and st["state"] == "working"
     assert st["ports"] == [{"port": 3000, "process": "node", "link": None}]
     assert st["git"] == {"branch": "main", "ahead": 0, "dirty": 0, "pushed": [], "deleted": []}
-    assert st["calls"][0]["tool"] == "terminal_exec" and st["unsaved"] is None
+    assert st["calls"][0]["tool"] == "terminal_exec" and st.get("unsaved") is None
     assert st["calls"][0]["ok"] is True and st["calls"][0]["exit_code"] == 0
 
 

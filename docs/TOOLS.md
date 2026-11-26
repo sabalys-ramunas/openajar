@@ -176,7 +176,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`browsers_list`](#browsers_list) | accounts | read | Every account browser you may use on this node (the owner's, signed in to real accounts): id, kind, engine, state (cold, warming, warm, active, quarantined), proxy label, device (browsers on one device share one computer's fingerprint and proxy; null: a device of its own) and last use |
 | [`connector_status`](#connector_status) | connectors | read | The health of one connector operation on one surface, and its last run there |
 | [`connectors_list`](#connectors_list) | connectors | read | List installed connector operations: each one's tool (<site>_<op>; none for a learned profile operation, which only the profile sync runs), effect, version and contract hash, and the surfaces you can act as with it, each with its health (healthy, broken, held or unknown) |
-| [`environment`](#environment) | core | read | Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and the last 10 calls |
+| [`environment`](#environment) | core | read | Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), unsaved work, your note and the last 10 calls; what is empty is left out |
 | [`environment_app_restart`](#environment_app_restart) | terminals | read | Restart the app the repository's .openajar/environment.toml starts: its job and every process it started stop, then `start` runs again as at environment_open (the file as it is now) |
 | [`environment_checkpoint`](#environment_checkpoint) | core | read | A cheap undo point before a risky step, in seconds and at no cost: every repository under /work as it is now (tracked and new files git does not ignore), kept as git's refs/agentos/checkpoints/<n> |
 | [`environment_close`](#environment_close) | core | read | Stop or finish your environment, as the `keep` it was opened with says |
@@ -897,7 +897,7 @@ List installed connector operations: each one's tool (<site>_<op>; none for a le
 
 Toolset: `core`. Effect: `read`. Needs the `environments` service.
 
-Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and the last 10 calls. Cheap: call it to see if it is ready or what is left to push. It always lists your agent's open and saved ones (`open`, `saved`).
+Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), unsaved work, your note and the last 10 calls; what is empty is left out. Cheap: call it to see if it is ready or what is left to push. It always lists your agent's open ones (`open`) and saved ones.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -964,7 +964,7 @@ Delete saves and their disk snapshots (they bill each month): every save of `tit
 
 Toolset: `core`. Effect: `vm`. Needs the `environments` service.
 
-Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on instead of the user's laptop. It returns `on`, this machine's whole handle: keep it and pass on="<it>" on every call (not its id), since only calls that carry it reach the machine. A new title opens one; a saved one's title resumes it (`resumed`). localhost there is the VM. Nothing in it waits for a person. State starting: environment(on=...) waits for ready. links.browser is its live view, for the human; machine.bigger lists sizes and prices; `differs` says what is not as you asked. A private repo the node cannot read: approval_pending with a review_url for the human.
+Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on instead of the user's laptop. It returns `on`, the machine's handle: pass on="<it>" on every call (not its id); only calls that carry it reach the machine. A new title opens one; a saved one's title resumes it (`resumed`). localhost there is the VM; nothing in it waits for a person. Starting: environment(on=...) waits for ready. links.browser is its live view, for the human; machine.facts: its architecture, cores and toolchains; `differs`: what is not as you asked. A private repo the node cannot read: approval_pending with a review_url for the human.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

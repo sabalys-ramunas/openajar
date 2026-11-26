@@ -350,8 +350,13 @@ using your own machine on one node at once (a node has one provider, and a machi
 fixed server: several of them are fine, of both kinds, and environments and saves stay on the
 machine they were made on).
 
-An agent asks for a size by name, and the open's `machine` says what it got and what each bigger
-size would rent and cost (`machine.bigger`):
+An agent asks for a size by name, and the open's `machine` says what it got and, in one line, what each
+bigger size would rent and cost (`machine.bigger`). `machine.facts` is what the agent needs before its
+first command, read on the machine as it comes up: `arch`, `root` (and `sudo`), `cores` and `memory_gb`
+as a container sees them, `disk_free_gb`, and `tools` with each toolchain's version (python, pip, uv,
+node, npm, pnpm, go, rust, cargo, docker, make, gcc), `missing` for the ones it lacks. environment()
+gives the provider, the location and the bring-up's steps; it leaves out what the open already gave the
+chat (`facts`, `ssh`) and what is empty.
 
 | `size` | At least | On Hetzner | On docker | On Morph |
 |---|---|---|---|---|

@@ -22,7 +22,7 @@ async def test_a_save_removes_the_entry_and_the_resume_writes_a_new_one(node):  
     mgr.on_laptop = True
     out = await opened(node, keep="save")
     cfg = sshaccess.config_path(mgr.home)
-    assert f"Host openajar-{out['id']}" in cfg.read_text() and out["ssh"]["host"] == f"openajar-{out['id']}"
+    assert f"Host openajar-{out['id']}" in cfg.read_text() and out["ssh"]["command"].endswith(f"openajar-{out['id']}")
     old_key = (mgr.home / "ssh" / out["id"] / "id_ed25519.pub").read_text()
 
     closed = await node["call"]("environment_close")

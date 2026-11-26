@@ -8,6 +8,10 @@ All notable changes to openajar are recorded here. The format follows
 
 ### Added
 
+- `environment_open` gives the machine's facts in `machine.facts`: its architecture, whether you are root,
+  cores, memory and free disk (as a container sees them), and each toolchain with its version (python, pip,
+  uv, node, npm, pnpm, go, rust, cargo, docker, make, gcc), with `missing` for the ones it lacks. They are
+  read while the machine comes up, beside its other steps, so the open waits no longer.
 - `environment_pull_request(commit="<message>", close=true)` commits every change git does not ignore,
   pushes (on a new `openajar/<title>` branch when you are on the branch it opened on), opens the pull
   request with its proofs and closes the environment, in one call; `committed.files` lists what it
@@ -16,6 +20,11 @@ All notable changes to openajar are recorded here. The format follows
 
 ### Changed
 
+- `environment_open`'s result keeps what the agent needs next: `next` is about half as long, `machine` is
+  its size and facts with the bigger sizes in one line, `ssh` is the command and an `rsync` line, and
+  `links` has no note (environment() keeps it). `environment()` leaves out what is empty, what the open
+  already gave the chat (facts, ssh, lanes, when it was created and ready, the prepared machine) and the
+  bring-up's steps once the machine is ready.
 - Tool results are one line of JSON instead of indented by two: the same keys and values in about a fifth
   fewer characters.
 - `terminal_exec` returns stdout, stderr and exit_code, and any other field only when it applies (duration_s

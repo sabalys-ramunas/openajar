@@ -88,11 +88,9 @@ async def test_ready_writes_the_entry_and_the_result_says_how_to_use_it(local, u
     assert f'restrict,pty,command="{sshaccess.WRAPPER}" ssh-ed25519 {pub} {sshaccess.KEY_COMMENT}' in script
     # no Include in ~/.ssh/config yet: the command names the openajar config
     cfg = str(sshaccess.config_path(home))  # this node's home is not under HOME: the full path
-    assert out["ssh"] == {"host": f"openajar-{eid}", "command": f"ssh -F {cfg} openajar-{eid}",
-                          "examples": [f"ssh -F {cfg} openajar-{eid} 'cd /work/shop && git status'",
-                                       (f"rsync -az -e 'ssh -F {cfg}' --exclude node_modules --exclude .git ./ "
-                                       f"openajar-{eid}:/work/shop/"),
-                                       f"scp -F {cfg} openajar-{eid}:/work/shop/dist.tgz ."],
+    assert out["ssh"] == {"command": f"ssh -F {cfg} openajar-{eid}",
+                          "rsync": (f"rsync -az -e 'ssh -F {cfg}' --exclude node_modules --exclude .git ./ "
+                                    f"openajar-{eid}:/work/shop/"),
                           "port_forwards": sshaccess.FORWARDS_WORDS}
     # round 3 (T3): ssh -L did nothing and nothing said so; the block and the entry name environment_port
     assert "ssh -L" in out["ssh"]["port_forwards"] and "environment_port" in out["ssh"]["port_forwards"]
@@ -100,14 +98,18 @@ async def test_ready_writes_the_entry_and_the_result_says_how_to_use_it(local, u
     assert sshaccess.FORWARDS_COMMENT in entry and entry.index(sshaccess.FORWARDS_COMMENT) < entry.index(
         "ClearAllForwardings yes")
     assert "\u2014" not in out["ssh"]["port_forwards"] + sshaccess.FORWARDS_COMMENT
-    assert "You may also use your own shell: ssh -F" in out["next"] and "not in openajar's call log" in out["next"]
+    assert "Your own shell reaches it too: ssh.command" in out["next"] and "not in openajar's call log" in out["next"]
     assert "—" not in out["next"]
     # with the Include: plain ssh, and environment() says the same
     assert sshaccess.add_include(home)
     got = await local["call"]("environment")
+    assert "ssh" not in got  # environment_open gave it to this chat already, and its -F command still works
+    from openajar.environments.tools import told
+
+    told(local["mgr"]).clear()  # a node that restarted since: environment() says it once more, as it is now
+    got = await local["call"]("environment")
     assert got["ssh"]["command"] == f"ssh openajar-{eid}"
-    assert got["ssh"]["examples"][0] == f"ssh openajar-{eid} 'cd /work/shop && git status'"
-    assert got["ssh"]["examples"][1].startswith("rsync -az --exclude node_modules")
+    assert got["ssh"]["rsync"].startswith("rsync -az --exclude node_modules")
     # never in the rows that list environments
     assert all("ssh" not in row for row in got["open"])
 

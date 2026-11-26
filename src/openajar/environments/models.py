@@ -209,6 +209,7 @@ class Machine(BaseModel):
     size: str | None = None                   # small, medium, large, xlarge: the biggest of SIZES it has
     swap: str | None = None                   # what swap it has, in words (machine.SWAP_ON): "8 GB, compressed in memory (zram)"
     updates: str | None = None                # a keep "live" machine's security updates, in words (openajar.environments.updates)
+    facts: dict | None = None                 # arch, root, cores, memory, free disk, toolchains (openajar.environments.facts)
 
 
 class Environment(BaseModel):

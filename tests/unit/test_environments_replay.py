@@ -243,7 +243,7 @@ async def test_replay_off_keeps_nothing_and_says_nothing(node, shots):  # noqa: 
     await settled(mgr)
     assert await mgr.take_frame(env, "agent") == "off"
     assert frames(mgr, env) == [] and mgr.replay_store().calls(env.id) == []
-    assert (await node["call"]("environment"))["replay"] is None
+    assert "replay" not in await node["call"]("environment")
 
 
 async def test_environment_gives_the_agent_only_a_short_summary(node, shots):  # noqa: F811

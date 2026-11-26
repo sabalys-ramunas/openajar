@@ -28,6 +28,13 @@ from openajar.environments.routing import env_ref
 
 WAIT_MAX_S = 200.0  # a call never runs past about 240 s: a client gives up at 300 (openajar.core.progress)
 CALLS_SHOWN = 10
+# environment()'s keys that say nothing while they are empty (None, [] or {}): left out until they have a value
+# (a closed or failed machine, a failed save, a live machine's updates, a proof, a checkpoint)
+EMPTY_LEFT_OUT = ("closed_at", "closed_reason", "error", "error_code", "save_error", "last_call_at", "last_save",
+                  "unsaved", "watched", "note", "calls", "checkpoints", "logins", "proofs", "saved", "ports")
+# what environment_open gave and never changes while the machine is open: environment() of an open one
+# leaves it out (of a closed one it keeps it, with closed_at: how long it ran)
+GIVEN_AT_OPEN = ("lanes", "created_at", "ready_at", "agent")
 
 
 def _mgr(ctx: ToolContext) -> EnvironmentManager:
@@ -252,23 +259,83 @@ def _with_ssh(mgr: EnvironmentManager, env: Environment, out: dict) -> None:
         return
     out["ssh"] = ssh
     if "next" in out:
-        out["next"] += (f". You may also use your own shell: {ssh['command']}, and scp, rsync and git over it "
-                        "(ssh.examples); what you run there is not in openajar's call log")
+        out["next"] += (". Your own shell reaches it too: ssh.command, and ssh.rsync moves many files at once "
+                        "(not in openajar's call log)")
+
+
+def _bigger_words(bigger: list[dict]) -> str:
+    """machine.bigger in one line: each size with its CPUs, memory and price, and the call that opens one."""
+    def one(b: dict) -> str:
+        price = b.get("price_hourly_eur")
+        cost = f", EUR {price:g}/h" if price else ""
+        note = f"; {b['note']}" if b.get("note") else ""  # a dearer type here, a cheaper one there
+        return f"{b['size']} ({b.get('server_type')}, {b.get('cpu')} CPU, {b.get('memory_gb'):g} GB{cost}{note})"
+
+    return (", ".join(one(b) for b in bigger) +
+            f': environment_open(title=<a new title>, size="{bigger[0]["size"]}") opens a bigger machine')
+
+
+def _machine_brief(mgr: EnvironmentManager, env: Environment, bigger: list[dict] | None) -> dict:
+    """The machine as environment_open gives it: its size, what it costs when it costs, the facts an agent
+    needs before its first command (openajar.environments.facts) and the bigger sizes in one line.
+    environment() has the provider and the rest."""
+    m = env.machine
+    out: dict = {"size": m.size or m.server_type, "server_type": m.server_type, "cpu": m.cpu,
+                 "memory_gb": m.memory_gb}
+    if m.size is None or m.size == m.server_type:
+        out.pop("size")
+    if env.price_hourly_eur:
+        out["price_hourly_eur"] = env.price_hourly_eur
+    if m.swap and not m.swap.startswith("none"):
+        out["swap"] = m.swap
+    if m.updates:
+        out["updates"] = m.updates
+    out.update(mgr.machine_notes(env))  # fell_back: another type had room, and what it costs
+    if m.facts:
+        out["facts"] = m.facts
+    if bigger:
+        out["bigger"] = _bigger_words(bigger)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def told(mgr: EnvironmentManager) -> dict[str, set[str]]:
+    """What an environment_open result already gave the holder of each machine (its ssh, its facts), so
+    environment() leaves it out. In memory: after a node restart environment() says it once more."""
+    if not hasattr(mgr, "_told"):
+        mgr._told = {}  # type: ignore[attr-defined]
+    return mgr._told  # type: ignore[attr-defined]
+
+
+def _open_next(ctx: ToolContext, env: Environment, handle: str) -> str:
+    """What to do next with a ready machine: the tools in the list, how `on` works, and how the work ends."""
+    w = env.workdir
+    return ("Give the human links.browser, the live view of this machine's browser (T3 Code: preview_open it). "
+            f"In your list: file_read, file_edit and file_write (a relative path starts in {w}); "
+            f'terminal_exec(cmd="git status") runs a command in {w} (a read inside a pipeline, like grep or sed -n, '
+            "is fine there); terminal_job_start(cmd=<a dev server or a long build>) runs past any call's 200 s, and "
+            "terminal_job_read(until_port=3000 or until_exit=true) waits for it. " + _on_words(ctx, handle) +
+            ' The other terminal tools: tools_more("terminals"); page checks: tools_more("ui_check"). '
+            "localhost in browser_navigate is this machine; browser_screenshot(proof=\"...\") keeps a shot for the "
+            "human. Done: environment_pull_request(title, commit=\"<message>\", close=true) commits, pushes a new "
+            "branch, opens the pull request and closes (give the human its url); or push yourself and call "
+            "environment_pull_request(title), then environment_close() unless the human asked to keep it open. "
+            "environment_port(3000) gives the human a link to a dev server. Nothing here waits for a person; a "
+            "delete or a force push of a branch this environment did not create is refused. Files: "
+            "environment_upload() brings your own checkout, environment_download(path) brings files back")
 
 
 def _open_result(ctx: ToolContext, mgr: EnvironmentManager, env: Environment, handle: str,
                  bigger: list[dict] | None = None, *, opened: str = "new", applied: dict | None = None,
                  differs: list[str] | None = None) -> dict:
+    """environment_open's result: what the agent needs next and no more (S4-12: it was about 4,000
+    characters). environment() has the rest: the provider, the bring-up's steps, the calls, git."""
     s = mgr.summary(env)
-    machine = {**env.machine.model_dump(), "price_hourly_eur": env.price_hourly_eur, "bigger": bigger or [],
-               **mgr.machine_notes(env)}  # fell_back: another type had room, and what it costs
-    if bigger:
-        machine["next"] = (f"environment_open(title=<a new title>, size=\"{bigger[0]['size']}\") opens a bigger "
-                           "machine")
+    links = _links(ctx, env)
+    links.pop("browser_note", None)  # environment() says how long links last
     out = {"id": env.id, "title": env.title, "opened": opened, "state": "ready" if env.state == "ready" else env.state,
            "on": handle,
-           "workdir": env.workdir, "repo": env.repo, "branch": env.branch, "machine": machine,
-           "expires_at": s["expires_at"], "links": _links(ctx, env), "keep": env.keep}  # no lane names: `on` is the way in
+           "workdir": env.workdir, "repo": env.repo, "branch": env.branch, "machine": _machine_brief(mgr, env, bigger),
+           "expires_at": s["expires_at"], "links": links, "keep": env.keep}  # no lane names: `on` is the way in
     if differs:
         out["applied"], out["differs"] = applied or {}, differs
     if env.resumed:
@@ -276,25 +343,7 @@ def _open_result(ctx: ToolContext, mgr: EnvironmentManager, env: Environment, ha
     out.update(mgr.prepared_view(env))  # prepared and app (openajar.environments.preparing)
     app = env.app or {}
     if env.state == "ready":
-        out["next"] = ("Give the human links.browser, the live view of this environment's browser; if your client "
-                       "can open a page beside the chat (T3 Code: preview_open), open it there. "
-                       "file_read, file_edit and file_write work on files, not cat or sed (a relative path starts in "
-                       f'{env.workdir}); terminal_exec(cmd="git status") runs a command, in {env.workdir} too '
-                       "(cwd=\"sub/folder\" starts under it), and terminal_job_start(cmd=<the dev server's or the "
-                       "long build's command>) runs one in the background past any call's 200 s (terminal_job_read "
-                       "reads its output). They are in your list; " + _on_words(ctx, handle) + " The other "
-                       "terminal tools: tools_more(\"terminals\"). "
-                       "http://localhost:<port> in browser_navigate and in ui_check (tools_more(\"studio\")) is the "
-                       "machine's own port; browser_screenshot(proof=\"...\") keeps a shot with a link for the human. "
-                       "Push a branch, environment_pull_request(title) opens its pull request (give the human the url), then "
-                       "environment_close() as your last call unless the human asked to keep the machine open. "
-                       "environment_port(3000) gives the human a link to a dev server. "
-                       "Nothing here waits for a person, a push to any branch included; a delete or a force "
-                       "push of a branch this environment did not create is refused, so push your work to a new "
-                       "branch")
-        # code from the agent's own checkout, uncommitted work included (openajar.environments.uploads)
-        out["next"] += ('. Code in your own checkout: environment_upload() gives a link and the '
-                        "commands that pack and send it")
+        out["next"] = _open_next(ctx, env, handle)
         if env.resumed:
             out["next"] = ("Resumed: read resumed.note (git, files, services) and resumed.missing first. " + out["next"])
         out["next"] += _keep_next(env)
@@ -305,6 +354,10 @@ def _open_result(ctx: ToolContext, mgr: EnvironmentManager, env: Environment, ha
         elif app:
             out["next"] = f"The app did not come up: read app.why and app.log_tail and fix it. {out['next']}"
         _with_ssh(mgr, env, out)
+        given = told(mgr)[env.id] = set()
+        given.update(k for k in ("ssh",) if k in out)
+        if env.machine.facts:
+            given.add("facts")
     if opened in ("attached", "taken_over"):
         if opened == "taken_over":
             words = (f"Taken over: another chat of your agent held it and made no call for at least "
@@ -336,13 +389,12 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
                            wait_s: float = 240, keep: str | None = None, signins: bool | None = None,
                            take_over: bool = False, network: str | None = None) -> dict:
     """Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on
-    instead of the user's laptop. It returns `on`, this machine's whole handle: keep it and pass
-    on="<it>" on every call (not its id), since only calls that carry it reach the machine. A new
-    title opens one; a saved one's title resumes it (`resumed`). localhost there is the VM. Nothing
-    in it waits for a person. State starting: environment(on=...) waits for ready.
-    links.browser is its live view, for the human; machine.bigger lists sizes and prices; `differs`
-    says what is not as you asked. A private repo the node cannot read: approval_pending with a
-    review_url for the human.
+    instead of the user's laptop. It returns `on`, the machine's handle: pass on="<it>" on every call
+    (not its id); only calls that carry it reach the machine. A new title opens one; a saved one's
+    title resumes it (`resumed`). localhost there is the VM; nothing in it waits for a person.
+    Starting: environment(on=...) waits for ready. links.browser is its live view, for the human;
+    machine.facts: its architecture, cores and toolchains; `differs`: what is not as you asked. A
+    private repo the node cannot read: approval_pending with a review_url for the human.
 
     Args:
         title: A few words people see, like "Black Friday page"; it names the computer. Without it,
@@ -550,7 +602,9 @@ def _family_lists(ctx: ToolContext, mgr: EnvironmentManager, here: Environment |
     open_, now, binding = [], mgr._clock(), caller.binding(ctx)
     for e in mine:
         row = {"title": e.title, "repo": e.repo, "state": e.shown_state(now), "last_call_at": mgr.summary(e)["last_call_at"]}
-        if (here is not None and e.id == here.id) or (is_session(binding) and e.binding == binding):
+        if here is not None and e.id == here.id:  # environment() shows it in full above: its row only marks it
+            row = {"id": e.id, "title": e.title, "this_chat": True}
+        elif is_session(binding) and e.binding == binding:
             row = {"id": e.id, **row, "this_chat": True}
         else:
             row["use"] = mgr.use_words(e, now, session=is_session(binding))
@@ -583,9 +637,9 @@ async def _wait_ready(mgr: EnvironmentManager, env: Environment) -> Environment:
 
 async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     """Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch,
-    ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and
-    the last 10 calls. Cheap: call it to see if it is ready or what is left to push. It always lists
-    your agent's open and saved ones (`open`, `saved`).
+    ahead, dirty, pushed, pull_requests), proofs (fresh links), unsaved work, your note and the last
+    10 calls; what is empty is left out. Cheap: call it to see if it is ready or what is left to push.
+    It always lists your agent's open ones (`open`) and saved ones.
 
     Args:
         on: The on environment_open gave. Without it, a client with a session id sees its own.
@@ -611,6 +665,18 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     out = await mgr.detail(env, calls=CALLS_SHOWN)
     out.pop("viewer", None)
     out.pop("commands", None)
+    out["machine"] = {k: v for k, v in (out.get("machine") or {}).items() if v is not None}
+    given = told(mgr).get(env.id, set()) if env.open else set()
+    if "facts" in given:
+        out["machine"].pop("facts", None)
+    if env.open:
+        for key in GIVEN_AT_OPEN:
+            out.pop(key, None)
+        if set(out.get("prepared") or {}) <= {"used", "why"} and not (out.get("prepared") or {}).get("used"):
+            out.pop("prepared", None)  # only the open's proposal of a .openajar/environment.toml
+        bringup = out.get("bringup") or {}
+        if env.state == "ready" and bringup.get("ok") and not bringup.get("running"):
+            out.pop("bringup", None)  # how it came up: environment_open's time, and the owner's timings
     out["links"] = _links(ctx, env)
     git = out.get("git") or {}
     git["pushed"], compare = _with_compare(env, git.get("pushed") or [])
@@ -619,15 +685,24 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     out["proofs"] = _proofs(mgr, env)
     if (recording := mgr.recording_view(env)) is not None:
         out["recording"] = recording  # openajar.environments.recording: one runs now
-    out["replay"] = mgr.replay_summary(env)  # {frames, since, bytes}: the owner watches it, not the agent
+    replay = mgr.replay_summary(env)  # {frames, since, bytes}: the owner watches it, not the agent
+    if replay and replay.get("frames"):
+        out["replay"] = replay
     if env.pull_requests:
         git["pull_requests"] = env.pull_requests
     if env.resumed:
         out["resumed"] = env.resumed
     out["note"] = env.note
     out.update(_family_lists(ctx, mgr, env))
-    if (ssh := mgr.ssh_of(env)) is not None:
+    if "ssh" not in given and (ssh := mgr.ssh_of(env)) is not None:
         out["ssh"] = ssh
+    net = out.get("network") or {}
+    if (net.get("policy") == "full" and not net.get("blocked") and not net.get("secrets")
+            and not set(net) - {"policy", "allowed", "blocked", "secrets"}):
+        out.pop("network", None)  # nothing narrowed, refused or routed (a limited one, an exit place are shown)
+    for key in EMPTY_LEFT_OUT:
+        if key in out and out[key] in (None, [], {}):
+            out.pop(key)
     if handle_env(on) == env.id:  # it came with its handle: the caller holds it, so it may see it again
         out["on"] = " ".join(str(on).split())
     if out.get("machine_gone"):

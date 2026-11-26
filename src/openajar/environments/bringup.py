@@ -283,6 +283,21 @@ class BringUp:
 
             self.store.update(env.id, noted)
 
+    async def _facts(self, env: Environment) -> None:
+        """What the agent needs to know about the machine (openajar.environments.facts), in its record."""
+        from openajar.environments import facts
+
+        try:
+            res = await self.envs().exec(env.terminal_lane, facts.PROBE, timeout_s=facts.PROBE_S)
+            found = facts.parse(str(res.stdout or ""))
+        except Exception:  # noqa: BLE001 - only a convenience: the machine works without its facts
+            return
+        if found:
+            def noted(e: Environment) -> None:
+                e.machine.facts = found
+
+            self.store.update(env.id, noted)
+
     async def _set_up_work(self, env: Environment, steps: Steps, *, tools: bool = True) -> None:
         """The tunnels first (the browser's traffic and the clone through the git gateway go over them),
         then the browser, the clone and the rest at once: each is a few seconds to a minute of its own.
@@ -290,7 +305,8 @@ class BringUp:
         check found no pnpm) and, in local mode, the agent's own ssh (openajar.environments.sshaccess).
         A resume waits for the browser and the tools first: its services start in it."""
         early = [asyncio.ensure_future(steps.run("apt ready", self._apt_ready(env))),
-                 asyncio.ensure_future(steps.run("swap", self._swap(env)))]
+                 asyncio.ensure_future(steps.run("swap", self._swap(env))),
+                 asyncio.ensure_future(steps.run("facts", self._facts(env)))]
         if tools:
             early.append(asyncio.ensure_future(steps.run("tools top-up", self._top_up(env))))
         if self.ssh_wanted():

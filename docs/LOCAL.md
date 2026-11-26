@@ -122,7 +122,8 @@ that computer's work needs. All of it is in [ENVIRONMENTS.md](ENVIRONMENTS.md#si
 ## Your own shell: ssh openajar-<id>
 
 In local mode an agent can also use its own shell on the VM: `ssh openajar-<id>`, `scp`, `rsync` and
-git over ssh, the way it works on the laptop. `environment_open` and `environment()` give the commands in `ssh` (`host`, `command`, `examples`).
+git over ssh, the way it works on the laptop. `environment_open` gives the commands in `ssh` (`command`, and `rsync` to send a
+checkout or many files at once; `environment()` gives them again after a node restart).
 
 - When an environment is ready, openajar makes a key for it and writes a host entry to
   `~/.openajar/ssh/config`: `Host openajar-<id>`, the VM's address, user root, that key with
