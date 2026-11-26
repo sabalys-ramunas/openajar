@@ -88,6 +88,7 @@ async def test_ready_writes_the_entry_and_the_result_says_how_to_use_it(local, u
     [script] = local["ssh"].authorized
     pub = (home / "ssh" / eid / "id_ed25519.pub").read_text().split()[1]
     assert f'restrict,pty,command="{sshaccess.WRAPPER}" ssh-ed25519 {pub} {sshaccess.KEY_COMMENT}' in script
+    assert f"mkdir -p {sshaccess.WRAPPER.rsplit('/', 1)[0]} ~/.ssh {sshaccess.LOG_DIR}\nchmod 700 {sshaccess.LOG_DIR}" in script
     # no Include in ~/.ssh/config yet: the command names the openajar config
     cfg = str(sshaccess.config_path(home))  # this node's home is not under HOME: the full path
     assert out["ssh"] == {"command": f"ssh -F {cfg} openajar-{eid}",
@@ -379,6 +380,7 @@ def _wrapper(tmp_path) -> tuple[Path, Path]:
     """The forced command with its folders under tmp_path, run here with the system's sh."""
     logs, sessions = tmp_path / "log", tmp_path / "run"
     text = sshaccess.AGENT_SSH.replace(sshaccess.LOG_DIR, str(logs)).replace(sshaccess.SESSIONS, str(sessions))
+    logs.mkdir(mode=0o700)  # as authorize_script makes it
     path = tmp_path / "agent-ssh"
     path.write_text(text)
     path.chmod(0o755)
@@ -548,3 +550,12 @@ async def test_the_last_commands_are_read_before_the_machine_goes(local, monkeyp
     monkeypatch.setattr(mgr, "ssh_machine_run", machine)
     await local["call"]("environment_close", on=out["on"])
     assert reads and any(c.tool == "ssh" and c.summary == "make release" for c in mgr.get(out["id"]).calls)
+
+
+def test_a_long_command_runs_whole_and_is_written_down_cut(tmp_path):
+    wrapper, logs = _wrapper(tmp_path)
+    long = "echo done; : " + "a" * 5000
+    r = _ssh(wrapper, long)
+    assert (r.returncode, r.stdout) == (0, b"done\n")
+    _, cmds, _ = _read(logs)
+    assert [len(c.command) for c in cmds] == [sshaccess.LOG_CMD_MAX] * 2 and long.startswith(cmds[1].command)

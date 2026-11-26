@@ -91,7 +91,9 @@ FORWARDS_WORDS = ("off: ssh -L, -R and -D do nothing here. For a dev server, env
 # refused), write the command to LOG_DIR (`S` at its start; `E` at its end with its exit status), then run
 # it as sshd would: a login shell, the sftp server (scp uses SFTP now), or the command through the user's
 # shell (rsync, git, a plain command). It runs as a child, not exec'd, so its end and exit status are
-# known; the session's exit status is the command's (one killed by a signal gives 128 + its number). No
+# known; the session's exit status is the command's (one killed by a signal gives 128 + its number). It
+# starts few processes (a date at each end, base64 once): LOG_DIR is made 0700 by authorize_script, so a
+# line is one builtin printf. No
 # signal is trapped, so a dropped connection ends a terminal session as it would without this script
 # (the kernel hangs up the session's leader, then its foreground group); for a session with a terminal a
 # watcher writes the end then, with `-` for the unknown exit status. The node reads LOG_DIR into its
@@ -112,10 +114,15 @@ if [ -f {PAUSED} ]; then
   exit 126
 fi
 d={LOG_DIR}
-note() {{ ( umask 077; mkdir -p "$d" && printf '%s\\n' "$1" >> "$d/calls" ) 2>/dev/null; }}
+note() {{ printf '%s\\n' "$1" >> "$d/calls"; }} 2>/dev/null
 now() {{ date +%s.%N 2>/dev/null || date +%s; }}
 t0=$(now)
-b=$(printf '%s' "$c" | head -c {LOG_CMD_MAX} | base64 | tr -d '\\n')
+b=
+if [ -n "$c" ]; then
+  if [ ${{#c}} -le {LOG_CMD_MAX} ]; then b=$(printf '%s' "$c" | base64 -w0 2>/dev/null)
+  else b=$(printf '%s' "$c" | head -c {LOG_CMD_MAX} | base64 -w0 2>/dev/null); fi
+  [ -n "$b" ] || b=$(printf '%s' "$c" | head -c {LOG_CMD_MAX} | base64 | tr -d '\\n')
+fi
 note "S $$ $t0 $b"
 if [ -t 0 ]; then
   ( trap '' HUP INT QUIT TERM
@@ -269,7 +276,7 @@ def authorize_script(public_key: str) -> str:
     """Run on the machine by the node: the forced command, and the agent's key in authorized_keys in
     place of any earlier one (a resumed save still has the last machine's)."""
     line = f'restrict,pty,command="{WRAPPER}" {public_key.strip()} {KEY_COMMENT}'
-    return (f"set -eu\numask 077\nmkdir -p {WRAPPER.rsplit('/', 1)[0]} ~/.ssh\n"
+    return (f"set -eu\numask 077\nmkdir -p {WRAPPER.rsplit('/', 1)[0]} ~/.ssh {LOG_DIR}\nchmod 700 {LOG_DIR}\n"
             f"cat > {WRAPPER}.new <<'OPENAJAR_AGENT_SSH'\n{AGENT_SSH.rstrip()}\nOPENAJAR_AGENT_SSH\n"
             f"chmod 755 {WRAPPER}.new && mv {WRAPPER}.new {WRAPPER}\n"
             "f=~/.ssh/authorized_keys\ntouch \"$f\"\n"
