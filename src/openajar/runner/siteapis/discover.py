@@ -192,6 +192,8 @@ def parse_outline(text: str) -> tuple[Node, bool]:
         level = line.attr("level")
         node = Node(line.role, name=line.name or "", text=value, parent=parent,
                     level=int(level) if level and level.isdigit() else None)
+        if line.url is not None:  # `link "Next" [ref=e3] -> /next`
+            node.url = line.url
         parent.children.append(node)
         stack.append(node)
     return root, cut

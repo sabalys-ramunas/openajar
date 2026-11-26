@@ -110,8 +110,8 @@ async def browser_navigate(ctx: ToolContext, *, on: str, url: str,
 
 async def browser_snapshot(ctx: ToolContext, *, on: str, main_only: bool = False) -> str:
     """Read the browser's active tab as an accessibility outline: roles, names and text, with a ref
-    like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), and a
-    (hint: ...) on unnamed icon buttons. About as many tokens as the page has text, at most about
+    like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), a link's
+    target after "->", and a (hint: ...) on unnamed icon buttons. About as many tokens as the page has text, at most about
     10,000; a screenshot costs far more and has no refs. To see what an action changed, pass
     snapshot="delta" to browser_act instead. A dialog that freezes the page shows instead.
 

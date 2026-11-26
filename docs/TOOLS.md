@@ -166,7 +166,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`browser_screenshot`](#browser_screenshot) | core | read | A PNG of what the browser's active tab shows now |
 | [`browser_scroll`](#browser_scroll) | browser | read | Move further down the page with the real wheel: a few notches, at the browser's own pace, as a person keeps reading |
 | [`browser_set_readiness`](#browser_set_readiness) | workspaces | draft | Record a browser's login state once the owner says so: ready (the owner logged in), needs_login, or needs_attention with a short note saying what is wrong (a code was asked, a warning appeared, the account is locked) |
-| [`browser_snapshot`](#browser_snapshot) | core | read | Read the browser's active tab as an accessibility outline: roles, names and text, with a ref like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), and a (hint: ...) on unnamed icon buttons |
+| [`browser_snapshot`](#browser_snapshot) | core | read | Read the browser's active tab as an accessibility outline: roles, names and text, with a ref like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), a link's target after "->", and a (hint: ...) on unnamed icon buttons |
 | [`browser_tabs`](#browser_tabs) | core | read | The browser's open tabs and popups: which one is active (every browser tool acts on it) and which opened which |
 | [`browser_task`](#browser_task) | worker | draft | Hand browser work to a cheap worker on the node: it drives the browser toward `goal` and you get back one honest result, instead of paying for every step |
 | [`browser_upload`](#browser_upload) | accounts | draft | Attach inbox files (from browser_file_put) to a file field: `ref` is either the file input or the button that opens the file chooser ("Add photo", "Select from computer"); the node clicks it like a person and answers the chooser |
@@ -774,7 +774,7 @@ Record a browser's login state once the owner says so: ready (the owner logged i
 
 Toolset: `core`. Effect: `read`. Needs the `interaction` service.
 
-Read the browser's active tab as an accessibility outline: roles, names and text, with a ref like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), and a (hint: ...) on unnamed icon buttons. About as many tokens as the page has text, at most about 10,000; a screenshot costs far more and has no refs. To see what an action changed, pass snapshot="delta" to browser_act instead. A dialog that freezes the page shows instead.
+Read the browser's active tab as an accessibility outline: roles, names and text, with a ref like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), a link's target after "->", and a (hint: ...) on unnamed icon buttons. About as many tokens as the page has text, at most about 10,000; a screenshot costs far more and has no refs. To see what an action changed, pass snapshot="delta" to browser_act instead. A dialog that freezes the page shows instead.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

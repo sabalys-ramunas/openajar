@@ -147,7 +147,7 @@ async def check_lines(page: Page, report: SignalReport | Any) -> list[str]:
             continue
         ref = f"c{len(shown) + 1}"
         shown[ref] = check
-        lines.append(f'- checkbox "{check.name}" [ref={ref}] [cursor=pointer]')
+        lines.append(f'- checkbox "{check.name}" [ref={ref}]')
         if solver_on:
             lines.append(f"- text: a site's check on this browser. Call {CHALLENGE_TOOL} once (toolset browser): it "
                          f"waits, clicks {ref} once, then asks the owner's solving service, then your human")

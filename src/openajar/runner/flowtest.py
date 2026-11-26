@@ -171,7 +171,8 @@ def _attrs(flags: tuple[str, ...]) -> dict[str, str]:
 
 def parse_outline(text: str, title: str = "") -> El:
     """An outline (browser_snapshot's text) as the element tree the reference resolver reads:
-    role, accessible name, [attributes], `: text` (a text box's value), `/url:` as href."""
+    role, accessible name, [attributes], `: text` (a text box's value), ` -> /path` (or an older `/url:`
+    line) as href."""
     root = El("document", title)
     stack: list[tuple[int, El]] = [(-1, root)]
     for raw in text.splitlines():
@@ -192,6 +193,8 @@ def parse_outline(text: str, title: str = "") -> El:
         _start, end = line.attrs_span or (len(raw), len(raw))
         tail = raw[end:].strip()
         el = El(line.role, line.name or "", attrs=_attrs(line.attrs))
+        if line.url is not None:  # `link "Next" [ref=e3] -> /next`
+            el.attrs["href"] = line.url
         if tail.startswith(":") and tail != ":":
             words = _unquote(tail[1:])
             if line.role in VALUE_ROLES:

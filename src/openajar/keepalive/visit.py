@@ -52,6 +52,7 @@ from openajar.keepalive.sites import Entry
 from openajar.node import egress
 from openajar.node import sites as node_sites
 from openajar.node.claims import ACT, Holder
+from openajar.node.snapshot import parse_line
 
 log = logging.getLogger("openajar.keepalive.visit")
 
@@ -89,8 +90,8 @@ class Node:
 
 
 def outline_nodes(text: str) -> list[Node]:
-    """The actionable nodes of a snapshot outline, in page order, with a link's address (its `/url:`
-    child line) when the outline shows one."""
+    """The actionable nodes of a snapshot outline, in page order, with a link's address (` -> /path` on
+    its line, or an older outline's `/url:` child line) when the outline shows one."""
     nodes: list[Node] = []
     stack: list[tuple[int, int]] = []  # (indent, index in nodes) of open ref nodes
     for line in text.splitlines():
@@ -114,7 +115,7 @@ def outline_nodes(text: str) -> list[Node]:
         ref = _REF.search(m["rest"] or "")
         if ref is None:
             continue
-        nodes.append(Node(ref.group(1), m["role"], (m["name"] or "").replace('\\"', '"')))
+        nodes.append(Node(ref.group(1), m["role"], (m["name"] or "").replace('\\"', '"'), parse_line(line).url))
         stack.append((pad, len(nodes) - 1))
     return nodes
 
