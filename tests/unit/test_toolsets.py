@@ -82,7 +82,11 @@ CORE_MAX_TOOLS = 30  # the environment loop (28) and the two meta tools: docs/de
 # the open's id once. Measured 7,013 for 30 tools, plus about 2%.
 # 7,175 for environment_port's ports and same_numbers (2026-11-22, about 25 tokens, its description cut to make
 # room): a page whose code calls its API on another localhost port broke silently behind a one-port link
-CORE_MAX_TOKENS = 7175
+# 7,265 for file_edit's edits and environment_pull_request's commit, push and close (2026-11-26, about 90 tokens
+# after cutting their descriptions and terminal_exec's, terminal_job_read's and environment_open's): each saves
+# whole turns of a task (seven file_edit calls for one feature; commit, push, pull request and close as four),
+# and a turn re-reads the whole list, so they pay for themselves at the first use
+CORE_MAX_TOKENS = 7265
 
 CORE_TOOLS = {
     "environment_open", "environment", "environment_save", "environment_close", "environment_upload",

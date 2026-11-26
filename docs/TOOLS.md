@@ -1058,15 +1058,16 @@ List recent events on this node (newest first) with their deliveries: what happe
 
 Toolset: `core`. Effect: `exec`. Needs the `envs` service.
 
-Replace exact text in a file. `old` must occur once, with its whitespace, unless replace_all; else nothing changes and the error says how many times it occurs.
+Replace exact text in a file. `old` must occur once, with its whitespace, unless replace_all; else nothing changes and the error says how many times it occurs. `edits` makes several changes in one call, in order, all or none.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `on` | `str \| None` | no (default None) | The on environment_open gave. |
 | `path` | `str` | yes | A relative one starts at the repository. |
-| `old` | `str` | yes | The exact text. |
-| `new` | `str` | yes | Its replacement. |
+| `old` | `str \| None` | no (default None) | The exact text. |
+| `new` | `str \| None` | no (default None) | Its replacement. |
 | `replace_all` | `bool` | no (default False) | Every occurrence. |
+| `edits` | `list[dict] \| None` | no (default None) | Several changes instead: [{"old": ..., "new": ...}, ...]. |
 
 ## file_read
 

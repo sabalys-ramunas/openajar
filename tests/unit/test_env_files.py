@@ -178,6 +178,28 @@ async def test_edit_replaces_one_exact_match_and_refuses_several_or_none(lane):
         await tool("file_edit")(ctx, on="ws/bench", path="app.js", old="let", new="let")
 
 
+async def test_several_edits_in_one_call_apply_in_order_all_or_none(lane):
+    """gron's runs took seven file_edit turns for one feature: `edits` makes them one call, in order, and
+    a change that does not apply leaves the file as it was."""
+    ctx, repo = lane
+    (repo / "app.js").write_text("const a = 1;\nconst b = 1;\nconsole.log(a, b);\n")
+    with pytest.raises(InvalidRequest, match="edit 2 of 2: old was not found .* Nothing was changed"):
+        await tool("file_edit")(ctx, on="ws/bench", path="app.js",
+                                edits=[{"old": "const a = 1;", "new": "const a = 2;"}, {"old": "const z", "new": "x"}])
+    assert (repo / "app.js").read_text() == "const a = 1;\nconst b = 1;\nconsole.log(a, b);\n"
+    out = await tool("file_edit")(ctx, on="ws/bench", path="app.js", edits=[
+        {"old": "const a = 1;", "new": "const a = 2;"},
+        {"old": "const a = 2;\nconst b", "new": "const a = 3;\nconst b"},  # sees the edit before it
+        {"old": "const", "new": "let", "replace_all": True}])
+    assert (repo / "app.js").read_text() == "let a = 3;\nlet b = 1;\nconsole.log(a, b);\n"
+    assert out["replaced"] == 4 and [e["replaced"] for e in out["edits"]] == [1, 1, 2]
+    for bad in ([], [{"old": "a"}], [{"old": "a", "new": "b", "path": "x"}], "a -> b"):
+        with pytest.raises(InvalidRequest):
+            await tool("file_edit")(ctx, on="ws/bench", path="app.js", edits=bad)
+    with pytest.raises(InvalidRequest, match="not both"):
+        await tool("file_edit")(ctx, on="ws/bench", path="app.js", old="let", new="var", edits=[{"old": "a", "new": "b"}])
+
+
 async def test_an_edit_does_not_write_over_a_file_that_changed_meanwhile(lane, monkeypatch):
     ctx, repo = lane
     if not any((p / "sha256sum").exists() for p in map(__import__("pathlib").Path, ["/usr/bin", "/bin",

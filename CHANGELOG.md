@@ -22,6 +22,9 @@ All notable changes to openajar are recorded here. The format follows
   (they keep a call alive while it sends progress; 120 s on any other client), so a 7-minute build is two
   reads instead of four. A job still running when the wait ends comes back as the last lines of its output,
   with where the skipped part starts.
+- `file_edit` takes several changes to one file in one call: `edits=[{"old": ..., "new": ...}, ...]`, applied in
+  order, all or none (an edit that does not apply leaves the file as it was, and says which one). `old` and
+  `new` work as before.
 - A terminal, file or browser result names its environment (`environment: {id, title}`) once per handle
   (or session) and machine, on the first call, not on every call.
 
