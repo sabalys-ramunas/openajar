@@ -201,7 +201,8 @@ def _open_next(ctx: ToolContext, env: Environment, handle: str) -> str:
             "localhost in browser_navigate is this machine; browser_screenshot(proof=\"...\") keeps a shot for the "
             "human. Done: environment_pull_request(title, commit=\"<message>\", close=true) commits, pushes a new "
             "branch, opens the pull request and closes (give the human its url); or push yourself and call "
-            "environment_pull_request(title), then environment_close() unless the human asked to keep it open. "
+            "environment_pull_request(title), then environment_close() (it answers in seconds; a save goes on in the "
+            "background), or environment_close(keep_open=true) when the human asked to keep it open. "
             "environment_port(3000) gives the human a link to a dev server. Nothing here waits for a person; a "
             "delete or a force push of a branch this environment did not create is refused. Files: "
             "environment_upload() brings your own checkout, environment_download(path) brings files back")

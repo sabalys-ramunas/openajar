@@ -112,6 +112,7 @@ async def node(tmp_path, monkeypatch):
     mgr = EnvironmentManager(home, runtime=rt, settings=EnvSettings(default_keep="none"))
     mgr.repo_probe = readable_repo
     mgr.slot_poll_s, mgr.slot_wait_s, mgr.ready_wait_s = 0.01, 0.05, 0.05  # a full node, a starting machine: short waits
+    mgr.close_wait_s = 60.0  # a close's whole result; test_environments_closing pins the answer in seconds
     rt.register("environments", mgr)
     grant, token = policy.issue(subject={"id": "agent-1"}, workspaces=["*"], ceiling=Effect.COMMIT,
                                 specials={"vm": {}, "exec": {}})

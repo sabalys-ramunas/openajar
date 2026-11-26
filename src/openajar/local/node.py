@@ -115,7 +115,9 @@ pushes first, close=true closes after), and environment_port(port) \
 gives the human http://127.0.0.1:<p>/ for a dev server. \
 Stopping for the day: environment_close(note="what is next"), then tell the human how to come back \
 ("say: continue <title> in openajar"); environment_save(note) before a risky step. Task done and nobody asked \
-to keep the machine open: environment_close() is your last call, whatever its keep. environment_close(forget=true) \
+to keep the machine open: environment_close() is your last call, whatever its keep (it answers in seconds; a save \
+goes on). Asked to leave it open, or a build runs on for a later chat: environment_close(keep_open=true), and the next \
+chat's environment_open(title) takes it at once. environment_close(forget=true) \
 ends it for good, saves included; environment_forget(title) deletes saves that are done with.
 
 The browser loop: browser_navigate, then browser_snapshot reads the page as an outline where each element you \

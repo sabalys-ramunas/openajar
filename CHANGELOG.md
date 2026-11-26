@@ -39,6 +39,12 @@ All notable changes to openajar are recorded here. The format follows
   `openajar send` and `openajar fetch` in every Claude Code profile, so an agent with nobody to click allow is
   not stopped on them. rsync and scp keep asking: both can run a command on your computer.
 
+- `environment_close(keep_open=true)`: leave the machine as it is (jobs and servers run on) and let it
+  go, so the next chat's `environment_open(title)` takes it at once. It closes later by its keep.
+- `environment_open(title, read_only=true)`: any chat of the agent reads a held machine's jobs and files
+  (`terminal_jobs`, `terminal_job_read`, `file_read`, `environment()`) without taking it. Nothing else
+  runs with that `on`, and its calls do not count as the holder's.
+
 ### Changed
 
 - `environment_open`'s result keeps what the agent needs next: `next` is about half as long, `machine` is
@@ -98,6 +104,24 @@ All notable changes to openajar are recorded here. The format follows
 - A job's reader ends as soon as it has sent a finished job's end, and a read waiting for a job's end answers
   before the job's files on the machine are removed. `environment()` asks the machine for git and ports at
   once, and a call asks the visibility filter about its own tool only.
+- `environment_close` of a kept environment (keep "save", the default) answers in seconds with
+  `state: "closing"`, instead of holding the call while the whole disk is snapshotted (31 to 200 s on
+  Hetzner). The snapshot and the delete go on in the background on the node, so the title can always be
+  resumed, and nothing is lost on the way: the machine is deleted only once the save reads back whole; a
+  node that is killed or restarted during the save finds the close on its record and saves it again on
+  start (the services the snapshot had stopped come back on a resume); a save that fails keeps the
+  machine, gives it back as ready and tells you. `environment()` shows the save's step and its end.
+- `environment_open` of a title whose last chat's close is still saving waits for that save and resumes
+  from it, never a second machine from an older save. With `wait_s=0`, or past 150 s, it says
+  `environment_not_ready` and opens nothing: call it again in a minute.
+- The next chat continues on the same machine as soon as the chat that held it has really ended, instead
+  of being refused for 10 minutes after the old chat's last call. The evidence: the agent said
+  `environment_close(keep_open=true)` (the person asked to leave it open, or a build runs on for a later
+  chat), the chat's MCP session ended, or the stdio bridge that carried its handle exited (`openajar mcp`
+  lets go of the machines its chat opened). Two chats that are both live are still refused.
+- `environment_in_use` says first how to get that machine (take over now, from when, or at once when
+  its chat lets it go), then how to read it, and last that another title starts a new machine without
+  the work.
 
 ## [0.8.1] - 2026-11-27
 

@@ -1316,7 +1316,7 @@ What the agent does:
 | `environment_pull_request(title, body, base, draft, commit, close)` | opens the pull request for a branch this environment pushed, with the node's GitHub token, and returns its `url`; `commit` commits and pushes first, `close` closes after (see below) |
 | `environment_port(port)`, `environment_port(ports=[...], same_numbers=true)` | a link on your own computer to a server on the VM, or several with the VM's own port numbers (see [Ports](#ports)) |
 | `environment_checkpoint(note)`, `environment_rollback(checkpoint)` | a cheap undo with git (see [Checkpoints](#checkpoints)) |
-| `environment_close(discard, final, note, forget)` | refuses with `unsaved_work` while any repository under `/work` has work that is not on a remote (changed or new files, commits on any branch, stashes); then deletes the VM, its terminal and its browser; `machine` says `deleted` only once the provider has no such server (`deleting` while the node still deletes it). `saves` says what became of the saves; `note` and `forget` are in [Keeping an environment](#keeping-an-environment) |
+| `environment_close(discard, final, note, forget, keep_open)` | a kept one (keep "save") answers in seconds with `state: "closing"` while the save and the delete go on ([Closing in seconds](#keeping-an-environment)); a single-use one refuses with `unsaved_work` while any repository under `/work` has work that is not on a remote (changed or new files, commits on any branch, stashes); then deletes the VM, its terminal and its browser; `machine` says `deleted` only once the provider has no such server (`deleting` while the node still deletes it). `saves` says what became of the saves; `note` and `forget` are in [Keeping an environment](#keeping-an-environment); `keep_open=true` leaves it as it is and lets it go, so the next chat's `environment_open(title)` takes it at once |
 
 The agent's default tool list is this loop and nothing else: `environment_open`, `environment`,
 `environment_save`, `environment_close`, `environment_upload`, `environment_download`, the terminal
@@ -1413,14 +1413,37 @@ shows it. Only calls that carry it reach the machine: the agent keeps the `on` f
   session too: its calls without `on` go to the one it opened last, and its own id or `env/<id>`
   works as `on`.
 
-The title of a live machine another chat holds is `environment_in_use`, with the fix: open your own
-with another title, like "<title> 2". Once the holder has made no call for `take_over_minutes` (10,
-in `environments.toml`), `environment_open(title, take_over=true)` gives the machine to the new chat
+The title of a live machine another chat holds is `environment_in_use`. Its words say first how to
+get that machine, then how to read it, and last that another title ("<title> 2") is a new machine
+without the work. Once the holder has made no call for `take_over_minutes` (10, in
+`environments.toml`), `environment_open(title, take_over=true)` gives the machine to the new chat
 with a fresh handle (`opened: "taken_over"`), and says the earlier chat's work is on it. The old
 handle stops working (`no_environment`, saying it was taken over), and the move counts as a call, so
 the earlier chat cannot take it straight back. Without `take_over` it is refused, so taking a machine
-is always deliberate. A machine kept live and let go (`environment_close` with keep "live") is
-nobody's: its title gets it back at once, with a new handle. The repository may be left out; the
+is always deliberate.
+
+A chat that has really ended does not hold its machine for those 10 minutes. On evidence that it
+ended, never on silence, its machine is let go and the next chat's `environment_open(title)` takes it
+at once (`opened: "attached"`), with its work, its jobs and its servers as they were:
+
+- the agent said so: `environment_close(keep_open=true)`, when the person asked to leave the machine
+  open or a long build runs on for a later chat. Nothing on it stops, and it closes later by its keep
+  (idle saves a kept one);
+- the chat's MCP session ended (its client's `DELETE`);
+- the stdio bridge that carried the chat's handle exited (`openajar mcp`, `openajar mcp-bridge`): it
+  sends `environment_close(on=..., keep_open=true)` for each machine it opened before it exits;
+- the chat's own close failed to save, so the machine stays ("Closing in seconds", under Keeping an
+  environment).
+
+Until another chat takes it, the old handle still works. Two chats that are both live are still
+refused: the one-chat rule (docs/PRINCIPLES.md) holds. A machine kept live and let go
+(`environment_close` with keep "live") is nobody's too, and its old handle stops at once.
+
+Reading is not holding. `environment_open(title, read_only=true)` gives any chat of the agent a
+read-only `on` for a live machine, held or not: `environment()`, `file_read`, `terminal_jobs` and
+`terminal_job_read` work with it, any other call is refused (`environment_in_use`, nothing ran), its
+calls do not count as the holder's (its quiet time and the idle rule go on), and the holder keeps the
+machine. A new chat asked "is the build done?" reads the job's output this way at once. The repository may be left out; the
 same title with another repository is `environment_already_open`, whose fix is another title. What
 an attach could not give as asked (keep, hours, size, ref) is in `differs`, with the values it has in
 `applied`. With the title of a saved one it resumes it into a new machine leased to the resumer
@@ -1977,13 +2000,39 @@ node.
 - Stopping for the day: `environment_close(note="what is next")` on a kept one saves with that
   note (it comes back in `resumed.note` and `environment()`), then deletes the VM. Its result has
   `saved` and `pause`, what the wait costs and how long a resume takes ("saved: about EUR 0.02 a
-  month, resumes in about a minute"). `environment_save(note=...)` saves without closing, before
-  a risky step.
+  month, resumes in about a minute"), when the save ends within the call's first seconds; else it
+  answers `state: "closing"` and the save goes on (below). `environment_save(note=...)` saves
+  without closing, before a risky step.
+- Leaving it open for the next chat: `environment_close(keep_open=true)` (see "Use it from an agent"
+  above).
 - On one kept running, `environment_close()` only lets go of it, unless `final=true`.
 - Done for good: `environment_close(forget=true)` deletes the VM and every save of its title (with
   unpushed work only together with `discard=true`).
 - `environment_close(discard=true)` makes no save, and its `saves` says so: `made` is null and
   `left` lists the earlier saves that stay.
+
+**Closing in seconds.** An agent's close of a kept one waits at most 2 seconds, then answers
+`state: "closing"` while the node goes on in the background: the file part, then the disk snapshot
+(31 to 200 s on Hetzner), then the delete. Nothing is lost on the way, and the snapshot is always
+made, so the title can always be resumed:
+
+- the close is on the record first (state `closing`). A node killed or stopped during the save finds
+  it on start and saves it again on its next pass, its link brought back first; what the snapshot
+  had stopped (the services, the containers) is kept on the record too, so the save after the
+  restart still starts them on a resume;
+- the machine is deleted only after the save reads back whole, as every delete (no delete without
+  positive evidence);
+- a save that fails gives the machine back as `ready` with `save_error`, let go (its title gets it at
+  once in any chat), and the owner is told; the reaper tries again later;
+- `environment(on=...)` shows `background` (`doing`, `step`, `since`, `seconds`) while it runs, then
+  the end: `closed`, saved as which save, or the failed save and what to do;
+- `environment_open` of the title while its save runs waits for it (up to 150 s, in the call's
+  progress) and then resumes from that save, or gets the machine back if the save failed: never a
+  second machine from an older save. With `wait_s=0`, or past the wait, it is `environment_not_ready`
+  and nothing is opened: call it again in a minute.
+
+A single-use close (keep "none") answers when it is done, as before: its `unsaved_work` check runs
+first, and a delete takes seconds.
 
 **Saved, in the web app.** Under Computers, on the Environments tab, Saved lists each save: the title, repository and
 branch, when it was saved, the snapshot's size and what it costs a month, and the agent's note
@@ -2211,7 +2260,7 @@ Not on it:
 | `no_environment` | a call without `on` in a chat with no environment | the agent calls `environment_open(title=...)` first, or names an account browser with `on` |
 | `which_environment` | a call without the machine's handle: no `on` from a client with no session id, or a title or an id in `on` | the agent passes the `on` its environment_open gave, or opens its own |
 | `environment_already_open` | the title names an open environment with another repository | the agent picks another title |
-| `environment_in_use` | another chat of the agent holds the live machine with this title | the agent opens its own with another title; `take_over=true` once the holder has been quiet for `take_over_minutes` |
+| `environment_in_use` | another chat of the agent holds the live machine with this title (or a read-only `on` was used for more than reading) | `take_over=true` once the holder has been quiet for `take_over_minutes`, at once with no `take_over` when its chat let it go (`keep_open=true`, its connection ended); `read_only=true` reads its jobs and files meanwhile; another title only for a separate machine |
 | `saved_by_earlier_grant` | the title is a computer the agent had under an earlier agent grant of this computer (openajar 0.8.0 and before) | `openajar environments adopt`, then `--yes`; the agent then opens the same title |
 | `environment_not_ready` | the environment is starting, or its link is down (a restart, a dropped connection, this computer's address moved) and the node is bringing it back | wait a minute; `openajar environments show ID`, and `openajar logs --level warn --since 10m` if it does not come back |
 | `machine_gone`, or `state: "gone"` | the machine stopped for good: the provider says, twice, that its container or server no longer exists or is dead; one that only stopped is started again, unless it stopped right after each of 3 starts in 30 minutes ("Costs and the reaper"). On your own machine: the container was removed there, or the machine was taken out with `machine remove` | the agent opens the same title again and gets a new machine; if it happens often, `docker ps -a` or the Hetzner console, and `openajar logs --level warn --since 30m` |

@@ -187,8 +187,6 @@ async def test_hetzner_lists_a_saves_snapshots_by_label():
 # ---- a close that takes long goes on in the background ----
 
 async def test_a_slow_close_says_still_working_and_finishes_in_the_background(node, monkeypatch):  # noqa: F811
-    from openajar.core import progress
-
     await opened(node, keep="save")
     cloud = node["cloud"]
     release = asyncio.Event()
@@ -199,13 +197,13 @@ async def test_a_slow_close_says_still_working_and_finishes_in_the_background(no
         return await made(*a, **kw)
 
     cloud.create_snapshot = slow
-    monkeypatch.setattr(progress, "LONG_CALL_S", 0.2)
+    monkeypatch.setattr(node["mgr"], "close_wait_s", 0.2)  # a close of a keep "save" one answers after this
     first = await node["call"]("environment_close")
     assert first["state"] == "closing" and "background" in first["next"] and "discard=true" in first["next"]
     seen = await node["call"]("environment")
-    assert seen["background"].startswith("closing")
+    assert seen["background"]["doing"] == "closing" and seen["background"]["step"]
     release.set()
-    monkeypatch.setattr(progress, "LONG_CALL_S", 30.0)
+    monkeypatch.setattr(node["mgr"], "close_wait_s", 30.0)
     again = await node["call"]("environment_close")  # joins the running close, never a second save
     assert again["state"] == "closed" and again["saved"]["snapshot"] is not None
     assert len(cloud.snapshots) == 1

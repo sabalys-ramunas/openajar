@@ -226,6 +226,8 @@ async def node(tmp_path, monkeypatch):
     monkeypatch.setattr(bringup, "Tunnel", FakeTunnel)
     mgr = EnvironmentManager(home, runtime=rt, settings=EnvSettings(allow_keep_live=True))
     mgr.repo_probe = readable_repo
+    # these tests read a close's whole result (its save); test_environments_closing pins the answer in seconds
+    mgr.close_wait_s = 60.0
     monkeypatch.setattr(mgr, "_machine_root", lambda env: str(cloud.disk(vms.store.get(env.vm_id).provider_id)))
     told: list[tuple[str, str]] = []
 

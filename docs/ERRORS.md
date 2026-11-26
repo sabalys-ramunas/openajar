@@ -60,7 +60,7 @@ carries one of these codes:
 | [`environment_full`](#environment_full) | The node already runs as many machines as it allows at once (environments.toml max_live, 3 by default; one still being deleted counts). vms.toml max_live is never below it: one count. Nothing was opened. | yes, after 60 s |
 | [`environment_in_use`](#environment_in_use) | The chat that opened the live machine with this title holds it (with no session id, it may be this chat). Nothing was opened. take_over=true moves it once that chat made no call for take_over_minutes (10). | no |
 | [`environment_limit`](#environment_limit) | Opening or extending it would pass a node limit (it never asks a person): the longest life (8 hours), the biggest size, or the month's budget (EUR 50). The message says which. Machines at once is environment_full. | no |
-| [`environment_not_ready`](#environment_not_ready) | This chat has an environment, but the call cannot reach it right now: it is starting or closing, or its link is down (a restart, a dropped connection, a new address) and the node is bringing it back. Nothing ran. | yes, after 30 s |
+| [`environment_not_ready`](#environment_not_ready) | This chat has an environment, but the call cannot reach it right now: it is starting or closing (from environment_open: its save still runs), or its link is down and the node is bringing it back. Nothing ran. | yes, after 30 s |
 | [`error`](#error) | Something failed that has no more specific code. | no |
 | [`export_failed`](#export_failed) | A workspace export could not be written. | yes, once the cause is fixed |
 | [`export_refused`](#export_refused) | The workspace export or import cannot go ahead as asked. Nothing was changed. | no |
@@ -685,7 +685,7 @@ The node already runs as many machines as it allows at once (environments.toml m
 
 The chat that opened the live machine with this title holds it (with no session id, it may be this chat). Nothing was opened. take_over=true moves it once that chat made no call for take_over_minutes (10).
 
-- **Agent:** Do not retry the same call. If you opened it, use its on: environment(on=...) waits for ready. Else open your own with another title. take_over=true only when the message says it is quiet and that chat is done.
+- **Agent:** Do not retry the same call. take_over=true once the message says it works. read_only=true reads its jobs and files without taking it. If you opened it, use its on. Use another title only for a separate machine: it lacks this work.
 - **You:** Nothing to fix: `openajar environments list` shows who has which. take_over_minutes in environments.toml sets the quiet time.
 - **Retry:** no
 - **Raised by:** `openajar.environments.errors.EnvironmentInUse`
@@ -701,9 +701,9 @@ Opening or extending it would pass a node limit (it never asks a person): the lo
 
 ## environment_not_ready
 
-This chat has an environment, but the call cannot reach it right now: it is starting or closing, or its link is down (a restart, a dropped connection, a new address) and the node is bringing it back. Nothing ran.
+This chat has an environment, but the call cannot reach it right now: it is starting or closing (from environment_open: its save still runs), or its link is down and the node is bringing it back. Nothing ran.
 
-- **Agent:** Call environment(on="<your on>") with the on your environment_open gave: it waits up to a minute for ready (the node starts a tunnel again within a minute), then call again. Do not open another environment for this.
+- **Agent:** Call environment(on="<your on>"): it waits up to a minute for ready, then call again (from environment_open: call it again in a minute, and it resumes that save). Do not open another environment for this.
 - **You:** If it does not come back, `openajar environments show ID` shows its state, and `openajar logs --level warn --since 10m` why the tunnel does not start.
 - **Retry:** yes, after 30 s
 - **Raised by:** `openajar.environments.errors.EnvironmentNotReady`

@@ -329,7 +329,7 @@ fix = "Nothing to fix: a title names one computer. `openajar environments list` 
 
 [environment_in_use]
 meaning = "The chat that opened the live machine with this title holds it (with no session id, it may be this chat). Nothing was opened. take_over=true moves it once that chat made no call for take_over_minutes (10)."
-agent = "Do not retry the same call. If you opened it, use its on: environment(on=...) waits for ready. Else open your own with another title. take_over=true only when the message says it is quiet and that chat is done."
+agent = "Do not retry the same call. take_over=true once the message says it works. read_only=true reads its jobs and files without taking it. If you opened it, use its on. Use another title only for a separate machine: it lacks this work."
 fix = "Nothing to fix: `openajar environments list` shows who has which. take_over_minutes in environments.toml sets the quiet time."
 
 [environment_full]
@@ -345,8 +345,8 @@ agent = "Ask for fewer hours or a smaller size, as the message says, or tell the
 fix = "Raise the limit the message names with `openajar environments allow --max-hours H`, `--max-size S` or `--monthly-eur E` (vms.toml holds the VM limits too), or close environments with `openajar environments close ID`."
 
 [environment_not_ready]
-meaning = "This chat has an environment, but the call cannot reach it right now: it is starting or closing, or its link is down (a restart, a dropped connection, a new address) and the node is bringing it back. Nothing ran."
-agent = "Call environment(on=\"<your on>\") with the on your environment_open gave: it waits up to a minute for ready (the node starts a tunnel again within a minute), then call again. Do not open another environment for this."
+meaning = "This chat has an environment, but the call cannot reach it right now: it is starting or closing (from environment_open: its save still runs), or its link is down and the node is bringing it back. Nothing ran."
+agent = "Call environment(on=\"<your on>\"): it waits up to a minute for ready, then call again (from environment_open: call it again in a minute, and it resumes that save). Do not open another environment for this."
 fix = "If it does not come back, `openajar environments show ID` shows its state, and `openajar logs --level warn --since 10m` why the tunnel does not start."
 retryable = true
 retry_after = 30

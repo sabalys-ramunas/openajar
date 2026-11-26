@@ -29,6 +29,9 @@ from typing import Any
 log = logging.getLogger("openajar.environments")
 
 SERVICE = "environments"
+# the routed call came with a read-only handle (openajar.environments.picking.READ_ONLY_TOOLS): set by route(),
+# read by after(), in the same call's context
+READING: contextvars.ContextVar[bool] = contextvars.ContextVar("openajar_env_reading", default=False)
 
 # tools with no `on` whose handler finds the lane (a new environment's env/<id>, a job's or a shell's
 # lane) and authorizes on it: a special held for some lanes only (the `environments` special openajar
@@ -226,7 +229,9 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
             kwargs["on"] = svc.resolve(binding(session, grant_id), kind, family)
         return None
     if on:
-        env = svc.reach(on, binding(session, grant_id), family)
+        from openajar.environments.picking import READ_ONLY_TOOLS
+
+        env = svc.reach(on, binding(session, grant_id), family, read_ok=tool in READ_ONLY_TOOLS)
         if env is None:
             if "/" in on:
                 return None
@@ -255,6 +260,8 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
     caller = (hashlib.sha256(" ".join(on.split()).encode()).hexdigest() if is_handle(on)
               else binding(session, grant_id))  # the handle itself is never kept, as the node keeps only its sha256
     _name_it.set(_first_naming(caller, env.id))
+    reads = getattr(svc, "reads_only", None)
+    READING.set(bool(on) and callable(reads) and reads(env, on))  # a reader's calls are not the holder's (after)
     kwargs["on"] = env.browser_lane if kind == "browser" else env.terminal_lane
     links = getattr(svc, "_desk_links", None)  # the desktop brings the browser forward (openajar.environments.desklink)
     if links is not None:
@@ -319,10 +326,11 @@ def after(runtime: Any, tool: str, lane_id: str | None, kwargs: dict[str, Any], 
     if svc is None:
         return
     code = result.get("exit_code") if isinstance(result, dict) else None
+    reader = {"reader": True} if READING.get() else {}  # a read-only handle's call: listed, not the holder's use
     try:
         svc.record_call(lane_id, tool, ok=ok, summary=_summary(tool, kwargs), scrub=scrub,
                         exit_code=code if isinstance(code, int) else None,
-                        error=error.split(":", 1)[0].strip() if error else None)
+                        error=error.split(":", 1)[0].strip() if error else None, **reader)
     except Exception:
         log.exception("could not record %s on %s", tool, lane_id)
 

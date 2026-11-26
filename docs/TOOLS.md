@@ -200,7 +200,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`environment`](#environment) | core | read | Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), unsaved work, your note and the last 10 calls; what is empty is left out |
 | [`environment_app_restart`](#environment_app_restart) | terminals | read | Restart the app the repository's .openajar/environment.toml starts: its job and every process it started stop, then `start` runs again as at environment_open (the file as it is now) |
 | [`environment_checkpoint`](#environment_checkpoint) | core | read | A cheap undo point before a risky step, in seconds and at no cost: every repository under /work as it is now (tracked and new files git does not ignore), kept as git's refs/agentos/checkpoints/<n> |
-| [`environment_close`](#environment_close) | core | read | Stop or finish your environment, as the `keep` it was opened with says |
+| [`environment_close`](#environment_close) | core | read | Your last call: finish your environment as its `keep` says, in seconds |
 | [`environment_download`](#environment_download) | core | exec | A file or a folder under /work, to your own computer: a one-use .tar.gz link (15 minutes) |
 | [`environment_forget`](#environment_forget) | terminals | read | Delete saves and their disk snapshots (they bill each month): every save of `title`, or one save_id |
 | [`environment_open`](#environment_open) | core | vm | Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on instead of the user's laptop |
@@ -949,15 +949,16 @@ A cheap undo point before a risky step, in seconds and at no cost: every reposit
 
 Toolset: `core`. Effect: `read`. Needs the `environments` service.
 
-Stop or finish your environment, as the `keep` it was opened with says. Saved: it is saved (`pause` says what it costs and how fast it resumes), then the VM is deleted; its title resumes it. Live: only let go (final=true deletes it). Single use: the VM is deleted, refused with unsaved_work while work is not pushed (push, or discard=true if the user agreed). A long save goes on in the background (state closing).
+Your last call: finish your environment as its `keep` says, in seconds. Saved: state closing while the node saves it, then deletes the VM; its title resumes it. Live: only let go (final=true deletes it). Single use: deleted, refused with unsaved_work while work is not pushed (push, or discard=true if the user agreed).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `on` | `str \| None` | no (default None) | The on environment_open gave. |
-| `discard` | `bool` | no (default False) | Delete it even with work that is not pushed (no save). |
+| `discard` | `bool` | no (default False) | Delete it even with unpushed work (no save). |
 | `final` | `bool` | no (default False) | A live one: delete it too. |
-| `note` | `str \| None` | no (default None) | A saved one: what you did and what is next, for the next chat (resumed.note). |
+| `note` | `str \| None` | no (default None) | For the next chat (resumed.note). |
 | `forget` | `bool` | no (default False) | Done for good: the VM and every save of its title go. |
+| `keep_open` | `bool` | no (default False) | Leave it running; the next chat takes it at once. |
 
 ## environment_download
 
@@ -997,8 +998,9 @@ Your own cloud computer: a VM with a terminal, a browser and the repo, to build 
 | `wait_s` | `float` | no (default 240) | Seconds to wait for ready, 0 to 200. |
 | `keep` | `str \| None` | no (default None) | save (default: saved when idle or closed, its title resumes it), none (deleted when done), live (kept running if allowed). |
 | `signins` | `bool \| None` | no (default None) | false: saves keep no sign-ins. |
-| `take_over` | `bool` | no (default False) | Take a machine another chat of yours holds but has not used for 10 minutes, once that chat is done with it. |
+| `take_over` | `bool` | no (default False) | Take a machine another chat of yours holds and left unused 10 minutes, once it is done. |
 | `network` | `str \| None` | no (default None) | limited or none (only narrows the node's). |
+| `read_only` | `bool` | no (default False) | Only read a held machine's jobs and files. |
 
 ## environment_port
 

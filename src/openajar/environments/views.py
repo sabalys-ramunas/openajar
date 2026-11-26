@@ -213,9 +213,9 @@ class Views:
         """EnvDetail of the contract, and what environment() returns to an agent. A machine that stopped for good
         (openajar.environments.liveness) shows as state gone, with `machine_gone`, and nothing is asked of it."""
         repos, ports = None, None
-        if env.gone_at is None and env.open and env.state != "starting" and env.vm_id and not self.link_down(env.id):  # type: ignore[attr-defined]
-            repos, ports = await asyncio.gather(  # two commands on the machine, at once
-                self.git_repos(env), self.ports(env) if env.state == "ready" else _none([]))
+        # nothing is asked of a machine that is starting or being saved and closed (a snapshot may pause its disk)
+        if env.gone_at is None and env.state == "ready" and env.vm_id and not self.link_down(env.id):  # type: ignore[attr-defined]
+            repos, ports = await asyncio.gather(self.git_repos(env), self.ports(env))  # two commands on the machine, at once
             if repos is None and env.state == "ready" and await self.machine_gone(env, cause="environment()"):  # type: ignore[attr-defined]
                 env = self.store.get(env.id)  # type: ignore[attr-defined]
         if env.gone_at is not None:
@@ -244,9 +244,9 @@ class Views:
         out["bringup"] = timings.view(self, env)  # each step of its bring-up and its seconds
         if (link := self.link_view(env)) is not None:  # type: ignore[attr-defined]  (Relink: it dropped, or came back)
             out["link"] = link
-        busy = self.in_background(env.id)  # type: ignore[attr-defined]  (Saving, on the same manager)
+        busy = self.background_view(env.id)  # type: ignore[attr-defined]  (Closing, on the same manager)
         if busy:
-            out["background"] = f"{busy}: an agent's environment_{'close' if busy == 'closing' else 'save'} goes on"
+            out["background"] = busy  # {doing: closing or saving, step, since, seconds}
         return out
 
     def _gone_detail(self, env: Environment, *, calls: int) -> dict:

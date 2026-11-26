@@ -41,6 +41,7 @@ from openajar.environments.bringup import BringUp
 from openajar.environments.browserproxy import BrowserProxies
 from openajar.environments.caller import binding_of, grant_family
 from openajar.environments.checkpoints import Checkpoints
+from openajar.environments.closing import Closing
 from openajar.environments.downloads import Downloads
 from openajar.environments.errors import (
     EnvironmentFailed,
@@ -153,7 +154,7 @@ def check_ref(ref: str | None) -> str | None:
     return ref
 
 
-class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downloads, Pausing, Saving, Activity,
+class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploads, Downloads, Pausing, Saving, Activity,
                          SshAccess, Updates, Network, BrowserProxies, Preparing, PrepBuild, WarmPool, Replay,
                          Checkpoints, Watching, Waking, Recording, Fleet, Logins, Liveness, Relink, Reaping):
     """The environments service. Which environment a call means and attaching by title (Picking), its
@@ -419,10 +420,13 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
 
     def record_call(self, lane_id: str, tool: str, *, ok: bool, summary: str = "",
                     scrub: list[str] | tuple[str, ...] = (), exit_code: int | None = None,
-                    error: str | None = None, at: datetime | None = None, chat: str | None = None) -> None:
+                    error: str | None = None, at: datetime | None = None, chat: str | None = None,
+                    reader: bool = False) -> None:
         """One call on an environment's lane, for environment()'s last calls: `ok` is the tool's own
         answer, `exit_code` a command's (terminal_exec), `error` the code of a refusal or a failure. `at`:
-        when it started, for one read later (the agent's own ssh, sshaccess), and `chat`, who held it then."""
+        when it started, for one read later (the agent's own ssh, sshaccess), and `chat`, who held it then. A
+        `reader`'s call (a read-only handle) is listed, and is not the holder's use: its quiet time and the
+        idle rule go on."""
         found = self.lane_env(lane_id)
         if found is None:
             return
@@ -433,7 +437,8 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
         def change(env: Environment) -> bool:
             if not env.open:
                 return False
-            env.last_call_at = max(call.at, env.last_call_at) if env.last_call_at else call.at
+            if not reader:
+                env.last_call_at = max(call.at, env.last_call_at) if env.last_call_at else call.at
             env.calls.append(call)
             del env.calls[:-CALLS_KEPT]
             if env.unsaved_noticed and ok:
@@ -571,12 +576,17 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
             if not env.open:
                 return env
             if env.keep == "save" and not discard and env.state == "ready":
+                env = self._mark_closing(env.id, reason)  # on the record: a node killed meanwhile saves it on start
                 try:
                     saved = await self.save_env(env, kind="save", reason=reason, then_delete=True)
                 except (SaveFailed, SaveLimit) as e:
-                    await self._tell_failed(env, e.message)
+                    await self._tell_failed(self._unmark_closing(env.id), e.message)  # the machine is kept, and works on
                     raise
+                except Exception:
+                    self._unmark_closing(env.id)
+                    raise  # cancelled (the node stops): it stays closing, and the node saves it on start
                 reason = f"{reason}, saved as {saved.id}"
+                self.store.update(env_id, lambda e: setattr(e, "closed_reason", reason))  # its record says which save
             elif not discard and env.state == "ready":
                 repos = await self.git_repos(env)
                 if repos is None:

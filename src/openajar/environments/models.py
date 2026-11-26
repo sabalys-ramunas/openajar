@@ -198,11 +198,12 @@ class Push(BaseModel):
 
 
 class Handoff(BaseModel):
-    """Another chat took the environment over (environment_open with its title and take_over=true):
-    the chat that had it is told so on its next call."""
+    """Another chat took the environment over (environment_open with its title and take_over=true, or the
+    title of one its chat let go): the chat that had it is told so on its next call."""
     binding: str                              # the chat that lost it
     at: datetime
     lease: str | None = None                  # the hash of the handle it held (openajar.environments.picking)
+    let_go: bool = False                      # that chat had let it go (keep_open=true, its connection ended)
 
 
 class Machine(BaseModel):
@@ -257,6 +258,9 @@ class Environment(BaseModel):
     pushed: list[Push] = Field(default_factory=list)
     unsaved_noticed: bool = False             # the owner was told it has unsaved work and will not close idle
     handoffs: list[Handoff] = Field(default_factory=list)  # chats it was taken from, newest last
+    # sha256 of the read-only handles other chats of the family got (environment_open(read_only=true)): they
+    # read its jobs and files, and nothing else (openajar.environments.picking), newest last
+    readers: list[str] = Field(default_factory=list)
     # The branches it created on the remote (pushed first, not there before): the only existing branches
     # it may delete or force-push (openajar.git.gateway). Kept with the record, so a restart keeps them.
     own_branches: list[str] = Field(default_factory=list)
@@ -279,6 +283,9 @@ class Environment(BaseModel):
     # files git lists on the disk that the last files-only save did not hold (openajar.environments.savecheck): the
     # machine is kept until a save holds them or the owner closes it, past any grace (openajar.vms.reaping)
     save_unheld: list[str] | None = None
+    # what a save stopped for its disk snapshot (services, containers), kept until a save is made: a node killed
+    # mid snapshot leaves them stopped, and the save after its restart still starts them on a resume
+    save_stopped: dict | None = None
     keep_signins: bool = True                 # a save holds its browser's sign-ins (openajar.environments.signins)
     pull_requests: list[dict] = Field(default_factory=list)  # environment_pull_request opened (url, number, branch)
     # Its network (openajar.environments.networking), as it opened: the level, the names of the secrets
