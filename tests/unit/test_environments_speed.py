@@ -373,3 +373,84 @@ async def test_a_setup_that_fails_stops_the_tunnels_beside_it(node, monkeypatch)
     assert time.monotonic() - t < 2.0                               # the tunnels were not waited for
     assert "tunnel start" in [n for n, _ in seen] and "tunnel end" not in [n for n, _ in seen]
 
+
+# ------------------------------------------------------------------ the clouds: one connection to their API
+
+
+@pytest.mark.parametrize("which", ["hetzner", "digitalocean", "morph"])
+async def test_a_cloud_keeps_one_client_for_its_calls_and_closes_it(monkeypatch, which):
+    import httpx
+
+    from openajar.vms import keptclient
+
+    made: list[httpx.AsyncClient] = []
+
+    class Counted(httpx.AsyncClient):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            made.append(self)
+
+    monkeypatch.setattr(keptclient.httpx, "AsyncClient", Counted)
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert req.headers["Authorization"] == "Bearer tok-SECRET"
+        return httpx.Response(200, json={})
+
+    if which == "hetzner":
+        from openajar.vms.hetzner import HetznerProvider as P
+    elif which == "digitalocean":
+        from openajar.vms.digitalocean import DigitalOceanProvider as P
+    else:
+        from openajar.vms.morph import MorphProvider as P
+    p = P("tok-SECRET", transport=httpx.MockTransport(handler))
+    await asyncio.gather(p._call("GET", "/a"), p._call("GET", "/b"))
+    await p._call("GET", "/c")
+    assert len(made) == 1 and not made[0].is_closed  # three calls, two at once, one client
+    await p.aclose()
+    assert made[0].is_closed
+    await p._call("GET", "/d")
+    assert len(made) == 2  # a call after the close opens a new one
+    await p.aclose()
+
+
+async def test_the_node_closes_the_clouds_connection_when_it_stops(tmp_path):
+    from openajar.vms.provider import FakeProvider
+
+    class Closing(FakeProvider):
+        closed = False
+
+        async def aclose(self):
+            Closing.closed = True
+
+    vms, envs, _ = _bare_vms(tmp_path, provider=Closing())
+    await vms.shutdown()
+    await envs.shutdown()
+    assert Closing.closed
+
+
+async def test_hetzner_asks_after_an_action_every_second_at_first(monkeypatch):
+    import httpx
+
+    from openajar.vms import hetzner
+
+    slept: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(s):
+        slept.append(s)
+        await real_sleep(0)
+
+    asked = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += 1
+        status = "success" if asked > 12 else "running"
+        return httpx.Response(200, json={"action": {"id": 5, "status": status}})
+
+    monkeypatch.setattr(hetzner.asyncio, "sleep", sleep)
+    p = hetzner.HetznerProvider("tok", transport=httpx.MockTransport(handler))
+    await p._wait_action({"id": 5, "status": "running"})
+    await p.aclose()
+    assert slept[:hetzner.ACTION_FAST_POLLS] == [1.0] * hetzner.ACTION_FAST_POLLS and slept[-1] == 3.0
+

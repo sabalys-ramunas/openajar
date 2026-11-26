@@ -235,7 +235,9 @@ async def test_create_refuses_without_a_pinned_gateway_and_deletes_an_instance_i
             return httpx.Response(500, json={"detail": "not yet"})
         return real(req)
 
-    p._transport = httpx.MockTransport(no_key)
+    from openajar.vms.keptclient import KeptClient
+
+    p._http = KeptClient(morph.TIMEOUT_S, httpx.MockTransport(no_key))  # the provider's kept connection, to the fake
     morph.KEY_WAIT_S, old = 0.0, morph.KEY_WAIT_S
     try:
         with pytest.raises(VmError, match="no SSH key"):  # made with this home's label, as the node labels it

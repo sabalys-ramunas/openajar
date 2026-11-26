@@ -238,6 +238,10 @@ class VmManager(Pausing):
                 await t
         self._reaper = None
         self._boots.clear()
+        close = getattr(self._provider, "aclose", None)  # a cloud's kept connection to its API (vms.keptclient)
+        if callable(close):
+            with contextlib.suppress(Exception):
+                await close()
 
     async def _reap_loop(self) -> None:
         await asyncio.sleep(1)
