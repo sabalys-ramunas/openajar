@@ -82,7 +82,7 @@ async def test_the_agent_sees_and_clicks_a_check_in_a_closed_shadow_root_across_
         assert (nav.signal.value, nav.signal_detail) == ("captcha", "Cloudflare challenge page")
 
         snap = await interaction.snapshot(page)
-        line = '- checkbox "Verify you are human (Cloudflare check)" [ref=c1] [cursor=pointer]'
+        line = '- checkbox "Verify you are human (Cloudflare check)" [ref=c1]'
         assert snap.text.splitlines()[0] == line, snap.text[:400]
         assert snap.text.count("Verify you are human") == 2  # the check's line and the page's heading: no other node
         assert snap.text.splitlines()[1].startswith("- text: a site's check on this browser. Click c1 once")
