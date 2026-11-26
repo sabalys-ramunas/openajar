@@ -20,7 +20,7 @@ from openajar.env.manager import EnvManager
 from openajar.env.models import RemoteHost
 from openajar.env.paths import EnvSettings
 from openajar.env.sandbox import DirectLauncher
-from openajar.vms import ssh
+from openajar.vms import ssh, sshmux
 
 SETSID = '''#!{py}
 import os, sys
@@ -359,3 +359,24 @@ def test_a_follower_ends_as_soon_as_it_sent_the_end_of_a_job_that_ended(tmp_path
                        env=env)
     assert (r.returncode, r.stdout, r.stderr) == (0, b"llo\n", b"oops\n")
     assert not (tmp_path / "slept").exists()
+
+
+class OneMux(sshmux.Mux):
+    """Every one-shot command gets a session on one stand-in master ("/m"): the transport is a local shell."""
+
+    def lease(self, remote):
+        self.sessions["/m"] = self.sessions.get("/m", 0) + 1
+        return sshmux.Lease(self, "/m")
+
+
+async def test_ssh_s_words_about_a_shared_connection_never_reach_an_exec_s_stderr(vm, monkeypatch):
+    manager, _, _ = vm
+    mux = OneMux()
+    monkeypatch.setattr(ssh, "MUX", mux)
+    mgr = manager()
+    await mgr.start()
+    res = await mgr.exec(LANE, "echo 'muxclient: master hello exchange failed' >&2; echo real >&2; echo out")
+    assert (res.stdout, res.stderr, res.stderr_bytes, res.exit_code) == ("out\n", "real\n", 5, 0)
+    assert mux.sessions["/m"] == 0 and mux.not_before["/m"] > 0  # the master rests a while
+    await mgr.shutdown()
+
