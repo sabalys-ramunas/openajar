@@ -392,3 +392,17 @@ async def test_release_gives_the_session_back_once():
     await rt.release(sp)
     await rt.release(sp)
     assert got == [1]
+
+
+def test_a_machine_through_a_hop_has_its_own_socket_and_its_master_goes_through_the_hop(mux):
+    """The own provider's containers: the same address on two machines is two masters, each over its hop."""
+    from openajar.env.models import RemoteVia
+
+    hop = RemoteVia(host="198.51.100.4", user="me", key_path="/k/m/id", known_hosts="/k/m/kh",
+                    host_alias="openajar-machine-a")
+    a = R.model_copy(update={"via": hop})
+    b = R.model_copy(update={"via": hop.model_copy(update={"host": "198.51.100.5", "host_alias": "openajar-machine-b"})})
+    assert len({mux.path(R), mux.path(a), mux.path(b)}) == 3
+    argv = ssh.ssh_base(a, mux=sshmux.Lease(mux, "/m").args)
+    assert any(x.startswith("ProxyCommand=ssh ") for x in argv) and "ControlPath=/m" in argv
+
