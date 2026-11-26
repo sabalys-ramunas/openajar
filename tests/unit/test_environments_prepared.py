@@ -609,6 +609,61 @@ async def test_builds_can_be_turned_off(node):
     assert out["prepared"]["build"]["started"] is False and "prepared_builds" in out["prepared"]["build"]["why"]
 
 
+async def test_a_build_whose_machine_does_not_come_up_is_tried_once_more(node, monkeypatch):
+    """U2-11: a server can vanish at the provider while it boots; the build goes on with a new machine."""
+    from openajar.environments.prepbuild import MachineFailed
+
+    ready = node.mgr._build_vm_ready
+    tries: list[str] = []
+
+    async def first_fails(vm_id):
+        tries.append(vm_id)
+        if len(tries) == 1:
+            raise MachineFailed("the build machine did not come up: the provider has no such server any more")
+        await ready(vm_id)
+
+    monkeypatch.setattr(node.mgr, "_build_vm_ready", first_fails)
+    out = await node.call("environment_open", title="Shop", repo=REPO)
+    assert out["prepared"]["build"]["started"] is True
+    await builds_done(node.mgr)
+    [rec] = node.mgr.prepared_store().all()
+    assert rec.state == "ready" and rec.error is None and len(tries) == 2 and tries[0] != tries[1]
+    builds = [r for r in node.vms.store.recent(20) if r.lane_id.startswith("env/prep-")]
+    assert len(builds) == 2 and {r.state for r in builds} == {"deleted"}
+    assert len({r.lane_id for r in builds}) == 2
+
+
+async def test_a_build_whose_machine_fails_twice_is_failed_and_says_why(node, monkeypatch):
+    from openajar.environments.prepbuild import MachineFailed
+
+    async def never(vm_id):
+        raise MachineFailed("the build machine did not answer SSH in time")
+
+    monkeypatch.setattr(node.mgr, "_build_vm_ready", never)
+    await node.call("environment_open", title="Shop", repo=REPO)
+    await builds_done(node.mgr)
+    [rec] = node.mgr.prepared_store().all()
+    assert rec.state == "failed" and "did not answer SSH in time" in rec.error
+    builds = [r for r in node.vms.store.recent(20) if r.lane_id.startswith("env/prep-")]
+    assert len(builds) == 2 and not any(r.live for r in builds)
+
+
+async def test_a_failed_repository_setup_is_not_tried_again(node, monkeypatch):
+    real = node.machine.exec
+
+    async def exec_(lane_id, cmd, **kw):  # the repository's setup fails on the build machine only
+        if lane_id.startswith("env/prep-") and "pnpm install --frozen-lockfile" in cmd:
+            return ExecResult(exit_code=1, stdout="ERR_PNPM_OUTDATED_LOCKFILE\n", stderr="", duration_s=0.01)
+        return await real(lane_id, cmd, **kw)
+
+    monkeypatch.setattr(node.envs, "exec", exec_)
+    await node.call("environment_open", title="Shop", repo=REPO)
+    await builds_done(node.mgr)
+    [rec] = node.mgr.prepared_store().all()
+    builds = [r for r in node.vms.store.recent(20) if r.lane_id.startswith("env/prep-")]
+    assert rec.state == "failed" and len(builds) == 1
+
+
 # ------------------------------------------------------------------ no secret in a snapshot
 
 

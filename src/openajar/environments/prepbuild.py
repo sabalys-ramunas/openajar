@@ -81,6 +81,11 @@ class BuildFailed(Exception):
     """A build that did not make its image: its words go on the prepared machine's record (never to an agent)."""
 
 
+class MachineFailed(BuildFailed):
+    """The build machine did not come up, or its own setup check failed: the build is tried once more on a
+    new machine (a server can vanish at the provider while it boots, audit U2-11)."""
+
+
 def _tail(text: str, n: int = 1500) -> str:
     return text.strip()[-n:]
 
@@ -149,7 +154,7 @@ class PrepBuild:
         rec = Prepared(key=key, repo=repo, ref=ref, base_image=base_id, started_at=self._clock(),
                        provider=getattr(vms.provider(), "name", ""), step="renting the build machine")
         self.prepared_store().put(rec)
-        task = asyncio.create_task(self._build(rec, lane, plan, config, base_image, grant_id),
+        task = asyncio.create_task(self._build_tries(rec, lane, plan, config, base_image, grant_id),
                                    name=f"prepared-{key[:12]}")
         self._builds()[key] = task
         task.add_done_callback(lambda t, k=key: self._builds().pop(k, None) if self._builds().get(k) is t else None)
@@ -167,8 +172,23 @@ class PrepBuild:
         self.prepared_store().update(key, change)
         log.info("prepared machine %s: %s", key[:12], words)
 
+    async def _build_tries(self, rec: Prepared, lane: str, plan: dict, config: RepoConfig, base_image: str,
+                           grant_id: str) -> None:
+        """The build, and once more on a new machine when its machine did not come up (MachineFailed), if
+        the node still has room for one."""
+        if not await self._build(rec, lane, plan, config, base_image, grant_id, last=False):
+            return
+        lane = f"{WORKSPACE}/{BUILD_PREFIX}{secrets.token_hex(5)}"
+        why = self._room_for(plan, minutes=BUILD_MINUTES)
+        if why is not None:
+            self._step(rec.key, "", state="failed", build_vm=None,
+                       error=f"the build machine did not come up, and there is no room for another now: {why}")
+            return
+        await self._build(rec, lane, {**plan, "lane": lane}, config, base_image, grant_id, last=True)
+
     async def _build(self, rec: Prepared, lane: str, plan: dict, config: RepoConfig, base_image: str,
-                     grant_id: str) -> None:
+                     grant_id: str, *, last: bool = True) -> bool:
+        """One try. True when its machine did not come up and it is not the `last` try (try again)."""
         vms, envs = self.vms(), self.envs()
         began = time.monotonic()
         vm_id: str | None = None
@@ -181,7 +201,10 @@ class PrepBuild:
             vm_id = vrec.id
             self._step(rec.key, "the build machine boots", build_vm=vm_id)
             await self._build_vm_ready(vm_id)
-            await self._wait_setup(SimpleNamespace(terminal_lane=lane, id=lane))  # type: ignore[arg-type]
+            try:
+                await self._wait_setup(SimpleNamespace(terminal_lane=lane, id=lane))  # type: ignore[arg-type]
+            except OpenajarError as e:  # the machine's own setup, not the repository's
+                raise MachineFailed(e.message) from None
             with contextlib.suppress(OpenajarError):
                 await envs.exec(lane, machine.apt_ready(), timeout_s=machine.APT_READY_S)
             with contextlib.suppress(OpenajarError):
@@ -217,18 +240,24 @@ class PrepBuild:
             if self.prepared_store().update(rec.key, ready) is None:  # forgotten while it was built
                 with contextlib.suppress(Exception):
                     await vms.delete_image(made["id"])
-                return
+                return False
             log.info("prepared machine of %s ready: %s (%.0f s, setup %.0f s)", rec.repo, made["id"],
                      time.monotonic() - began, setup_s)
             await self._retire_older(rec)
+            return False
         except BaseException as e:
             words = (str(e) if isinstance(e, BuildFailed) else e.message if isinstance(e, OpenajarError)
                      else f"{type(e).__name__}: {e}")
             if isinstance(e, asyncio.CancelledError):
                 words = "the build was stopped (the node shut down)"
-            log.warning("prepared machine of %s failed: %s", rec.repo, words)
-            self._step(rec.key, "", state="failed", error=_tail(str(words)), build_vm=None,
-                       build_s=round(time.monotonic() - began, 1))
+            again = isinstance(e, MachineFailed) and not last
+            log.warning("prepared machine of %s failed%s: %s", rec.repo, ", trying once more" if again else "", words)
+            if again:
+                self._step(rec.key, f"the build machine did not come up ({_tail(str(words), 200)}); trying a new one",
+                           build_vm=None)
+            else:
+                self._step(rec.key, "", state="failed", error=_tail(str(words)), build_vm=None,
+                           build_s=round(time.monotonic() - began, 1))
             with contextlib.suppress(BaseException):
                 await self._build_git_down(lane, tunnel)
             if vm_id is not None:
@@ -236,6 +265,7 @@ class PrepBuild:
                     await self._build_vm_delete(vm_id, "prepared machine build failed")
             if isinstance(e, asyncio.CancelledError):
                 raise
+            return again
         finally:
             self._build_lanes().discard(lane)
 
@@ -253,9 +283,9 @@ class PrepBuild:
             if r.state == "ready":
                 return
             if not r.live:
-                raise BuildFailed(f"the build machine did not come up: {r.error or r.state}")
+                raise MachineFailed(f"the build machine did not come up: {r.error or r.state}")
             if loop.time() > deadline:
-                raise BuildFailed("the build machine did not answer SSH in time")
+                raise MachineFailed("the build machine did not answer SSH in time")
             await asyncio.sleep(0.5)
 
     async def _build_vm_delete(self, vm_id: str, reason: str) -> None:
