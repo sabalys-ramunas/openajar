@@ -35,15 +35,24 @@ def _resolver(table: dict[str, set[str]]):
 
 
 async def test_a_name_is_decided_by_what_it_resolves_to(monkeypatch):
-    monkeypatch.setattr(urls, "_addresses", _resolver({
-        "localhost.example.com": {"93.184.215.14"},  # a public site named like localhost
-        "app.internal": {"10.0.0.7"},
-        "mixed.example": {"10.0.0.7", "93.184.215.14"},
-    }))
-    assert not await urls.is_own_app("https://localhost.example.com/")
+    asked: list[str] = []
+    table = _resolver({"app.internal": {"10.0.0.7"}, "web": {"172.18.0.3"}, "mixed.internal": {"10.0.0.7", "93.184.215.14"},
+                       "intranet.example.com": {"10.0.0.9"}})
+
+    async def resolve(host):
+        asked.append(host)
+        return await table(host)
+
+    monkeypatch.setattr(urls, "_addresses", resolve)
     assert await urls.is_own_app("http://app.internal:3000/")
-    assert not await urls.is_own_app("http://mixed.example/")  # any public address: a real site
-    assert not await urls.is_own_app("http://nowhere.invalid/")  # does not resolve: not known to be the app
+    assert await urls.is_own_app("http://web:8080/")  # a compose service's name
+    assert not await urls.is_own_app("http://mixed.internal/")  # any public address: a real site
+    assert not await urls.is_own_app("http://nowhere.lan/")  # does not resolve: not known to be the app
+    # a public name is a site's whatever it resolves to, and is never looked up from the node (its resolver would
+    # learn what the environment's browser visits, past the browser's own proxy)
+    assert not await urls.is_own_app("https://localhost.example.com/")
+    assert not await urls.is_own_app("https://intranet.example.com/")
+    assert "localhost.example.com" not in asked and "intranet.example.com" not in asked
 
 
 async def test_the_machines_own_public_address_counts_only_for_its_own_lane():

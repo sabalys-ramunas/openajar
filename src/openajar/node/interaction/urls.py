@@ -85,6 +85,10 @@ def set_fast_hands(lane: str, on: bool, own: tuple[str, ...] = ()) -> None:
 
 
 _RFC1918 = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+# Names that cannot be a public site's: one label (a compose service, a host's short name) or a special-use or
+# private suffix. Only these are looked up: any other name is a site's, and looking it up here would tell the
+# node's resolver what an environment's browser visits, past the browser's own proxy.
+PRIVATE_SUFFIXES = (".internal", ".local", ".lan", ".home.arpa", ".test", ".localdomain", ".intranet", ".corp")
 RESOLVE_TIMEOUT_S = 1.0
 RESOLVED_TTL_S = 60.0
 _RESOLVED: dict[str, tuple[float, frozenset[str]]] = {}  # host -> (when, its addresses), a name's last answer
@@ -118,7 +122,8 @@ async def _addresses(host: str) -> frozenset[str]:
 async def is_own_app(url: str, own: frozenset[str] = frozenset()) -> bool:
     """Is this page the environment's own app: loopback, a private address or the machine's own, decided
     from the address. `localhost` and `*.localhost` are loopback in the browser itself (RFC 6761); any
-    other name must resolve to such addresses only, so a public site named localhost.example.com is not."""
+    other name is the app only when it cannot be a public site's (one label, or a PRIVATE_SUFFIXES name) and
+    resolves to such addresses only, so a public site named localhost.example.com is not (and is not looked up)."""
     try:
         parts = urlsplit(url or "")
         host = (parts.hostname or "").rstrip(".")
@@ -131,6 +136,8 @@ async def is_own_app(url: str, own: frozenset[str] = frozenset()) -> bool:
     ip = _ip_of(host)
     if ip is not None:
         return _own_app_address(ip, own)
+    if "." in host and not host.endswith(PRIVATE_SUFFIXES):
+        return False
     found = await _addresses(host)
     return bool(found) and all(_own_app_address(ipaddress.ip_address(a), own) for a in found)
 

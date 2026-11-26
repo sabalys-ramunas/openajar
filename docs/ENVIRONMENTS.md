@@ -660,8 +660,13 @@ not drift between acts.
 What counts as the app is decided from the address of the page and of the frame the element is in, both
 of which must be the app's: loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`), a private network
 (10/8, 172.16/12, 192.168/16, IPv6 `fc00::/7`), or the machine's own address. A name is decided by what it
-resolves to, so a public site named `localhost.example.com` keeps the human hands, and so does a public
-frame inside the app (a payment form). Every other page keeps the human hands exactly as before.
+resolves to here, on this computer (a name only the machine knows, such as a compose service's, keeps the
+human hands; use `localhost` and its port), and only a name that cannot be a public site's is looked up: one
+label or a private suffix (`.internal`, `.local`, `.lan`, `.home.arpa`, `.test`, `.localdomain`,
+`.intranet`, `.corp`). Any other name is a site's and is never looked up from this computer, whose resolver
+would otherwise learn what the environment's browser visits. So a public site named `localhost.example.com`
+keeps the human hands, and so does a public frame inside the app (a payment form). Every other page keeps
+the human hands exactly as before.
 
 ```toml
 fast_hands = false   # human hands on your own app too (the default is true)
