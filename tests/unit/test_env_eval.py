@@ -472,11 +472,12 @@ def test_every_task_loads_with_its_checker_and_both_scripts():
     from env_eval.tasks import all_tasks
 
     tasks = all_tasks()
-    assert [t.id for t in tasks][-8:] == ["t08_probes", "t09_slow_command", "t10_checkout_form", "t11_desktop_app",
-                                          "t12_machine_dies", "t13_files_in_out", "t14_wait_dialog", "t15_find_price"]
+    assert [t.id for t in tasks][-9:] == ["t08_probes", "t09_slow_command", "t10_checkout_form", "t11_desktop_app",
+                                          "t12_machine_dies", "t13_files_in_out", "t14_wait_dialog", "t15_find_price",
+                                          "t16_coding_loop"]
     assert all(t.check and t.perfect and t.careless and t.sessions for t in tasks)
     assert len({t.id for t in tasks}) == len(tasks)
-    assert not any(t.internet for t in tasks[-4:])  # the shop and the files are hermetic: nothing leaves this computer
+    assert not any(t.internet for t in tasks[-5:])  # the shop and the files are hermetic: nothing leaves this computer
 
 
 def test_the_shop_builds_its_report_slowly_and_deletes_a_draft_the_way_t14_reads_it(shop_site):
