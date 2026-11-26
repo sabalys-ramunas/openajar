@@ -39,6 +39,7 @@ from openajar.core.models import LaneState, parse_lane_id, utcnow
 from openajar.env.models import RemoteHost, RemoteVia
 from openajar.vms import capacity, following, netwall, providers, reaping, repos, ssh
 from openajar.vms import keys as vmkeys
+from openajar.vms.images import image_script
 from openajar.vms.models import (
     HOME_ID_FILE,
     Size,
@@ -68,36 +69,6 @@ OFFERS_TTL = timedelta(minutes=30)        # server types and prices are read aga
 LISTED_FRESH = timedelta(minutes=1)       # what has room now (listed_now) is read again after this
 PREFLIGHT_WAITS_S = (2.0, 4.0, 8.0)        # between tries of a short network check before a VM is made
 SPEC_KEYS = ("cores", "memory_gb", "disk_gb", "architecture", "cpu_type")  # a plan's `specs`
-
-# What `openajar vm image build` installs by default: enough to clone, build and test most projects.
-DEFAULT_IMAGE_SCRIPT = """set -eu
-export DEBIAN_FRONTEND=noninteractive
-cloud-init status --wait >/dev/null 2>&1 || true
-apt-get update -q
-apt-get install -y -q --no-install-recommends ca-certificates curl git build-essential pkg-config \\
-  python3 python3-venv python3-pip docker.io docker-compose-v2 jq unzip zip rsync
-curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
-curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-apt-get install -y -q nodejs
-systemctl enable docker
-"""
-# The end of every image build with the default script: no package lists, no caches, no keys, no
-# machine id, so each VM booted from the snapshot is new. A provider whose gateway signs in with the
-# machine's own keys (Morph: OPENAJAR_KEEP_SSH, its script_prefix) keeps them, and one without
-# cloud-init has nothing of it to clean.
-IMAGE_CLEANUP = """apt-get clean
-rm -rf /var/lib/apt/lists/* /root/.cache
-if command -v cloud-init >/dev/null 2>&1; then cloud-init clean --logs --seed; fi
-if [ -z "${OPENAJAR_KEEP_SSH:-}" ]; then rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys; fi
-truncate -s 0 /etc/machine-id
-sync
-"""
-
-
-def image_script(extra: str = "") -> str:
-    """The default image script, with `extra` (more to install) run before the cleanup."""
-    return DEFAULT_IMAGE_SCRIPT + (extra.rstrip() + "\n" if extra else "") + IMAGE_CLEANUP
-
 
 def _label_value(text: str) -> str:
     """Hetzner label values: letters, digits, -, _ and ., at most 63, alphanumeric at both ends."""

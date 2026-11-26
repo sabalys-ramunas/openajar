@@ -482,7 +482,8 @@ def test_the_snapshot_check_reads_hetzner_and_tells_missing_from_unknown(tmp_pat
 def test_the_snapshot_build_is_vm_image_build_dev_with_the_browser(tmp_path, monkeypatch):
     from openajar.environments import machine
     from openajar.environments.vmbrowser import desktop_install_script, install_script
-    from openajar.vms.manager import VmManager, image_script
+    from openajar.vms.images import image_script
+    from openajar.vms.manager import VmManager
 
     seen = {}
 

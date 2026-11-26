@@ -57,7 +57,7 @@ GRANT_CHECK_S = 5.0                # how often a running step checks the build's
 # What must never be in a snapshot. The node writes each new machine's login key and host key itself
 # (cloud-init's ssh_keys with ssh_deletekeys on a VM, the docker entrypoint in a container), so the old
 # ones go too, unless the provider signs in with the machine's own keys (Morph: its script_prefix sets
-# OPENAJAR_KEEP_SSH, as for an image build, openajar.vms.manager.IMAGE_CLEANUP); machine-id is made again
+# OPENAJAR_KEEP_SSH, as for an image build, openajar.vms.images.IMAGE_CLEANUP); machine-id is made again
 # at boot. No browser profile is ever on a machine (a "vm" browser's lives on the node), and caches stay:
 # they are what makes the next refresh fast. Swap goes so no process memory is kept (machine.SWAP_OFF).
 SCRUB = f"""set -u
