@@ -9,6 +9,7 @@ the flow's browser, as a save is.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from openajar.core.errors import NotFound
@@ -132,7 +133,7 @@ async def flow_stats(ctx: ToolContext, *, flow: str | None = None) -> dict:
     return {"node": node, "line": line(node), "flows": per_flow}
 
 
-TABLE = [(flow_repairs, Effect.READ), (flow_repair_get, Effect.READ), (flow_repair_accept, Effect.DRAFT),
+TABLE: list[tuple[Callable[..., Awaitable[Any]], Effect]] = [(flow_repairs, Effect.READ), (flow_repair_get, Effect.READ), (flow_repair_accept, Effect.DRAFT),
          (flow_repair_reject, Effect.DRAFT), (flow_stats, Effect.READ)]
 
 

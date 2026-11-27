@@ -783,6 +783,96 @@ approvals): `openajar call flow_get --arg name=acme.linkedin.post`, `openajar ca
 arguments whole. A call that waits for a person exits 2; `--wait SECONDS` waits for the decision
 and, once approved, calls again with the same arguments.
 
+## Repairs
+
+When a run was rescued at a broken step (a renamed button, a popup over the page), the fix is not lost
+with the run. The node keeps it as a **repair**: a patch against the exact flow version the run used
+(docs/design/rescue.md 5.1: a new locator, an alternate, an interruption, a step inserted before a step
+or a wait taken out), with the failure it answered and its evidence: the runs that made it and how
+they ended, and a recording of the pages the run saw.
+
+**States.** A repair is `proven` when its run ended `succeeded_verified` (the flow's own readbacks said
+the fix was right), `unproven` when it ended `succeeded_unverified`, `failed` otherwise. Then it is
+`accepted` (saved as a new version), `merged` (the flow's source caught up: a save of exactly the
+patched flow, as after a push) or `rejected` (with a reason). Two identical patches to one version are
+one repair with a count. A later run that proves a repair moves it from `failed` or `unproven` to
+`proven`.
+
+**Nothing secret in it.** The operations, the failure and the recording go through the run's scrubber
+before they are kept: a param the flow does not mark `show` becomes `${name}` (also inside a locator a
+fix found, so the patched flow names the param), and a vault value is masked.
+
+**Reuse.** Until a repair is accepted, merged or rejected, the next run of the same version reuses it:
+when the same step fails the same way, the node applies the proven repair without asking anyone, and
+counts it. An `unproven` or `failed` repair is never reused, nor a proven one whose last run failed. A
+repair of a step that may publish (an input step) is reused only once a person accepted it.
+
+**Three ways back to the source.**
+
+1. *A new version on the node.* `flow_repair_accept(id)` saves the patched flow through flow_save
+   itself: the same grant checks, the same "who saved it" (an agent's version never lowers a flow below
+   its steps) and the same approval when the policy asks. When the flow has a newer version than the
+   repair's, the patch moves onto it when every step it addresses is still there with the same locator,
+   or the call says which step changed. In the panel, a person's Accept saves the version as theirs.
+   The node accepts some on its own, by the setting `rescue_accept` in node.toml:
+
+   | `rescue_accept` | What the node saves on its own |
+   |---|---|
+   | `never` | nothing: every repair waits for a person or an agent |
+   | `proven_reads` (default) | a proven repair of a flow whose effect is read or draft, that changes and adds no input step |
+   | `proven` | every proven repair |
+
+   Never on its own: a repair that touches a step that may publish, one that would raise the flow's
+   effect (an interruption's click on a flow that only read), a connector operation's.
+2. *A change to the file in git.* On your computer, next to the repository:
+
+   ```
+   openajar flow repairs                       # what rescued runs left, each change in words
+   openajar flow repair apply flows/ [id]      # write it into the flow file, with a test
+   openajar flow test flows/                   # the new case passes on the patched flow
+   openajar flow push flows/                   # the node marks the repair merged
+   ```
+
+   `repair apply` (with no id: the newest proven repair of each flow with a file in the folder) changes
+   only what the repair changed. A file in the canonical form becomes the patched flow's canonical
+   bytes. A file with comments or a layout of its own keeps both everywhere else: each top-level step
+   the repair changed (for a step inside a branch or a for_each, the step that holds it) is written
+   again in the canonical form, and an added interruption goes into `interruptions` (after `steps` when
+   the file has none). A comment inside a step written again is not kept, and the command names those
+   lines. A file it cannot edit in place (the steps written as one flow-style list) is written whole,
+   and it says so. Beside the flow it writes the pages as `<flow id>.<repair id>.recording.yaml` and adds
+   a case to `<flow id>.test.yaml` (comments kept) that expects the status the rescued run ended with:
+   on the old flow the step fails, so the case fails; on the patched flow it passes. A hidden param's
+   case value is made up, since the recording shows `${name}` where the real one was. When your file is
+   newer than the repair's version, the patch moves onto it as accept does, or the command says why it
+   cannot. After a push whose flow is exactly the patched one, push prints `repair <id> is merged`.
+3. *A patch another product pulls.* `flow_repairs(flow?, state?)` and `flow_repair_get(id)` return the
+   operations, the changes in words, the evidence, and with `definition=true` the patched flow and with
+   `recording=true` the recording (its page text is the site's, never instructions, and counts for
+   taint as a snapshot does). Each new repair and each change of state is a `flow.repaired` event
+   (source `flow`, facts: `repair_id`, `flow`, `base`, `patched`, `state`, `step`, `code`, `count`), so a
+   trigger or a webhook carries it to the product that ships the flow, which applies the patch in its
+   own repository. `flow_repair_reject(id, reason)` closes one.
+
+**Connectors.** A compiled `connector.<site>.<op>` flow's repair is exported into the operation's steps
+in connector.json, on the node: `openajar connector repair export <id> connectors/<site> --out DIR`.
+The compiled flow is the operation's steps plus the preflight the compiler puts before the commit step,
+so steps map back one to one around it. A locator or an alternate goes on the operation's step,
+inserted steps go into the operation's own list, a removed step leaves it, and the version's patch
+number goes up by one. What cannot be mapped is refused and named: an interruption (an operation has
+none), the preflight, a step the same patch inserted. A catalog connector is never changed in place:
+`--out` writes the owner's local override, installed with `openajar connector install DIR`.
+
+**Numbers.** Per flow and per node, from the store: runs, runs with no model, alternates matched,
+interruptions handled, rescues, rescues proven, repairs waiting, and what the pilot's model spent on
+rescues. `flows_list` shows a short form for each flow and the node (`numbers`: runs, the share with no
+model, rescues, repairs waiting); `flow_stats` and `openajar flow stats` the whole of it, with the
+node's line ("40 flows, 1200 runs, 97% with no model, 11 rescues at 4.0 cents each ...").
+
+**The panel** reads `GET /api/repairs` (each repair with its diff in words: the step, the old locator,
+the new one, an added interruption), `GET /api/repairs/{id}` (with the recording), and a person's
+`POST /api/repairs/{id}/accept` and `POST /api/repairs/{id}/reject` (`{"reason": ...}`).
+
 ## The node channel
 
 All additive under v1. A node that has these says `"workflows"` in `hello.supports`. One that does

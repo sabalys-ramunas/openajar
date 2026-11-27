@@ -201,10 +201,14 @@ def export_cmd(repair_id: Annotated[str, typer.Argument(help="The repair of a co
     Maps the compiled flow's steps back to the operation's own and bumps the patch version. A catalog
     connector is never changed in place: give --out. What cannot be mapped (an interruption, the
     preflight the compiler adds) is refused and named."""
-    from openajar.runner.cli import _service
+    from openajar.core.config import home_from_env
+    from openajar.core.runtime import Runtime
     from openajar.runner.rescue.connector_export import export_repair
+    from openajar.runner.service import build
 
-    svc = _service().runtime.require("repairs")
+    runtime = Runtime()
+    build(runtime, home=home_from_env())  # this node's runner database, as the other connector commands use it
+    svc = runtime.require("repairs")
     try:
         result = export_repair(svc, svc.get(repair_id), source, out)
     except InvalidRequest as e:

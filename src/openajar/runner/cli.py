@@ -23,8 +23,8 @@ from openajar.core.errors import InvalidRequest, OpenajarError, PolicyDenied
 from openajar.core.models import Principal, RunStatus
 from openajar.core.runtime import Runtime
 from openajar.runner import flowcli as _flowcli
-from openajar.runner.rescue import repair_cli as _repair_cli
 from openajar.runner.flows import lint
+from openajar.runner.rescue import repair_cli as _repair_cli
 from openajar.runner.runner import RunnerService
 from openajar.runner.service import build
 

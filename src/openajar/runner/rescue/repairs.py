@@ -132,8 +132,9 @@ class RepairService:
         state = state_for(outcome)
         now = iso(self.clock.now())
         kind = str(by.get("kind") or "caller")
+        cost = float(by.get("cost_usd") or 0.0)
         entry = {"run": getattr(run, "id", None), "outcome": str(getattr(outcome, "value", outcome)), "at": now,
-                 "by": kind, **({"cost_usd": float(by["cost_usd"])} if by.get("cost_usd") else {})}
+                 "by": kind, **({"cost_usd": cost} if cost else {})}
         doc = self.store.by_key(key)
         created = doc is None
         if doc is None:
@@ -142,7 +143,8 @@ class RepairService:
                    "failure": _failure(scrub(brief)), "by": scrub({k: v for k, v in by.items() if k != "cost_usd"}),
                    "touches_publishing": touches_publishing_step(fv.definition, masked, owner_saved=fv.owner_saved),
                    "recording": _recording(scrub, pages, fv), "test_params": case_params(fv, dict(getattr(run, "params", None) or {})),
-                   "count": 0, "rescues": 0, "proven_runs": 0, "reused": 0, "cost_usd": 0.0, "runs": [],
+                   "count": 0, "rescues": 0, "proven_runs": 0, "proven_rescues": 0, "reused": 0, "cost_usd": 0.0,
+                   "runs": [],
                    "created_at": now}
         before = doc["state"]
         if doc["state"] in OPEN and _RANK[state] > _RANK[doc["state"]]:
@@ -150,7 +152,8 @@ class RepairService:
         doc["count"] += 1
         doc["rescues"] += 0 if kind == "reuse" else 1
         doc["proven_runs"] += 1 if state == "proven" else 0
-        doc["cost_usd"] = round(float(doc.get("cost_usd", 0.0)) + float(entry.get("cost_usd", 0.0)), 6)
+        doc["proven_rescues"] = int(doc.get("proven_rescues", 0)) + (1 if state == "proven" and kind != "reuse" else 0)
+        doc["cost_usd"] = round(float(doc.get("cost_usd", 0.0)) + cost, 6)
         doc["runs"] = [*doc["runs"], entry][-MAX_RUNS_KEPT:]
         doc["last_outcome"] = entry["outcome"]
         doc["updated_at"] = now
@@ -283,8 +286,8 @@ class RepairService:
             return None  # saved by the node it would read above the version it repairs
         if mode == "proven":
             return "proven"
-        if base.effect.rank > Effect.DRAFT.rank or now.rank > Effect.DRAFT.rank or touches_input(base.definition,
-                                                                                                  doc["ops"]):
+        draft = Effect.DRAFT.rank or 0
+        if (base.effect.rank or 0) > draft or (now.rank or 0) > draft or touches_input(base.definition, doc["ops"]):
             return None
         return "proven_reads"
 

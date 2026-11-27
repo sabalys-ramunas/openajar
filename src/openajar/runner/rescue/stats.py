@@ -15,7 +15,7 @@ flow_stats the full one.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Any
 
 from openajar.runner.rescue.repair_store import RepairStore
@@ -29,12 +29,11 @@ def flow_numbers(store: RepairStore, flow: str | None = None) -> dict[str, dict[
     runs = store.run_counts(flow)
     steps = store.step_counts(flow)
     repairs: dict[str, Counter[str]] = {}
-    cost: Counter[str] = Counter()
+    cost: defaultdict[str, float] = defaultdict(float)
     for doc in store.list(flow=flow, limit=100_000):
         c = repairs.setdefault(doc["flow"], Counter())
         c["rescues"] += int(doc.get("rescues", 0))
-        c["rescues_proven"] += sum(1 for r in doc.get("runs", []) if r.get("outcome") == "succeeded_verified"
-                                   and r.get("by") != "reuse")
+        c["rescues_proven"] += int(doc.get("proven_rescues", 0))
         c["repairs_waiting"] += 1 if doc["state"] in ("proven", "unproven") else 0
         cost[doc["flow"]] += float(doc.get("cost_usd", 0.0))
     out: dict[str, dict[str, Any]] = {}

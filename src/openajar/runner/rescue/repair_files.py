@@ -26,7 +26,15 @@ import yaml
 
 from openajar.core.errors import InvalidRequest
 from openajar.runner.flowdoc import FlowDefinition
-from openajar.runner.flowfiles import RECORDING_SUFFIX, SUFFIX, TEST_SUFFIX, diff_text, dump_yaml, load_yaml, render
+from openajar.runner.flowfiles import (
+    RECORDING_SUFFIX,
+    SUFFIX,
+    TEST_SUFFIX,
+    diff_text,
+    dump_yaml,
+    load_yaml,
+    render,
+)
 from openajar.runner.flows import parse_definition
 
 EXPECTED = {"proven": "succeeded_verified", "unproven": "succeeded_unverified"}
