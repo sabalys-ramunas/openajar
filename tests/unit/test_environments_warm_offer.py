@@ -8,13 +8,13 @@ from openajar.environments import warm_cli
 from openajar.environments.models import load_settings
 
 QUESTION = ("Keep one machine warm, so an agent's next open takes seconds instead of about a minute? It bills while "
-            "it waits: EUR 0.0106 an hour, about EUR 0.31 a day if no agent takes it. openajar books at most EUR 0.30 "
+            "it waits: EUR 0.0106 an hour, about EUR 0.31 a day if no agent takes it. openajar books at most EUR 0.35 "
             "a day for warm machines (warm_daily_eur in environments.toml). A warm machine counts against your "
             "limits. Keep one warm?")
 
 
 def test_the_question_says_the_price_an_hour_and_a_day_and_the_cap():
-    assert warm_cli.question(0.0106, 50, 0.30) == QUESTION  # a cx23 on Hetzner, the defaults
+    assert warm_cli.question(0.0106, 50, 0.35) == QUESTION  # a cx23 on Hetzner, the defaults
     assert "—" not in QUESTION
     assert warm_cli.day_eur(0.0106, 50) == 0.31  # 29 machines a day, one started hour each
     assert warm_cli.day_eur(0.0106, 120) == 0.25  # 12 machines of two hours
@@ -65,3 +65,10 @@ def test_the_flags_answer_it(tmp_path, monkeypatch):
 def test_no_provider_yet_says_nothing(tmp_path, monkeypatch):
     out, asked, s = _offer(tmp_path, monkeypatch, None, tty=True)
     assert out == "" and not asked and not s.warm_paid
+
+
+def test_the_default_cap_lets_one_warm_cx23_wait_a_whole_day():
+    from openajar.environments.models import EnvSettings
+
+    s = EnvSettings()
+    assert s.warm_daily_eur == 0.35 and warm_cli.day_eur(0.0106, s.warm_minutes) <= s.warm_daily_eur

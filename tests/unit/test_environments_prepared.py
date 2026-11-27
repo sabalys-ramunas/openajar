@@ -1089,7 +1089,7 @@ async def test_the_cli_shows_the_warm_pool_and_what_it_booked_today(node, cli):
     res = await cli.run("warm")
     assert res.exit_code == 0, res.output
     assert "Warm pool: 1 warm of 1 (warm = 1 in environments.toml)." in res.output and vm_id in res.output
-    assert "Today: EUR 0.0060 booked for warm machines, at most EUR 0.30 a day (warm_daily_eur)." in res.output
+    assert "Today: EUR 0.0060 booked for warm machines, at most EUR 0.35 a day (warm_daily_eur)." in res.output
 
 
 async def test_the_cli_says_when_there_is_nothing_to_prepare(node, cli):

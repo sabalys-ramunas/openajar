@@ -111,7 +111,7 @@ class EnvSettings(BaseModel):
     warm_minutes: int = Field(default=50, ge=5, le=1440)  # an unclaimed warm machine is deleted after this
     # What warm machines may book in a day (since midnight here), every hour one waits counted as a started
     # hour (an open that took one: up to the open). None: no daily cap; the month's budget still holds.
-    warm_daily_eur: float | None = Field(default=0.30, ge=0)
+    warm_daily_eur: float | None = Field(default=0.35, ge=0)
     # The replay of each environment's browser (openajar.environments.replay): frames kept on the node.
     replay: bool = True                                   # its browser holds no account and no vault entry
     replay_days: int = Field(default=14, ge=1, le=365)    # kept this long after the environment closed

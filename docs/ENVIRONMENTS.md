@@ -695,7 +695,7 @@ money, so the node's limits bound it instead. They hold from the start, without 
 | booked in a month | EUR 50 | `openajar environments allow --monthly-eur E` |
 | the biggest machine (`size`) | `xlarge` (16 CPU, 32 GB) | `openajar environments allow --max-size large` |
 | machines kept warm for the next open | 1 where machines cost nothing (Docker, your own machine); 1 on Hetzner, DigitalOcean or Morph once you said yes, else 0 | `openajar environments allow --warm N`, `openajar environments setup --warm/--no-warm` |
-| what warm machines book in a day | EUR 0.30 | `warm_daily_eur` in `environments.toml` |
+| what warm machines book in a day | EUR 0.35 | `warm_daily_eur` in `environments.toml` |
 
 ```
 openajar environments allow --max-live 2 --max-hours 4 --monthly-eur 20
@@ -1762,7 +1762,7 @@ the boot, and starts at the tunnels: the setup check, apt and swap ran on it alr
 
   > Keep one machine warm, so an agent's next open takes seconds instead of about a minute? It bills
   > while it waits: EUR 0.0106 an hour, about EUR 0.31 a day if no agent takes it. openajar books at
-  > most EUR 0.30 a day for warm machines (warm_daily_eur in environments.toml). A warm machine counts
+  > most EUR 0.35 a day for warm machines (warm_daily_eur in environments.toml). A warm machine counts
   > against your limits. Keep one warm?
 
   (the numbers are what your provider and size cost; these are a Hetzner cx23's). Yes writes
@@ -1774,10 +1774,10 @@ the boot, and starts at the tunnels: the setup check, apt and swap ran on it alr
 
 **What it may cost.** Every machine the pool rents books its started hours: each hour it waits
 counts as a started hour (Hetzner bills them so), and one an open took counts up to that open. The
-pool books at most `warm_daily_eur` a day (default EUR 0.30, since midnight here; unset it for no
+pool books at most `warm_daily_eur` a day (default EUR 0.35, since midnight here; unset it for no
 daily cap), inside the machines at once and the month's budget. A cx23 at EUR 0.0106 an hour, one
-warm all day, is about EUR 0.31 a day if no open ever takes one, so the cap stops it for the last
-hour or so of such a day.
+warm all day, is about EUR 0.31 a day if no open ever takes one, so the default lets one wait the
+whole day; a dearer size or a second warm machine stops at the cap.
 
 ```
 openajar environments warm          # what is warm, why that many, and what it booked today

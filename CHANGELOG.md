@@ -12,7 +12,7 @@ All notable changes to openajar are recorded here. The format follows
   and starts at the tunnels. On Hetzner, DigitalOcean or Morph a warm machine bills while it waits, so it comes
   only after you say yes once: `openajar vm setup`, `openajar environments setup` and `openajar setup` ask, with
   what one costs an hour and a day (`--warm` and `--no-warm` answer without a terminal). Whatever the count, the
-  warm pool books at most EUR 0.30 a day (`warm_daily_eur` in environments.toml), every hour a machine waits
+  warm pool books at most EUR 0.35 a day (`warm_daily_eur` in environments.toml), every hour a machine waits
   counted as a started hour, inside your limits at once and your month's budget. `openajar environments warm`
   shows what is warm, why that many, and what it booked today.
 - `environment_open(size="build")`, for a build or a test suite: the largest size your limits allow (`max_size`,
