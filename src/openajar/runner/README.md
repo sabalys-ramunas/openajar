@@ -16,6 +16,9 @@ tool, a schedule, a page watch, a webhook, the panel API, the CLI).
 - Execution: `executor.py` (FlowExecutor: traversal, steps, outcomes), `connector_steps.py`,
   `execution.py` (Outcome, Journal, StepFailure, limits) and `readvalues.py` (typed values, the cap).
 - `fakes.py` is the reference driver that `openajar flows test` runs flows against.
+- Rescue (docs/design/rescue.md): `rescue/patch.py` holds the operations a fix becomes, `apply` (pure),
+  `rebase` and what a fix may change. A step's `alternates`, a step's `before` (steps a fix inserted, so
+  no path moves) and the flow's `interruptions` and `rescue` are in `steps.py` and `flowdoc.py`.
 
 ## Every run carries its grant
 

@@ -80,6 +80,13 @@ resolves to exactly one element is used. The step's result records `matched: 0` 
 Lint: an alternate obeys every rule the primary does (strict lint for connectors, no refs, no
 secret). A commit step's alternates need a structural locator (`within`), as its primary does.
 
+Built (package 1): `alternates` is on wait_for, click, type, fill, select, upload, press (only with a
+locator), scroll_to and the readback step, at most 4, none repeating the primary or another
+alternate. `steps.locators_of(step)` is the primary then the alternates, and every walker of a
+step's locators uses it (templates against declared params, the flow lint, the secret check of a
+flow file, the connector lint through `connectors.steps.step_locators`). A connector step may carry
+alternates too; a connector step has no `before` (section 5.1).
+
 ### 3.2 `interruptions` on the flow
 
 Things that may stand in the way at any step: a cookie banner, a "rate us" dialog, a tour.
@@ -106,6 +113,14 @@ the page. An interruption's clicks count toward the flow's effective effect as a
 
 The journal keeps each handled interruption under the step that met it
 (`<path>.int<k>.<i>`), so a resume never runs one twice and the run page shows what happened.
+
+Built (package 1): `FlowDefinition.interruptions` (name, `when`, steps). Names are unique, of plain
+words on one line. A step inside saves nothing, writes nothing and has no readback, like a step a
+fix inserts (`steps.check_added_steps`). `iter_steps` does not yield an interruption's steps,
+because they are not on the flow's path and the main paths must not move;
+`steps.interruption_steps` yields them as `interruptions.<k>.steps.<i>` (k only grows: a patch adds
+interruptions at the end), and `FlowDefinition.all_steps()` yields both, for every walker that must
+see every step: the effective effect, the template and param checks, the flow lint.
 
 ## 4. The rescue stop
 
@@ -187,7 +202,7 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
 | `relocate` | `ref` or `locator`; `keep_old` (default true) | The failed step gets the new locator. With `keep_old` the new one becomes an alternate after the primary; without, it replaces the primary and the old one is dropped. |
 | `dismiss` | `ref` or `locator` of what to press; `when` (default: the brief's `blocking`) ; `name` | Adds an interruption (3.2) and runs it now. |
 | `insert` | `steps` (click, press, wait_for, pause only), or `recorded: true` to take what the rescuer did on the lane with `browser_act` since the stop | Puts those steps before the failed step. For a new screen that is always there. |
-| `remove` | none | The failed step is taken out. Only for a step that is not an input step and has no `save_as` or readback that a later step uses. |
+| `remove` | none | The failed step no longer does anything: it becomes a pause of 0 ms labelled `removed: ...` in its place (5.1). Only for a wait_for, scroll_to or pause that saves nothing. |
 | `give_up` | `reason` | The run ends with its original error and the reason. |
 
 A `ref` is turned into a structural locator by the node (`structural_locator_for`,
@@ -198,8 +213,8 @@ is refused with the reason, the run keeps waiting and one try is spent.
 
 Then the run goes on **from the failed step** under the patched flow: `run.patch` holds the
 operations, the executor applies them to the pinned version on every load, and the page is not
-repositioned. Step paths before the fix point keep their journal; an inserted step gets a path that
-cannot collide (`<path>.ins<i>`).
+repositioned. No step path moves (5.1): steps inserted before step 7 are `7.before.0`,
+`7.before.1`, ..., and a removed step becomes a pause in its place.
 
 A second failure later in the same run can be rescued too. Its fix is added to the same patch.
 
@@ -220,6 +235,52 @@ Operations: `set_locator`, `add_alternate`, `add_interruption`, `insert_steps` (
 `remove_step`. `apply(definition, ops)` is pure and total: it returns a new `FlowDefinition` or a
 typed error, and applying to a version other than `base` is refused unless every path still holds
 a step of the same type with the same primary locator (then it rebases).
+
+**How steps are addressed (decided in package 1, `runner/rescue/patch.py`).** No operation ever
+moves an existing step's path, in the run or in the saved document:
+
+- Inserted steps are kept in a `before` list on the step they precede, not spliced into the list
+  (the plan's first idea, `<path>.ins<i>`, named the steps in the journal but would still have
+  shifted every later index in the saved flow). Steps inserted before step 7 are `7.before.0`,
+  `7.before.1`; step 7 stays `7`, step 8 stays `8`. A run that journaled 0 to 6 and failed at 7
+  goes on: 0 to 6 keep their journal, the new steps run as `7.before.<i>`, then 7 runs again. In a
+  for_each body, where earlier iterations journaled the body's paths, it is the same
+  (`6.steps.1.before.0`, in the journal `6.each2.1.before.0`). A later insert before the same step
+  goes to the end of its list. Steps are inserted only before a step of the flow's own (not before
+  an inserted one), at most 10 per step, never between a preflight and its commit step, nor into the
+  page load a read_json watches.
+- A removed step becomes `{type: pause, min_ms: 0, max_ms: 0, label: "removed: ..."}` in the same
+  place, keeping any steps inserted before it, so the steps after it keep their paths. Only a
+  wait_for, scroll_to or pause that saves nothing can be removed.
+- Interruptions are added at the end of the flow's list.
+
+Why it matters beyond the journal: every operation of a patch addresses the base version, so the
+operations do not depend on each other's order (except a path an earlier operation made, such as
+`7.before.0` after an insert before 7, which is resolved in order); the repair's evidence, its
+statistics and a rebase name the same steps as the run did; and the patched definition is the one
+saved, so a repair accepted as a new version or written into the YAML file in git keeps those paths,
+and the file's diff shows only the changed steps.
+
+What a fix may change (`check_fix_scope(before, after)`, held after every apply): the locator and
+alternates of an existing step that takes alternates, interruptions added at the end, steps inserted
+before a step, and steps removed as above. Nothing else: not a param, a typed value, a URL, the lane,
+the declared effect, a preflight, a readback, a condition, an assert_identity, the `rescue` field or
+the title. A readback step, and a step that saves a value (a baseline a readback compares with), are
+never relocated by a fix, because what they find decides whether the run is proven (section 2: only
+readbacks say verified). A step a fix adds (inserted, or inside an interruption) is a click, press,
+wait_for or pause that saves nothing, writes nothing and has no readback.
+
+Who says yes: `touches_publishing_step(definition, patch, owner_saved)` is true when an operation
+addresses a step that may publish (`may_publish`), whether it relocates it or inserts steps right
+before it. `raises_effect(before, after, owner_saved)` gives the new effective effect when a patch
+raises it (an interruption's click on a flow that only read), so a run authorized for less asks a
+person.
+
+On a compiled connector flow, apply also keeps the connector lint's rules for what it adds: a new
+locator on the commit path is structural, `nth` comes with an anchor, and an added input step is
+`publishes: false`. A connector document (`connector.json`) itself takes alternates but no `before`
+and no interruptions yet: exporting a connector repair (5.3) writes inserted steps into the
+operation's own list, which is a source format with no journal.
 
 ### 5.2 The repair record
 
@@ -318,6 +379,11 @@ them; 6 and 7 follow.
 6. **Pilot repair mode.** Section 6, with a fake brain in tests and a spend limit test.
 7. **Review.** An adversarial read of the whole change against section 2, by someone who built none
    of it, and the fixes.
+8. **Debugging tools.** Section 10: `browser_find`, `browser_inspect` and `flow_probe`, with the pure
+   matching and ranking in one module that the brief (package 3) reuses. Independent of package 1, so
+   it starts at once. `run_trail` needs the executor, so package 5 adds it.
+9. **Live sites.** Section 11: the `live` suite, the script, the table in docs/BENCH.md, and what it
+   finds fixed or filed. After package 5, on a real browser.
 
 ## 9. Scenarios the tests must hold
 
@@ -355,7 +421,62 @@ Each is a recording plus a test, offline, and the first eight also run on the de
 17. A flow with no alternates, no interruptions and `rescue: off` behaves byte for byte as before
     (the existing suite passes untouched).
 
-## 10. Not in this plan
+## 10. Debugging with words, not pictures
+
+A screenshot costs thousands of tokens and has no refs. An agent may still take one, but nothing in
+authoring, rescue or debugging may need one. The outline (`browser_snapshot`) answers "what is on the
+page"; these four tools answer the questions that today send an agent to a screenshot. Each returns
+a few lines, each is `read`, and each says its size limit in its description.
+
+| Tool | The question it answers | What comes back |
+|---|---|---|
+| `browser_find(on, role?, name?, text?, locator?, within?)` | "Is it there, and what is it called now?" | The count and up to 10 matches, one line each with a ref. With `locator` and no match it also explains where the locator stopped: the anchor was not found, 3 elements have the role but none the name (and their names), 2 matched so it is ambiguous (and what tells them apart). The same pure matching the flow driver uses, so "found here" means "found in a run". |
+| `browser_inspect(on, ref)` | "Why does my click do nothing?" | One element: visible or not and why (zero size, off screen, hidden by a parent), enabled, focused, **what covers it** (the element on top at its centre, with a ref), its box, value, a clip of its text, its attributes, and a durable locator for it. |
+| `flow_probe(name or definition, on, from?)` | "Which steps of this flow still match this page?" | Per step from the current page onward: resolves (primary or which alternate), not found, ambiguous, or cannot tell yet (the step is behind an action). It never clicks or types. Authoring and "is my flow broken before tonight's run" both use it. |
+| `run_trail(id, from?, to?)` | "What happened in that run?" | Per step: the action, the URL, how long, what matched, and what the page changed (the outline's added and removed lines, capped at 12 a step). The executor keeps this small delta per step as it runs, so no video or screenshot is needed after the fact. |
+
+The rescue brief (4.3) is built from the same code as `browser_find` (candidates) and
+`browser_inspect` (blocking), so the two never disagree.
+
+The measure, kept in docs/EVALS.md: tokens of tool output an agent reads per rescue and per
+authored flow, and the number of screenshots taken (target 0). A change that raises either is a
+regression, as tool descriptions already are.
+
+## 11. Tested on real sites
+
+The offline recordings and the dev node prove the logic. They do not prove it on pages somebody else
+wrote. A live suite does, with a real browser, under these rules:
+
+- **No account of anyone's.** Only public pages, read only, or sites published for practising
+  automation, with the demo logins those sites print on their own pages. This keeps
+  CONTRIBUTING.md's rule ("never point tests at real accounts").
+- **Slow and small.** One browser, a pause between pages, a handful of pages per site per run.
+- **Not in CI.** A pytest marker `live` (with `network`), skipped by default, run by hand or nightly
+  from a node: `scripts/live-rescue.sh`. A site that is down skips; it never fails the build.
+
+Sites (the builder checks each still exists and allows it, and drops any that does not):
+
+| Kind | Sites | What they give |
+|---|---|---|
+| Built for automation practice | the-internet.herokuapp.com, uitestingplayground.com, demoqa.com, saucedemo.com, practicesoftwaretesting.com | An entry popup that shows sometimes, buttons whose text changes on each load, elements under an overlay, dynamic ids, delayed elements, a full shop with a login |
+| Built for reading | books.toscrape.com, quotes.toscrape.com | Lists, paging, a login form, a JavaScript and a delayed variant |
+| Ordinary public pages, read only | a Wikipedia article, a Hacker News page, an MDN page, one or two news sites that show a consent dialog in the EU | Real consent banners, real markup, shadow roots, iframes |
+
+A real site cannot be changed on demand, so drift is made three ways: a flow saved with a
+deliberately stale locator (yesterday's button name), pages that really vary between loads (the
+practice sites above), and real popups (consent dialogs). For each site: record a flow with
+`flow_record_start`, run it with no model, break it, rescue it over MCP as an agent would with **no
+screenshot**, check the repair, and run again with no rescue.
+
+The suite prints one table and keeps it in docs/BENCH.md: site, scenario, rescued or not, tries,
+tokens in the brief, tool calls, tokens of tool output read, screenshots taken, seconds. That table
+is the claim the README can make, and every row is reproducible.
+
+A second tier is by hand, with the owner present, on the owner's own throwaway accounts (one post
+flow, one read flow per site the owner picks). It is a checklist in the same document, never
+automated.
+
+## 12. Not in this plan
 
 Starting a machine with an account's identity when a run is due, video and replay from step N,
 loading flows from a git URL at run time, signed catalog updates, and moving the social connectors
