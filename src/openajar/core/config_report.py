@@ -83,6 +83,13 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
                      "real accounts unattended. `openajar lane keepalive --node on` turns it on; a lane opts out "
                      "with `openajar lane keepalive <lane> --off`.",
     }),
+    ("Repairs (a rescued run's fix, docs/WORKFLOWS.md Repairs)", {
+        "rescue_accept": "Which repair of a rescued run the node saves as a new flow version on its own: never; "
+                         "proven_reads (the default: a repair whose run ended verified, on a flow that only reads or "
+                         "drafts, that changes no input step); or proven (every repair whose run ended verified). A "
+                         "repair of a step that may publish always waits for a person, and none raises a flow's "
+                         "effect.",
+    }),
     ("Agenda (planned actions, docs/AGENDA.md)", {
         "agenda_approval_max_days": "The longest a request for an agenda entry waits in Needs you (1 to 90 days). "
                                     "It stays open until the entry's start (its time, or its window's start, "

@@ -131,6 +131,8 @@ class FlowService:
         self._shown: dict[tuple[str, str], frozenset[str]] = {}  # versions are immutable
         # set by build(): the policy's "Ask me first" switches (openajar.policy.ask_first), when present
         self.ask_first_source: Callable[[], Any] | None = None
+        # set by build(): flow id (or None: every flow) -> {flow id: its numbers} (openajar.runner.rescue.stats)
+        self.numbers: Callable[..., dict[str, dict[str, Any]]] | None = None
 
     def _switches(self) -> Any:
         return self.ask_first_source() if self.ask_first_source is not None else None
@@ -361,7 +363,8 @@ class FlowService:
 
     # ---- the catalog ----
     def summary(self, fv: FlowVersion, tools: dict[str, str] | None = None,
-                lane_seen: Callable[[str], bool] | None = None) -> dict[str, Any]:
+                lane_seen: Callable[[str], bool] | None = None,
+                numbers: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
         """The flow's shape for flows_list and the panel. `effect` is the effective effect
         (what grants and approvals see); `declared_effect` is what the definition says. With
         `lane_seen`, a last run on a lane it does not see is left out."""
@@ -387,7 +390,19 @@ class FlowService:
         }
         if fv.effect_reason:
             out["effect_note"] = fv.effect_reason
+        self._add_numbers(out, d.id, numbers)
         return out
+
+    def _add_numbers(self, out: dict[str, Any], flow_id: str | None, numbers: dict[str, dict[str, Any]] | None) -> None:
+        """The short numbers (runs, share with no model, rescues, repairs waiting), when there are any."""
+        if self.numbers is None and numbers is None:
+            return
+        from openajar.runner.rescue.stats import node_numbers, short
+
+        numbers = numbers if numbers is not None else (self.numbers(flow_id) if self.numbers else {})
+        brief = short(numbers.get(flow_id) if flow_id else node_numbers(numbers))
+        if brief:
+            out["numbers"] = brief
 
     def catalog(self, prefix: str | None = None, limit: int = 50, *, seen: Callable[[str], bool] | None = None,
                 lane_seen: Callable[[str], bool] | None = None, lane: str | None = None) -> dict[str, Any]:
@@ -416,11 +431,16 @@ class FlowService:
             "namespaces": [{"prefix": ns, "flows": n} for ns, n in sorted(children.items())],
         }
         tools = self.tool_names()
+        every = self.numbers() if self.numbers is not None else None
+        seen_numbers = {fv.id: every[fv.id] for fv in matching if fv.id in every} if every is not None else None
         if len(matching) <= limit:
-            out["flows"] = [self.summary(fv, tools, lane_seen) for fv in matching]
+            out["flows"] = [self.summary(fv, tools, lane_seen, seen_numbers) for fv in matching]
         else:
-            out["flows"] = [self.summary(fv, tools, lane_seen) for fv in matching if fv.id.count(".") == depth][:limit]
+            out["flows"] = [self.summary(fv, tools, lane_seen, seen_numbers) for fv in matching
+                            if fv.id.count(".") == depth][:limit]
             out["hint"] = "Many flows match. Call flows_list again with one of the namespace prefixes."
+        if seen_numbers:
+            self._add_numbers(out, None, seen_numbers)
         return out
 
 
