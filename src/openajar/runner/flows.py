@@ -21,7 +21,7 @@ from openajar.core.models import LANE_ID_RE, Effect, Principal
 from openajar.runner.flowdoc import FlowDefinition, FlowVersion
 from openajar.runner.names import CONNECTOR_RESERVED, is_connector_id, lane_matches
 from openajar.runner.owner import INSTALL_KINDS, NodeInstall, is_owner
-from openajar.runner.steps import ACTION_TYPES, ReadbackStep, iter_steps
+from openajar.runner.steps import ACTION_TYPES, ReadbackStep, iter_steps, locators_of
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, Scrubber, clip_text, json_size
 
@@ -91,7 +91,6 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
     """Warnings that do not block saving, but limit what a run can prove. `effect` is the
     effective effect when known (FlowVersion.effect), else the declared one."""
     warnings: list[str] = []
-    steps = list(iter_steps(defn.steps))
     effect = effect or defn.effect
     if effect.rank and defn.readback_count() == 0:
         warnings.append(f"the flow's effect is {effect} but it declares no readback, so its runs can "
@@ -102,13 +101,16 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
             and not any(isinstance(s, ReadbackStep) for s in top[last_action + 1:])):
         warnings.append(f"the last action (step {last_action}, {top[last_action].type}) is not "
                         "checked by any readback")
-    for path, step in steps:
-        loc = getattr(step, "locator", None)
-        if loc is not None and loc.role is None and loc.attr is None:
-            warnings.append(f"step {path} uses a css-only locator; prefer role and name (or attr), which survive "
-                            "redesigns")
-        if loc is not None and loc.nth is not None and loc.within is None:
-            warnings.append(f"step {path} picks by nth without an anchor (within), so it depends on page order")
+    located: list[tuple[str, Any]] = []
+    for path, step in defn.all_steps():
+        locs = locators_of(step) or [loc for loc in [getattr(step, "locator", None)] if loc is not None]
+        located += [(f"step {path}" + (f" alternate {n - 1}" if n else ""), loc) for n, loc in enumerate(locs)]
+    located += [(f"interruption {i.name!r}", i.when) for i in defn.interruptions or []]
+    for who, loc in located:
+        if loc.role is None and loc.attr is None:
+            warnings.append(f"{who} uses a css-only locator; prefer role and name (or attr), which survive redesigns")
+        if loc.nth is not None and loc.within is None:
+            warnings.append(f"{who} picks by nth without an anchor (within), so it depends on page order")
     return warnings
 
 

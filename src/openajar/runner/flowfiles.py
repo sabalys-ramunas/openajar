@@ -34,7 +34,7 @@ from openajar.core.errors import InvalidRequest
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flows import lint, parse_definition
 from openajar.runner.names import is_lane_pattern
-from openajar.runner.steps import IDEMPOTENT_DEFAULT, iter_steps
+from openajar.runner.steps import IDEMPOTENT_DEFAULT, iter_steps, locators_of
 from openajar.runner.urlpattern import names_secret
 
 SUFFIX = ".yaml"
@@ -42,8 +42,9 @@ TEST_SUFFIX = ".test.yaml"
 RECORDING_SUFFIX = ".recording.yaml"
 PATTERN_DIR = "_any"  # flows bound to a lane pattern ("*/instagram") reach more than one workspace
 STEP_TYPES = frozenset(IDEMPOTENT_DEFAULT)
-STEP_ORDER = ("type", "label", "url", "locator", "param", "text", "option", "key", "state", "save_as", "writes",
-              "publishes", "condition", "readback")
+STEP_ORDER = ("type", "label", "url", "locator", "alternates", "param", "text", "option", "key", "state", "save_as",
+              "writes", "publishes", "condition", "readback")
+STEP_LAST = ("before",)  # steps a fix inserted before this one, after everything the step itself says
 ALWAYS = ("id", "lane", "effect")  # shown even when they hold the default, so a reader sees them first
 MASKS = ("[redacted]", "[withheld")  # what the node's vault scrub leaves where a vault value was
 _SECRET_FIELD = re.compile(r"\b(pass(word|code|phrase)?|secret|token|otp|one.?time|2fa|pin|cvc|cvv)\b", re.IGNORECASE)
@@ -78,8 +79,8 @@ def _keep_types(full: Any, mini: Any) -> Any:
         for key, value in mini.items():
             out[key] = _keep_types(full.get(key), value)
         if step:
-            rank = {key: i for i, key in enumerate(STEP_ORDER)}
-            out = dict(sorted(out.items(), key=lambda kv: rank.get(kv[0], len(rank))))  # stable for the rest
+            rank = {key: i for i, key in enumerate(STEP_ORDER)} | {key: 1000 + i for i, key in enumerate(STEP_LAST)}
+            out = dict(sorted(out.items(), key=lambda kv: rank.get(kv[0], len(STEP_ORDER))))  # stable for the rest
         return out
     if isinstance(full, list) and isinstance(mini, list) and len(full) == len(mini):
         return [_keep_types(f, m) for f, m in zip(full, mini, strict=True)]
@@ -237,12 +238,14 @@ def secret_problems(defn: FlowDefinition) -> list[str]:
                             "a flow. Leave the default out and log in with the vault (openajar vault).")
     for path, step in iter_steps(defn.steps):
         text = getattr(step, "text", None)
-        loc = getattr(step, "locator", None)
-        if isinstance(text, str) and "${" not in text and loc is not None:
+        if not isinstance(text, str) or "${" in text:
+            continue
+        for loc in locators_of(step):  # the primary and every alternate: a literal may land in any of them
             label = " ".join(s for s in (loc.name, loc.label, loc.css, *(loc.names or {}).values()) if s)
             if _SECRET_FIELD.search(label):
                 problems.append(f"step {path} ({step.type}) types a literal into {loc.describe()}, which looks like "
                                 "a password field: a secret never sits in a flow. Log in with the vault instead.")
+                break
     blob = str(defn.canonical())
     for mask in MASKS:
         if mask in blob:
