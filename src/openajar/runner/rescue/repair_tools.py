@@ -44,7 +44,7 @@ def seen_repair(ctx: Any, repair_id: str) -> tuple[dict[str, Any], str]:
 
 def _row(svc: RepairService, doc: dict[str, Any]) -> dict[str, Any]:
     failure = doc.get("failure") or {}
-    return {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "state": doc["state"],
+    return {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "patched": doc["patched"], "state": doc["state"],
             "step": failure.get("path"), "code": failure.get("code"), "changes": svc.view(doc)["changes"],
             "count": doc.get("count", 0), "touches_publishing": bool(doc.get("touches_publishing")),
             "updated_at": doc.get("updated_at")}

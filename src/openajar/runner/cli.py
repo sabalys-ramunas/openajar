@@ -23,6 +23,7 @@ from openajar.core.errors import InvalidRequest, OpenajarError, PolicyDenied
 from openajar.core.models import Principal, RunStatus
 from openajar.core.runtime import Runtime
 from openajar.runner import flowcli as _flowcli
+from openajar.runner.rescue import repair_cli as _repair_cli
 from openajar.runner.flows import lint
 from openajar.runner.runner import RunnerService
 from openajar.runner.service import build
@@ -30,7 +31,7 @@ from openajar.runner.service import build
 app = typer.Typer(no_args_is_help=True, help="Runs, flows, schedules and page watches on this node.")
 runs_app = typer.Typer(no_args_is_help=True, help="Runs: list, show, cancel, decide.")
 flows_app = typer.Typer(no_args_is_help=True, help="Saved flows: list, show, save, run, remove; and flows as files "
-                        "in git: pull, diff, push, validate, test.")
+                        "in git: pull, diff, push, validate, test; repairs rescued runs left, and the numbers.")
 schedules_app = typer.Typer(no_args_is_help=True, help="Cron schedules and webhook triggers.")
 watches_app = typer.Typer(no_args_is_help=True, help="Page watches that start a flow when a page changes.")
 app.add_typer(runs_app, name="runs")
@@ -460,3 +461,4 @@ def watches_remove(watch_id: str) -> None:
 # ---------------------------------------------------------------- flows as files (openajar.runner.flowcli)
 
 _flowcli.register(flows_app)
+_repair_cli.register(flows_app)  # flows repairs, flows repair apply, flows stats (openajar.runner.rescue.repair_cli)
