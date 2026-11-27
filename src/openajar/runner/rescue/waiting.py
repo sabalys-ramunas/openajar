@@ -467,8 +467,8 @@ class RescueMixin:
                 outline = (private.get(page_key(h["n"], which)) or {}).get("outline")
                 if outline:
                     pages.append({"url": url, "outline": outline, **({"after": after} if after else {})})
-        first = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
-        last_fix = next((h["fix"] for h in reversed(stops) if h.get("fix")), {})
+        first: dict[str, Any] = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
+        last_fix: dict[str, Any] = next((h["fix"] for h in reversed(stops) if h.get("fix")), {})
         by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
               "id": last_fix.get("by")}
         self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))
