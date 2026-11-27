@@ -425,3 +425,16 @@ def test_a_site_that_does_not_load_is_trouble_not_a_failure_of_the_flow():
     broken_flow = {"status": "failed", "error": {"code": "element_not_found", "step": "1", "type": "click",
                                                  "message": "no element matches button \"Post\""}}
     assert stages.site_trouble(broken_flow) is None
+
+
+def test_the_rescuer_finds_a_candidate_again_when_its_ref_is_refused():
+    """Seen on the real browser: the brief's refs were refused (`Invalid frame in aria-ref selector`)."""
+    refused = SimpleNamespace(content=[SimpleNamespace(type="text", text="engine_error: browser_inspect failed")],
+                              is_error=True)
+    brief = {"candidates": [{"ref": "f7e63", "text": 'link "Poetry"', "why": "same role, same anchor"}]}
+    client = Answers({"browser_inspect": [refused, {"element": 'link "Poetry"', "clickable": True}],
+                      "browser_find": [{"count": 1, "matches": ['link "Poetry" [ref=f9e63]']}]})
+    fix = asyncio.run(rescuer.decide(Meter(client), "live/books", brief))
+    assert fix.kind == "relocate" and fix.args == {"ref": "f9e63", "keep_old": True}
+    assert client.calls[1] == ("browser_find", {"on": "live/books", "role": "link", "name": "Poetry"})
+    assert rescuer.role_and_name('button "Publish" within dialog "Create post"') == ("button", "Publish")

@@ -56,6 +56,12 @@ class Element:
         return cls(ref.group(1), head.group(1), head.group(2) or "")
 
 
+def role_and_name(text: str) -> tuple[str, str] | None:
+    """`button "Publish" within dialog "Create post"` -> ("button", "Publish"): how a brief names an element."""
+    head = _NAME.match(text or "")
+    return (head.group(1), head.group(2) or "") if head else None
+
+
 def matches_of(find: dict[str, Any] | None) -> list[Element]:
     """The elements a browser_find answer lists, in its order."""
     out = []
@@ -107,6 +113,17 @@ def decide_dismiss(blocker_ref: str, inside: list[Element], close: dict[str, Any
     return Fix("dismiss", {"ref": choice.ref, "when": blocker_ref}, f'{choice.role} "{choice.name}" closes it')
 
 
+async def find_again(meter: Meter, on: str, text: str) -> str | None:
+    """A fresh ref for an element the brief named, when its ref is refused: find it by role and name,
+    as an agent does after ref_not_found. None unless exactly one element matches."""
+    rn = role_and_name(text)
+    if rn is None or not rn[1]:
+        return None
+    res = await meter.call("browser_find", {"on": on, "role": rn[0], "name": rn[1]}, role="rescuer")
+    hits = [el for el in matches_of(res.data) if el.role == rn[0] and el.name == rn[1]]
+    return hits[0].ref if len(hits) == 1 else None
+
+
 async def find_inside(meter: Meter, on: str, ref: str) -> list[Element]:
     """The buttons inside an element, then its links and anything clickable named like a close."""
     found: list[Element] = []
@@ -125,13 +142,20 @@ async def decide(meter: Meter, on: str, brief: dict[str, Any]) -> Fix:
     """One decision from the brief, with browser_find and browser_inspect only."""
     blocker = blocking_of(brief)
     if blocker is not None:
-        fix = decide_dismiss(blocker["ref"], await find_inside(meter, on, blocker["ref"]), blocker.get("close"))
+        inside = await find_inside(meter, on, blocker["ref"])
+        if not inside and (again := await find_again(meter, on, blocker.get("text", ""))):
+            blocker = {**blocker, "ref": again, "close": None}
+            inside = await find_inside(meter, on, again)
+        fix = decide_dismiss(blocker["ref"], inside, blocker.get("close"))
         if fix is not None:
             return fix
     cands = candidates_of(brief)
     if cands:
         top = cands[0]
         res = await meter.call("browser_inspect", {"on": on, "ref": top["ref"]}, role="rescuer")
+        if res.error and (again := await find_again(meter, on, top.get("text", ""))):
+            top = {**top, "ref": again, "why": f"{top.get('why', '')}; the brief's ref was refused, found again"}
+            res = await meter.call("browser_inspect", {"on": on, "ref": again}, role="rescuer")
         relocate = decide_relocate(top, res.data if not res.error else None)
         if relocate is not None:
             return relocate
