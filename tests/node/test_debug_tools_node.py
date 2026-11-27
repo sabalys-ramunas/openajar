@@ -145,8 +145,8 @@ async def test_a_zero_size_button_is_found_but_has_no_ref(page, site_url):
     driver still counts it (a run would find it, and a click would land nowhere)."""
     ctx = await open_debug(page, site_url)
     out = await debug_tools.browser_find(ctx, on=LANE, role="button", name="Show password")
-    assert out["matches"] == ['button "Show password" (no ref: it has no visible box, so nothing can act on it) '
-                              'within region "Security"'], out
+    no_ref = 'button "Show password" (no ref: it has no visible box, so nothing can act on it) within region "Security"'
+    assert out["matches"] == [no_ref], out
     probe = await debug_tools.browser_find(ctx, on=LANE, locator={"role": "button", "name": "Show password"})
     assert probe["found"] is True, probe
 
@@ -176,7 +176,7 @@ async def test_refs_an_agent_holds_keep_working_after_a_find(page, site_url):
     ctx = await open_debug(page, site_url)
     ia = ctx.runtime.interaction
     snap = await ia.snapshot(page)
-    before = [line for line in snap.text.splitlines() if '"Accept"' in line][0]
+    before = next(line for line in snap.text.splitlines() if '"Accept"' in line)
     ref = before.split("[ref=")[1].split("]")[0]
     await debug_tools.browser_find(ctx, on=LANE, role="button")
     out = await debug_tools.browser_inspect(ctx, on=LANE, ref=ref)
