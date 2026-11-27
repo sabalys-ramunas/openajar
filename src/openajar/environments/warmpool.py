@@ -319,15 +319,24 @@ class WarmPool:
 
     async def _warm_browser(self, vm_id: str, lane: str) -> None:
         """The environment's browser runs on the machine (browser = "vm"): its stack and the desktop's are made
-        sure of here, and their files read once (vmbrowser_ctl's warm action), so the first browser call of the
-        open that takes this machine starts the browser from a warm disk. Measured on Hetzner (M0): after a warm
+        sure of here, then the screen and the browser a new environment's first launch would start run already
+        (openajar.environments.vmahead), which that launch adopts; when they cannot, the browser's files are read
+        once (vmbrowser_ctl's warm action), so it starts from a warm disk. Measured on Hetzner (M0): after a warm
         open the first browser_navigate waited 24 to 26 s, where a cold open's waited 10 s. Never raises."""
+        from openajar.environments import vmahead
+
         vb = self.vm_browsers()
         ns = SimpleNamespace(id=vm_id, terminal_lane=lane, created_at=self._clock(), title="")
         try:
             await vb._ensure_browser(ns)
             if vb.wants_desktop():
                 await vb.ensure_desktop(ns)
+            try:
+                if await vmahead.start(vb, vm_id, lane):
+                    log.info("warm pool: %s runs the browser a new environment starts with", vm_id)
+                    return
+            except Exception as e:  # noqa: BLE001 - its files are read instead
+                log.info("warm pool: %s: no browser ahead (%s)", vm_id, getattr(e, "message", e))
             out = await vb.ctl(ns, "warm", timeout_s=240)
             log.info("warm pool: %s read its browser's files (%s MB in %.1f s)", vm_id,
                      round((out.get("bytes") or 0) / 1e6), float(out.get("seconds") or 0))
@@ -348,6 +357,10 @@ class WarmPool:
             if not fresh.live or not is_warm(fresh):
                 return
             self._prepped().pop(rec.id, None)
+            if getattr(self, "_vm_browsers", None) is not None:
+                from openajar.environments import vmahead
+
+                vmahead.forget(self._vm_browsers, rec.id)
             await self.vms().destroy(rec.id, reason=f"warm machine: {why}")
             log.info("warm pool: %s deleted: %s", rec.id, why)
 

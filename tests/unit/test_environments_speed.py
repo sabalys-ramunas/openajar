@@ -669,3 +669,86 @@ async def test_the_size_argument_names_build(node):  # noqa: F811
     from openajar.environments.tools import environment_open
 
     assert "or build (builds and test suites: the largest allowed)" in environment_open.__doc__
+
+
+# ------------------------------------------------------------------ a warm machine's browser, started ahead
+
+
+class _AheadVb:
+    """VmBrowsers' surface vmahead uses: the control script's calls are recorded and answered."""
+
+    def __init__(self, svc):
+        self.svc, self.engine, self.builds, self.calls = svc, None, {}, []
+
+    def wants_desktop(self):
+        return True
+
+    async def ctl(self, env, action, **kw):
+        self.calls.append((action, kw))
+        if action == "display":
+            return {"ok": True, "desktop": True}
+        return {"ok": True, "port": kw.get("port"), "running": {"config": {"navigator.userAgent": "x"}}, "keys": {}}
+
+
+def _ahead_svc(tmp_path, *, pool=()):
+    from types import SimpleNamespace
+
+    from openajar.core.models import utcnow
+
+    return SimpleNamespace(home=tmp_path, browser_proxy_pool=lambda: list(pool), owner_proxies=dict,
+                           store=SimpleNamespace(open=list), _clock=utcnow, _get=lambda name: None,
+                           browser_language=lambda: "exit", proxy_probe=None)
+
+
+async def test_a_warm_machine_starts_the_screen_and_a_new_device_as_a_first_launch_would(tmp_path):
+    from openajar.environments import vmahead
+
+    vb = _AheadVb(_ahead_svc(tmp_path))
+    assert await vmahead.start(vb, "vm_1", "env/warm-abc")
+    (shown, screen), (started, browser) = vb.calls
+    assert shown == "display" and screen["desktop"]["title"] == "" and screen["keep"] is True
+    assert started == "browser" and "report_prefs" in browser and "pin" not in browser  # a fresh draw, read back
+    assert browser["own_titlebar"] is True and browser["ws_path"].startswith("/")
+    assert not list(tmp_path.rglob("*.json"))  # nothing pinned for the machine itself
+    ahead = vmahead._store(vb)["vm_1"]
+    assert ahead.label is None and ahead.ws_path == browser["ws_path"]
+
+
+async def test_no_browser_ahead_when_no_proxy_of_the_pool_is_known(tmp_path):
+    from openajar.environments import vmahead
+
+    vb = _AheadVb(_ahead_svc(tmp_path, pool=["lt1"]))  # in the pool, not in proxies.json: the open fails closed
+    assert not await vmahead.start(vb, "vm_1", "env/warm-abc") and vb.calls == []
+
+
+def test_an_open_adopts_the_browser_ahead_only_when_it_would_start_the_same_one():
+    from types import SimpleNamespace
+
+    from openajar.environments import vmahead
+
+    vb = SimpleNamespace()
+    env = SimpleNamespace(id="e1", vm_id="vm_1")
+    fresh, pinned = SimpleNamespace(pin=None), SimpleNamespace(pin=object())
+
+    def ahead(key="k"):
+        vmahead._store(vb)["vm_1"] = vmahead.Ahead(key, "/p", {"running": {}}, None)
+
+    ahead()
+    assert vmahead.adopt(vb, env, "k", fresh).ws_path == "/p"
+    assert vmahead.adopt(vb, env, "k", fresh) is None  # once
+    ahead()
+    assert vmahead.adopt(vb, env, "k", pinned) is None  # a resumed title's own device: never the drawn one
+    assert vmahead._store(vb) == {}  # thrown away: the open's own start replaces it
+    ahead("other settings")
+    assert vmahead.adopt(vb, env, "k", fresh) is None
+
+
+def test_the_launch_key_sees_every_input():
+    from openajar.environments.vmahead import launch_key
+
+    base = launch_key({"locale": "lt-LT", "config": {"timezone": "Europe/Vilnius"}}, {"keys": {"layout": "lt"}}, True)
+    assert base == launch_key({"config": {"timezone": "Europe/Vilnius"}, "locale": "lt-LT"}, {"keys": {"layout": "lt"}},
+                              True)
+    assert base != launch_key({"locale": "lt-LT", "config": {"timezone": "Europe/Riga"}}, {"keys": {"layout": "lt"}}, True)
+    assert base != launch_key({"locale": "lt-LT", "config": {"timezone": "Europe/Vilnius"}}, {"keys": {"layout": "lt"}},
+                              False)

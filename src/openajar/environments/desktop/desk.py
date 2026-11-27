@@ -272,7 +272,7 @@ class Desk:
         self.W, self.H = geo.width, geo.height
         self.transcript = Transcript(LOG)
         self.status = Status()
-        self.title = ""
+        self.title, self.title_at = "", None
         self.items = []
         self.hover = None
         self.active = None
@@ -325,8 +325,15 @@ class Desk:
         self.d.flush()
 
     def read_title(self):
+        """The environment's title, from desk.json; read again when the node writes it anew (a screen a warm
+        machine started before its environment had one)."""
+        path = os.path.join(STATE, "desk.json")
         try:
-            with open(os.path.join(STATE, "desk.json"), encoding="utf-8") as f:
+            at = os.stat(path).st_mtime_ns
+            if at == self.title_at:
+                return
+            self.title_at = at
+            with open(path, encoding="utf-8") as f:
                 self.title = " ".join(str(json.load(f).get("title") or "").split())[:80]
         except (OSError, ValueError, AttributeError):
             self.title = ""
@@ -364,6 +371,7 @@ class Desk:
         self.bar.map()
 
     def paint_bar(self, force=False):
+        self.read_title()
         now = time.time()
         words = self.status.words()
         key = (words, self.title, int((now + self.status.tz * 60) // 60))
