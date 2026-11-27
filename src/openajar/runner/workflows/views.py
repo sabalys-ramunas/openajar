@@ -265,7 +265,8 @@ class ViewsMixin:
             child = self.runner.store.get_run(state["child"]) if state.get("child") else None
             approval = (child.approval_id if child is not None and child.status == RunStatus.WAITING_APPROVAL else None) \
                 or (state.get("approval_id") if not state.get("authorized") else None)
-            if approval or r.type == "wait" or (run.error or {}).get("control") == "workflow":
+            rescue = child is not None and child.status == RunStatus.WAITING_RESCUE  # its step waits for a fix
+            if approval or rescue or r.type == "wait" or (run.error or {}).get("control") == "workflow":
                 return "waiting", approval, (run.error or {}).get("message")
             return "running", None, None
         return "skipped", None, None

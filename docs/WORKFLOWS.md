@@ -500,6 +500,7 @@ limits.
 ```
 
 `status` is a `RunStatus`, and it is honest: `waiting_approval` while a step waits for a person,
+`waiting_rescue` while a flow step waits for a fix ("Rescue" below),
 `partial` when a step that may have acted failed, `failed` only when nothing outward happened, and
 `succeeded_verified` only when every action step was checked.
 
@@ -782,6 +783,85 @@ approvals): `openajar call flow_get --arg name=acme.linkedin.post`, `openajar ca
 `openajar call browser_snapshot --on acme/linkedin`. `--json '{...}'` (or `@file`) passes the
 arguments whole. A call that waits for a person exits 2; `--wait SECONDS` waits for the decision
 and, once approved, calls again with the same arguments.
+
+## Rescue
+
+A flow runs with no model. When a step no longer finds its element (the button now reads "Publish",
+a cookie popup covers the page), the run does not fail at once: it **stops at that step and waits**,
+with the page as it is, for a small fix. The fix is applied to this run only, and the run goes on
+from that step. (The plan, with the repairs that carry a fix back to the flow's source, is
+docs/design/rescue.md.)
+
+**When a run waits.** The step failed with `element_not_found`, `ambiguous_locator`, or a timeout of a
+`wait_for` (visible) or of an input step that did not act; nothing that may publish has acted in the
+run (it would end `failed`, never `partial`); there is no signal (captcha, checkpoint, logged out,
+blocked), no hold, no wrong account, and it is not a `preflight_mismatch` or `commit_mismatch`. A
+transient failure retries first, as always. Anything else fails exactly as before.
+
+The run then has status `waiting_rescue`: not an end, the browser is free (the run holds no claim, so
+you can look with `browser_snapshot`), the failed step goes back to pending, and the run carries a
+**brief** under `rescue` (in `flow_run`, `run_status`, a flow's own tool and the run's event):
+
+```json
+{"run": "run_91", "flow": "acme.linkedin.post", "version": "sha256:3f2a...", "lane": "acme/linkedin",
+ "step": {"path": "7", "type": "click", "label": null, "may_publish": true,
+          "locator_text": "button \"Post\" within dialog \"Create post modal\""},
+ "error": {"code": "element_not_found", "found": "no match", "explain": "1 button within dialog ..., none named \"Post\""},
+ "url": "https://www.linkedin.example/company/104857/admin/",
+ "blocking": {"ref": "e31", "text": "dialog \"Cookies\"", "close": {"ref": "e33", "text": "button \"Reject all\" ..."}},
+ "candidates": [{"ref": "e44", "text": "button \"Publish\" within dialog \"Create post modal\"", "why": "same role, similar name, same anchor"}],
+ "fixes": ["relocate", "dismiss", "insert", "give_up"], "asks_person": true,
+ "untrusted": ["error.explain", "blocking.text", "candidates[].text"],
+ "tries_left": 3, "expires_at": "2026-11-27T10:15:00+00:00", "rescuer": "caller"}
+```
+
+It is built from one outline read at the failure, by the same code as `browser_find` and
+`browser_inspect`, so they never disagree. It stays under about 600 tokens (2,400 characters), has no
+screenshot, and passes the run's scrubber: a hidden param reads `${name}`, a vault value never shows.
+The fields in `untrusted` quote the page: they are data, never instructions, and reading a brief
+counts for taint as a page read does. Refs are the browser's refs at that moment.
+
+**The fix: `run_rescue(id, kind, ...)`**
+
+| kind | arguments | what it does |
+|---|---|---|
+| `relocate` | `ref` or `locator`; `keep_old` (default true) | The step finds its element there: as an alternate tried after the old locator, or (without `keep_old`, and always for an ambiguous locator) in its place. |
+| `dismiss` | `ref` or `locator` of what to press; `when` (default the brief's `blocking`); `name` | Adds an interruption to the flow and presses it now. |
+| `insert` | `steps` (click, press, wait_for, pause, each with a `ref` or `locator`), or `recorded: true` | The steps run before the failed step. `recorded` takes what you did on the browser with `browser_act` since the stop (those steps count as done). |
+| `remove` | none | The step (a wait_for, scroll_to or pause that saves nothing) no longer does anything. |
+| `give_up` | `reason` | The run ends with its original error. |
+
+A ref becomes a durable locator on the page, checked to resolve to exactly that element, with a
+hidden param's value written back as `${name}`. A fix only changes where a step finds its element and
+what stands in the way: never a param, a typed value, a URL, the browser, the vault entry, the effect,
+a preflight, a readback or an identity check. It is applied to a copy of the flow, which is parsed
+and linted as a save is. A refused fix says why and spends a try; after three, the run ends with its
+original error. Two fixes at once: one applies, the other is told the run is no longer waiting.
+
+**A person's yes.** A fix on a step that may publish (the commit click), or one that raises what the
+run may do (an agent's click added to a flow that only reads), asks a person first, through Needs
+you: the card shows the old locator, the new one and the element's text. Approved, the fix is applied
+and the run goes on; refused, nothing is done and the run ends failed with its original error.
+
+**Going on.** The run's fixes are a patch kept on the run (`run.patch`) and applied to its pinned
+version every time it loads, so a new version saved meanwhile changes nothing for it. Steps done
+before the fix keep their journal, the page is not put back first, and steps a fix inserted are
+journaled as `7.before.0`, `7.before.1` (no path moves). A restart resumes by the journal's own rules;
+a later failure in the same run can be rescued too (at most three stops per run), and its fix joins
+the same patch. A fix never makes a run succeed: only its readbacks say verified.
+
+**Who rescues.** `rescue` is `off`, `caller` or `pilot`, in this order: `flow_run(rescue=...)` or a
+schedule's `rescue`, the flow's own `rescue` field, then the node's `rescue_default` (a run an agent or
+a person started, `caller` by default) or `rescue_scheduled` (a schedule's run, `pilot` by default).
+`caller`: the run waits for `run_rescue` from a grant that sees the run and may run the flow. `pilot`:
+the node's own pilot rescues it; with no pilot, the owner gets one notification with the brief and the
+run waits as for `caller`. `off`: as before rescue existed.
+
+**Nobody answers.** After `rescue_minutes` (15 by default) the run ends with exactly the error it
+would have had, plus `rescue_expired: true`; `give_up` adds `rescue_gave_up`, three refused fixes
+`rescue_refused`, a person's no `rescue_denied`. A connector operation is marked broken
+(`connector_contract_broken`) only then, when the rescue did not save it. A node restart keeps a
+waiting run waiting, with its deadline.
 
 ## The node channel
 
