@@ -81,6 +81,9 @@ class NodeConfig(BaseModel):
     rescue_default: str = "caller"
     rescue_scheduled: str = "pilot"
     rescue_minutes: int = 15
+    # Repairs (docs/design/rescue.md 5.3): which proven repair of a rescued run the node saves as a new
+    # flow version on its own. never, proven_reads (a read or draft flow, no input step changed), proven.
+    rescue_accept: str = "proven_reads"
 
     # Controller channel (docs/PROTOCOL.md), written by `openajar node join`. The node key is
     # secrets/node.key; with controller_url and node_id set, agentosd keeps the channel up.
@@ -144,6 +147,8 @@ class NodeConfig(BaseModel):
             problems.append("rescue_default and rescue_scheduled are off, caller or pilot")
         if not 1 <= self.rescue_minutes <= 1440:
             problems.append("rescue_minutes must be between 1 and 1440")
+        if self.rescue_accept not in ("never", "proven_reads", "proven"):
+            problems.append("rescue_accept is never, proven_reads or proven")
         if not 1 <= self.agenda_approval_max_days <= 90:
             problems.append("agenda_approval_max_days must be between 1 and 90")
         if not 1 <= self.controller_standing_confirm_hours <= 720:

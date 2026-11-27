@@ -194,6 +194,7 @@ panel's route serves the real service through `openajar.api.bridge`); the rest a
 | vault | `GET /api/vault/status`, `POST /api/vault/unseal`, `POST /api/vault/seal` | list, create, delete |
 | policy | none (its handlers authenticate bearer tokens only, so a session could not use them) | approvals, standing, grants, activity, notifications; the signed phone link is served by the panel itself (above); `GET /api/grants/{id}` is left out; questions are answered by `POST /api/questions/{id}/answer` (above), not the policy's `/answer` |
 | runner | `POST /api/runs/{id}/cancel`, `POST /api/runs/{id}/decide`, `GET /api/flows/{id}`, `POST /api/flows`, `POST /api/schedules/{id}/enable` and `/disable` (the panel and the dashboard use PATCH) | runs, flows and schedules lists, flow run, schedule create, get, update and delete (above); the webhook receiver (`/api/hooks/{token}` is not mounted, because the node answers only on localhost: a webhook arrives through the controller, `POST /hooks/{node_id}/{token}`, docs/WORKFLOWS.md) |
+| repairs | `GET /api/repairs` (`?flow=`, `?state=`), `GET /api/repairs/{id}`, `POST /api/repairs/{id}/accept`, `POST /api/repairs/{id}/reject` (`{reason}`). Accept and Reject are a person's decisions (a panel session in person, as deciding a run): a person's Accept saves the patched flow as theirs (docs/WORKFLOWS.md, Repairs) | none |
 | connectors | `GET /api/surfaces`, `POST /api/surfaces`, `GET` and `DELETE /api/surfaces/{workspace}/{name}`, `GET /api/connectors`, `POST /api/connectors/{operation}/run` (`{on, params, idempotency_key, version}`: the run binds through the surface and waits for its approval like a tool call; a site API runs only its active version, and any other `version` is 403). Writing a surface (`POST`, `DELETE`) needs the owner himself, in person: a panel session, so a token and an admin are refused before anything changes | none |
 | brains | `POST /api/brains/tasks/{id}/cancel`, `POST /api/brains/tasks/{id}/resume` | brains, order, tasks, task, chip (the status chip) |
 | agenda | `GET` and `POST /api/agenda`, `GET` and `PATCH /api/agenda/{id}`, `POST /api/agenda/{id}/propose`, `/approve` and `/cancel` (see "Agenda" below). A member approves an entry in Needs you instead (403 here), where their role and passkey are checked | none |
@@ -1087,6 +1088,12 @@ These routes read it; the panel's timeline scrubber is built on `replay`.
   The effect it is routed by is the flow's real one: the stronger of what it declares and what its
   steps can do (a step that types or clicks can publish, unless the owner marked it `publishes: false`).
   The run is pinned to the version that was checked, so a version saved in between does not run under it.
+- `GET /api/repairs` -> `[ Repair ]`: what rescued runs left (docs/WORKFLOWS.md, Repairs), each with
+  `diff`: one row per operation, `{step, kind, old, new, words}` (the old locator and the new one, or the
+  added interruption's name). `GET /api/repairs/{id}` adds `recording` and `test_params`.
+  `POST /api/repairs/{id}/accept` saves the patched flow (moved onto a newer version when it fits, else
+  400 with the step that changed) and `POST /api/repairs/{id}/reject` `{ "reason" }` closes it; both
+  answer the repair.
 - `GET /api/ask-first` -> `[ Setting ]`, `POST /api/ask-first` `{ "scope": "flow" | "lane", "id",
   "ask_first": bool }` -> `Setting` (docs/PROTOCOL.md, "Ask me first"). Each flow in `GET /api/flows`
   carries `ask_first` and `ask_first_by`.

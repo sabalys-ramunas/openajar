@@ -215,6 +215,7 @@ def push(paths: PathsArg = None, workspace: WorkspaceOpt = None,
     for the yes. Never removes a flow."""
     from openajar.client.call import open_session
     from openajar.runner.flowsync import push as do_push
+    from openajar.runner.rescue.repair_cli import merged_by
 
     try:
         with open_session(node, url) as session:
@@ -229,6 +230,7 @@ def push(paths: PathsArg = None, workspace: WorkspaceOpt = None,
                 typer.echo("Nothing was saved.")
                 raise typer.Exit(1)
             results = do_push(session, todo, wait_s=wait, say=lambda line: typer.echo(line, err=True))
+            merged = {r.flow_id: merged_by(session, r.flow_id, r.version) for r in results if r.version}
     except (ClientError, InvalidRequest) as e:
         raise _fail(e.message, getattr(e, "hint", None)) from None
     bad = 0
@@ -244,6 +246,8 @@ def push(paths: PathsArg = None, workspace: WorkspaceOpt = None,
             typer.echo(f"saved {r.flow_id} {r.version}" + ("" if r.created else " (that version was there)"))
             for w in r.warnings:
                 typer.echo(f"  warning: {w}")
+            for rid in merged.get(r.flow_id, []):
+                typer.echo(f"  repair {rid} is merged: the node's flow is now exactly its patched version")
     if bad:
         raise typer.Exit(1)
 

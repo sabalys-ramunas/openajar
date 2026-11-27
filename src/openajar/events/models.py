@@ -36,8 +36,8 @@ FACT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 PARAM_TEMPLATE_RE = re.compile(r"\$\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s*\}")
 
-SOURCES = ("cron", "watch", "webhook", "approval", "run", "lane", "agent", "owner", "mail", "queue")
-Source = Literal["cron", "watch", "webhook", "approval", "run", "lane", "agent", "owner", "mail", "queue"]
+SOURCES = ("cron", "watch", "webhook", "approval", "run", "lane", "agent", "owner", "mail", "queue", "flow")
+Source = Literal["cron", "watch", "webhook", "approval", "run", "lane", "agent", "owner", "mail", "queue", "flow"]
 TaintLabel = Literal["untrusted", "private", "owner"]
 Priority = Literal["urgent", "normal", "low"]
 PRIORITY_RANK = {"urgent": 0, "normal": 2, "low": 3}  # approvals decided sit at 1 (section 4.3.6, item 10)
