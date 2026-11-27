@@ -37,7 +37,7 @@ class SubmitMixin:
                authorized: bool = False, approval_id: str | None = None,
                grant_id: str | None = None, not_before: datetime | None = None,
                surface: str | None = None, auto: bool = False, pace_id: int | None = None,
-               target: Any = None) -> tuple[Run, bool]:
+               target: Any = None, rescue: str | None = None) -> tuple[Run, bool]:
         """Queue a run. Returns (run, created); an existing idempotency key returns the
         existing run and creates nothing (a key used for another flow or lane is refused).
 
@@ -56,7 +56,10 @@ class SubmitMixin:
         binding already made, by a site API's try on a lane no surface names yet.
 
         `pace_id`: the lane's pace ledger row the caller's authorization wrote for this publish
-        (Decision.pace_ids); a commit run with none is checked and recorded right before it runs."""
+        (Decision.pace_ids); a commit run with none is checked and recorded right before it runs.
+
+        `rescue`: off, caller or pilot, the flow_run argument or the schedule's setting (rescue/waiting.py);
+        None leaves it to the flow's field and the node's default."""
         kind = RunKind(kind)
         asked = dict(params or {}) if isinstance(params, dict) else None  # the inputs as the caller passed them
         if not_before is not None and not_before.tzinfo is None:
@@ -91,7 +94,8 @@ class SubmitMixin:
                   pace_id=pace_id if authorized else None,
                   updated_at=now,
                   status=RunStatus.WAITING_APPROVAL if approval_id else RunStatus.QUEUED,
-                  parked_at=now if approval_id else None, not_before=start_after, start_after=start_after)
+                  parked_at=now if approval_id else None, not_before=start_after, start_after=start_after,
+                  rescue={"asked": rescue} if rescue else None)
         run, created = self.store.insert_run(run)
         if created:
             self._emit(run)

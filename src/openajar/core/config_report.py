@@ -83,6 +83,16 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
                      "real accounts unattended. `openajar lane keepalive --node on` turns it on; a lane opts out "
                      "with `openajar lane keepalive <lane> --off`.",
     }),
+    ("Rescue (a flow run waits at a broken step for a fix, docs/WORKFLOWS.md)", {
+        "rescue_default": "Who fixes a flow run an agent or a person started when a step no longer finds its "
+                          "element: caller (the run waits for run_rescue from whoever may run it), pilot (the "
+                          "node's own pilot) or off (it fails at once, as before). A flow's own rescue field and "
+                          "flow_run's rescue argument come first.",
+        "rescue_scheduled": "The same for a run a schedule started. pilot: the pilot rescues it, and with no "
+                            "pilot the owner gets one notification and the run waits as for caller.",
+        "rescue_minutes": "How long a run waits for a fix (1 to 1440). Then it ends with its original error, "
+                          "as it would have without rescue.",
+    }),
     ("Agenda (planned actions, docs/AGENDA.md)", {
         "agenda_approval_max_days": "The longest a request for an agenda entry waits in Needs you (1 to 90 days). "
                                     "It stays open until the entry's start (its time, or its window's start, "

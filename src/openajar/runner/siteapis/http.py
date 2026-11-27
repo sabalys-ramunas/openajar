@@ -105,6 +105,7 @@ HOLD_CONTROLS = frozenset({"human", "paused", "connector_broken"})
 PENDING_WHY = "The run is still going. Poll it."
 APPROVAL_WHY = "A person must approve this call before it runs."
 DECISION_WHY = "The run stopped where it may have acted, so a person decides. Poll it."
+RESCUE_WHY = "A step no longer matches the site, and the run waits for a fix (run_rescue) before it goes on. Poll it."
 HOLD_WHY = "The lane is held. The run waits for a person and goes on after that."
 QUERY_KEY_DETAIL = "A key in the query string is refused. Send it as Authorization: Bearer, and replace this key."
 CSRF_DETAIL = "A session needs the X-Agentos-CSRF header here."
@@ -700,6 +701,8 @@ class SiteHttp:
             return self._answer(request, api, name, fv, run.surface or "", value, hit=False, age=0)
         if run.status == RunStatus.WAITING_APPROVAL:
             return _pending("approval_pending", run, APPROVAL_WHY)
+        if run.status == RunStatus.WAITING_RESCUE:
+            return _pending("pending", run, RESCUE_WHY)
         if run.status == RunStatus.PARTIAL and run.needs_decision:
             return _pending("approval_pending", run, DECISION_WHY)
         if run.terminal:

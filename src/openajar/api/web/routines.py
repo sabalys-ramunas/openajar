@@ -29,7 +29,8 @@ STATUS_WORDS = {"failed": "Did not work", "cancelled": "Cancelled", "partial": "
 RECORDED_WORDS = {
     "succeeded_verified": "Done and checked", "succeeded_unverified": "Done, but not checked",
     "partial": "Finished part of the way", "failed": "Did not work", "cancelled": "Cancelled",
-    "waiting_approval": "Waiting for you", "queued": "Working on it now", "running": "Working on it now",
+    "waiting_approval": "Waiting for you", "waiting_rescue": "Stopped at a step that changed, waiting for a fix",
+    "queued": "Working on it now", "running": "Working on it now",
 }
 PAID = ("pay", "irreversible")
 # How a routine can start on this computer. A webhook needs an address the computer does not show yet, so a

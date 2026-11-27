@@ -23,6 +23,17 @@ tool, a schedule, a page watch, a webhook, the panel API, the CLI).
   set, `matched` in the step's result) and `interruptions.py` gets past what stands in the way (journaled
   as `<path>.int<k>.<i>`, the limits, resume, `run_counts`), both mixed into FlowExecutor.
 
+## Rescue
+
+A run whose step no longer finds its element may stop and wait (`waiting_rescue`) instead of failing
+(docs/WORKFLOWS.md, "Rescue"). The executor offers it (`rescue/stop.py`: the facts of a failure it
+may answer, Outcome("rescue") with the plain outcome as the fallback); the runner decides and parks
+it (`rescue/waiting.py`: the switch, the deadline, the hooks packages register on
+`runner.rescue_hooks`); `rescue/brief.py` builds the brief from one outline with node.locate;
+`rescue/fixes.py` turns a fix into patch operations and holds it to the rules; `rescue/tools.py` is
+run_rescue. A fix that needs a person parks the run on an ordinary approval (approvals.py). The run's
+patch (`Run.patch`) is applied to its pinned version on every load (FlowExecutor.execute, recover).
+
 ## Every run carries its grant
 
 - `Run.grant_id` is the grant that created the run. `flow_run` records the caller's grant;

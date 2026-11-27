@@ -72,7 +72,7 @@ TOLD = ("message", "expected", "found", "locator", "locator_text", "check", "che
 
 @dataclass
 class Outcome:
-    action: Literal["finish", "retry", "defer", "park", "decide", "requeue", "cancel"]
+    action: Literal["finish", "retry", "defer", "park", "decide", "requeue", "cancel", "rescue"]
     status: RunStatus | None = None
     proof: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
@@ -86,6 +86,10 @@ class Outcome:
     signal: Signal | None = None  # report this to the lane, as a page's signal is: it rests or holds the lane
     output: dict[str, Any] | None = None  # a connector run's typed result (Run.output)
     paced: dict[str, Any] | None = None  # a defer for the lane's posting pace: rule, next_at, moved_to (AUD-13)
+    # "rescue" (openajar.runner.rescue.stop): the run may wait at the step for a fix. `fallback` is the outcome
+    # it gets when it does not (rescue off, none left, retries first): exactly what it got before rescue existed
+    fallback: Outcome | None = None
+    rescue: dict[str, Any] | None = None  # {"path", "needed": the brief, "pages": {"failure": outline}}
 
 
 class Journal:

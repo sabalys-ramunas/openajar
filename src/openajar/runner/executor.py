@@ -55,6 +55,7 @@ from openajar.core.errors import (
     AgentPaused,
     ApprovalPending,
     HumanInControl,
+    InvalidRequest,
     LaneBusy,
     LaneQuarantined,
     PolicyDenied,
@@ -90,6 +91,8 @@ from openajar.runner.interruptions import InterruptionsMixin
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
+from openajar.runner.rescue import stop as rescue_stop
+from openajar.runner.rescue.standin import with_alternates
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -122,12 +125,18 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         self.shots_dir = shots_dir
         self.ref_base = ref_base or (shots_dir.parent if shots_dir else None)
         self.poll_s = poll_s
+        # set by the runner (openajar.runner.rescue.stop): may this run wait at a broken step for a fix? None: never
+        self.rescue_gate: Callable[[Run], bool] | None = None
 
     # ------------------------------------------------------------ entry
 
     async def execute(self, run: Run, journal: Journal, control: RunControl) -> Outcome:
         fv = self.flows.get(run.flow_id or "", run.flow_version)  # runs pin their version
-        flow = fv.definition
+        try:
+            flow = rescue_stop.patched(fv.definition, run)  # a rescued run's fixes, on every load
+        except InvalidRequest as e:
+            return Outcome("finish", RunStatus.FAILED, error={
+                "code": "invalid", "message": f"this run's rescue patch no longer applies: {e.message}"})
         records = journal.load()
         for rec in records.values():
             if rec.status == StepStatus.STARTED:
@@ -148,7 +157,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         outcome: Outcome | None = None
         try:
             async with factory(run.lane or "") as driver:
-                state.driver = driver
+                state.driver = with_alternates(driver, state)  # STAND-IN until rescue/2-runtime merges
                 await self._scope_commit(state)
                 outcome = await self._run_all(state, journal, control)
         except Exception as e:  # noqa: BLE001 - every session failure becomes an outcome
@@ -229,7 +238,10 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         return await self._completion_outcome(state)
 
     async def _reposition(self, state: ExecState) -> None:
-        """On resume, put the page back where the last completed step left it."""
+        """On resume, put the page back where the last completed step left it. Not after a rescue: the
+        fix was made on the page as it is, and the failed step runs next on that page."""
+        if rescue_stop.fixed(state.run):
+            return
         done = [r for r in state.records.values()
                 if r.status in (StepStatus.DONE, StepStatus.SKIPPED) and r.result and r.result.get("url")]
         if not done or state.flow.steps[0].type == "navigate" and "0" not in state.records:
@@ -259,10 +271,21 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
             path = f"{prefix}{i}"
             rec = state.records.get(path)
             if rec and rec.status in (StepStatus.DONE, StepStatus.SKIPPED) and not self._recheck(steps, i, prefix, state):
+                self._apply_inserted(step, path, state)
                 self._apply(step, path, rec.result or {}, state)
             else:
+                if step.before:  # steps a fix inserted run right before it ('7.before.0')
+                    await self._run_list(step.before, f"{path}.before.", state, journal, control)
                 rec = await self._run_journaled(steps, i, prefix, state, journal, control)
             await self._descend(step, path, rec, state, journal, control)
+
+    def _apply_inserted(self, step: Any, path: str, state: ExecState) -> None:
+        """A step that is done already: the steps a fix inserted before it are not run again (in a for_each,
+        an earlier iteration never met them), and those that ran count as they did (what they acted)."""
+        for j, inserted in enumerate(step.before or []):
+            rec = state.records.get(f"{path}.before.{j}")
+            if rec and rec.status in (StepStatus.DONE, StepStatus.SKIPPED):
+                self._apply(inserted, f"{path}.before.{j}", rec.result or {}, state)
 
     async def _run_journaled(self, steps: list[Any], i: int, prefix: str, state: ExecState, journal: Journal,
                              control: RunControl) -> StepRecord:
@@ -692,6 +715,14 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         return Outcome("finish", RunStatus.SUCCEEDED_VERIFIED, proof=proof)
 
     async def _failure_outcome(self, f: StepFailure, state: ExecState) -> Outcome:
+        """What a failed step ends in; a failure a rescue can answer (rescue.stop.rescuable) also offers to
+        wait at the step, with what it would have ended in as the fallback."""
+        outcome = await self._settled_outcome(f, state)
+        if self.rescue_gate is None or not rescue_stop.rescuable(f, state, outcome) or not self.rescue_gate(state.run):
+            return outcome
+        return await rescue_stop.offer(f, state, outcome)
+
+    async def _settled_outcome(self, f: StepFailure, state: ExecState) -> Outcome:
         err = state.unread(f.to_dict())
         if f.code in ("preflight_mismatch", "already_current") and state.acted == 0:
             discarded = await self._discard(state)
