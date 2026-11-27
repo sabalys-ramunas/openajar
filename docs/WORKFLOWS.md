@@ -754,6 +754,26 @@ cases:
   expect: {status: partial, failed_step: 7, error: element_not_found, published: []}
 ```
 
+A step with `alternates` and a flow's `interruptions` (a cookie banner, a "rate us" dialog) run in a
+test as on a lane, with no model. To show a banner on one visit and not another, give each case its own
+recording: in one, the page's state holds the banner, marked `[modal]` when it covers the page (an
+action on anything outside it then fails as a lane's does on a covered element), and the next state is
+recorded `after: click button "Reject all"`. A renamed button is a recording whose outline names it the
+new way. Two more things a case may expect:
+
+```yaml
+  expect:
+    status: succeeded_verified
+    matched: {7: 1}                  # step 7 found its element through its first alternate (0: its locator)
+    interruptions: [cookie banner]   # the interruptions the run handled, in order ([]: none)
+```
+
+An interruption's steps run under the step that met it (`7.int0.0` is the first step of the flow's
+first interruption, run for step 7). They are not in `ran`, which lists the flow's own steps, and
+`openajar flow test --verbose` shows them in place.
+[tests/fixtures/flows/rescue](../tests/fixtures/flows/rescue) has a banner and a renamed button, apart
+and together.
+
 `openajar flow test` prints PASS or FAIL for each case with what differed (the failing step, its
 locator, expected and found) and exits 1 on a failure; `--json` for CI. The example above is
 [examples/flows](../examples/flows), and `tests/unit/test_flow_replay.py` keeps it passing.

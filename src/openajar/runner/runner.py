@@ -165,6 +165,9 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
                                     "found": rb.get("found"), "note": rb.get("note")}
             if res.get("taken"):
                 item["taken"] = res["taken"]
+            for key in ("matched", "interruption", "interruptions"):  # runner.alternates, runner.interruptions
+                if key in res:
+                    item[key] = res[key]
             if rec.error:
                 item["error"] = rec.error
             out.append(item)

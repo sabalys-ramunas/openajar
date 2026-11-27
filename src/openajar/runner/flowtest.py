@@ -11,11 +11,15 @@ recorded page, and a changed locator fails here as it would on the site:
 - a click or a press shows the next state recorded `after` that action, before the next page load,
   or, for a link with no such state, loads the link's URL; any other action stays on the page;
 - typing goes into the page as on the dev web, so a value readback reads what the flow typed;
+- an element marked `[modal]` (a cookie banner, a dialog) covers the rest of its page: an action on an
+  element outside it fails as a lane's does on a covered element (element_not_found), so a flow's
+  interruption can get past it;
 - `${param}` in an outline is the test's param value, so a recorded post shows this test's text.
 
 A test (`<flow id>.test.yaml`, next to the flow) names the recording, the params, and what must
-come out: the run's status, the steps that ran, the failing step and its error, and what the
-flow would publish (each button pressed while the page held text the run entered).
+come out: the run's status, the steps that ran, the failing step and its error, what the flow
+would publish (each button pressed while the page held text the run entered), which locator of a
+step with alternates matched, and the interruptions the run handled.
 
     flow: acme.linkedin.post        # optional: the file name says it
     cases:
@@ -28,6 +32,8 @@ flow would publish (each button pressed while the page held text the run entered
           published:
             - pressed: button "Post"
               fields: {textbox "Text editor for creating content": Fresh rye is out of the oven}
+          matched: {7: 1}               # step 7 found its element through its first alternate
+          interruptions: [cookie banner] # the interruptions handled, in order
 
 A file with no `cases` is one case. scripts and CI run them with `openajar flows test`.
 """
@@ -44,6 +50,7 @@ from urllib.parse import urljoin
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from openajar.core.driver import ElementNotFound
 from openajar.core.errors import InvalidRequest
 from openajar.core.models import NavigateResult, Principal, Signal
 from openajar.node.snapshot import parse_line
@@ -51,6 +58,7 @@ from openajar.runner.fakes import El, FakeClock, FakeDriver, FakeSite, _link, dr
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flowfiles import RECORDING_SUFFIX, SUFFIX, TEST_SUFFIX, load_flow, load_yaml
 from openajar.runner.flows import validation_message
+from openajar.runner.interruptions import INT_PATH
 
 FORMAT: Literal[1] = 1
 OWNER = Principal(kind="human", id="owner", owner="owner")  # the test saves the flow as the owner would
@@ -97,6 +105,8 @@ class Expect(_Strict):
     failed_step: str | int | None = None
     error: str | None = None
     published: list[Published] | None = None
+    matched: dict[str | int, int] | None = None  # step path -> 0 (its locator) or n (its alternate n)
+    interruptions: list[str] | None = None  # the names of the interruptions handled, in order
 
 
 class Case(_Strict):
@@ -302,6 +312,17 @@ class ReplayDriver(FakeDriver):
             self._render()
         self.log.append(("click", what))
 
+    def _hook(self, op: str, target: Any) -> None:
+        if op in ACTS and isinstance(target, El):
+            self._reachable(target)
+        super()._hook(op, target)
+
+    def _reachable(self, element: El) -> None:
+        """An element outside a `[modal]` one on the page is covered, as a lane reports it."""
+        modals = [el for el in _walk(self.root) if el.attrs.get("modal") == "true"]
+        if modals and not any(m is element or _inside(element, m) for m in modals):
+            raise ElementNotFound(f"{describe(element)} is covered by {describe(modals[0])}")
+
     async def press(self, key: str, element: El | None = None) -> None:
         self._hook("press", element)
         self._note_published(f"press {key}")
@@ -331,6 +352,24 @@ class ReplayDriver(FakeDriver):
 
     async def screenshot(self) -> bytes:
         return b"\x89PNG replay of " + self.url.encode()
+
+
+ACTS = frozenset({"click", "type", "fill", "select", "upload", "press", "scroll_to"})
+
+
+def _walk(el: El) -> Any:
+    for child in el.children:
+        yield child
+        yield from _walk(child)
+
+
+def _inside(el: El, ancestor: El) -> bool:
+    p = el.parent
+    while p is not None:
+        if p is ancestor:
+            return True
+        p = p.parent
+    return False
 
 
 # ---- running a case -----------------------------------------------------------------------
@@ -393,8 +432,8 @@ def check(expect: Expect, run: dict[str, Any], published: list[dict[str, Any]]) 
         why = _error_line(run)
         problems.append(f"status: expected {expect.status}, got {status}" + (f": {why}" if why else ""))
     steps = run.get("steps") or []
-    if expect.ran is not None:
-        ran = [str(s["path"]) for s in steps if s.get("status") == "done"]
+    if expect.ran is not None:  # the flow's own steps: an interruption's are in `interruptions`
+        ran = [str(s["path"]) for s in steps if s.get("status") == "done" and not INT_PATH.match(str(s["path"]))]
         want = [str(p) for p in expect.ran]
         if ran != want:
             problems.append(f"ran: expected steps {', '.join(want) or 'none'}, got {', '.join(ran) or 'none'}")
@@ -406,11 +445,37 @@ def check(expect: Expect, run: dict[str, Any], published: list[dict[str, Any]]) 
         text = f"{err.get('code')}: {err.get('message')}" if err else ""
         if expect.error not in text:
             problems.append(f"error: expected one that says {expect.error!r}, got {text or 'none'}")
+    problems += _rescue_problems(expect, steps)
     if expect.published is not None:
         want_pub = [p.model_dump() for p in expect.published]
         if published != want_pub:
             problems.append("published: expected " + _show_pub(want_pub) + ", got " + _show_pub(published))
     return problems
+
+
+def _rescue_problems(expect: Expect, steps: list[dict[str, Any]]) -> list[str]:
+    """`matched` and `interruptions` (runner.alternates, runner.interruptions)."""
+    problems: list[str] = []
+    by_path = {str(s["path"]): s for s in steps}
+    for path, want in (expect.matched or {}).items():
+        step = by_path.get(str(path))
+        if step is None or step.get("status") != "done":
+            problems.append(f"matched: step {path} did not run to done")
+            continue
+        got = int(step.get("matched") or 0)
+        if got != want:
+            problems.append(f"matched: expected step {path} to match " + _which(want) + ", got " + _which(got))
+    if expect.interruptions is not None:
+        got_ints = [str(s.get("interruption")) for s in steps
+                    if (m := INT_PATH.match(str(s["path"]))) and m["i"] == "0" and s.get("status") in ("done", "skipped")]
+        if got_ints != expect.interruptions:
+            problems.append(f"interruptions: expected {', '.join(expect.interruptions) or 'none'}, "
+                            f"got {', '.join(got_ints) or 'none'}")
+    return problems
+
+
+def _which(n: int) -> str:
+    return "its locator" if n == 0 else f"alternate {n}"
 
 
 def _show_pub(items: list[dict[str, Any]]) -> str:
