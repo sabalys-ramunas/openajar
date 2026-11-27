@@ -158,6 +158,12 @@ def test_a_fields_value_never_reaches_a_line() -> None:
     assert "We use cookies." in "\n".join(lines)  # page text is kept
 
 
+def test_a_control_without_a_ref_says_so() -> None:
+    outline = Outline.parse('- region "Security" [ref=e1]:\n  - button "Show password"')
+    assert outline.line(1) == ('button "Show password" (no ref: it has no visible box, so nothing can act on it) '
+                               'within region "Security"')
+
+
 def test_dev_outline_lines_parse() -> None:
     """The dev node's outline (attributes after the ref, text lines in quotes) reads the same."""
     dev = '- dialog "Create new post"\n  - text: "Hello"\n  - button "Share" [ref=e3] pressed=false'

@@ -29,7 +29,7 @@ from typing import Any
 
 from openajar.core.locator import Locator
 from openajar.node.flow_match import ANCHOR_ROLES, NO_NEST_ROLES
-from openajar.node.snapshot import parse_line
+from openajar.node.snapshot import ACTIONABLE_ROLES, parse_line
 
 NAME_CHARS = 80          # a name in a line is cut here
 TEXT_CHARS = 120         # a text line's text in a find result
@@ -146,6 +146,8 @@ class Outline:
             out += "".join(f" [{f}]" for f in flags)
         if ref and n.ref:
             out += f" [ref={n.ref}]"
+        elif ref and n.role in ACTIONABLE_ROLES:
+            out += " (no ref: it has no visible box, so nothing can act on it)"
         if n.text and n.role not in INPUT_ROLES and not n.name:
             out += f': {clip(n.text, TEXT_CHARS)}'
         a = self.anchor_of(i) if anchor else None
