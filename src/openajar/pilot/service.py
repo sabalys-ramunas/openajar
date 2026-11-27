@@ -61,7 +61,7 @@ from openajar.pilot.errors import (
 from openajar.pilot.hands import NodeTools, ToolFailed
 from openajar.pilot.loop import LOST_LANE, Pilot, State, Stop
 from openajar.pilot.models import Limits, Request, Result, Status, Value
-from openajar.pilot.modes import GOAL
+from openajar.pilot.modes import GOAL, Mode
 
 log = logging.getLogger("openajar.pilot")
 
@@ -92,6 +92,10 @@ class Settings(BaseModel):
     steps_per_day: int = Field(default=500, ge=1)  # across every run on this node, midnight to midnight
     help_per_day: int = Field(default=30, ge=0)    # escalations to a stronger model
     usd_per_day: float = Field(default=2.0, gt=0)
+    # the unattended rescuer (repair mode, docs/design/rescue.md 6): one rescue of one waiting run
+    repair_usd: float = Field(default=0.05, gt=0, le=1.0)  # a hard stop: the turn that would cross it is not sent
+    repair_turns: int = Field(default=6, ge=1, le=6)
+    repair_wall_s: float = Field(default=300.0, gt=0, le=900)  # and never past the rescue's own time limit
 
     def limits(self, max_steps: int | None = None) -> Limits:
         return Limits(max_steps=min(max_steps or self.max_steps, self.max_steps), wall_s=self.wall_s,
@@ -225,12 +229,18 @@ class PilotService:
             return None
 
     def attach(self) -> None:
-        """Become the runner's executor for pilot runs."""
+        """Become the runner's executor for pilot runs, and its rescuer for runs in rescue mode `pilot`."""
         from openajar.core.models import RunKind
+        from openajar.pilot.repair_port import RunnerPort, register
+        from openajar.pilot.rescuer import PilotRescuer
 
         runner = self.runtime.require("runner")
         runner.register_executor(RunKind.PILOT, self)
         runner.on_finished.append(self._finished)
+        # Registered whether or not a brain is assigned yet: the brain is read at each rescue, so one a
+        # person assigns later counts at once, and with none the rescuer asks nothing and notifies once,
+        # which is the plan's fallback.
+        register(runner, PilotRescuer(self, RunnerPort(runner)))
 
     def wiring(self) -> tuple[dict[str, Any], Callable[..., Any], Callable[..., Any]]:
         """The served tools, the policy wrapper and the token binder: what any MCP call goes through."""
@@ -364,13 +374,14 @@ class PilotService:
         workspace, _ = parse_lane_id(run.lane)
         brains = self.runtime.require("brains")
         specs, wrap, bind = self.wiring()
-        child = grants.mint(self.runtime.get("policy"), principal, run_id=run.id, lane=run.lane, mode=GOAL, specs=specs,
+        mode: Mode = GOAL  # browser_task; the unattended rescuer opens its own in repair mode (rescuer.py)
+        child = grants.mint(self.runtime.get("policy"), principal, run_id=run.id, lane=run.lane, mode=mode, specs=specs,
                             ttl_s=request.limits.wall_s + self.settings.approval_window_s,
                             max_usd=request.limits.max_usd,
                             specials=["secret"] if any(v.vault for v in request.values) else [])
         try:
             tools = NodeTools(self.runtime, lane=run.lane, token=child.token, grant_id=child.grant_id, run_id=run.id,
-                              allowed=GOAL.tools, specs=specs, wrap=wrap, bind=bind, redact=self._redact())
+                              allowed=mode.tools, specs=specs, wrap=wrap, bind=bind, redact=self._redact())
             decider = JevDecider(brains, principal, workspace=workspace, job=run.id, max_usd=request.limits.max_usd,
                                  brain=self.brain_for("decide"))
             return Session(request, State(), tools, decider, self._rescue(run, brains, principal, workspace),
