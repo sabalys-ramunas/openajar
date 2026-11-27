@@ -36,6 +36,7 @@ from live.sites import Site
 
 HOME_ROOT = Path(__file__).resolve().parents[2] / ".node-home" / "live"  # gitignored, on disk
 WORKSPACE = "live"
+FRESH_LANE = f"{WORKSPACE}/fresh"
 
 
 def skip_reason(*, platform: str = sys.platform, which: Callable[[str], str | None] = shutil.which,
@@ -120,6 +121,8 @@ class LiveNode:
             mgr = build_lane_manager(cfg)
             for s in self.sites:
                 await mgr.create(LaneSpec(id=s.lane, sites=list(s.domains)))
+            # a lane no test has used yet, for findings that only show on a fresh profile (test_findings.py)
+            await mgr.create(LaneSpec(id=FRESH_LANE, sites=sorted({d for s in self.sites for d in s.domains})))
 
         _in_thread(create)
         self.agent_token = self.issue_grant()

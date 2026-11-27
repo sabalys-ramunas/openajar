@@ -83,11 +83,23 @@ def written(flow: LiveFlow, lane: str) -> dict[str, Any]:
             "steps": [{"type": "navigate", "url": flow.start}, *copy.deepcopy(list(flow.steps))]}
 
 
+def stale_index(definition: dict[str, Any], drift: Drift) -> int:
+    """The step that gets yesterday's name: `drift.step`, or for a recorded flow the first step whose
+    locator has one of the names in `drift.of`."""
+    if not drift.of:
+        return drift.step
+    names = drift.of.split("|")
+    for i, step in enumerate(definition["steps"]):
+        if (step.get("locator") or {}).get("name") in names:
+            return i
+    raise ValueError(f"no step of {definition['id']} has a locator named {drift.of}")
+
+
 def broken(definition: dict[str, Any], drift: Drift) -> dict[str, Any]:
     """The copy that breaks: yesterday's name on one step, or the popup handler taken out."""
     out = copy.deepcopy(definition)
     if drift.kind == "stale":
-        step = out["steps"][drift.step]
+        step = out["steps"][stale_index(definition, drift)]
         step["locator"] = {**step["locator"], "name": drift.name}
         out["id"] = definition["id"] + "-stale"
     else:
@@ -102,7 +114,8 @@ def fixed_as_data(definition: dict[str, Any], drift: Drift) -> dict[str, Any]:
     or the popup handler becomes an interruption (docs/design/rescue.md section 3)."""
     out = broken(definition, drift)
     if drift.kind == "stale":
-        out["steps"][drift.step]["alternates"] = [copy.deepcopy(definition["steps"][drift.step]["locator"])]
+        i = stale_index(definition, drift)
+        out["steps"][i]["alternates"] = [copy.deepcopy(definition["steps"][i]["locator"])]
     else:
         branch = next(s for s in definition["steps"] if s.get("type") == "branch")
         out["interruptions"] = [{"name": "popup", "when": branch["if"]["locator"],
@@ -132,6 +145,16 @@ def run_status(run: dict[str, Any] | None) -> str:
 
 def error_of(run: dict[str, Any] | None) -> dict[str, Any]:
     return (run or {}).get("error") or {}
+
+
+def site_trouble(run: dict[str, Any] | None) -> str | None:
+    """Why a run says nothing about the flow: the site did not load (a navigation that failed or timed
+    out). Such a row skips with the reason; a slow or absent site never fails the suite."""
+    err = error_of(run)
+    text = f"{err.get('code', '')} {err.get('message', '')}"
+    if err.get("type") == "navigate" or "navigation to" in text or "Page.goto" in text:
+        return f"the site did not load: {err.get('message', '')}"[:240]
+    return None
 
 
 def brief_of(run: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -223,13 +246,15 @@ class FlowRun:
 
     async def find_ref(self, role: str, name: str) -> str | None:
         if self.features.has("browser_find"):
-            res = await self.call("browser_find", {"on": self.lane, "role": role, "name": name})
+            names = name.split("|")
+            res = await self.call("browser_find", {"on": self.lane, "role": role,
+                                                   **({"name": name} if len(names) == 1 else {})})
             for el in rescuer.matches_of(res.data):
-                if el.role == role and el.name == name:
+                if el.role == role and el.name in names:
                     return el.ref
             return None
         snap = await self.call("browser_snapshot", {"on": self.lane})
-        return ref_in(snap.text, role, name)
+        return next((ref for n in name.split("|") if (ref := ref_in(snap.text, role, n))), None)
 
     async def record(self) -> dict[str, Any] | None:
         nav = await self.call("browser_navigate", {"on": self.lane, "url": self.flow.start})
@@ -285,6 +310,8 @@ class FlowRun:
         status = run_status(run)
         if status == "succeeded_verified":
             self.row.set("run", PASSED)
+        elif site_trouble(run):
+            self.row.set("run", SKIPPED, site_trouble(run) or "")
         elif self.flow.varies:
             self.row.set("run", XFAIL, f"{status} {error_of(run).get('code', '')}: {self.flow.varies}".strip())
         elif self.flow.known:
@@ -310,9 +337,11 @@ class FlowRun:
         status, err = run_status(run), error_of(run)
         if status == WAITING_RESCUE:
             self.row.set("drift", PASSED, "waits for a rescue")
+        elif site_trouble(run):
+            self.row.set("drift", SKIPPED, site_trouble(run) or "")
         elif status in ("failed", "partial") and err.get("acted") is not True:
             where = err.get("step")
-            expected = str(drift.step) if drift.kind == "stale" else None
+            expected = str(stale_index(self.definition, drift)) if drift.kind == "stale" else None
             if expected is not None and where != expected:
                 self.row.set("drift", FAILED, f"broke at step {where}, not at step {expected}: {err.get('code')}")
             else:
@@ -343,7 +372,9 @@ class FlowRun:
         used = feat.executor_reports_matched(run) or any(
             isinstance(s, dict) and ("interruptions" in s or "interruption" in s) for s in run.get("steps") or [])
         verified = run_status(run) == "succeeded_verified"
-        if verified and (used or self.flow.drift.kind == "stale"):
+        if site_trouble(run):
+            self.row.set("data_fix", SKIPPED, site_trouble(run) or "")
+        elif verified and (used or self.flow.drift.kind == "stale"):
             self.row.set("data_fix", PASSED, "alternate matched" if feat.executor_reports_matched(run) else "")
         elif verified:
             self.row.set("data_fix", SKIPPED, "the popup did not show on this load, so its interruption had "
@@ -467,8 +498,9 @@ class FlowRun:
             after = load_flow(path, root=root).definition.model_dump(mode="json", exclude_none=True)
             old = bad.model_dump(mode="json", exclude_none=True)
             changed = [i for i, (a, b) in enumerate(zip(old["steps"], after["steps"], strict=False)) if a != b]
-            if self.flow.drift.kind == "stale" and changed != [self.flow.drift.step]:
-                return f"flow repair apply changed steps {changed}, not only step {self.flow.drift.step}"
+            want = stale_index(self.definition, self.flow.drift)
+            if self.flow.drift.kind == "stale" and changed != [want]:
+                return f"flow repair apply changed steps {changed}, not only step {want}"
             tested = subprocess.run([*cli, "test", str(root)], env=env, capture_output=True, text=True,
                                     timeout=120, check=False)
             if tested.returncode != 0:
@@ -509,6 +541,11 @@ class FlowRun:
         site is down, or it shows a bot wall: a result to record, never something to get around)."""
         nav = await self.call("browser_navigate", {"on": self.lane, "url": self.flow.start}, role="setup")
         await self.page_load()
+        if nav.error and "dialog_pending" in nav.text:  # left open by an earlier page: answer it as an agent would
+            await self.call("browser_dialog", {"on": self.lane, "accept": False}, role="setup")
+            self.row.notes.append(f"a dialog was open on the lane and was dismissed: {nav.text[:160]}")
+            nav = await self.call("browser_navigate", {"on": self.lane, "url": self.flow.start}, role="setup")
+            await self.page_load()
         if nav.error:
             first = nav.text[:160]
             nav = await self.call("browser_navigate", {"on": self.lane, "url": self.flow.start}, role="setup")
@@ -533,7 +570,9 @@ class FlowRun:
         if self.row.stages.get("author") is None or self.row.stages["author"].status != PASSED:
             self.row.skip_rest("the flow was not saved")
             return self.done(t0)
-        await self.run_plain()
+        popup = self.flow.drift is not None and self.flow.drift.kind == "popup"
+        if not popup:  # a real popup shows on the first visit only: it is broken before anything answers it
+            await self.run_plain()
         if self.flow.drift is None:
             self.row.skip_rest("this flow has no drift")
             return self.done(t0)
@@ -542,6 +581,8 @@ class FlowRun:
             await self.rescue()
             await self.repair()
             await self.rerun()
+        if popup:
+            await self.run_plain()
         await self.data_fix()
         self.row.skip_rest("the broken copy did not break as expected")
         return self.done(t0)
@@ -567,6 +608,7 @@ async def questions(target: Target, meter: Meter, features: feat.Features, site:
     lane = target.lane_of(site)
     assert flow.drift is not None and flow.drift.kind == "stale"
     bad = broken(definition, flow.drift)
+    at = stale_index(definition, flow.drift)
     nav = await meter.call("browser_navigate", {"on": lane, "url": flow.start}, role="question")
     await target.pause(max(site.delay_s, 2.0))
     if nav.error:
@@ -584,13 +626,13 @@ async def questions(target: Target, meter: Meter, features: feat.Features, site:
             continue
         mark = meter.mark()
         if stage == "find":
-            res = await meter.call("browser_find", {"on": lane, "locator": bad["steps"][flow.drift.step]["locator"]},
+            res = await meter.call("browser_find", {"on": lane, "locator": bad["steps"][at]["locator"]},
                                    role="question")
             ok = not res.error and res.get("count") == 0 and bool(res.get("candidates") or res.get("explain"))
             why = "" if ok else f"no explanation for the stale locator: {res.text[:160]}"
         elif stage == "inspect":
-            found = await meter.call("browser_find", {"on": lane, "locator": definition["steps"][flow.drift.step]
-                                                      ["locator"]}, role="question")
+            found = await meter.call("browser_find", {"on": lane, "locator": definition["steps"][at]["locator"]},
+                                     role="question")
             els = rescuer.matches_of(found.data)
             res = await meter.call("browser_inspect", {"on": lane, "ref": els[0].ref}, role="question") \
                 if els else found
@@ -599,9 +641,9 @@ async def questions(target: Target, meter: Meter, features: feat.Features, site:
         else:
             res = await meter.call("flow_probe", {"name": bad["id"], "on": lane}, role="question")
             rows_ = res.get("steps") or []
-            stale = next((r for r in rows_ if r.get("step") == str(flow.drift.step)), None)
+            stale = next((r for r in rows_ if r.get("step") == str(at)), None)
             ok = not res.error and stale is not None and stale.get("status") in ("not_found", "ambiguous")
-            why = "" if ok else f"the probe did not flag step {flow.drift.step}: {res.text[:160]}"
+            why = "" if ok else f"the probe did not flag step {at}: {res.text[:160]}"
         spent = meter.totals(mark, "question")
         row.answer_chars, row.answer_tokens = spent["chars"], spent["tokens"]
         row.status, row.why = (PASSED, "") if ok else (FAILED, why)

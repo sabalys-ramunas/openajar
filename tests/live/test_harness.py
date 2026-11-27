@@ -56,7 +56,8 @@ def test_a_flow_that_types_a_demo_password_takes_it_as_a_param_and_hides_it():
             if name in f.params:
                 assert stages.params_schema(f)["properties"][name] == {"type": "string"}
         for step in f.steps:
-            if step.get("type") == "type" and "Password" in str(step.get("locator")):
+            target = step.get("locator") or {}
+            if step.get("type") == "type" and (target.get("name") == "Password" or "password" in target.get("css", "")):
                 assert "param" in step and "text" not in step, f.name
 
 
@@ -403,3 +404,24 @@ async def test_the_dev_node_brief_names_what_browser_find_names(tmp_path):
             brief = stages.brief_of(fr.drift_run) or {}
             await meter.call("run_rescue", {"id": fr.drift_run["id"], "kind": "give_up", "reason": "test"})
         assert [c["text"] for c in brief.get("candidates") or []][:1] == ['button "New post"']
+
+
+def test_a_recorded_flow_breaks_the_step_named_like_the_recording():
+    d = {"id": "live.internet.challenging", "steps": [
+        {"type": "navigate", "url": "https://x.example/"},
+        {"type": "wait_for", "locator": {"role": "heading", "name": "Challenging DOM"}},
+        {"type": "click", "locator": {"role": "link", "name": "baz", "within": {"role": "row", "nth": 0}}}]}
+    drift = Drift("stale", "relocate", ("add_alternate",), name="quux", of="foo|bar|baz|qux")
+    assert stages.stale_index(d, drift) == 2
+    assert stages.broken(d, drift)["steps"][2]["locator"]["name"] == "quux"
+    with pytest.raises(ValueError, match="no step"):
+        stages.stale_index(d, Drift("stale", "relocate", ("add_alternate",), name="x", of="nothing"))
+
+
+def test_a_site_that_does_not_load_is_trouble_not_a_failure_of_the_flow():
+    slow = {"status": "failed", "error": {"code": "engine_error", "step": "0", "type": "navigate",
+                                          "message": "navigation to https://x.example/ failed: Page.goto: Timeout"}}
+    assert stages.site_trouble(slow).startswith("the site did not load")
+    broken_flow = {"status": "failed", "error": {"code": "element_not_found", "step": "1", "type": "click",
+                                                 "message": "no element matches button \"Post\""}}
+    assert stages.site_trouble(broken_flow) is None

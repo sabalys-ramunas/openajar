@@ -43,7 +43,8 @@ class Site:
 
 @dataclass(frozen=True)
 class Act:
-    """One action an agent records: find the element by role and name, then act on it by ref."""
+    """One action an agent records: find the element by role and name, then act on it by ref. A name
+    with `|` takes the first element named any of them (labels that change on every load)."""
     role: str
     name: str
     action: str = "click"
@@ -61,6 +62,8 @@ class Drift:
     ops: tuple[str, ...]
     step: int = 1
     name: str | None = None
+    of: str | None = None   # recorded flows: the step is the first whose locator has this name (the recorder
+                            # may add steps of its own, so an index is not known before it records)
 
 
 @dataclass(frozen=True)
@@ -182,7 +185,7 @@ FLOWS: tuple[LiveFlow, ...] = (
     # ---- books.toscrape.com
     LiveFlow("books", "poetry", "Open the Poetry category", "record", "https://books.toscrape.com/",
              record=(Act("link", "Poetry"),), readbacks=(readback(loc("heading", "Poetry")),),
-             drift=Drift("stale", "relocate", STALE, step=1, name="Poems")),
+             drift=Drift("stale", "relocate", STALE, name="Poems", of="Poetry")),
     LiveFlow("books", "next-page", "Go to the second page of the catalogue", "yaml", "https://books.toscrape.com/",
              steps=(click(loc("link", "next")), url_is("page-2.html")),
              drift=Drift("stale", "relocate", STALE, step=1, name="Next page")),
@@ -193,12 +196,15 @@ FLOWS: tuple[LiveFlow, ...] = (
     # ---- quotes.toscrape.com
     LiveFlow("quotes", "tag", "Open the quotes tagged love", "record", "https://quotes.toscrape.com/",
              record=(Act("link", "love"),), readbacks=(url_is("/tag/love"),),
-             drift=Drift("stale", "relocate", STALE, step=1, name="Love")),
-    LiveFlow("quotes", "login", "Log in with any name (the site takes any)", "record",
+             drift=Drift("stale", "relocate", STALE, name="Love", of="love")),
+    LiveFlow("quotes", "login", "Log in with any name and password (the site takes any)", "yaml",
              "https://quotes.toscrape.com/login",
-             record=(Act("textbox", "Username Password", "type", "live-suite"), Act("button", "Login")),
-             readbacks=(readback(loc("link", "Logout")),),
-             drift=Drift("stale", "relocate", STALE, step=2, name="Sign in")),
+             # the password box has no accessible name, and the username box is named "Username Password"
+             steps=({"type": "type", "locator": loc("textbox", "Username Password"), "text": "live-suite"},
+                    {"type": "type", "locator": {"css": "#password"}, "param": "password"},
+                    click(loc("button", "Login")), readback(loc("link", "Logout"))),
+             params={"password": "any-password"}, secret_params=("password",),
+             drift=Drift("stale", "relocate", STALE, step=3, name="Sign in")),
     LiveFlow("quotes", "delayed", "Wait for the delayed quotes", "yaml", "https://quotes.toscrape.com/js-delayed/",
              steps=({"type": "wait_for", "locator": loc("link", "change"), "timeout_ms": 20000},
                     readback(loc("link", "Next", match="contains"))),
@@ -214,7 +220,7 @@ FLOWS: tuple[LiveFlow, ...] = (
     LiveFlow("internet", "entry-ad", "Close the entry ad when it shows, then use the page", "yaml",
              "https://the-internet.herokuapp.com/entry_ad",
              steps=({"type": "pause", "min_ms": 1500, "max_ms": 2000},
-                    if_there(loc("paragraph", "Close"), click(loc("paragraph", "Close"))),
+                    if_there({"css": ".modal-footer p"}, click({"css": ".modal-footer p"})),
                     click(loc("link", "click here")), readback(loc("heading", "Entry Ad"))),
              drift=Drift("popup", "dismiss", POPUP)),
     LiveFlow("internet", "dynamic", "Start the loader and wait for its text", "yaml",
@@ -225,9 +231,9 @@ FLOWS: tuple[LiveFlow, ...] = (
              drift=Drift("stale", "relocate", STALE, step=1, name="Begin")),
     LiveFlow("internet", "challenging", "Press the first of three buttons whose labels change on every load",
              "record", "https://the-internet.herokuapp.com/challenging_dom",
-             record=(Act("link", "foo"),), readbacks=(readback(loc("heading", "Challenging DOM")),),
+             record=(Act("link", "foo|bar|baz|qux"),), readbacks=(readback(loc("heading", "Challenging DOM")),),
              varies="the three buttons get new labels (foo, bar, baz, qux) on every load",
-             drift=Drift("stale", "relocate", STALE, step=1, name="foo")),
+             drift=Drift("stale", "relocate", STALE, name="quux", of="foo|bar|baz|qux")),
     LiveFlow("internet", "add-remove", "Add an element and see its Delete button", "yaml",
              "https://the-internet.herokuapp.com/add_remove_elements/",
              steps=(click(loc("button", "Add Element")), readback(loc("button", "Delete"))),
@@ -236,7 +242,7 @@ FLOWS: tuple[LiveFlow, ...] = (
     LiveFlow("playground", "dynamic-id", "Press the button whose id changes on every load", "record",
              "http://uitestingplayground.com/dynamicid",
              record=(Act("button", "Button with Dynamic ID"),), readbacks=(readback(loc("heading", "Dynamic ID")),),
-             drift=Drift("stale", "relocate", STALE, step=1, name="Button with Static ID")),
+             drift=Drift("stale", "relocate", STALE, name="Button with Static ID", of="Button with Dynamic ID")),
     LiveFlow("playground", "client-delay", "Wait for data a script computes for 15 seconds", "yaml",
              "http://uitestingplayground.com/clientdelay",
              steps=(click(loc("button", "Button Triggering Client Side Logic")),
@@ -259,13 +265,16 @@ FLOWS: tuple[LiveFlow, ...] = (
              drift=Drift("stale", "relocate", STALE, step=3, name="Send")),
     LiveFlow("demoqa", "modal", "Open the small modal and close it", "yaml", "https://demoqa.com/modal-dialogs",
              steps=(click(loc("button", "Small modal")), readback(loc("dialog")),
-                    click(loc("button", "Close", within=loc("dialog"))), readback(loc("dialog"), kind="absent")),
+                    click({"css": "#closeSmallModal"}), readback(loc("dialog"), kind="absent")),
              drift=Drift("stale", "relocate", STALE, step=1, name="Small dialog")),
     # ---- saucedemo.com
-    LiveFlow("sauce", "login", "Log in with the demo account the page prints", "record", "https://www.saucedemo.com/",
-             record=(Act("textbox", "Username", "type", "standard_user"),
-                     Act("textbox", "Password", "type", "secret_sauce"), Act("button", "Login")),
-             readbacks=(url_is("/inventory.html"),), params={}, secret_params=("password",),
+    # The recorder drops what is typed into a password field and saves nothing (by design: logins come
+    # from the vault), so the login flows are written by hand with the password as a hidden param.
+    LiveFlow("sauce", "login", "Log in with the demo account the page prints", "yaml", "https://www.saucedemo.com/",
+             steps=({"type": "type", "locator": loc("textbox", "Username"), "text": "standard_user"},
+                    {"type": "type", "locator": loc("textbox", "Password"), "param": "password"},
+                    click(loc("button", "Login")), url_is("/inventory.html")),
+             params={"password": "secret_sauce"}, secret_params=("password",),
              drift=Drift("stale", "relocate", STALE, step=3, name="Log in")),
     LiveFlow("sauce", "cart", "Log in and put the backpack in the cart (nothing is bought)", "yaml",
              "https://www.saucedemo.com/",
@@ -285,22 +294,24 @@ FLOWS: tuple[LiveFlow, ...] = (
              drift=Drift("stale", "relocate", STALE, step=3, name="Find")),
     LiveFlow("pst", "category", "Filter the shop by a category", "record", "https://practicesoftwaretesting.com/",
              record=(Act("checkbox", "Hand Tools"),), readbacks=(readback(loc("checkbox", "Hand Tools"),
-                                                                          kind="attribute", name="checked"),),
-             drift=Drift("stale", "relocate", STALE, step=1, name="Hand tools")),
+                                                                          kind="attribute", name="checked", equals="true"),),
+             drift=Drift("stale", "relocate", STALE, name="Hand tools", of="Hand Tools")),
     # ---- en.wikipedia.org
     LiveFlow("wiki", "search", "Search Wikipedia", "yaml", "https://en.wikipedia.org/wiki/Web_browser",
              steps=({"type": "type", "locator": loc("searchbox", "Search Wikipedia"), "text": "Firefox"},
-                    {"type": "press", "key": "Enter", "locator": loc("searchbox", "Search Wikipedia")},
+                    # once it holds text the searchbox is a combobox "Search Wikipedia" [expanded]: press Enter where
+                    # the typing left the focus
+                    {"type": "press", "key": "Enter"},
                     readback(loc("heading", "Firefox", level=1))),
              drift=Drift("stale", "relocate", STALE, step=1, name="Search")),
     # ---- news.ycombinator.com
     LiveFlow("hn", "new", "Open the newest stories", "record", "https://news.ycombinator.com/",
              record=(Act("link", "new"),), readbacks=(url_is("newest"),),
-             drift=Drift("stale", "relocate", STALE, step=1, name="newest")),
+             drift=Drift("stale", "relocate", STALE, name="newest", of="new")),
     # ---- developer.mozilla.org
     LiveFlow("mdn", "search", "Open the site search", "yaml",
              "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog",
-             steps=(click(loc("button", "Search the site")), readback(loc("searchbox"))),
+             steps=(click(loc("button", "Search the site")), readback(loc("combobox", "Search", within=loc("dialog")))),
              drift=Drift("stale", "relocate", STALE, step=1, name="Search")),
     # ---- consent dialogs, the vendors' own
     LiveFlow("didomi", "consent", "Answer the consent dialog when it shows, then open a page", "yaml",
