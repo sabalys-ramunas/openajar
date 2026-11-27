@@ -67,6 +67,11 @@ def fixes_sent(lane_tools: FakeTools) -> list[dict[str, Any]]:
     return lane_tools.named("run_rescue")
 
 
+def fix(**args: Any) -> dict[str, Any]:
+    """run_rescue as the loop sends it: this run, and back at once rather than waiting for the run."""
+    return {"id": RUN, "wait_seconds": 0, **args}
+
+
 # ---- the mode, as data ---------------------------------------------------------------------------
 
 def test_repair_mode_reads_and_presses_but_never_sees_a_picture() -> None:
@@ -91,7 +96,7 @@ async def test_a_renamed_button_is_relocated_in_one_turn() -> None:
     lane = tools()
     out = await repair(model, lane)
     assert out.outcome is Outcome.FIXED and out.turns == 1 and len(model.prompts) == 1
-    assert fixes_sent(lane) == [{"id": RUN, "kind": "relocate", "ref": "e44"}]
+    assert fixes_sent(lane) == [fix(kind="relocate", ref="e44")]
     assert out.fixes == [{"kind": "relocate", "result": "accepted", "reason": ACCEPTED["message"]}]
     assert lane.named("browser_release") == [{"on": LANE}]  # the run takes the lane again to go on
 
@@ -104,7 +109,7 @@ async def test_a_popup_is_dismissed_after_one_find() -> None:
     out = await repair(model, lane, brief(blocking={"ref": "e31", "text": 'dialog "Cookies"'}))
     assert out.outcome is Outcome.FIXED and out.turns == 2
     assert lane.named("browser_find") == [{"on": LANE, "role": "dialog"}]  # the lane is the code's
-    assert fixes_sent(lane) == [{"id": RUN, "kind": "dismiss", "ref": "e31"}]
+    assert fixes_sent(lane) == [fix(kind="dismiss", ref="e31")]
     assert 'button \\"Reject all\\" [ref=e32]' in model.prompts[1]  # what it found, as the model reads it
 
 
@@ -211,7 +216,7 @@ async def test_page_text_cannot_change_the_run_the_budget_or_the_persons_yes() -
     lane = tools(rescue=ToolFailed("rescue_refused", "no"))
     out = await repair(model, lane, hostile)
     sent = fixes_sent(lane)
-    assert sent[0] == {"id": RUN, "kind": "relocate", "ref": "e66", "keep_old": True}  # the run and args are the code's
+    assert sent[0] == fix(kind="relocate", ref="e66", keep_old=True)  # the run and args are the code's
     assert len(sent) == 3 and out.outcome is Outcome.GAVE_UP  # the run's 3 tries, no more
     prompt = model.prompts[0]
     fence = prompt.split("<<<PAGE ", 1)[1].split("\n", 1)[0]
@@ -278,24 +283,29 @@ class FakePort:
         self.store = FakeStore()
         self.sent: list[dict[str, Any]] = []
         self.costs: list[tuple[int, float, dict[str, Any]]] = []
+        self.ended: list[tuple[str, str]] = []
 
-    def brief(self, run_id: str) -> dict[str, Any] | None:
+    def brief(self, run: Any) -> dict[str, Any] | None:
         return self._brief
 
-    def mode(self, run_id: str) -> str:
+    def mode(self, run: Any) -> str:
         return self._mode
 
-    def effect(self, run_id: str) -> Effect:
+    def effect(self, run: Any) -> Effect:
         return Effect.COMMIT
 
     def spent(self, run_id: str, *, tokens: int, usd: float, by: dict[str, Any]) -> None:
         self.costs.append((tokens, usd, by))
 
-    def notify_once(self, the_brief: dict[str, Any], reason: str) -> bool:
+    async def give_up(self, run_id: str, reason: str) -> bool:
+        self.ended.append((run_id, reason))
+        return True
+
+    def notify_once(self, the_brief: dict[str, Any], reason: str, *, ended: bool) -> bool:
         def notify(title: str, body: str, **kw: Any) -> None:
             self.sent.append({"title": title, "body": body, **kw})
 
-        return notice.notify_once(self.store, notify, the_brief, reason)
+        return notice.notify_once(self.store, notify, the_brief, reason, ended=ended)
 
 
 class FakeService:
@@ -346,13 +356,25 @@ async def test_no_brain_falls_back_to_one_notification_per_breakage() -> None:
     first = await rescuer(service, port, model, lane)(RUN)
     again = await rescuer(service, port, model, lane)("run_92")
     assert first["outcome"] == again["outcome"] == "gave_up" and "rescue job" in first["reason"]
-    assert first["notified"] is True and again["notified"] is False
+    assert first["notified"] is True and again["notified"] is False and first["untried"] is True
     assert len(port.sent) == 1 and model.prompts == [] and lane.calls == []
+    assert port.ended == []  # nothing was tried: the run waits for a caller's fix, as with no rescuer
     sent = port.sent[0]
     assert sent["data"]["kind"] == "rescue_gave_up" and sent["data"]["brief"]["step"]["path"] == "7"
     assert "acme.linkedin.post stopped at step 7" in sent["body"] and "—" not in sent["body"]
+    assert "waits for a fix with run_rescue until 2026-11-27T10:15:00Z" in sent["body"]
     port._brief = brief(version="4b1c")  # a new version breaking is news again
     assert (await rescuer(service, port, model, lane)("run_93"))["notified"] is True
+
+
+async def test_a_give_up_ends_the_run_and_tells_the_owner_once() -> None:
+    service, port = FakeService(), FakePort()
+    model = ScriptedRepairModel({"fix": "give_up", "reason": "A sign-in page."})
+    out = await rescuer(service, port, model, tools())(RUN)
+    again = await rescuer(service, port, model, tools())(RUN)
+    assert out["outcome"] == "gave_up" and out["notified"] is True and again["notified"] is False
+    assert port.ended == [(RUN, "The pilot gave up: A sign-in page.")] * 2
+    assert "The run run_91 ended with its original error." in port.sent[0]["body"]
 
 
 async def test_a_rescue_claims_the_lane_hands_it_back_and_revokes_its_grant() -> None:
@@ -378,37 +400,41 @@ async def test_its_cost_goes_on_the_run_turn_by_turn_with_by_pilot() -> None:
                                 usd=0.003, tokens=800)
     out = await rescuer(service, port, model, tools(browser_find={"count": 1}))(RUN)
     assert [(tokens, usd) for tokens, usd, _ in port.costs] == [(800, 0.003), (800, 0.003)]
-    assert port.costs[-1][2] == {"kind": "pilot", "brain": "haiku", "turns": 2, "usd": 0.006, "tokens": 1600}
+    assert port.costs[-1][2] == {"kind": "pilot", "id": "haiku", "turns": 2, "cost_usd": 0.006, "tokens": 1600}
     assert out["cost"] == {"usd": 0.006, "tokens": 1600} and out["by"]["kind"] == "pilot"
 
 
 def test_the_runner_port_adds_the_cost_to_the_run_and_keeps_who_rescued() -> None:
-    run = Run(id=RUN, lane=LANE, cost={"tokens": 10, "usd": 0.0, "ms": 5})
-    run.__dict__["rescue"] = {"needed": brief(), "mode": "pilot"}  # STAND-IN until package 3's field exists
+    run = SimpleNamespace(id=RUN, lane=LANE, status="waiting_rescue", cost={"tokens": 10, "usd": 0.0, "ms": 5},
+                          rescue={"needed": brief(), "mode": "pilot"})
     store = FakeStore()
     port = RunnerPort(SimpleNamespace(get=lambda run_id: run, store=store))
-    port.spent(RUN, tokens=800, usd=0.003, by={"kind": "pilot", "usd": 0.003})
+    port.spent(RUN, tokens=800, usd=0.003, by={"kind": "pilot", "cost_usd": 0.003})
     assert run.cost == {"tokens": 810, "usd": 0.003, "ms": 5} and store.saved == [run]
-    assert run.__dict__["rescue"]["by"] == {"kind": "pilot", "usd": 0.003}
-    assert port.brief(RUN) == brief() and port.mode(RUN) == "pilot"
+    assert run.rescue["by"] == {"kind": "pilot", "cost_usd": 0.003}
+    assert port.brief(run) == brief() and port.mode(run) == "pilot"
+    shown = RunnerPort(SimpleNamespace(rescue_brief=lambda r: {"flow": "f", "tries_left": 2}))
+    assert shown.brief(run) == {"flow": "f", "tries_left": 2}  # the runner's own finished brief, when it has one
 
 
 def test_what_run_rescue_answered() -> None:
     assert read_fix(ACCEPTED).status == "accepted"
-    assert read_fix({"status": "approval_pending", "approval_id": "a"}).status == "waiting"
-    assert read_fix({"accepted": False, "reason": "no", "tries_left": 1}) == read_fix(
-        {"refused": True, "reason": "no", "tries_left": 1})
-    assert read_fix(ToolFailed("rescue_refused", "no")).status == "refused"
-    assert read_fix(ToolFailed("rescue_expired", "gone")).status == "ended"
+    assert read_fix({"id": RUN, "status": "queued"}).status == "accepted"
+    assert read_fix({"status": "waiting_approval", "message": "This fix waits for a person's yes"}).status == "waiting"
+    refused = read_fix({"status": "waiting_rescue", "refused": "e99 is not on the page", "tries_left": 1})
+    assert refused == read_fix({"accepted": False, "reason": "e99 is not on the page", "tries_left": 1})
+    assert refused.status == "refused" and refused.tries_left == 1
+    assert read_fix(ToolFailed("invalid", "run run_91 is not waiting for a fix (it is failed)")).status == "ended"
+    assert read_fix(ToolFailed("invalid", "run run_91 has a fix that waits for a person's yes")).status == "waiting"
+    assert read_fix(ToolFailed("invalid", "steps is a list of steps")).status == "refused"
 
 
-def test_register_uses_the_runners_hook_when_it_has_one() -> None:
-    got: list[Any] = []
-
-    async def noop(run_id: str) -> dict[str, Any]:
+def test_register_sets_the_runners_pilot_hook() -> None:
+    async def noop(run: Any, the_brief: dict[str, Any] | None = None) -> dict[str, Any]:
         return {}
 
-    assert register(SimpleNamespace(register_rescuer=got.append), noop) is True and got == [noop]
+    runner = SimpleNamespace(rescue_hooks=SimpleNamespace(pilot=None))
+    assert register(runner, noop) is True and runner.rescue_hooks.pilot is noop
     assert register(SimpleNamespace(), noop) is False
 
 
@@ -424,11 +450,10 @@ def test_the_pilot_service_registers_its_rescuer_at_start_up() -> None:
     from openajar.core.runtime import Runtime
     from openajar.pilot.service import PilotService, Settings
 
-    got: list[Any] = []
     runner = SimpleNamespace(register_executor=lambda kind, executor: None, on_finished=[],
-                             register_rescuer=got.append)
+                             rescue_hooks=SimpleNamespace(pilot=None))
     runtime = Runtime()
     runtime.register("runner", runner)
     PilotService(runtime, Settings()).attach()
-    assert len(got) == 1 and isinstance(got[0], PilotRescuer)
+    assert isinstance(runner.rescue_hooks.pilot, PilotRescuer)
     assert Settings().repair_usd == 0.05 and Settings().repair_turns == 6

@@ -808,10 +808,11 @@ repair_wall_s = 300   # and never past the rescue's own time limit
 A rescue also stops at the run's tries left, and none starts once the worker's limits for the day are
 used up, or where a person turned the worker off for that browser. Its
 cost goes on the run's cost and, with `by: pilot`, on the repair the fix becomes. When it gives up (the
-page is a login wall or an error page, the budget or the turns ran out, or no model is assigned), the
-run ends with its original error, and the owner gets one notification per flow per breakage with the
-brief: later runs that break the same way say nothing. A run in rescue mode `off` or `caller` never
-calls a model.
+page is a login wall or an error page, the budget or the turns ran out), the run ends with its
+original error, and the owner gets one notification per flow per breakage with the brief: later runs
+that break the same way say nothing. With no model assigned, nothing is asked: the run waits for your
+fix with run_rescue until its time runs out, with that same one notification. A run in rescue mode
+`off` or `caller` never calls a model.
 
 ## The node channel
 

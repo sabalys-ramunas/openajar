@@ -95,17 +95,18 @@ class RepairResult:
     model: str | None = None
     fixes: list[dict[str, Any]] = field(default_factory=list)  # each fix sent, and what came of it
     notified: bool = False                                    # the owner was told (a give up, once per breakage)
+    untried: bool = False                                     # gave up before any model turn: the run waits on
 
     def public(self) -> dict[str, Any]:
         return {"outcome": self.outcome.value, "reason": self.reason, "turns": self.turns,
                 "cost": {"usd": round(self.usd, 6), "tokens": self.tokens}, "by": by_pilot(self),
-                "fixes": self.fixes, "notified": self.notified}
+                "fixes": self.fixes, "notified": self.notified, "untried": self.untried}
 
 
 def by_pilot(result: RepairResult) -> dict[str, Any]:
     """Who rescued, as the repair keeps it (rescue.md 5.2): the pilot, with its cost."""
-    return {"kind": "pilot", "brain": result.model, "turns": result.turns, "usd": round(result.usd, 6),
-            "tokens": result.tokens}
+    return {"kind": "pilot", "id": result.model, "cost_usd": round(result.usd, 6), "tokens": result.tokens,
+            "turns": result.turns}
 
 
 class RepairModel(Protocol):
@@ -275,7 +276,7 @@ class Repairer:
                 history.append((json.dumps({"look": reply.tool, "args": reply.args}, ensure_ascii=False),
                                 await self._look(lane, reply)))
             elif reply.kind == "give_up":
-                reason = clip(" ".join(str(reply.args.get("reason") or "").split()), REASON_CHARS)
+                reason = clip(" ".join(str(reply.args.get("reason") or "").split()), REASON_CHARS).rstrip(".")
                 raise GiveUp(f"The pilot gave up: {reason or 'it gave no reason'}.")
             elif fix_problem(reply):  # said back, and no try of the run's is spent: nothing was sent
                 history.append((json.dumps({"fix": reply.kind, **reply.args}, ensure_ascii=False),
@@ -339,7 +340,7 @@ class Repairer:
         """None when the fix holds or waits for a person; the refusal when it may be tried again."""
         await self._release()
         try:
-            got: Any = await self.tools.call("run_rescue", id=run_id, kind=fix.kind, **fix.args)
+            got: Any = await self.tools.call("run_rescue", id=run_id, kind=fix.kind, wait_seconds=0, **fix.args)
         except ToolFailed as e:
             got = e
         said = read_fix(got)

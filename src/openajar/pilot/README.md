@@ -206,15 +206,18 @@ the loop as in `goal`:
 
 It ends `fixed` (the run goes on and its readbacks judge the fix), `waiting_person`, or `gave_up` with
 a plain reason: the model said the page is not what the flow expects, a limit ran out, every fix was
-refused, or no brain is assigned. Then the runner ends the run with its original error and the owner
-gets one notification per flow per breakage (`openajar.runner.rescue.notice`). Each turn's cost goes on
+refused. Then the run ends with its original error and that reason, as `run_rescue` give_up ends it,
+and the owner gets one notification per flow per breakage (`openajar.runner.rescue.notice`). When
+nothing could be tried (no brain is assigned, the worker is off on that lane, the lane was not free),
+the run is left waiting for a caller's fix until its time runs out, as with no rescuer at all, and
+the owner gets that same one notification. Each turn's cost goes on
 the run as it is paid, and `by: pilot` with that cost goes with the repair. Limits live in
 `settings.toml` as `repair_usd`, `repair_turns` and `repair_wall_s`.
 
-The rescuer is registered with the runner whenever this service runs. The brain is read at each
-rescue, so one a person assigns later counts at once; with none, no model is asked and the owner is
-notified once, which is the plan's fallback. A run in rescue mode `off` or `caller` never reaches a
-model.
+The rescuer is the runner's `rescue_hooks.pilot`, set whenever this service runs. The brain is read at
+each rescue, so one a person assigns later counts at once; with none, no model is asked, nothing is
+minted, and the run waits as the plan's fallback has it. A run in rescue mode `off` or `caller` never
+reaches a model.
 
 ## Not built
 

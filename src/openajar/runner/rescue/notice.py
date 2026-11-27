@@ -6,8 +6,9 @@ A breakage is the flow, its version, the step's path and the error code, so a ne
 step or another failure is news again. The record is a row in the runner store's `meta` table,
 written with INSERT OR IGNORE, so two runs that give up at once still send one notification.
 
-Both ways a pilot rescue can end without a fix come here: the pilot gave up (a login wall, the
-budget or the turns ran out, no brain is configured), or no rescuer is registered at all.
+The pilot's rescuer sends it when it ends without a fix: it gave up (a login wall, the budget or the
+turns ran out), and the run ended, or no brain is assigned, and the run waits for a caller's fix
+until its time runs out, as with no rescuer at all (rescue/waiting.py).
 """
 
 from __future__ import annotations
@@ -39,24 +40,26 @@ def first_time(store: Any, brief: dict[str, Any]) -> bool:
     return bool(store.meta(breakage_key(brief), mine) == mine)
 
 
-def body_of(brief: dict[str, Any], reason: str) -> str:
+def body_of(brief: dict[str, Any], reason: str, *, ended: bool = True) -> str:
     """Node-written words around the brief's facts. The reason may quote a model, so it is clipped."""
     step = brief.get("step") or {}
     error = brief.get("error") or {}
     where = step.get("locator_text") or step.get("type") or "a step"
+    now = (f"The run {brief.get('run')} ended with its original error." if ended else
+           f"The run {brief.get('run')} waits for a fix with run_rescue until {brief.get('expires_at')}, then "
+           "ends with its original error.")
     return (f"{brief.get('flow')} stopped at step {step.get('path')} on {brief.get('lane')}: {error.get('code')} "
-            f"for {clip_text(str(where), 160)}. Nobody repaired it: {clip_text(reason, 240)} "
-            f"The run {brief.get('run')} ended with its original error, and nothing was posted by the rescue. "
-            "Later runs that break the same way send no notification. Fix the flow, or answer the next "
-            "run's rescue with run_rescue.")
+            f"for {clip_text(str(where), 160)}. The pilot did not repair it: {clip_text(reason, 240)} {now} "
+            "Later runs that break the same way send no notification. Fix the flow, or answer a run's rescue "
+            "with run_rescue.")
 
 
-def notify_once(store: Any, notify: Notify | None, brief: dict[str, Any], reason: str) -> bool:
+def notify_once(store: Any, notify: Notify | None, brief: dict[str, Any], reason: str, *, ended: bool = True) -> bool:
     """Tell the owner about this breakage unless they were told already. True when a notification went."""
     if notify is None or not brief or not first_time(store, brief):
         return False
     try:
-        notify("A flow needs a repair", body_of(brief, reason), level="warning",
+        notify("A flow needs a repair", body_of(brief, reason, ended=ended), level="warning",
                data={"kind": "rescue_gave_up", "run_id": brief.get("run"), "flow": brief.get("flow"),
                      "version": brief.get("version"), "brief": brief})
     except Exception:
