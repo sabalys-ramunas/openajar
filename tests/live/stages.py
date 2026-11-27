@@ -324,20 +324,33 @@ class FlowRun:
                                           f"({err.get('code', '')} {err.get('message', '')})"[:300])
 
     async def data_fix(self) -> None:
-        if not feat.executor_reports_matched(self.base_run):
-            self.row.set("data_fix", SKIPPED, f"{NOT_BUILT}: run results say no `matched` (alternates and "
-                                              "interruptions at run time, package 2)")
-            return
+        """The break fixed as data. Whether the executor tries alternates and interruptions (package 2)
+        is read from the run itself: a step result with `matched` or `interruptions`. A run that fails
+        at the broken step with neither, right after the same locator passed in the plain run, comes
+        from an executor that did not try them."""
         assert self.flow.drift is not None and self.definition is not None
         fixed = fixed_as_data(self.definition, self.flow.drift)
         res = await self.call("flow_save", {"definition": fixed})
         if res.error:
-            self.row.set("data_fix", FAILED, f"flow_save refused the fix as data: {res.text[:300]}")
+            if "alternates" in res.text or "interruptions" in res.text:
+                self.row.set("data_fix", SKIPPED, f"{NOT_BUILT}: flow_save does not take alternates or "
+                                                  "interruptions (package 1)")
+            else:
+                self.row.set("data_fix", FAILED, f"flow_save refused the fix as data: {res.text[:300]}")
             return
         run = await self.run(fixed["id"])
         await self.page_load()
-        if run_status(run) == "succeeded_verified":
-            self.row.set("data_fix", PASSED)
+        used = feat.executor_reports_matched(run) or any(
+            isinstance(s, dict) and ("interruptions" in s or "interruption" in s) for s in run.get("steps") or [])
+        verified = run_status(run) == "succeeded_verified"
+        if verified and (used or self.flow.drift.kind == "stale"):
+            self.row.set("data_fix", PASSED, "alternate matched" if feat.executor_reports_matched(run) else "")
+        elif verified:
+            self.row.set("data_fix", SKIPPED, "the popup did not show on this load, so its interruption had "
+                                              "nothing to do")
+        elif not used and run_status(self.base_run) == "succeeded_verified":
+            self.row.set("data_fix", SKIPPED, f"{NOT_BUILT}: the run tried no alternate or interruption "
+                                              "(they run with package 2)")
         else:
             self.row.set("data_fix", FAILED, f"{run_status(run)}: {error_of(run).get('message', '')}"[:300])
 
@@ -345,10 +358,10 @@ class FlowRun:
 
     async def rescue(self) -> None:
         missing = self.features.missing("rescue")
+        run = self.drift_run or {}
         if missing:
             self.row.set("rescue", SKIPPED, missing)
             return
-        run = self.drift_run or {}
         if run_status(run) != WAITING_RESCUE:
             self.row.set("rescue", FAILED, f"the broken run ended {run_status(run)} instead of waiting for a rescue")
             return
@@ -372,6 +385,10 @@ class FlowRun:
                 break
             got = await self.call("run_status", {"id": run["id"]}, role="runner") if res.error else res
             run = await self.follow(got.data if isinstance(got.data, dict) and got.data.get("id") else run)
+        if run_status(run) == WAITING_RESCUE:  # out of tries: end it now rather than leave it to expire
+            await self.call("run_rescue", {"id": run["id"], "kind": "give_up",
+                                           "reason": f"the scripted rescuer is out of its {MAX_TRIES} tries"},
+                            role="runner")
         rescuer_calls = self.meter.since(self.rescue_mark, "rescuer")
         self.row.rescuer_calls = len(rescuer_calls)
         self.row.read_chars = read + sum(c.chars for c in rescuer_calls)
@@ -386,11 +403,9 @@ class FlowRun:
                                            f"{error_of(run).get('message', '')}"[:300])
 
     async def repairs(self) -> list[dict[str, Any]]:
-        res = await self.call("flow_repairs", {"flow": self.id + ("-stale" if self.flow.drift.kind == "stale"
-                                                                else "-nopopup")})
-        data = res.data
-        items = data.get("repairs") if isinstance(data, dict) else data
-        return [r for r in items or [] if isinstance(r, dict)]
+        assert self.flow.drift is not None and self.definition is not None
+        res = await self.call("flow_repairs", {"flow": broken(self.definition, self.flow.drift)["id"]})
+        return [r for r in (res.get("repairs") or []) if isinstance(r, dict)]
 
     async def repair(self) -> None:
         missing = self.features.missing("repair")
@@ -400,21 +415,22 @@ class FlowRun:
         if not self.row.rescued:
             self.row.set("repair", SKIPPED, "no rescued run to repair from")
             return
-        run_id = (self.rescued_run or {}).get("id")
-        mine = [r for r in await self.repairs() if r.get("run") == run_id] or await self.repairs()
-        if not mine:
+        listed = await self.repairs()
+        if not listed:
             self.row.set("repair", FAILED, "the rescued run left no repair")
             return
-        rep = mine[0]
+        got = await self.call("flow_repair_get", {"id": listed[0]["id"]})
+        rep = got.data if isinstance(got.data, dict) else {}
         self.repair_id = rep.get("id")
         kinds = sorted({op.get("op") for op in rep.get("ops") or [] if isinstance(op, dict)})
         assert self.flow.drift is not None
         if kinds != sorted(self.flow.drift.ops):
             self.row.set("repair", FAILED, f"the repair holds {kinds}, expected {sorted(self.flow.drift.ops)}")
             return
-        if rep.get("state") not in (None, "proven"):
+        if rep.get("state") not in ("proven", "accepted"):
             self.row.set("repair", FAILED, f"the repair is {rep.get('state')}, not proven")
             return
+        self.row.notes.append(f"repair {rep.get('id')}: {'; '.join(rep.get('changes') or [])}"[:300])
         problem = await asyncio.to_thread(self.apply_in_git, rep)
         if problem == NOT_BUILT:
             self.row.set("repair", PASSED, f"ops {kinds}; `openajar flow repair apply` {NOT_BUILT}")
@@ -442,7 +458,9 @@ class FlowRun:
             path.parent.mkdir(parents=True, exist_ok=True)
             before = render(bad)
             path.write_text(before)
-            done = subprocess.run([*cli, "repair", "apply", str(root), str(rep.get("id"))], env=env,
+            url = self.target.cli_env.get("OPENAJAR_URL")
+            where = ["--url", url] if url else []
+            done = subprocess.run([*cli, "repair", "apply", str(root), str(rep.get("id")), *where], env=env,
                                   capture_output=True, text=True, timeout=120, check=False)
             if done.returncode != 0:
                 return f"flow repair apply exited {done.returncode}: {(done.stderr or done.stdout)[-300:]}"
@@ -476,7 +494,8 @@ class FlowRun:
         if accepted.error:
             self.row.set("rerun", FAILED, f"flow_repair_accept: {accepted.text[:300]}")
             return
-        patched = await self.run(name, version=accepted.get("version"))
+        version = (accepted.get("decided") or {}).get("version") or accepted.get("version")
+        patched = await self.run(name, version=version)
         await self.page_load()
         if run_status(patched) == "succeeded_verified":
             self.row.set("rerun", PASSED, "reused, then the patched version ran verified")
@@ -519,11 +538,11 @@ class FlowRun:
             self.row.skip_rest("this flow has no drift")
             return self.done(t0)
         await self.break_it()
-        await self.data_fix()
-        if self.row.stages["drift"].status == PASSED:
+        if self.row.stages["drift"].status == PASSED:  # the rescue first, while the page is as the failure left it
             await self.rescue()
             await self.repair()
             await self.rerun()
+        await self.data_fix()
         self.row.skip_rest("the broken copy did not break as expected")
         return self.done(t0)
 
