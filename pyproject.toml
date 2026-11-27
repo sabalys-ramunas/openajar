@@ -164,6 +164,7 @@ files = [
   "src/openajar/runner/flowsync.py",
   "src/openajar/runner/flowtest.py",
   "src/openajar/runner/flowcli.py",
+  "src/openajar/runner/rescue",
   "src/openajar/node/expose",
   "src/openajar/client/expose.py",
   "src/openajar/git",
