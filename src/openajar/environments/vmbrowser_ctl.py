@@ -965,10 +965,7 @@ def warm(_req):
             for name in files:
                 try:
                     with open(os.path.join(folder, name), "rb") as f:
-                        while True:
-                            chunk = f.read(1 << 20)
-                            if not chunk:
-                                break
+                        while chunk := f.read(1 << 20):
                             total += len(chunk)
                 except OSError:
                     continue

@@ -825,9 +825,8 @@ def setup(build: Annotated[bool, typer.Option("--build", help="Build the docker 
     lines.append(("note", "limits", _limit_words(env_settings) + " (`openajar environments allow` changes them)"))
     for status, what, words in lines:
         typer.echo(f"{status:<8} {what:<18} {words}")
-    if problem is None:  # one machine warm for the next open: asked once where it bills (warm_cli)
-        from openajar.environments.warm_cli import offer
-        offer(home, answer=warm)
+    from openajar.environments.warm_cli import offer
+    offer(home, answer=warm)  # one machine warm, asked where it bills; silent when none can be planned
     if any(st == "missing" for st, _w, _x in lines if _w.startswith("provider")):
         raise typer.Exit(1)
 
