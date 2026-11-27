@@ -122,3 +122,41 @@ def test_the_brief_names_the_entry_ad_that_covers_the_page(live_node):
     if status != stages.WAITING_RESCUE:
         pytest.skip(f"the ad did not stand in the way this time (the run ended {status})")
     assert brief.get("blocking"), brief
+
+
+@pytest.mark.xfail(reason="books.toscrape.com: the refs in the rescue brief are refused on the real browser. "
+                   "browser_inspect and run_rescue on the brief's top candidate (f7e63, link \"Poetry\") failed with "
+                   "\"Locator.count: Invalid frame in aria-ref selector\", while the same element found again with "
+                   "browser_find resolved. The brief's refs come from the run's own outline read, and the lane's "
+                   "ref map they belong to is not the one the agent's next call resolves against.", strict=False)
+def test_the_briefs_refs_resolve_for_the_rescuer(live_node):
+    async def body(meter, features):
+        if features.missing("rescue"):
+            pytest.skip(features.missing("rescue"))
+        lane = "live/books"
+        flow = {"id": "live.books.finding-refs", "title": "A renamed category link", "lane": lane, "effect": "read",
+                "params": {"type": "object", "properties": {}},
+                "steps": [{"type": "navigate", "url": "https://books.toscrape.com/"},
+                          {"type": "click", "locator": {"role": "link", "name": "Poems"}, "timeout_ms": 4000},
+                          {"type": "readback", "locator": {"role": "heading", "name": "Poetry"},
+                           "condition": {"kind": "exists"}}]}
+        await meter.call("flow_save", {"definition": flow})
+        res = await meter.call("flow_run", {"name": flow["id"], "wait_seconds": 30, "rescue": "caller"})
+        run = res.data or {}
+        for _ in range(60):
+            if run.get("status") == "waiting_approval" and run.get("approval_id"):
+                await live_node.approve(run["approval_id"])
+            if run.get("status") not in ("queued", "running", "waiting_approval"):
+                break
+            await asyncio.sleep(2)
+            run = (await meter.call("run_status", {"id": run["id"]})).data or run
+        brief = stages.brief_of(run) or {}
+        cands = rescuer.candidates_of(brief)
+        inspected = await meter.call("browser_inspect", {"on": lane, "ref": cands[0]["ref"]}) if cands else None
+        if run.get("status") == stages.WAITING_RESCUE:
+            await meter.call("run_rescue", {"id": run["id"], "kind": "give_up", "reason": "finding test"})
+        return run.get("status"), cands, inspected
+
+    status, cands, inspected = on_node(live_node, body)
+    assert status == stages.WAITING_RESCUE and cands, (status, cands)
+    assert inspected is not None and not inspected.error, inspected.text[:300]
