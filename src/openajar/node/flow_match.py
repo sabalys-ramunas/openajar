@@ -10,6 +10,12 @@ from bisect import bisect_right
 
 from openajar.node.snapshot import parse_line
 
+# Roles that never make a nested element "another one of the anchor's kind" (the `own` filter skips them),
+# and the roles a locator may anchor on, nearest first when the recorder picks one.
+NO_NEST_ROLES = frozenset({"", "generic", "none", "presentation"})
+ANCHOR_ROLES = ("article", "dialog", "alertdialog", "form", "region", "listitem", "row", "tabpanel", "group",
+                "feed", "navigation", "main", "complementary", "search", "banner", "contentinfo")
+
 # ---------------------------------------------------------------- small helpers
 
 

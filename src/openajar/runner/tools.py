@@ -452,6 +452,9 @@ def tool_specs(runtime: Any) -> list[ToolSpec]:
              for n, h, e, lane, svc in STATIC]
     if runtime is not None and runtime.get("flows") is not None:
         specs += flow_tool_specs(runtime, taken={s.name for s in specs})
+    from openajar.runner.probe import tool_specs as probe_specs
+
+    specs += probe_specs(runtime)
     from openajar.runner.connectors.tools import tool_specs as connector_specs
 
     specs += connector_specs(runtime, taken={s.name for s in specs})
