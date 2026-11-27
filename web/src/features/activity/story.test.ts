@@ -80,6 +80,13 @@ describe('a story from the cloud', () => {
     expect(view.accountProblem).toBe(true);
   });
 
+  it('says a run that waits for a fix stopped at a changed step, and that it waits', () => {
+    const waiting = tell('meridian/instagram', 'commit', 'waiting_rescue', 'waiting for a fix at step 7 (element_not_found)');
+    expect(waiting.label).toBe('Waiting for a fix');
+    expect(waiting.result).toBe('waiting');
+    expect(waiting.verdict).toBe('It stopped at a step that changed.');
+  });
+
   it('says a checked post is live, and a checked look is done', () => {
     expect(fromHistory(story({ verdict: 'checked', action: 'post', status: 'succeeded_verified' })).label).toBe('Live, checked');
     expect(fromHistory(story({ verdict: 'checked', action: 'read', status: 'succeeded_verified' })).verdict).toBe('Done, and we checked.');

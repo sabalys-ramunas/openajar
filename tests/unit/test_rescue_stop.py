@@ -53,7 +53,8 @@ def commit_read_flow(**over):
 async def test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told(tmp_path):
     h = harness(tmp_path)
     ended = []
-    h.runner.rescue_hooks.on_rescued_run_end = lambda **kw: ended.append(kw)
+    h.runner.rescue_hooks.on_rescued_run_end = lambda run, patch, outcome, brief, pages, *, by: ended.append(
+        {"run": run, "patch": patch, "outcome": outcome, "brief": brief, "pages": pages, "by": by})
     fv = owner_flow(h, commit_read_flow())
     h.site.state["popup"] = True
     run, brief = await stopped(h, fv.id)
@@ -71,8 +72,9 @@ async def test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told(tmp_p
     assert len(ended) == 1
     call = ended[0]
     assert call["run"].id == run.id and call["outcome"] == "succeeded_verified" and call["patch"] == done.patch
-    assert call["briefs"][0]["step"]["path"] == "1" and "Cookies" in call["pages"][0]["failure"]
-    assert call["pages"][0]["fix"] is not None
+    assert call["brief"]["step"]["path"] == "1" and call["by"] == {"kind": "caller", "id": "claude-code"}
+    assert "Cookies" in call["pages"][0]["outline"] and call["pages"][0]["url"] == f"{SITE}/feed"
+    assert call["pages"][1]["after"] == "the fix: dismiss" and len(call["pages"]) == 2
 
 
 async def test_next_run_reuses_a_proven_repair_with_no_wait(tmp_path):
@@ -82,23 +84,22 @@ async def test_next_run_reuses_a_proven_repair_with_no_wait(tmp_path):
     ops = [{"op": "add_alternate", "path": "1", "locator": {"role": "button", "name": "Show more",
                                                             "within": {"role": "main", "name": "Feed"}}}]
 
-    def provider(*, run, failure):
-        asked.append(failure)
-        return ops
+    def provider(flow, version, path, code):
+        asked.append((flow, version, path, code))
+        return {"id": "rep_1", "flow": flow, "base": version, "ops": ops}
 
     h.runner.rescue_hooks.proven_repair = provider
     h.site.state["button"] = "Show more"
     run = await h.run(fv.id, TOPIC)
     assert run.status == RunStatus.SUCCEEDED_VERIFIED, run.error  # nobody was asked, nothing waited
-    assert asked == [{"flow": fv.id, "version": fv.version, "path": "1", "code": "element_not_found",
-                      "locator_text": 'button "Load more" within main'}]
+    assert asked == [(fv.id, fv.version, "1", "element_not_found")]
     assert run.patch["ops"] == ops and run.rescue["history"][0]["fix"]["kind"] == "reuse"
 
 
 async def test_a_proven_repair_that_touches_a_publishing_step_is_not_reused(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     fv = owner_flow(h, post_flow())
-    h.runner.rescue_hooks.proven_repair = lambda *, run, failure: [
+    h.runner.rescue_hooks.proven_repair = lambda flow, version, path, code: [
         {"op": "set_locator", "path": "2", "locator": {"role": "button", "name": "Publish"}}]
     h.site.state["commit"] = "Publish"
     run, _ = await stopped(h, fv.id, {"text": "hello"})  # it waits for a fix a person says yes to
@@ -586,3 +587,27 @@ async def test_a_run_has_at_most_three_rescues(tmp_path):
     rec.status = RunStatus.RUNNING
     h.store.save_run(rec)
     assert not h.runner.rescue_allowed(rec)
+
+
+async def test_with_no_hook_the_repairs_service_is_told_and_asked(tmp_path):
+    class Repairs:
+        def __init__(self):
+            self.ended, self.asked = [], []
+
+        def on_rescued(self, run, patch, outcome, brief, pages, *, by=None):
+            self.ended.append((run.id, outcome, by))
+
+        def reuse_for(self, flow, version, path, code):
+            self.asked.append((path, code))
+
+    repairs = Repairs()
+    h = harness(tmp_path)
+    h.runtime.register("repairs", repairs)
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    run, brief = await stopped(h, fv.id)
+    assert repairs.asked == [("1", "element_not_found")]
+    ref = next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"])
+    await fix(h, run.id, kind="relocate", ref=ref)
+    await asyncio.sleep(0)
+    assert repairs.ended == [(run.id, RunStatus.SUCCEEDED_VERIFIED, {"kind": "caller", "id": "claude-code"})]

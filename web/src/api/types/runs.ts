@@ -52,6 +52,15 @@ export interface Run {
   approval_id?: string | null;
   /** Set while a run stopped halfway and waits for a person to say whether the step went through. */
   decision_needed?: string | null;
+  /** While it waits for a fix (`waiting_rescue`): the small brief. Its page text is shown as text only. Additive. */
+  rescue?: RunRescue | null;
+}
+
+export interface RunRescue {
+  step?: { path: string; type: string; locator_text?: string | null };
+  error?: { code: string; found?: string | null };
+  expires_at?: string;
+  tries_left?: number;
 }
 
 export interface FlowParam {
