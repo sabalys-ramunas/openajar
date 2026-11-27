@@ -160,3 +160,30 @@ def test_the_briefs_refs_resolve_for_the_rescuer(live_node):
     status, cands, inspected = on_node(live_node, body)
     assert status == stages.WAITING_RESCUE and cands, (status, cands)
     assert inspected is not None and not inspected.error, inspected.text[:300]
+
+
+@pytest.mark.xfail(reason="books.toscrape.com, renamed link \"next\": run_rescue relocate with the brief's top "
+                   "candidate is taken, yet the run fails again at the same step with the old locator, and the "
+                   "element's ref prefix moves (f5e515, f6e515, f7e515) as if the page loaded again; on the third "
+                   "try the node's own locator for that ref, `link \"next\" within listitem #74`, is refused as "
+                   "matching 0 elements, while browser_find and flow_probe resolve it on the page.", strict=False)
+def test_a_relocate_from_the_briefs_top_candidate_rescues_the_run(live_node):
+    from live import sites
+
+    site = sites.site("books")
+    flow = next(f for f in sites.flows_of("books") if f.name == "next-page")
+
+    async def body(meter, features):
+        if features.missing("rescue"):
+            pytest.skip(features.missing("rescue"))
+        fr = stages.FlowRun(live_node.target(), meter, features, site, flow)
+        await fr.author()
+        fr.base_run = {"status": "succeeded_verified"}
+        await fr.break_it()
+        if stages.run_status(fr.drift_run) != stages.WAITING_RESCUE:
+            pytest.skip(f"the broken copy ended {stages.run_status(fr.drift_run)}")
+        await fr.rescue()
+        return fr.row
+
+    row = on_node(live_node, body)
+    assert row.rescued, row.notes
