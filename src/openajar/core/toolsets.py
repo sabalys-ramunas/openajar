@@ -67,9 +67,10 @@ TOOLSETS: tuple[Toolset, ...] = (
     Toolset("vault", "stored logins: what the vault holds, filling one login field, asking for a log in", (
         "vault_list", "vault_fill", "browser_login_request",
     ), ("vault",), "stored logins"),
-    Toolset("flows", "saved flows and their runs: list, read, run, record, save, cancel, Ask me first", (
+    Toolset("flows", "saved flows and their runs: list, read, run, record, save, cancel, Ask me first, the "
+            "repairs rescued runs left and the numbers", (
         "flows_list", "flow_get", "flow_run", "flow_save", "flow_record_start", "flow_record_stop", "run_cancel",
-        "ask_first_on",
+        "ask_first_on", "flow_repairs", "flow_repair_get", "flow_repair_accept", "flow_repair_reject", "flow_stats",
     ), ("flows",), "saved flows and runs"),
     Toolset("workflows", "routines (workflows): a trigger such as a schedule, a webhook or an email, then "
             "steps; save, propose, run, retry, and the leads and opt-outs their mail steps use", (

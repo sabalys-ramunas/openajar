@@ -461,6 +461,9 @@ def tool_specs(runtime: Any) -> list[ToolSpec]:
     from openajar.runner.siteapis.tools import tool_specs as site_api_specs
 
     specs += site_api_specs(runtime)
+    from openajar.runner.rescue.repair_tools import tool_specs as repair_specs
+
+    specs += repair_specs(runtime)
     return specs
 
 

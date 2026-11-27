@@ -31,7 +31,8 @@ MAX_PARAMS_BYTES = 256 * 1024
 TOOL_PREFIX = "flow_"
 # the static tools in openajar.runner.tools; a flow id never takes one of these names
 STATIC_TOOL_NAMES = frozenset({"flows_list", "flow_get", "flow_run", "run_status", "run_cancel", "flow_save",
-                               "flow_record_start", "flow_record_stop", "ask_first_on"})
+                               "flow_record_start", "flow_record_stop", "ask_first_on", "flow_repairs",
+                               "flow_repair_get", "flow_repair_accept", "flow_repair_reject", "flow_stats"})
 
 
 def validation_message(e: ValidationError, limit: int = 6) -> str:

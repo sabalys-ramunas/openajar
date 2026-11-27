@@ -32,7 +32,8 @@ recording go through the run's scrubber (FlowService.scrubber: every param the f
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from openajar.core.errors import InvalidRequest, NotFound
@@ -240,16 +241,14 @@ class RepairService:
         self._emit(doc)
         return self.view(doc)
 
-    def save_as(self, doc: dict[str, Any], save: Callable[[FlowDefinition], FlowVersion | None],
-                defn: FlowDefinition | None) -> FlowVersion | None:
-        """Run `save` with the repair marked as being decided, so its own save is not read as a merge."""
-        if defn is None:
-            return None
-        self._deciding.add(doc["id"])
+    @contextmanager
+    def deciding(self, repair_id: str) -> Iterator[None]:
+        """While a repair's definition is saved by its accept: that save is not read as a merge."""
+        self._deciding.add(repair_id)
         try:
-            return save(defn)
+            yield
         finally:
-            self._deciding.discard(doc["id"])
+            self._deciding.discard(repair_id)
 
     def reject(self, repair_id: str, reason: str, *, by: dict[str, Any], person: bool) -> dict[str, Any]:
         doc = self.get(repair_id)
@@ -294,7 +293,10 @@ class RepairService:
             if self.may_accept_alone(doc) is None:
                 return
             plan, defn = self.plan_accept(doc["id"])
-            fv = self.save_as(plan, lambda d: self.flows.save(d, by=dict(NODE_SAVER), agent=True)[0], defn)
+            fv = None
+            if defn is not None:
+                with self.deciding(plan["id"]):
+                    fv = self.flows.save(defn, by=dict(NODE_SAVER), agent=True)[0]
             self.accepted(plan, fv, by=dict(NODE_SAVER), person=False)
         except (InvalidRequest, NotFound) as e:
             log.info("repair %s stays open: %s", doc["id"], e.message)
