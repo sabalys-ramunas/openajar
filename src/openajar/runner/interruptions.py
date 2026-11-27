@@ -207,8 +207,8 @@ class InterruptionsMixin:
     @staticmethod
     def _unknown(f: StepFailure, step: Any, interruption: Interruption, state: ExecState) -> StepFailure:
         """An interruption's step that failed while acting: it may have happened, so a person decides."""
-        if may_publish(step, owner_saved=state.owner_saved):
-            state.acted += 1  # the run may have done something: a failure is partial
+        if f.acted is None and may_publish(step, owner_saved=state.owner_saved):
+            state.acted += 1  # the run may have done something: a failure is partial (acted is counted already)
         return StepFailure(f.code, f"the interruption {interruption.name!r} failed at its step {f.path} "
                            f"({f.step_type}) while acting, so that step may or may not have happened: {f.message}",
                            acted=None, locator=f.locator)

@@ -414,3 +414,27 @@ async def test_resume_after_the_interruption(tmp_path):
     assert clicks(h2, "Reject all") == 0
     assert journal(h2, run)["1"].result["interruptions"] == ["cookie banner"]
     assert run_counts(h2.store.steps(run.id))["interruptions_handled"] == 1
+
+
+async def test_an_interruption_step_that_failed_while_acting_is_never_repeated_on_its_own(tmp_path):
+    from openajar.core.driver import DriverError
+
+    h = harness(tmp_path, shop("Post", dialogs=("Cookies",)))
+    fired = {"n": 0}
+
+    def broken(op, target, d):
+        if op == "click" and target.name == "Reject all" and not fired["n"]:
+            fired["n"] += 1
+            d.site.state["dialogs"] = []  # it took effect, then the driver lost the page
+            raise DriverError("the page went away during the click")
+    h.driver.after_hooks.append(broken)
+    h.save(flow(press("Post"), interruptions=[COOKIES]))
+    run = await h.run("acme.shop.press")
+    assert run.status == RunStatus.PARTIAL and run.decision["needed"]["path"] == "1"
+    assert "the interruption 'cookie banner' failed at its step 1.int0.0 (click) while acting" in run.error["message"]
+    assert journal(h, run)["1.int0.0"].status == "failed" and h.site.state["pressed"] == 0
+    await h.runner.decide(run.id, "retry")
+    await h.runner.run_until_idle()
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.SUCCEEDED_UNVERIFIED, done.error
+    assert clicks(h, "Reject all") == 1 and h.site.state["pressed"] == 1
