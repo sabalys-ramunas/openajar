@@ -80,10 +80,11 @@ class ActMixin:
         target = await self._resolve(page, ref)
         # fast hands on the environment's own app (human.fast_hands), the human plan everywhere else
         with human.fast_hands(await fast_hands_for(page, target)):
-            return await self._act_on(page, ref, kind, text, target, guard, pages_before, choosers_before)
+            return await self._act_on(page, ref, kind, text, target, guard, pages_before, choosers_before, marks)
 
     async def _act_on(self, page: Page, ref: str, kind: ActionKind, text: str | None, target: ElementHandle,
-                      guard: DialogGuard | None, pages_before: set[Any], choosers_before: int) -> ActionResult:
+                      guard: DialogGuard | None, pages_before: set[Any], choosers_before: int,
+                      marks: tuple[Any, Any] | None = None) -> ActionResult:
         url_before = page.url
         before = await _state(target)
         if before is None:
