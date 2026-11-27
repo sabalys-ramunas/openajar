@@ -1785,10 +1785,22 @@ openajar environments warm          # what is warm, why that many, and what it b
 
 What is warmed: a machine booted from the image the newest open used (a prepared machine's, or the
 base image), with the default size and location, up to SSH-ready, its setup checked, apt ready and
-swap on. Where the browser runs on the machine (`browser = "vm"`, as on a laptop), its browser and
-desktop are made sure of and their files read once, so the open's first browser call starts the
-browser from a warm disk. Nothing that belongs to a chat or a repository: no tunnel, no token, no
-clone, no browser profile.
+swap on. Nothing that belongs to a chat or a repository: no tunnel, no token, no clone, no browser
+profile, no sign-in.
+
+Where the browser runs on the machine (`browser = "vm"`, as on a laptop), the warm machine also starts
+its screen with the desktop and the browser a new environment's first launch would start: a freshly
+drawn device, through the proxy the next new environment would take (the one of `browser_proxies` the
+fewest open environments use, with that exit's place and languages), else with the machine's own
+place. The proxy's credentials stay on the node: the browser's proxy setting points at the machine's
+127.0.0.1:3132, which only the environment's tunnel carries. The open's first browser call takes that
+browser when it would start the very same one: an environment with no device of its own yet, and the
+same proxy, exit, size and settings. Its device is then pinned as any first launch's is. Anything else
+(a resumed title with its own device, another proxy or exit, a setting changed since) starts its own
+browser, as on a cold machine, and the one started ahead is stopped. Measured on Docker (n = 8 each,
+interleaved, load 40 to 135): the first `browser_navigate` after a warm open went from 12.0 s (8.5 to
+15.5) to 3.5 s (2.2 to 6.6), and the open to a navigated page from 15.1 s to 6.4 s. When the browser
+cannot start ahead (a proxy that does not answer its check), its files are read once instead.
 
 - **When.** When a chat connects (a new MCP session of a grant that may open machines), and after
   each open, to fill the pool again.

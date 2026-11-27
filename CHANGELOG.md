@@ -30,8 +30,10 @@ All notable changes to openajar are recorded here. The format follows
   call, and the reaper reads the provider's server types before they go stale, so no open waits for them.
 - An open that takes a warm machine skips what the machine did while it waited (the setup check, apt, swap),
   and the provider's labels follow it in the background. Where the browser runs on the machine, a warm machine
-  has its browser and desktop made sure of and their files read once, so the first browser call after the open
-  does not wait for a cold disk.
+  runs the browser a new environment would start (a fresh device, your default proxy and its exit, its screen
+  and desktop), and the open's first browser call takes it: on Docker the first `browser_navigate` after a warm
+  open went from 12 s to 3.5 s. An open that would start another browser (a resumed title with its own device,
+  another proxy or exit, a setting changed since) starts its own, as before.
 
 ### Fixed
 
