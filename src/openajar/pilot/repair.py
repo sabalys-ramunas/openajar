@@ -277,6 +277,9 @@ class Repairer:
             elif reply.kind == "give_up":
                 reason = clip(" ".join(str(reply.args.get("reason") or "").split()), REASON_CHARS)
                 raise GiveUp(f"The pilot gave up: {reason or 'it gave no reason'}.")
+            elif fix_problem(reply):  # said back, and no try of the run's is spent: nothing was sent
+                history.append((json.dumps({"fix": reply.kind, **reply.args}, ensure_ascii=False),
+                                f"not sent: {fix_problem(reply)}"))
             else:
                 said = await self._fix(out, run_id, reply)
                 if said is None:
@@ -334,9 +337,6 @@ class Repairer:
 
     async def _fix(self, out: RepairResult, run_id: str, fix: Fix) -> FixResult | None:
         """None when the fix holds or waits for a person; the refusal when it may be tried again."""
-        problem = fix_problem(fix)
-        if problem:
-            return FixResult("refused", problem, tries_left=None)
         await self._release()
         try:
             got: Any = await self.tools.call("run_rescue", id=run_id, kind=fix.kind, **fix.args)

@@ -159,6 +159,14 @@ async def test_the_rescues_own_time_limit() -> None:
     assert len(model.prompts) == 1 and out.outcome is Outcome.GAVE_UP and "time ran out" in out.reason
 
 
+async def test_a_fix_missing_its_target_is_said_back_and_spends_no_try() -> None:
+    model = ScriptedRepairModel({"fix": "relocate"}, {"fix": "relocate", "ref": "e44"})
+    lane = tools()
+    out = await repair(model, lane, brief(tries_left=1))
+    assert out.outcome is Outcome.FIXED and len(fixes_sent(lane)) == 1
+    assert "not sent: relocate needs a ref or a locator" in model.prompts[1]
+
+
 async def test_no_more_tries_than_the_run_has_left() -> None:
     model = ScriptedRepairModel({"fix": "relocate", "ref": "e12"})
     lane = tools(rescue=ToolFailed("rescue_refused", "not a button the step can use"))
