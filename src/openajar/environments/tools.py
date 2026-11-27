@@ -150,11 +150,11 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
                            take_over: bool = False, network: str | None = None, read_only: bool = False) -> dict:
     """Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on
     instead of the user's laptop. It returns `on`, the machine's handle: pass on="<it>" on every call
-    (not its id); only calls that carry it reach the machine. A new title opens one; a saved one's
-    title resumes it (`resumed`). localhost there is the VM; nothing in it waits for a person.
-    Starting: environment(on=...) waits for ready. links.browser is its live view, for the human;
-    machine.facts: its architecture, cores and toolchains; `differs`: what is not as you asked. A
-    private repo the node cannot read: approval_pending with a review_url for the human.
+    (not its id); only calls with it reach the machine. A new title opens one; a saved one's title
+    resumes it (`resumed`). localhost there is the VM; nothing in it waits for a person. Starting:
+    environment(on=...) waits for ready. links.browser is its live view, for the human; machine.facts:
+    arch, cores, toolchains; `differs`: what is not as you asked. A private repo the node cannot read:
+    approval_pending with a review_url for the human.
 
     Args:
         title: A few words people see, like "Black Friday page"; it names the computer. Without it,
