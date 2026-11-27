@@ -320,6 +320,15 @@ async def test_nobody_answers_the_run_ends_exactly_as_without_rescue(tmp_path):
         await run_rescue(ctx_for(h), id=run.id, kind="give_up")
 
 
+async def test_flows_list_counts_the_runs_waiting_for_a_fix(tmp_path):
+    h = harness(tmp_path)
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    await stopped(h, fv.id)
+    listed = h.flows.catalog("biz-a.site")["flows"]
+    assert [f.get("waiting_rescue") for f in listed if f["id"] == fv.id] == [1]
+
+
 async def test_a_fix_that_arrives_after_the_deadline_ends_the_run(tmp_path):
     h = harness(tmp_path)
     fv = owner_flow(h, read_flow())

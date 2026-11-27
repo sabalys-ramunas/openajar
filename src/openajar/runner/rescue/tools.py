@@ -128,8 +128,9 @@ async def _build(ctx: Any, runner: Any, run: Run, fv: Any, fx: Fixing, kind: str
             steps = _steps(args.get("steps"))
             for step in steps:
                 if "ref" in step:
-                    step["locator"] = (await _locator(ctx, runner, run, fv, step.pop("ref"), None, "a step's ref")
-                                       ).model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+                    found = await _locator(ctx, runner, run, fv, step.pop("ref"), None, "a step's ref")
+                    if found is not None:
+                        step["locator"] = found.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
     # alternates are tried only when the primary finds nothing, never when it finds two: an ambiguous
     # locator is replaced
     ambiguous = (((run.rescue or {}).get("needed") or {}).get("error") or {}).get("code") == "ambiguous_locator"

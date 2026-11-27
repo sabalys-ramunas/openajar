@@ -47,7 +47,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from contextlib import AbstractAsyncContextManager
+from typing import TYPE_CHECKING, Any
 
 from openajar.core.aio import maybe_await
 from openajar.core.errors import InvalidRequest, NotFound
@@ -59,7 +60,11 @@ from openajar.runner.rescue.patch import PatchRefused, apply, raises_effect, tou
 from openajar.runner.rescue.stop import MODES, patched
 from openajar.runner.run_rules import started_by_schedule
 from openajar.runner.steps import static_path
-from openajar.runner.util import parse_dt
+from openajar.runner.util import Clock, parse_dt
+
+if TYPE_CHECKING:
+    from openajar.runner.flows import FlowService
+    from openajar.runner.store import RunnerStore
 
 log = logging.getLogger("openajar.runner")
 
@@ -107,6 +112,22 @@ class RescueMixin:
     rescue_default: str = "caller"
     rescue_scheduled: str = "pilot"
     rescue_timeout_s: float = DEFAULT_TIMEOUT_S
+    if TYPE_CHECKING:  # what RunnerService gives the mixin
+        store: RunnerStore
+        flows: FlowService
+        clock: Clock
+        executors: dict[RunKind, Any]
+        on_finished: list[Callable[[Run], Any]]
+        max_attempts: int
+        approval_timeout_s: float
+        _background: set[asyncio.Task]
+        _wake: asyncio.Event
+
+        def _emit(self, run: Run) -> None: ...
+        def _notify(self, title: str, body: str, *, level: str = "warning", data: dict | None = None) -> None: ...
+        def _pace_release(self, run: Run) -> None: ...
+        async def _consume(self, approval_id: str | None) -> bool | None: ...
+        def lane_session(self, lane: str) -> AbstractAsyncContextManager[Any]: ...
 
     def _rescue_setup(self, *, default: str = "off", scheduled: str = "off",
                       timeout_s: float = DEFAULT_TIMEOUT_S) -> None:
@@ -318,7 +339,7 @@ class RescueMixin:
         return run
 
     def accept_fix(self, run: Run, ops: list[dict[str, Any]], fix: dict[str, Any], *,
-                   page: str | None = None, done: list[str] = ()) -> Run:
+                   page: str | None = None, done: tuple[str, ...] | list[str] = ()) -> Run:
         """The fix goes in the run's patch and the run is due now: it goes on from the failed step. `done`: the
         journal paths of inserted steps the rescuer already did on the page (a recorded insert): not run again."""
         state = dict(run.rescue or {})

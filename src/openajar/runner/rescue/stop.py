@@ -85,12 +85,13 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
 async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
     """Outcome("rescue"): one outline read now, the brief built from it (scrubbed), and the fallback."""
     outline, url = "", state.last_url
+    driver: Any = state.driver
     try:
-        outline = await state.driver.outline()
+        outline = await driver.outline()
     except Exception:
         log.info("run %s: no outline for the rescue brief", state.run.id, exc_info=True)
     try:
-        url = await state.driver.current_url()
+        url = await driver.current_url()
     except Exception:  # noqa: BLE001
         url = state.last_url
     step = step_at(state.flow.steps, f.path)
