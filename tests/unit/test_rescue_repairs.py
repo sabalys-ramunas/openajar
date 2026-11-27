@@ -349,8 +349,9 @@ def test_numbers_per_flow_and_for_the_node_from_a_store_with_known_runs(tmp_path
         h.store.insert_run(run)
         h.store.step_start(run.id, "1", 1, "wait_for", h.clock.now())
         h.store.step_end(run.id, "1", StepStatus.DONE, h.clock.now(), result={"matched": 1 if n < 3 else 0})
-    h.store.step_start("run_0", "2.int0.0", 0, "click", h.clock.now())
-    h.store.step_end("run_0", "2.int0.0", StepStatus.DONE, h.clock.now())
+    for path in ("2.int0.0", "2.int0.1"):  # one handling of two steps
+        h.store.step_start("run_0", path, 0, "click", h.clock.now())
+        h.store.step_end("run_0", path, StepStatus.DONE, h.clock.now())
     h.store.insert_run(run_of(post, n=99))
     svc = repairs(h)
     svc.on_rescued(run_of(read, n=1), patch(read, READ_FIX), RunStatus.SUCCEEDED_VERIFIED, BRIEF_1, [],

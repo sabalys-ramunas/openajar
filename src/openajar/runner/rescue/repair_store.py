@@ -47,8 +47,8 @@ def _v1(conn: sqlite3.Connection) -> None:
 
 MIGRATIONS = MigrationSet(package="flow_repairs", db=DB, migrations=(Migration(1, "flow repairs", _v1),))
 
-# a journal row for the first step of a handled interruption: '<path>.int<k>.0' (package 2's journal)
-_INTERRUPTION_ROW = re.compile(r"\.int\d+\.0$")
+# a journal row of a handled interruption's step: '<path>.int<k>.<i>' (runner.interruptions.INT_PATH)
+_INTERRUPTION_PATH = re.compile(r"^(?P<step>.+)\.int(?P<k>\d+)\.(?P<i>\d+)$")
 
 
 class RepairStore:
@@ -107,29 +107,29 @@ class RepairStore:
         return {r["flow_id"]: int(r["n"]) for r in self._rows(sql + " GROUP BY flow_id", args)}
 
     def step_counts(self, flow: str | None = None) -> dict[str, Counter[str]]:
-        """flow id -> {alternates: steps that matched an alternate (result.matched > 0), interruptions:
-        interruptions handled (a journal row '<path>.int<k>.0' done, or result.interruptions)}."""
-        sql = ("SELECT r.flow_id AS flow, s.path AS path, s.status AS status, s.result AS result FROM steps s "
-               "JOIN runs r ON r.id = s.run_id WHERE r.flow_id IS NOT NULL AND (s.path LIKE '%.int%' OR "
-               "s.result LIKE '%\"matched\"%' OR s.result LIKE '%\"interruptions\"%')")
+        """flow id -> {alternates: steps done through an alternate (result.matched > 0), interruptions:
+        handlings with a step done}, by the rule of work package 2's runner.interruptions.run_counts (one
+        handling is one '<path>.int<k>' of one run, whatever number of its steps the journal holds)."""
+        sql = ("SELECT r.flow_id AS flow, s.run_id AS run, s.path AS path, s.result AS result FROM steps s "
+               "JOIN runs r ON r.id = s.run_id WHERE r.flow_id IS NOT NULL AND s.status IN ('done', 'skipped') "
+               "AND (s.path LIKE '%.int%' OR s.result LIKE '%\"matched\"%')")
         args: list[Any] = []
         if flow:
             sql, args = sql + " AND r.flow_id=?", [flow]
         out: dict[str, Counter[str]] = {}
+        handled: set[tuple[str, str, str]] = set()
         for row in self._rows(sql, args):
             c = out.setdefault(row["flow"], Counter())
-            if _INTERRUPTION_ROW.search(row["path"] or "") and row["status"] == "done":
-                c["interruptions"] += 1
+            m = _INTERRUPTION_PATH.match(row["path"] or "")
+            if m:
+                if (row["run"], m["step"], m["k"]) not in handled:
+                    handled.add((row["run"], m["step"], m["k"]))
+                    c["interruptions"] += 1
                 continue
             result = _json(row["result"])
-            if not isinstance(result, dict):
-                continue
-            matched = result.get("matched")
+            matched = result.get("matched") if isinstance(result, dict) else None
             if isinstance(matched, int) and not isinstance(matched, bool) and matched > 0:
                 c["alternates"] += 1
-            handled = result.get("interruptions")
-            if isinstance(handled, list):
-                c["interruptions"] += len(handled)
         return out
 
 
