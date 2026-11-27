@@ -783,6 +783,36 @@ approvals): `openajar call flow_get --arg name=acme.linkedin.post`, `openajar ca
 arguments whole. A call that waits for a person exits 2; `--wait SECONDS` waits for the decision
 and, once approved, calls again with the same arguments.
 
+## When a scheduled flow breaks: the unattended rescuer
+
+A flow whose step no longer finds its element (a renamed button, a popup over the page) can wait at
+that step for a fix instead of failing (docs/design/rescue.md). For a run nobody watches, a schedule's
+run, the rescue mode `pilot` hands that wait to the node's own worker: the browser-worker plugin's
+`rescue` job, a model a person assigns (`openajar plugins assign browser-worker rescue claude-haiku`).
+
+It reads the rescue brief (the one step, why it failed, the few elements that could be the answer)
+and the five fixes, nothing else: not the flow, not the page. It may look with text tools only
+(browser_find, browser_inspect, browser_snapshot, browser_wait, and a click, hover or key press
+through browser_act), and it answers with one fix through `run_rescue`. Text from the page is data:
+it can never choose which run is rescued or raise a limit, and a fix on a step that may publish waits
+for a person as any rescuer's does. A press that would publish is never sent during a rescue.
+
+Its limits, in `$OPENAJAR_HOME/pilot/settings.toml` (`openajar pilot settings`):
+
+```toml
+repair_usd = 0.05     # per rescue, a hard stop: the turn that would cross it is not sent
+repair_turns = 6      # model turns per rescue, at most 6
+repair_wall_s = 300   # and never past the rescue's own time limit
+```
+
+A rescue also stops at the run's tries left, and none starts once the worker's limits for the day are
+used up, or where a person turned the worker off for that browser. Its
+cost goes on the run's cost and, with `by: pilot`, on the repair the fix becomes. When it gives up (the
+page is a login wall or an error page, the budget or the turns ran out, or no model is assigned), the
+run ends with its original error, and the owner gets one notification per flow per breakage with the
+brief: later runs that break the same way say nothing. A run in rescue mode `off` or `caller` never
+calls a model.
+
 ## The node channel
 
 All additive under v1. A node that has these says `"workflows"` in `hello.supports`. One that does

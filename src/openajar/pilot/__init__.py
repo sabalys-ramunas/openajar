@@ -1,4 +1,5 @@
-"""openajar.pilot: a cheap worker drives one lane toward one goal (browser_task).
+"""openajar.pilot: a cheap worker drives one lane toward one goal (browser_task), and repairs a
+scheduled flow run that waits at a broken step (repair mode, repair.py).
 
 A frontier model should not pay for every step of browser work. So it hands the node a goal and the
 strings to type, and gets back one honest result. Code owns the loop, a cheap decider picks from

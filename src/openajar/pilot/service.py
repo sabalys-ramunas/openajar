@@ -13,6 +13,9 @@ sends what was approved. A node restart loses that state on purpose: a run with 
 A person can turn the worker off on one lane (`openajar plugins lane`). `browser_task` refuses then, a
 queued run ends when it comes up, and a run that is going stops at its next step, because the switch
 is read again at each one. Whether a publish asks is the lane's Ask me first, read by the policy.
+
+The service is also the runner's rescuer for flow runs in rescue mode `pilot` (rescuer.py): the
+same settings file holds its limits, and the same lane switch and day limits stop it.
 """
 
 from __future__ import annotations
