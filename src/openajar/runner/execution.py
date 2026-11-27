@@ -159,8 +159,12 @@ class StepFailure(Exception):
         self.index = 0
         self.step_type = ""
         self.screenshot: str | None = None
+        # what else the step tried before it failed (runner.alternates, runner.interruptions): set only
+        # for a step with alternates or a flow with interruptions, so other failures read as before
+        self.tried: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        tried = {"tried": self.tried} if self.tried is not None else {}
         return clip({
             "code": self.code, "message": self.message, "step": self.path, "index": self.index,
             "type": self.step_type,
@@ -170,6 +174,7 @@ class StepFailure(Exception):
             "acted": self.acted, "transient": self.transient,
             "repair": ("Fix the step with flow_save (it creates a new version), then run again."
                        if self.code in ("element_not_found", "ambiguous_locator", "readback_failed") else None),
+            **tried,
         }, max_str=500)
 
 
@@ -193,6 +198,9 @@ class ExecState:
     journal: Journal | None = None
     watches: dict[str, ResponseWatch] = field(default_factory=dict)  # read_json step path -> its open watch
     picked: set[str] = field(default_factory=set)  # read_json step paths whose page a caller's param chose
+    # runner.interruptions: the name of the interruption whose steps run now, and how many this run handled
+    interrupting: str | None = None
+    interruptions_run: int | None = None  # None: not counted from the journal yet
 
     @property
     def meta(self) -> dict[str, Any]:
