@@ -74,7 +74,7 @@ async def test_a_port_wait_that_runs_out_gives_the_end_of_a_running_jobs_output(
     assert skip == len(head) and head + gap["stdout"] == whole and whole.endswith(tail)
     nxt = await t["terminal_job_read"](ctx, job=job["id"], stdout_offset=r["next_stdout_offset"],
                                        stderr_offset=r["next_stderr_offset"], wait_s=0)
-    assert nxt["stdout"] == "" and nxt["stderr"] == "" and nxt["note"] is None
+    assert nxt["stdout"] == "" and nxt["stderr"] == "" and nxt.get("note") is None  # a note only when one applies
     for text in (r["note"], out):
         assert "—" not in text
     await t["terminal_job_cancel"](ctx, job=job["id"])
