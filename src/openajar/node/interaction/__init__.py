@@ -36,6 +36,8 @@ Implements `openajar.node.interfaces.Interaction` on the Playwright async API (C
   unchanged elements stay valid); ref, network and URL waits never touch the refs. A dialog
   that opens stops the wait and is reported; a challenge signal, a human taking the lane or the
   tab closing stop it too.
+- `tree` and `element_facts` (inspect.py) read for the debugging tools: the whole tree with a ref on
+  every node, and one element's visibility, state and what covers it.
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ from openajar.node.interaction.dialogs import (
     dialog_guard,
     dialog_notice,
 )
+from openajar.node.interaction.inspect import InspectMixin
 from openajar.node.interaction.navigation import NavigateMixin
 from openajar.node.interaction.pages import (
     _PAGES,
@@ -144,7 +147,7 @@ SCREENSHOT_TIMEOUT_MS = 15_000
 READBACK_TIMEOUT_MS = 2_500
 
 
-class PlaywrightInteraction(NavigateMixin, ActMixin, UploadMixin, WaitMixin):
+class PlaywrightInteraction(NavigateMixin, ActMixin, UploadMixin, WaitMixin, InspectMixin):
     """The Interaction protocol for Playwright pages (Camoufox lanes)."""
 
     def __init__(self, *, snapshot_max_chars: int = MAX_CHARS, navigate_timeout_ms: int = NAVIGATE_TIMEOUT_MS,

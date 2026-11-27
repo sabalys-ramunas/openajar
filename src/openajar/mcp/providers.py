@@ -23,6 +23,7 @@ FEATURE_TOOLS: tuple[str, ...] = (
     "openajar.node.io_tools",  # files, uploads, tabs and dialogs of browser lanes
     "openajar.node.control_tools",  # browser_control, browser_request_control, browser_wait_handback
     "openajar.node.devtools_tools",  # browser_console, browser_network: why a page broke
+    "openajar.node.debug_tools",  # browser_find, browser_inspect: where an element is, why a click does nothing
     "openajar.freeze.tools",  # browser_freeze (an agent can freeze, never unfreeze)
     "openajar.node.vault_tools",  # login, vault_fill, vault_list: the vault types into a lane
     "openajar.workspaces.tools",
