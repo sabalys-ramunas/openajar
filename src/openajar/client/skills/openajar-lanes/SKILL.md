@@ -23,7 +23,8 @@ files, the browser loop, `login`, `approval_wait`), plus `tools_more` and `tools
   your list: `browser` (downloads, `browser_scroll`), `control`
   (`browser_control`, `browser_request_control`, the queue), `vault`, `flows`, `workflows`
   (routines on a schedule or a trigger), `connectors`, `site_apis`, `mail`, `worker`
-  (`browser_task`), `devtools` (`browser_console`, `browser_network`: why a page broke), and
+  (`browser_task`), `devtools` (`browser_console`, `browser_network`: why a page broke;
+  `browser_find`, `browser_inspect`: where an element is, why a click does nothing), and
   more. `tools_more()` lists them all; a tool's name works in place of its toolset.
 - `tools_call(name, arguments)` runs any tool by name, listed or not. Use it when your
   list did not refresh. It is the same call, with the same grant and approvals.
@@ -60,6 +61,16 @@ Rules of the loop:
 - A truncated outline: scroll with `browser_act` and snapshot again.
 - An icon button without a name: use its place in the outline and any hint text next to
   it. If you are still unsure, take one screenshot.
+
+## When a click does nothing, or a step cannot find its element
+
+Debug in words, not pictures; a screenshot is never needed for these (all reads, in `devtools` and `flows`):
+
+- `browser_find(on, name=...)`: is it there, what is it called now, and its ref. With
+  `locator={...}` it tests a flow step's locator exactly as a run would, and says where it stopped.
+- `browser_inspect(on, ref)`: visible or not and why, enabled, and what covers it (a cookie
+  banner, a dialog) with the ref that closes it. Dismiss that first, then act again.
+- `flow_probe(name, on)`: which steps of a saved flow still match the page, before you run it.
 
 ## Publishing
 
