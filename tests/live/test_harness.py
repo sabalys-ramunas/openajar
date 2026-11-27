@@ -407,7 +407,7 @@ async def test_the_dev_node_brief_names_what_browser_find_names(tmp_path):
 
 
 def test_a_recorded_flow_breaks_the_step_named_like_the_recording():
-    d = {"id": "live.internet.challenging", "steps": [
+    d = {"id": "live.internet.challenging", "title": "Challenging", "steps": [
         {"type": "navigate", "url": "https://x.example/"},
         {"type": "wait_for", "locator": {"role": "heading", "name": "Challenging DOM"}},
         {"type": "click", "locator": {"role": "link", "name": "baz", "within": {"role": "row", "nth": 0}}}]}
