@@ -1,0 +1,167 @@
+"""openajar.node.locate: the pure matching, explaining and ranking over an outline. Each stage of
+Locator's docstring has its explanation; candidates come in a fixed order on fixed outlines; the
+topmost dialog is found (or not); a field's value never makes it into a line."""
+
+from __future__ import annotations
+
+import pytest
+
+from openajar.core.locator import Locator
+from openajar.node.locate import (
+    Facts,
+    Outline,
+    blocking,
+    candidates,
+    explain,
+    facts_from_outline,
+)
+
+# A page as Playwright's AI snapshot reads it: a ref on every node, boxes left out.
+PAGE = """\
+- banner [ref=e1]:
+  - link "Home" [ref=e2] [cursor=pointer]:
+    - /url: /
+- main [ref=e3]:
+  - heading "Company page" [level=1] [ref=e4]
+  - region "Create post" [ref=e5]:
+    - textbox "Write something" [ref=e6]: my draft caption
+    - button "Post as Acme Bakery" [ref=e7]
+    - button "Publish" [ref=e8]
+    - button "Cancel" [ref=e9]
+  - article "Post by Ana" [ref=e10]:
+    - button "Like" [ref=e11]
+    - article "Comment by Bo" [ref=e12]:
+      - button "Like" [ref=e13]
+  - article "Post by Cy" [ref=e14]:
+    - button "Like" [ref=e15]
+  - textbox "Password" [ref=e16]: hunter2
+- dialog "Cookies" [ref=e17]:
+  - paragraph [ref=e18]: We use cookies.
+  - button "Accept all" [ref=e19]
+  - button "Close" [ref=e20]
+"""
+
+
+def L(**kw: object) -> Locator:
+    return Locator.model_validate(kw)
+
+
+CREATE = {"role": "region", "name": "Create post"}
+
+
+@pytest.mark.parametrize(("loc", "status", "words"), [
+    (L(role="button", name="Publish", within=CREATE), "found", ['found: button "Publish" [ref=e8]']),
+    (L(role="button", name="Post", within={"role": "region", "name": "Composer"}), "anchor_not_found",
+     ['the anchor region "Composer" stops it', 'none named "Composer": "Create post"']),
+    (L(role="button", name="Like", within={"role": "article"}), "anchor_ambiguous",
+     ["the anchor article stops it", "3 elements match article"]),
+    (L(role="link", name="Post", within=CREATE), "no_role", ['no link within region "Create post"']),
+    (L(role="button", name="Post", within=CREATE), "no_name",
+     ['3 buttons within region "Create post", none named "Post"', '"Post as Acme Bakery", "Publish", "Cancel"']),
+    (L(role="heading", name="Company page", level=2), "no_attr", ['1 heading named "Company page"', "none with level 2"]),
+    (L(role="button", name="Like"), "ambiguous", ["3 elements match", "ambiguous"]),
+    (L(role="button", name="Like", nth=7), "nth_out_of_range", ["3 elements match", "no #7"]),
+    (L(role="button", name="Like", within={"role": "article", "name": "Post by Ana"}), "found",
+     ['found: button "Like" [ref=e11] within article "Post by Ana"']),
+    (L(role="paragraph", within={"role": "article", "name": "Post by Ana"}), "no_role", ["no paragraph"]),
+    (L(role="button", name="Like", within={"role": "article", "name": "Post by Ana"}, own=False), "ambiguous",
+     ["2 elements match"]),
+    (L(css=".publish"), "unknown", ["only the page itself can check"]),
+])
+def test_each_stage_has_its_explanation(loc: Locator, status: str, words: list[str]) -> None:
+    expl = explain(loc, PAGE)
+    assert expl.status == status, expl.text
+    for word in words:
+        assert word in expl.text
+    assert expl.found is (status == "found")
+
+
+def test_own_leaves_out_matches_in_a_nested_element_of_the_anchors_kind() -> None:
+    loc = L(role="button", name="Like", within={"role": "article", "name": "Post by Ana"})
+    only_nested = PAGE.replace('    - button "Like" [ref=e11]\n', "")
+    expl = explain(loc, only_nested)
+    assert expl.status == "nested_only" and "own: false" in expl.text
+
+
+def test_an_ambiguous_locator_says_what_tells_its_matches_apart() -> None:
+    loc = L(role="button", name="Like", within={"role": "main"}, own=False)
+    facts = Facts(count=4, found=False, anchor=Facts(count=1, found=True),
+                  samples=({"data-testid": "like-1"}, {"data-testid": "like-2"}, {"data-testid": "like-3"}))
+    expl = explain(loc, PAGE, facts)
+    assert expl.status == "ambiguous" and expl.refs == ("e11", "e13", "e15")
+    assert 'attr data-testid="like-1" for the first' in expl.apart[1]
+    assert expl.apart[-1].startswith("nth: 0 to")
+    posts = explain(L(role="button", name="Like", within={"role": "article", "name": "Post by Ana"}, own=False), PAGE)
+    assert posts.apart[0].startswith('within article "Comment by Bo"') or posts.apart[0].startswith("nth")
+
+
+def test_the_driver_facts_decide_over_the_outline() -> None:
+    """A page whose outline missed an element (hidden, cut) still answers with the driver's counts."""
+    loc = L(role="button", name="Publish", within=CREATE)
+    assert not explain(loc, PAGE, Facts(count=0, anchor=Facts(count=1, found=True), role_count=3,
+                                        named_count=0)).found
+    css = explain(L(css=".publish"), PAGE, Facts(count=1, found=True))
+    assert css.status == "found" and css.count == 1
+
+
+def test_facts_from_the_outline() -> None:
+    outline = Outline.parse(PAGE)
+    assert facts_from_outline(outline, L(role="button", name="Publish")) == Facts(count=1, found=True)
+    facts = facts_from_outline(outline, L(role="button", name="Post", within=CREATE))
+    assert (facts.count, facts.role_count, facts.named_count, facts.nested_count) == (0, 3, 0, 0)
+    assert facts_from_outline(outline, L(role="button", attr={"name": "id", "equals": "x"})).known is False
+
+
+def test_candidates_rank_by_role_name_anchor_and_nearness() -> None:
+    loc = L(role="button", name="Post", within=CREATE)
+    got = candidates(loc, PAGE)
+    assert [c.ref for c in got[:3]] == ["e7", "e8", "e9"]
+    assert got[0].text == 'button "Post as Acme Bakery" within region "Create post"'
+    assert got[0].why == 'same role, name contains "Post", same anchor'
+    assert got[1].why == "same role, same anchor"
+    assert len(got) <= 8 and all(c.ref for c in got)
+    assert candidates(loc, PAGE) == got  # the same outline, the same order
+
+
+def test_candidates_without_an_anchor_still_rank_by_name() -> None:
+    got = candidates(L(role="button", name="Accept"), PAGE)
+    assert got[0].ref == "e19" and got[0].why.startswith('same role, name contains "Accept"')
+    assert candidates(L(role="link", name="Start"), PAGE)[0].ref == "e2"  # same role, nothing better
+    assert candidates(L(css=".x"), PAGE) == []
+
+
+def test_candidates_are_at_most_eight() -> None:
+    many = "\n".join(f'- button "Save {i}" [ref=e{i}]' for i in range(1, 40))
+    assert len(candidates(L(role="button", name="Save"), many)) == 8
+
+
+def test_blocking_finds_the_topmost_dialog_and_what_closes_it() -> None:
+    found = blocking(PAGE)
+    assert found is not None and found.text == 'dialog "Cookies"' and found.ref == "e17"
+    assert found.close is not None and found.close.ref == "e20"  # Close beats Accept all
+    assert found.as_dict() == {"text": 'dialog "Cookies"', "ref": "e17", "close": {
+        "ref": "e20", "text": 'button "Close" within dialog "Cookies"', "why": "closes it, by its name"}}
+
+
+def test_blocking_skips_the_dialogs_a_flow_expects_and_finds_none_on_a_plain_page() -> None:
+    assert blocking(PAGE, skip=["Cookies"]) is None
+    assert blocking('- main\n  - button "Go" [ref=e1]') is None
+    two = PAGE + '- alertdialog "Session expired" [ref=e30]:\n  - button "Sign in" [ref=e31]\n'
+    top = blocking(two)
+    assert top is not None and top.text == 'alertdialog "Session expired"' and top.close is None
+
+
+def test_a_fields_value_never_reaches_a_line() -> None:
+    outline = Outline.parse(PAGE)
+    lines = [outline.line(i) for i in range(len(outline.nodes))]
+    assert not any("hunter2" in line or "my draft caption" in line for line in lines)
+    assert "We use cookies." in "\n".join(lines)  # page text is kept
+
+
+def test_dev_outline_lines_parse() -> None:
+    """The dev node's outline (attributes after the ref, text lines in quotes) reads the same."""
+    dev = '- dialog "Create new post"\n  - text: "Hello"\n  - button "Share" [ref=e3] pressed=false'
+    outline = Outline.parse(dev)
+    assert [n.role for n in outline.nodes] == ["dialog", None, "button"]
+    assert outline.line(2) == 'button "Share" [ref=e3] within dialog "Create new post"'
+    assert outline.line(1) == 'text "Hello"'
