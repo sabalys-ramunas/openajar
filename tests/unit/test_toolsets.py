@@ -85,8 +85,10 @@ CORE_MAX_TOOLS = 30  # the environment loop (28) and the two meta tools: docs/de
 # 7,265 for file_edit's edits and environment_pull_request's commit, push and close (2026-11-26, about 90 tokens
 # after cutting their descriptions and terminal_exec's, terminal_job_read's and environment_open's): each saves
 # whole turns of a task (seven file_edit calls for one feature; commit, push, pull request and close as four),
-# and a turn re-reads the whole list, so they pay for themselves at the first use
-CORE_MAX_TOKENS = 7265
+# and a turn re-reads the whole list, so they pay for themselves at the first use. +20 for 0.9.0's two browser
+# sentences (speed/localhost): browser_act acts at machine speed on your own app, and browser_snapshot shows a
+# link's target after "->", which each fitted the budget alone and went 17 over beside the results' arguments
+CORE_MAX_TOKENS = 7285
 
 CORE_TOOLS = {
     "environment_open", "environment", "environment_save", "environment_close", "environment_upload",
