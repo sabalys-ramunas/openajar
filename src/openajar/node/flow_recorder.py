@@ -37,6 +37,7 @@ from openajar.node.flow_scripts import (
     STATE_JS,
 )
 from openajar.node.human import quietly
+from openajar.node.interaction.urls import ref_matches
 
 log = logging.getLogger("openajar.flow_driver")
 Page = Any     # playwright.async_api.Page
@@ -134,7 +135,7 @@ async def structural_locator_for(page: Page, ref: str, *, snapshot: str | None =
     from) is optional: it saves a read of the element's own role and name."""
     value = (ref or "").strip().strip("[]").strip().removeprefix("ref=")
     target = page.locator(f"aria-ref={value}")
-    if await target.count() != 1:
+    if await ref_matches(target) != 1:
         raise RefNotFound(f"ref {ref} is not on the page (stale after a navigation or a newer snapshot). "
                           "Take a new snapshot.")
     path = await target.evaluate(PATH_JS, timeout=EVAL_TIMEOUT_MS)
@@ -144,7 +145,7 @@ async def structural_locator_for(page: Page, ref: str, *, snapshot: str | None =
         # unchanged elements, so this is the one way to read Playwright's role and name without
         # breaking the caller's ref (an element's own aria_snapshot() would).
         role, name = ref_role_and_name(await page.aria_snapshot(mode="ai", timeout=SNAPSHOT_TIMEOUT_MS), value)
-        if await target.count() != 1 or await target.evaluate(PATH_JS, timeout=EVAL_TIMEOUT_MS) != path:
+        if await ref_matches(target) != 1 or await target.evaluate(PATH_JS, timeout=EVAL_TIMEOUT_MS) != path:
             raise RefNotFound(f"ref {ref} changed while its locator was being built. Take a new snapshot.")
     guessed = str(await target.evaluate(ROLE_JS, timeout=EVAL_TIMEOUT_MS) or "")
     ancestors = await target.evaluate(_ANCESTORS_JS, list(ANCHOR_ROLES), timeout=EVAL_TIMEOUT_MS)
