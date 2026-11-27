@@ -260,8 +260,8 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
         self.liveness_install()  # a command that cannot reach its machine asks its provider (openajar.environments.liveness)
 
     async def shutdown(self) -> None:
-        """Stop the reaper, the bring-ups and the tunnels. The VMs stay: a restart of the node must
-        not end an agent's work. The next start brings the tunnels back."""
+        """Stop the reaper, the bring-ups and the tunnels. The environments' VMs stay: a restart of the node
+        must not end an agent's work. The next start brings the tunnels back. Warm machines go (pool_drop_all)."""
         tasks = [t for t in (self._reaper, *self._tasks.values(), *self._warming, *self.side_tasks(),
                                        *self.recording_tasks()) if t is not None]
         for t in tasks:
@@ -272,6 +272,7 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
         self._reaper = None
         self._tasks.clear()
         self._warming.clear()
+        await self.pool_drop_all()
         await self.replay_stop()
         for tunnel in list(self._tunnels.values()):
             await tunnel.stop()

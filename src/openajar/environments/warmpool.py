@@ -50,6 +50,7 @@ WARM_PREFIX = "warm-"
 HINT_EVERY_S = 30.0   # session hints closer together than this are one
 DEFAULT_WARM = 1      # warm machines when the owner set no count (a free provider, or a yes to a paid one)
 TARGET_TTL_S = 300.0  # pool_target's answer (it plans a machine for the price) is kept this long
+DROP_WAIT_S = 20.0    # the node's shutdown waits this long for each warm machine's delete
 
 
 def is_warm(rec: Any) -> bool:
@@ -349,6 +350,18 @@ class WarmPool:
             self._prepped().pop(rec.id, None)
             await self.vms().destroy(rec.id, reason=f"warm machine: {why}")
             log.info("warm pool: %s deleted: %s", rec.id, why)
+
+    async def pool_drop_all(self, why: str = "the node stopped") -> list[str]:
+        """Delete every warm machine (the node's shutdown): one is of use only while this node runs, and one on
+        Docker or a machine of yours would hold its memory after openajar stopped (on a provider that bills, its
+        started hour is booked either way). Each delete is bounded (DROP_WAIT_S): one that does not go in time is
+        the next start's reaper's (pool_reap). The VM ids deleted."""
+        gone: list[str] = []
+        for r in self.warm_vms():
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._drop_warm(r, why), DROP_WAIT_S)
+                gone.append(r.id)
+        return gone
 
     # ================================================================ claiming
     async def claim_warm(self, env: Environment, plan: dict) -> Any | None:

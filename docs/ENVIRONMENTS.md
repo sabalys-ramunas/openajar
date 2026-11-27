@@ -1797,7 +1797,8 @@ clone, no browser profile.
   the warm machine is deleted first.
 - **How long.** An unclaimed warm machine is deleted after `warm_minutes` (default 50: Hetzner
   bills each started hour, so it goes before its first hour ends). On Docker it costs nothing, so a
-  longer time is fine.
+  longer time is fine. When the node stops, its warm machines are deleted: they are of use only while it
+  runs, and on Docker or a machine of yours one would hold its memory.
 - **The claim.** An open whose image, server type and location match takes the warm machine (one
   whose warming finished first): its VM record becomes the environment's (lane, purpose, creator,
   time limit), and the provider's labels follow in the background where the provider can change them.

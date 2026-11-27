@@ -813,6 +813,13 @@ async def test_a_free_provider_keeps_one_warm_machine_by_default(node):
     assert await node.mgr.pool_reap() == [vm_id]
 
 
+async def test_a_node_that_stops_deletes_its_warm_machines(node):
+    """A warm machine is of use only while the node runs: on Docker it would hold this computer's memory."""
+    [vm_id] = await _warm(node)
+    await node.mgr.shutdown()
+    assert not node.vms.store.get(vm_id).live and node.prov.servers == {}
+
+
 async def test_the_pool_books_at_most_its_daily_cap(node):
     """Every hour a machine waits is a started hour: a cap of two hours' price lets two machines a day."""
     price = (await node.mgr._pool_plan())["price_hourly_eur"]
