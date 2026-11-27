@@ -205,7 +205,8 @@ class Scheduler:
             webhook: bool | dict | None = None, every: dict | None = None, deadman_minutes: int | None = None,
             max_failures: int = 3,
             principal: Principal | dict | None = None, enabled: bool = True,
-            grant_id: str | None = None, route: str | None = None) -> tuple[Schedule, dict[str, Any]]:
+            grant_id: str | None = None, route: str | None = None,
+            rescue: str | None = None) -> tuple[Schedule, dict[str, Any]]:
         """Create a schedule. Returns (schedule, extras); extras carry the webhook secret,
         shown once. `grant_id` (default: the principal's grant, or the owner's grant for the
         human owner or an anonymous call from inside the node) is what every fire runs under;
@@ -213,7 +214,8 @@ class Scheduler:
 
         With `route` (an events route id) instead of `flow`, every fire emits an event to that
         route. A route schedule takes no params (a route fills its target from the event's
-        facts); a watch on one needs `on` and a literal URL."""
+        facts); a watch on one needs `on` and a literal URL. `rescue` (off, caller, pilot): who rescues a
+        fire that stops at a broken step (rescue/waiting.py); None leaves it to the flow and the node."""
         kinds = [k for k, v in (("cron", cron), ("watch", watch), ("webhook", webhook), ("every", every)) if v]
         if len(kinds) != 1:
             raise InvalidRequest("a schedule needs exactly one of cron, watch, webhook or every")
@@ -251,7 +253,7 @@ class Scheduler:
                          surface=surface,
                          params=params, cron=cron_cfg, watch=watch_cfg, webhook=hook_cfg, every=every_cfg,
                          deadman_minutes=deadman_minutes, max_failures=max_failures, enabled=enabled,
-                         principal=principal, grant_id=grant_id, created_at=now, updated_at=now,
+                         principal=principal, grant_id=grant_id, created_at=now, updated_at=now, rescue=rescue,
                          state={"cursor": now.isoformat(), **({} if route else {"made_with": fv.version})})
         except ValidationError as e:
             raise InvalidRequest(f"invalid schedule: {validation_message(e)}") from e
@@ -547,7 +549,8 @@ class Scheduler:
             flow_id=s.flow_id, version=self._version_to_run(s), params=self._params(s, trigger, extra),
             lane=None if s.surface else s.lane, surface=s.surface,
             idempotency_key=key, principal=s.principal or {"kind": "flow", "id": f"schedule:{s.id}"},
-            source=f"{s.kind}:{s.id}", schedule_id=s.id, trigger=trigger, authorized=False, grant_id=grant)
+            source=f"{s.kind}:{s.id}", schedule_id=s.id, trigger=trigger, authorized=False, grant_id=grant,
+            rescue=s.rescue)
         s.state["last_run_id"] = run.id
         s.state["last_fired_at"] = self.clock.now().isoformat()
         return run, created

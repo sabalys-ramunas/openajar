@@ -7,6 +7,7 @@ resolution that the real FlowDriver must match (see Locator's docstring).
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from openajar.core.driver import AmbiguousLocator, ElementNotFound, ElementState, JsonResponse
-from openajar.core.errors import ApprovalPending, LaneNotFound, NotFound, PolicyDenied
+from openajar.core.errors import ApprovalPending, LaneNotFound, NotFound, PolicyDenied, RefNotFound
 from openajar.core.locator import Locator
 from openajar.core.models import (
     ControlState,
@@ -226,6 +227,9 @@ class FakeSite:
         self.signed_out: dict[str, bool | None] | Callable[[str, str], dict[str, Any]] = {}
         self.signed_out_reads: list[tuple[str, str]] = []
         self.outline = ""  # what FlowDriver.outline reads: a stored outline, for discovery
+        # True: FlowDriver.outline renders the page itself, a ref on every element (as browser_snapshot does),
+        # and FakeDriver.ref_locator turns a ref back into a locator (node.flow_recorder.structural_locator_for)
+        self.refs = False
         self.json: dict[str, list[JsonResponse]] = {}  # page url -> what its own code fetches as it loads
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
@@ -277,6 +281,7 @@ class FakeDriver:
         self.log: list[tuple[str, str]] = []
         self.big_text: str | None = None
         self.watches: list[FakeWatch] = []  # open ones
+        self.refs: dict[str, El] | None = None  # the last outline's refs (FakeSite.refs)
 
     def _hook(self, op: str, target: Any) -> None:
         for h in list(self.hooks):
@@ -384,7 +389,47 @@ class FakeDriver:
 
     async def outline(self) -> str:
         self._hook("outline", None)
-        return self.site.outline
+        if not self.site.refs:
+            return self.site.outline
+        self.refs = {}
+        lines: list[str] = []
+        for child in self.root.children:
+            self._outline_lines(child, 0, lines)
+        return "\n".join(lines)
+
+    def _outline_lines(self, el: El, depth: int, lines: list[str]) -> None:
+        ref = f"e{len(self.refs) + 1}"
+        self.refs[ref] = el
+        name = f" {json.dumps(el.name, ensure_ascii=False)}" if el.name else ""
+        text = f": {el.text}" if el.text and el.text != el.name and el.role not in ("textbox", "combobox") else ""
+        lines.append(f"{'  ' * depth}- {el.role}{name} [ref={ref}]{text}{':' if el.children and not text else ''}")
+        for child in el.children:
+            self._outline_lines(child, depth + 1, lines)
+
+    def ref_locator(self, ref: str) -> Locator:
+        """A locator for the element a ref of the last outline points at, checked to resolve to exactly it:
+        role and name within its nearest named ancestor first (as structural_locator_for), then on the
+        whole page, nth as a last resort."""
+        el = self.refs.get(str(ref).strip().removeprefix("ref=")) if isinstance(self.refs, dict) else None
+        if el is None or el.parent is None:
+            raise RefNotFound(f"ref {ref} is not on the page (stale after a navigation or a newer snapshot). "
+                              "Take a new snapshot.")
+        anchors = [a for a in _ancestors(el) if a.name and a.role != "document"]
+        for within in [*anchors[:2], None]:
+            loc = Locator(role=el.role, name=el.name or None,
+                          within=self.ref_locator_of(within) if within is not None else None)
+            try:
+                if resolve_all(self.root, loc) == [el]:
+                    return loc
+            except (ElementNotFound, AmbiguousLocator):
+                continue
+        loc = Locator(role=el.role, name=el.name or None)
+        return loc.model_copy(update={"nth": resolve_all(self.root, loc).index(el)})
+
+    def ref_locator_of(self, el: El) -> Locator:
+        loc = Locator(role=el.role, name=el.name or None)
+        found = resolve_all(self.root, loc)
+        return loc if len(found) == 1 else loc.model_copy(update={"nth": found.index(el)})
 
     async def extract_items(self, items: Locator, fields: dict[str, Any], max_items: int,
                             pick: str | None = None) -> tuple[list[dict[str, str | None]], int]:
@@ -578,6 +623,15 @@ class FakeApprovals:
 
         bound = {"kind": "action", "binding": BINDING_CALL, "content_digest": content_digest(fields.get("content"))}
         self.items[approval_id] = {"id": approval_id, "state": "pending", **bound, **fields}
+
+    def ask_for_action(self, binding: Any, requester: Any, reason: str | None, **card: Any) -> Any:
+        """A card made the one way the policy makes one (openajar.policy.approvals.ask_for_action)."""
+        from types import SimpleNamespace
+
+        aid = f"ap_card_{len(self.items) + 1}"
+        self.create(aid, content=binding.content, summary=binding.summary, lane=binding.lane, tool=binding.tool,
+                    effect=binding.effect, reason=reason, grant_id=card.get("grant_id"))
+        return SimpleNamespace(id=aid)
 
     def set(self, approval_id: str, state: str) -> None:
         self.items[approval_id]["state"] = state

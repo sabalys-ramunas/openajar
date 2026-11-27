@@ -25,7 +25,7 @@ OWNER_GRANT = "owner"  # openajar.policy.grants.OWNER_GRANT_ID: the node owner's
 # a keyless call identical to a run still open hands that run back (open_twin): one that asked for an
 # approval or waits for its slot however long it waits, any other one queued or running for this long
 TWIN_WINDOW = timedelta(hours=1)
-OPEN_STATUSES = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL)
+OPEN_STATUSES = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL, RunStatus.WAITING_RESCUE)
 SAME_RUN = ("The same call already has a run that has not finished, so nothing new was started and nothing "
             "asks again. Follow it with run_status. To start another one on purpose, pass a new idempotency_key.")
 GRANT_CODES = {"revoked": "grant_revoked", "expired": "grant_expired", "unknown_grant": "grant_unknown",
