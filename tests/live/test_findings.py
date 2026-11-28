@@ -111,13 +111,13 @@ def test_the_brief_names_the_entry_ad_that_covers_the_page(live_node):
 
 
 
-@pytest.mark.xfail(reason="books.toscrape.com, renamed link \"next\": run alone, a relocate from the brief's top "
-                   "candidate waits for a person (a click step), the owner says yes and the run ends verified. In "
-                   "the whole suite on the same commit every rescue failed: the fix never waited for a person, the "
-                   "run failed again at the same step, and on the third try the node refused its own locator for "
-                   "the ref (`link \"next\" within listitem #74`) as matching 0 elements while browser_find and "
-                   "flow_probe resolved it. Not found yet what differs.", strict=False)
-def test_a_relocate_from_the_briefs_top_candidate_rescues_the_run(live_node):
+@pytest.mark.xfail(reason="books.toscrape.com, renamed link \"next\": when the agent opened the page itself with "
+                   "browser_navigate before running the flow (as every agent does), run_rescue refuses a relocate to "
+                   "the brief's top candidate: `link \"next\" within listitem #74 matches 0 elements on the page now`, "
+                   "and the next try finds the brief's refs stale. Without that browser_navigate first, the same fix "
+                   "waits for a person (a click step), the owner says yes and the run ends verified. Seen on every "
+                   "site of the live suite.", strict=False)
+def test_a_rescue_works_after_the_agent_opened_the_page_itself(live_node):
     from live import sites
 
     site = sites.site("books")
@@ -127,6 +127,7 @@ def test_a_relocate_from_the_briefs_top_candidate_rescues_the_run(live_node):
         if features.missing("rescue"):
             pytest.skip(features.missing("rescue"))
         fr = stages.FlowRun(live_node.target(), meter, features, site, flow)
+        await meter.call("browser_navigate", {"on": fr.lane, "url": flow.start})
         await fr.author()
         fr.base_run = {"status": "succeeded_verified"}
         await fr.break_it()
