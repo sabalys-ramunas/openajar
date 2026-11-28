@@ -742,7 +742,11 @@ such a locator says the same instead of "matches 0 elements".
 for `*.azurewebsites.net`. The browser tries https first (HTTPS-First), Playwright reports that try's
 failure, and the browser then falls back to the http address. navigate loads an http address once more when
 its first load failed on a certificate error; an https address with a certificate error is never retried.
-The site stays.
+The site stays (in round 2's runs it loaded and recorded, then stopped answering the browser for minutes:
+the site's own hosting, recorded as a skip). www.didomi.io is the site's fault too: its pages never reached
+DOMContentLoaded in Camoufox within 45 s in two runs, though a plain request answers at once, so
+www.consentmanager.net (the vendor's own aria-modal dialog, robots.txt disallows only `/wp-admin/`) replaces
+it for the real consent dialog.
 
 **R7. The measure of section 10** is built: `tests/env_eval/rescue.py` (docs/EVALS.md, "The rescue
 measure"), in the free tier and in CI, with its limits in `tests/env_eval/budgets.toml`.
