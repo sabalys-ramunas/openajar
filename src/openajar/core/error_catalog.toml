@@ -160,6 +160,11 @@ meaning = "This connector operation is broken on this site (the site changed), s
 agent = "Do not fall back to clicking through the page. Tell the user the connector needs a repair."
 fix = "Install a repaired version of the connector; `openajar connector` shows which operation broke."
 
+[fix_check_failed]
+meaning = "A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have."
+agent = "Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user."
+fix = "Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element."
+
 [mail_confirm_hosts]
 meaning = "These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet."
 agent = "Tell the person a mailbox waits for them. Only they can say yes, on the form or at the CLI."
@@ -437,7 +442,7 @@ agent = "Do not retry. Tell the user, who checks the browser and decides."
 fix = "Look at the browser, then decide with `openajar runs decide <run> retry`, `skip` (it did happen) or `fail`."
 
 [inputs_changed]
-meaning = "After the run waited (for a fix, a person's yes, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted."
+meaning = "After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted."
 agent = "Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited."
 fix = "Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself."
 

@@ -6,8 +6,8 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
-This version adds node settings (`rescue_default`, `rescue_scheduled`, `rescue_minutes` and
-`rescue_accept` in node.toml) and a run status, `waiting_rescue`. A flow with no alternates, no
+This version adds node settings (`rescue_default`, `rescue_scheduled`, `rescue_minutes`, `rescue_accept`
+and `rescue_pay` in node.toml) and a run status, `waiting_rescue`. A flow with no alternates, no
 interruptions and `rescue: off` runs, hashes and journals exactly as before.
 
 ### Added
@@ -18,14 +18,20 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
   could be the answer, each with a ref, in under about 600 tokens and with no screenshot. `run_rescue`
   answers with one of five fixes (relocate, dismiss, insert, remove, give_up), and the run goes on from
   that step under the patched flow. A fix never changes a param, a typed value, a URL, the effect or a
-  readback, a fix on a step that may publish waits for a person, and a run nobody fixes ends with exactly
-  the error it would have had. Inputs before the flow's commit (typing the text) do not stop a rescue;
+  readback, and a run nobody fixes ends with exactly the error it would have had. No fix asks a person:
+  the node checks the element a fix names itself, with no model (it must show, be enabled, sit outside
+  any other site's frame, keep the step's role and stay inside its area, carry no word like delete,
+  discard, log out or pay, and never be the flow's own commit pressed early), and a fix that fails a check
+  is refused, naming it. The brief's `checks` says which apply. A flow that declares it pays is not rescued
+  unless `rescue_pay` is on. Inputs before the flow's commit (typing the text) do not stop a rescue;
   the commit itself, or anything after it, does.
 - A step may carry `alternates` (up to 4 more locators, tried only when its locator finds nothing) and a
   flow `interruptions` (a cookie banner, a tour: what to press when it stands in the way). Both run with
   no model, and the run's steps say which locator matched and which interruptions were handled.
 - A rescued run's fix is kept as a repair, proven when the flow's own readbacks pass. The next run of
-  the same version reuses a proven repair with no wait. `flow_repairs`, `flow_repair_get`,
+  the same version reuses a proven repair with no wait, and the node saves it as a new version on its own
+  (`rescue_accept`, `proven` by default) as the rescuer's version. A repair whose reuse stops proving
+  itself is withdrawn, its version rolled back, and the owner gets one notice. `flow_repairs`, `flow_repair_get`,
   `flow_repair_accept` and `flow_repair_reject` over MCP, `openajar flows repairs` and `openajar flows
   repair apply` (it writes the change into the flow file in git, with a recording and a test case),
   `openajar connector repair export`, and a `flow.repaired` event carry it back to where the flow came
@@ -34,14 +40,17 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
 - For a scheduled run nobody watches, the browser worker's `rescue` job can answer the wait itself,
   within a budget per rescue (`repair_usd`, `repair_turns`, `repair_wall_s` in the pilot's settings) that
   also counts toward the worker's day. It looks under a grant held at draft, so a click it makes while
-  it looks can never publish. When it cannot fix the run, the owner gets one notification per breakage.
+  it looks can never publish. On a step that may publish it picks only one of the brief's own candidates,
+  by its index, and a click it adds is only the brief's close. When it cannot fix the run, the owner gets
+  one notification per breakage.
 - `browser_find`, `browser_inspect`, `flow_probe` and `run_trail` answer "is it there", "why does my
   click do nothing", "which steps still match" and "what did that run do" in a few lines of text, with
   no screenshot. `flow_run(trail=true)` keeps what each step changed on the page for `run_trail`.
 - The dev node's site can be broken on demand (a cookie popup, renamed buttons) at
   `https://social.example/dev/switches`, with a flow to try rescue on in `src/openajar/dev/breaks.py`.
-- `openajar flows repair accept <id>` and `repair reject <id> --reason ...`, run on the node, decide a repair
-  as the owner in person, as Accept and Reject in the panel do.
+- `openajar flows repair accept <id>` and `repair reject <id> --reason ...`, run on the node, are the owner's
+  optional controls, as Accept and Reject in the panel are: reject withdraws a repair and rolls back the
+  version it produced.
 - `run.py rescue` in the evals (and `make eval-smoke`): the tokens of tool output an agent reads per authored
   flow and per rescue, and the screenshots it takes (0), held to budgets in CI.
 
@@ -55,6 +64,11 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
 - A locator whose `within` matches several elements is still ambiguous, and `browser_find`, the brief and
   `run_rescue` now say so and offer a locator that finds the element.
 - An http address whose https host has another name's certificate (the browser tries https first) loads.
+- After the rescuer acted on the page during a stop (or the browser reloaded it), the run goes back to its
+  last navigate and does the steps since then itself, a recorded insert's included, instead of trusting
+  what the rescuer did; the commit then posts the flow's own text.
+- The page after a dismiss's press is read again while the dialog it closed is still closing, so the
+  repair's recording replays offline.
 
 ## [0.6.0] - 2026-11-24
 

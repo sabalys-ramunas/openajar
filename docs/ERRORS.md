@@ -65,6 +65,7 @@ carries one of these codes:
 | [`export_failed`](#export_failed) | A workspace export could not be written. | yes, once the cause is fixed |
 | [`export_refused`](#export_refused) | The workspace export or import cannot go ahead as asked. Nothing was changed. | no |
 | [`file_not_found`](#file_not_found) | The file a flow step wants to upload is not in the browser's inbox. | no |
+| [`fix_check_failed`](#fix_check_failed) | A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have. | no |
 | [`form_changed`](#form_changed) | The form this click or Enter would submit changed after it was read for the approval, or the page could not be read to see what it would send, so nothing was clicked: the owner did not see what it would send now. | yes, once the cause is fixed |
 | [`frozen`](#frozen) | This browser, its workspace, the node or the whole mesh is frozen: no agent acts there, whatever its grant, until the owner unfreezes it. Grants that reached only that were revoked (every agent grant, for a node or mesh freeze). | no |
 | [`grant_expired`](#grant_expired) | The grant this run was started under has expired, so the run never touched the browser. | no |
@@ -77,7 +78,7 @@ carries one of these codes:
 | [`identity_unknown`](#identity_unknown) | The run could not read which account or Page the browser acts as, so it did nothing. | no |
 | [`import_failed`](#import_failed) | A workspace import could not be completed. Nothing partial was kept. | no |
 | [`in_flight_unknown`](#in_flight_unknown) | A step was running when the node stopped. It may or may not have happened, and it is not safe to repeat by itself. | no |
-| [`inputs_changed`](#inputs_changed) | After the run waited (for a fix, a person's yes, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted. | no |
+| [`inputs_changed`](#inputs_changed) | After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted. | no |
 | [`internal`](#internal) | The node hit an unexpected error while answering the request. | yes, after 5 s |
 | [`invalid`](#invalid) | The request is malformed or a value is out of range. | no |
 | [`invalid_pattern`](#invalid_pattern) | A flow step's pattern is not a valid regular expression once the params are filled in. | no |
@@ -744,6 +745,15 @@ The file a flow step wants to upload is not in the browser's inbox.
 - **Retry:** no
 - **Raised by:** `openajar.node.flow_driver.FileNotInInbox`
 
+## fix_check_failed
+
+A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have.
+
+- **Agent:** Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user.
+- **You:** Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.goes_on`
+
 ## form_changed
 
 The form this click or Enter would submit changed after it was read for the approval, or the page could not be read to see what it would send, so nothing was clicked: the owner did not see what it would send now.
@@ -854,7 +864,7 @@ A step was running when the node stopped. It may or may not have happened, and i
 
 ## inputs_changed
 
-After the run waited (for a fix, a person's yes, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted.
+After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted.
 
 - **Agent:** Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited.
 - **You:** Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself.
