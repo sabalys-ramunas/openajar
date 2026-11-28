@@ -190,7 +190,7 @@ async def test_the_pilot_cannot_name_a_ref_or_a_locator_on_the_commit(tmp_path):
     run, brief = await waiting(h, fv, TEXT)
     model = ScriptedRepairModel({"fix": "relocate", "ref": "e9"},
                                 {"fix": "relocate", "locator": {"role": "button", "name": "Delete"}})
-    pilot, tools = rescuer(h, model)
+    pilot, _ = rescuer(h, model)
     out = await pilot(h.runner.get(run.id), brief)
     assert out["outcome"] == "gave_up" and not out["fixes"], out
     assert h.site.state["posts"] == [] and h.site.state["deleted"] == 0

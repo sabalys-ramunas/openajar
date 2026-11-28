@@ -298,7 +298,7 @@ def _covers(page: Page, i: int, when: Locator | None, close_ref: str | None) -> 
                                    + ", and it is not the close the node found for it")
 
 
-def checks_for(kind_of_step: str, *, publishing: bool) -> dict[str, list[str]]:
+def checks_for(*, publishing: bool) -> dict[str, list[str]]:
     """What the node will check per fix kind for this step (the brief's `checks`)."""
     out = {"dismiss": list(DISMISS_CHECKS), "insert": list(ADDED_CHECKS)}
     out["relocate"] = list(RELOCATE_CHECKS) if publishing else ["one_element"]

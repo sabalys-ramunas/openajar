@@ -48,7 +48,7 @@ async def test_a_fix_the_checks_refuse_opens_no_card_either(tmp_path):
     policy, _ = make_service(tmp_path / "policy")
     h = harness(tmp_path, site=composer_site(), services={"policy": policy, "approvals": policy.approvals})
     _, token = policy.issue(subject={"id": "claude-code"}, workspaces=["biz-a"], ceiling=Effect.COMMIT)
-    principal, grant = policy.resolve(token)
+    _, grant = policy.resolve(token)
     flow = post_flow()
     flow["steps"][2]["locator"]["name"] = "Send"
     fv = owner_flow(h, flow)

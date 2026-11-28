@@ -65,7 +65,7 @@ def checks_of(step: Any, path: str, *, publishing: bool) -> dict[str, list[str]]
     """Per fix kind this step takes, the element checks a fix of that kind is held to (A3)."""
     from openajar.runner.rescue.element_checks import checks_for
 
-    per = checks_for(step.type, publishing=publishing)
+    per = checks_for(publishing=publishing)
     return {k: per[k] for k in fixes_for(step, path) if k in per}
 
 
