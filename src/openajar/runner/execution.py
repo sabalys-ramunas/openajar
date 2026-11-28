@@ -211,6 +211,7 @@ class ExecState:
     # connector's commit step, or any step after one of those in the run's order (commit_side)
     committed: bool = False
     trail_outline: str | None = None  # runner.trail: the page's outline after the last step, for the next delta
+    rescue_page: tuple[str, dict[str, Any]] | None = None  # runner.trail: the last page a rescued run kept
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

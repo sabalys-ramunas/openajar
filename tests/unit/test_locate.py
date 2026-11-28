@@ -171,3 +171,16 @@ def test_dev_outline_lines_parse() -> None:
     assert [n.role for n in outline.nodes] == ["dialog", None, "button"]
     assert outline.line(2) == 'button "Share" [ref=e3] within dialog "Create new post"'
     assert outline.line(1) == 'text "Hello"'
+
+
+def test_a_renamed_name_that_keeps_its_stem_ranks_above_a_neighbour_with_none():
+    """Live finding (books.toscrape.com): `link "Poems"` for the renamed `link "Poetry"` ranked the category
+    "Books" first, because "Poems" and "Poetry" scored as unrelated names. A shared stem counts now."""
+    from openajar.core.locator import Locator
+    from openajar.node.locate import candidates
+
+    outline = ('- complementary [ref=e1]:\n  - list [ref=e2]:\n    - listitem [ref=e3]:\n'
+               '      - link "Books" [ref=e4]\n    - listitem [ref=e5]:\n      - link "Travel" [ref=e6]\n'
+               '    - listitem [ref=e7]:\n      - link "Poetry" [ref=e8]')
+    top = candidates(Locator(role="link", name="Poems", within=Locator(role="complementary")), outline)[0]
+    assert top.ref == "e8" and "starts like" in top.why

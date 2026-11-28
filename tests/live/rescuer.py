@@ -140,6 +140,11 @@ async def find_inside(meter: Meter, on: str, ref: str) -> list[Element]:
 
 async def decide(meter: Meter, on: str, brief: dict[str, Any]) -> Fix:
     """One decision from the brief, with browser_find and browser_inspect only."""
+    named = brief.get("blocking") if isinstance(brief.get("blocking"), dict) else None
+    if named and not named.get("ref") and isinstance(named.get("close"), dict):
+        # an overlay with no ref of its own (a plain div): the brief names what closes it, and a dismiss with
+        # nothing named presses that and stands on the overlay (run_rescue's default)
+        return Fix("dismiss", {}, f"the brief's close {named['close'].get('text', '')}")
     blocker = blocking_of(brief)
     if blocker is not None:
         inside = await find_inside(meter, on, blocker["ref"])

@@ -38,6 +38,7 @@ LINE_CHARS = 160
 MAX_STEPS = 80  # steps one call returns; `from_step` and `to_step` page through a longer run
 _REF = re.compile(r"\s*\[ref=[^\]]*\]")
 PATH_PREFIX = "trail."  # the private step_state rows that keep the deltas (never a step's path)
+SETTLING_TYPES = frozenset({"wait_for", "readback", "extract", "assert_identity", "scroll_to"})  # they only read
 AFTER_PREFIX = "rescue.after."  # the pages a rescued run saw after its fix (_rescued_page), for its repair
 
 
@@ -97,15 +98,25 @@ class TrailMixin:
             return
         after = _after_text(step, result)
         loads = step.type == "navigate" or (step.type == "readback" and getattr(step, "url", None))
-        if after is None and not loads:
+        settles = step.type in SETTLING_TYPES and not loads
+        if after is None and not loads and not (settles and state.rescue_page):
             return
         outline = await self._trail_read(state)
         if not outline:
             return
-        page: dict[str, Any] = {"url": result.get("url") or state.last_url or "", "outline": outline,
-                                "at": round(time.time(), 6)}
+        url = result.get("url") or state.last_url or ""
+        if settles and after is None and not loads and state.rescue_page:
+            # a step that only reads, right after: the page the last action led to, now that it has loaded (a
+            # click's navigation may land after the click returns); the same state, read again
+            key, page = state.rescue_page
+            page = {**page, "url": url or page["url"], "outline": outline}
+            state.rescue_page = (key, page)
+            state.journal.store.put_step_state(state.run.id, key, page)
+            return
+        page = {"url": url, "outline": outline, "at": round(time.time(), 6)}
         if after is not None:
             page["after"] = after
+        state.rescue_page = (AFTER_PREFIX + path, page)
         state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)
 
     @staticmethod

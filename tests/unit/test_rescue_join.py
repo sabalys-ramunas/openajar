@@ -432,3 +432,52 @@ async def test_a_repairs_recording_holds_the_pages_after_the_fix_so_its_case_pas
     assert passed.passed, passed.problems
     failed = await run_case(fv.definition, case, recording, tmp_path / "old")
     assert not failed.passed
+
+
+
+async def test_a_page_a_click_led_to_is_read_again_once_it_loaded(tmp_path):
+    """Live finding: on a real browser a click's navigation can land after the click returns, so the page read
+    right after it was still the old one and the repair's case found nothing to read. A step that only reads
+    right after refreshes that page in the recording."""
+    from rescue_support import owner_flow, rescue_site
+
+    from openajar.runner.fakes import FakeDriver, Harness
+    from openajar.runner.flowtest import Case, Recording, run_case
+    from openajar.runner.rescue.patch import apply as apply_ops
+    from openajar.runner.rescue.repair_files import case_for
+
+    class Lagging(FakeDriver):
+        """The first outline read after a click is the page as it was before the click."""
+
+        def __init__(self, site):
+            super().__init__(site)
+            self.stale: str | None = None
+            self.last = ""
+
+        async def outline(self):
+            now = await super().outline()
+            out, self.stale, self.last = (self.stale if self.stale is not None else now), None, now
+            return out
+
+        async def click(self, el):
+            before = self.last
+            await super().click(el)
+            self.stale = before
+
+    site = rescue_site()
+    h = Harness(tmp_path, site=site, driver=Lagging(site), rescue_default="caller", rescue_scheduled="caller")
+    h.runner.rescue_hooks.ref_locator = lambda ctx, lane, ref: _ref(h, ref)
+    fv = owner_flow(h, read_flow(effect="commit"))
+    site.state["button"] = "Show more"
+    run = await h.run(fv.id, {"topic": "autumn"})
+    brief = h.runner.describe(run)["rescue"]
+    await fix(h, run.id, kind="relocate", ref=next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"]))
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle(h)
+    (row,) = h.runtime.require("repairs").list(flow=fv.id)
+    after = next(p for p in row["recording"]["pages"] if p.get("after") == 'click button "Show more"')
+    assert "Story 1" in after["outline"]  # read again by the readback after the click, not the stale read
+    case = Case.model_validate({**case_for(row, "r.recording.yaml"), "params": {"topic": "autumn"}})
+    passed = await run_case(apply_ops(fv.definition, row["ops"]), case, Recording.model_validate(row["recording"]),
+                            tmp_path / "new")
+    assert passed.passed, passed.problems

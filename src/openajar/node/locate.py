@@ -21,6 +21,7 @@ Names come from the page: callers label them untrusted. A text box's value is ne
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
@@ -486,7 +487,12 @@ def _name_score(want: str, have: str) -> tuple[float, str | None]:
     words = set(re.findall(r"\w+", a)) & set(re.findall(r"\w+", b))
     if words:
         return 1.0 + ratio, f'shares the word "{min(words)}"'
-    return (2.0 * ratio, "similar name") if ratio >= 0.6 else (0.0, None)
+    if ratio >= 0.6:
+        return 2.0 * ratio, "similar name"
+    start = len(os.path.commonprefix([a, b]))
+    if start >= 3 and start * 2 >= min(len(a), len(b)):  # "Poems" for "Poetry": a rename keeps the stem
+        return 1.2, f'starts like "{clip(want, 40)}"'
+    return 0.0, None
 
 
 def _score(loc: Locator, page: Outline, n: Node, anchor: int | None, want: str) -> tuple[float, list[str]]:
