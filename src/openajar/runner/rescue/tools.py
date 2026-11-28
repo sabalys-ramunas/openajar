@@ -263,5 +263,5 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
 
 
 def tool_specs(runtime: Any) -> list[ToolSpec]:
-    return [ToolSpec(name="run_rescue", handler=run_rescue, effect=Effect.DRAFT, tags=("flows", "changes_state"),
-                     hidden_without="runner")]
+    return [ToolSpec(name="run_rescue", handler=run_rescue, effect=Effect.DRAFT, lane_arg=None,
+                     tags=("flows", "changes_state"), hidden_without="runner")]

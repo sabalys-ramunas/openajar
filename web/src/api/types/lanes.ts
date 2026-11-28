@@ -38,6 +38,8 @@ export type RunStatus =
   | 'queued'
   | 'running'
   | 'waiting_approval'
+  /** Stopped at a step that no longer matches the page, waiting for a fix (docs/WORKFLOWS.md, "Rescue"). */
+  | 'waiting_rescue'
   | 'succeeded_verified'
   | 'succeeded_unverified'
   | 'partial'

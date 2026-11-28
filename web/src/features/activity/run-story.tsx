@@ -9,7 +9,7 @@ import { ArrowUpRight, ChevronRight, CircleDashed, ImageOff, X } from 'lucide-re
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess, useApproval, useCancelRun, useRun, useSchedules, useWorkspaces } from '@/api/hooks';
-import type { Run, Workspace } from '@/api/types';
+import type { Run, RunRescue, Workspace } from '@/api/types';
 import { AgentMark, BusinessMark } from '@/components/brand/identity';
 import { SiteMark } from '@/components/brand/site-mark';
 import { Button } from '@/components/ui/button';
@@ -247,6 +247,21 @@ function StopRun({ org, run }: { org: string; run: Run }) {
   );
 }
 
+/** The rescue brief as plain text: the step, why, and until when it waits. Page text is never a link here. */
+function RescueBrief({ rescue }: { rescue: RunRescue }) {
+  return (
+    <div className="mt-2 grid gap-1 text-caption text-muted">
+      {rescue.step ? (
+        <p className="break-words">
+          Step {rescue.step.path} ({rescue.step.type}){rescue.step.locator_text ? `: ${rescue.step.locator_text}` : ''}
+        </p>
+      ) : null}
+      {rescue.error ? <p>Why: {rescue.error.code.replaceAll('_', ' ')}</p> : null}
+      {rescue.expires_at ? <p>Waits until {clock(rescue.expires_at)}</p> : null}
+    </div>
+  );
+}
+
 /** What a person can do about it, right under the verdict. */
 function NextSteps({ org, view, run }: { org: string; view: StoryView; run?: Run }) {
   const account = laneParams(org, view.lane);
@@ -266,6 +281,7 @@ function NextSteps({ org, view, run }: { org: string; view: StoryView; run?: Run
       </div>
     );
   }
+  if (view.status === 'waiting_rescue') return openAccount('Watch the account');
   if (view.result === 'waiting') {
     return (
       <Button size="sm" asChild>
@@ -399,6 +415,7 @@ export function StoryDetail({ org, view, run }: StoryDetailProps) {
           <div className="min-w-0">
             <p className="text-body font-semibold">{view.verdict}</p>
             {view.because !== view.verdict ? <p className="mt-1 text-body text-muted">{view.because}</p> : null}
+            {run?.status === 'waiting_rescue' && run.rescue ? <RescueBrief rescue={run.rescue} /> : null}
           </div>
         </div>
         <div className="pl-8 empty:hidden">

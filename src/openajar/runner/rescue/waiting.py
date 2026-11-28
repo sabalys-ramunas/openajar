@@ -25,15 +25,17 @@ Hooks other packages register on `runner.rescue_hooks` (RescueHooks):
 
     pilot(run: Run, brief: dict) -> None | Awaitable[None]
         package 6: a run in `pilot` mode just started waiting. Fix it with run_rescue as the pilot.
-    on_rescued_run_end(*, run: Run, patch: dict, outcome: str, briefs: list[dict], pages: list[dict])
+    on_rescued_run_end(run: Run, patch: dict, outcome: RunStatus, brief: dict, pages: list[dict], *, by: dict)
         package 4: a run that had at least one fix applied reached its end (`outcome` is its status).
-        `patch` is {flow, base, ops}; `briefs` the brief of every stop, in order; `pages` per stop
-        {"n", "path", "failure": outline at the failure, "fix": outline when the fix was accepted}, scrubbed
-        (hidden params read `${name}`). Called once, from the runner's on_finished hooks.
-    proven_repair(*, run: Run, failure: dict) -> list[dict] | None
-        package 4 (5.3, reuse): before a run waits, "is there a proven repair for this version, step and
-        failure?" `failure` is {flow, version, path (static), code, locator_text}. Operations returned are
-        applied without waiting, unless they touch a step that may publish or raise the flow's effect:
+        `patch` is {flow, base, ops}; `brief` the first stop's brief; `pages` oldest first, as a recording
+        holds them (flowtest.RecordedPage {url, outline, after?}): per stop the page at the failure, then
+        the page when its fix was accepted, scrubbed (hidden params read `${name}`). `by` is {kind:
+        caller | pilot | reuse, id}. Called once, from the runner's on_finished hooks. Unset: the runtime
+        service "repairs" and its `on_rescued`, which has this signature.
+    proven_repair(flow: str, version: str, path: str, code: str) -> {"ops": [...], ...} | list | None
+        package 4 (5.3, reuse): before a run waits, "is there a proven repair for this version, step (its
+        static path) and failure code?" Unset: the "repairs" service's `reuse_for`. Operations returned
+        are applied without waiting, unless they touch a step that may publish or raise the flow's effect:
         then the run waits for a fix as usual.
     ref_locator(ctx, lane: str, ref: str) -> Awaitable[Locator]
         a snapshot ref turned into a structural locator that resolves to exactly that element. The node's
@@ -45,9 +47,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any
 
 from openajar.core.aio import maybe_await
@@ -128,6 +130,7 @@ class RescueMixin:
         def _pace_release(self, run: Run) -> None: ...
         async def _consume(self, approval_id: str | None) -> bool | None: ...
         def lane_session(self, lane: str) -> AbstractAsyncContextManager[Any]: ...
+        def _service(self, name: str) -> Any: ...
 
     def _rescue_setup(self, *, default: str = "off", scheduled: str = "off",
                       timeout_s: float = DEFAULT_TIMEOUT_S) -> None:
@@ -198,15 +201,13 @@ class RescueMixin:
 
     def _reuse(self, run: Run, state: dict[str, Any], info: dict[str, Any], now: datetime) -> bool:
         """A proven repair for this version, step and failure (package 4's provider): applied with no wait."""
-        provider = self.rescue_hooks.proven_repair
+        provider = self.rescue_hooks.proven_repair or getattr(self._service("repairs"), "reuse_for", None)
         if provider is None:
             return False
-        brief = info.get("needed") or {}
-        failure = {"flow": run.flow_id, "version": run.flow_version, "path": static_path(info["path"]),
-                   "code": (brief.get("error") or {}).get("code"),
-                   "locator_text": (brief.get("step") or {}).get("locator_text")}
+        code = str(((info.get("needed") or {}).get("error") or {}).get("code"))
         try:
-            ops = provider(run=run, failure=failure)
+            found = provider(run.flow_id or "", run.flow_version or "", static_path(info["path"]), code)
+            ops = (found or {}).get("ops") if isinstance(found, dict) else found
             if not ops:
                 return False
             fv = self.flows.get(run.flow_id or "", run.flow_version)
@@ -295,7 +296,7 @@ class RescueMixin:
         gave_up, refused or denied."""
         state = dict(run.rescue or {})
         self._stop_recording(run, state)
-        error = {**(state.get("error") or {"code": "failed", "message": "the run stopped at a broken step"}),
+        error = {**(state.get("error") or {"code": "internal", "message": "the run stopped at a broken step"}),
                  ENDS[why]: True}
         if reason:
             error["rescue_reason"] = reason[:300]
@@ -452,14 +453,22 @@ class RescueMixin:
 
     def _rescued_run_ended(self, run: Run) -> None:
         """on_finished: a run with at least one fix applied tells the repairs service (package 4) once."""
-        hook = self.rescue_hooks.on_rescued_run_end
+        hook = self.rescue_hooks.on_rescued_run_end or getattr(self._service("repairs"), "on_rescued", None)
         state = run.rescue or {}
         if hook is None or not (run.patch or {}).get("ops"):
             return
         private = self.store.step_states(run.id)
         stops = [h for h in state.get("history") or [] if h.get("n")]
-        pages = [{"n": h["n"], "path": h.get("path"),
-                  "failure": (private.get(page_key(h["n"], "failure")) or {}).get("outline"),
-                  "fix": (private.get(page_key(h["n"], "fix")) or {}).get("outline")} for h in stops]
-        self._background_call(lambda: hook(run=run, patch=run.patch, outcome=str(run.status),
-                                           briefs=[h.get("brief") or {} for h in stops], pages=pages))
+        pages: list[dict[str, Any]] = []
+        for h in stops:  # the page at each failure, then the page when its fix was accepted (flowtest.RecordedPage)
+            url = (h.get("brief") or {}).get("url") or "about:blank"
+            fix = h.get("fix") or {}
+            for which, after in (("failure", None), ("fix", f"the fix: {fix.get('kind', 'none')}")):
+                outline = (private.get(page_key(h["n"], which)) or {}).get("outline")
+                if outline:
+                    pages.append({"url": url, "outline": outline, **({"after": after} if after else {})})
+        first: dict[str, Any] = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
+        last_fix: dict[str, Any] = next((h["fix"] for h in reversed(stops) if h.get("fix")), {})
+        by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
+              "id": last_fix.get("by")}
+        self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))

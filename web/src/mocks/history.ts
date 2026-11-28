@@ -20,6 +20,7 @@ const VERDICT: Record<RunStatus, HistoryVerdict> = {
   running: 'running',
   queued: 'running',
   waiting_approval: 'running',
+  waiting_rescue: 'running',
 };
 
 function actionOf(row: TraceEvent, sentence: string): HistoryAction {
