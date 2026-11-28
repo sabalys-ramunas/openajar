@@ -276,11 +276,11 @@ class RescueMixin:
         from openajar.runner.rescue import fix_checks
 
         outline = str(info.get("outline") or (info.get("pages") or {}).get("failure") or "")
-        scope = {**(run.params or {}), "vars": {}}
+        scope = fix_checks.run_scope(self.store, run)
         path = static_path(info["path"])
         close = (((info.get("needed") or {}).get("blocking") or {}).get("close") or {}).get("ref")
         page = fix_checks.page_for(outline, before, path, scope=scope, records=self.store.steps(run.id),
-                                   publishes=publishes)
+                                   publishes=publishes, owner_saved=owner_saved)
         fix_checks.check_ops(page, before, path, ops, owner_saved=owner_saved, scope=scope, close_ref=close)
 
     def rescue_waiting(self, run: Run) -> None:

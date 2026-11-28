@@ -89,8 +89,8 @@ async def test_a_renamed_button_is_rescued_by_the_pilot_and_the_run_goes_on_with
     h.site.state["button"] = "Show more"
     run, brief = await waiting(h, fv)
     assert brief["rescuer"] == "pilot"
-    ref = next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"])
-    model = ScriptedRepairModel({"fix": "relocate", "ref": ref}, usd=0.004, tokens=900)
+    index = next(i for i, c in enumerate(brief["candidates"]) if "Show more" in c["text"])  # A6: by its index
+    model = ScriptedRepairModel({"fix": "relocate", "candidate": index}, usd=0.004, tokens=900)
     pilot, _ = rescuer(h, model)
     out = await pilot(h.runner.get(run.id), brief)
     assert out["outcome"] == "fixed" and len(model.prompts) == 1
@@ -146,8 +146,8 @@ async def test_a_pilot_rescues_repair_record_carries_what_the_model_cost(tmp_pat
     fv = owner_flow(h, read_flow())
     h.site.state["button"] = "Show more"
     run, brief = await waiting(h, fv)
-    ref = next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"])
-    pilot, _ = rescuer(h, ScriptedRepairModel({"fix": "relocate", "ref": ref}, usd=0.004, tokens=900))
+    index = next(i for i, c in enumerate(brief["candidates"]) if "Show more" in c["text"])  # A6: by its index
+    pilot, _ = rescuer(h, ScriptedRepairModel({"fix": "relocate", "candidate": index}, usd=0.004, tokens=900))
     assert (await pilot(h.runner.get(run.id), brief))["outcome"] == "fixed"
     await h.runner.run_until_idle()
     for _ in range(3):
@@ -183,8 +183,8 @@ async def test_a_rescues_spend_counts_toward_the_workers_day(tmp_path: Any, monk
     fv = owner_flow(h, read_flow())
     h.site.state["button"] = "Show more"
     run, brief = await waiting(h, fv)
-    ref = next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"])
-    pilot, _ = rescuer(h, ScriptedRepairModel({"fix": "relocate", "ref": ref}, usd=0.004, tokens=900))
+    index = next(i for i, c in enumerate(brief["candidates"]) if "Show more" in c["text"])  # A6: by its index
+    pilot, _ = rescuer(h, ScriptedRepairModel({"fix": "relocate", "candidate": index}, usd=0.004, tokens=900))
     await pilot(h.runner.get(run.id), brief)
     await h.runner.run_until_idle()
     started = h.runner.get(run.id).created_at - timedelta(hours=1)  # the fake clock's day is "today"

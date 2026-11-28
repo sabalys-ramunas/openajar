@@ -7,6 +7,7 @@ the outline of the page at the stop. Pure."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from openajar.core.locator import Locator
@@ -22,6 +23,7 @@ from openajar.runner.rescue.element_checks import (
     css_only,
     key,
     locators_hit,
+    own_hits,
     quiet_hits,
 )
 from openajar.runner.rescue.patch import parse_ops
@@ -61,16 +63,40 @@ def own_dialogs(definition: Any, scope: dict[str, Any]) -> list[str]:
 
 
 def flow_locators(definition: Any, path: str, scope: dict[str, Any]) -> list[Locator]:
-    """The locators of the flow's action steps from step `path` (static) on, in the run's order: its commit, and
-    each later step a fix must never do early or out of order."""
+    """The locators of the flow's own action steps (every one, its commit and the steps before the failed one
+    included, their alternates too, not a step a fix added), rendered with the run's scope: a fix never presses
+    one of them out of the flow's order (an Enter on the field the flow filled submits its form as the commit
+    does). `path` is kept for callers that pass the failed step."""
+    del path
     out: list[Locator] = []
-    seen = False
     for p, step in iter_steps(definition.steps):
-        seen = seen or p == path
-        if not seen or step.type not in ACTION_TYPES:
+        if ".before." in p or step.type not in ACTION_TYPES:
             continue
         out += [r for loc in locators_of(step) if (r := _rendered(loc, scope)) is not None]
     return out
+
+
+def publishes_ahead(definition: Any, path: str, *, owner_saved: bool) -> bool:
+    """Does a step from `path` (static) on, the commit included, may publish?"""
+    seen = False
+    for p, step in iter_steps(definition.steps):
+        seen = seen or p == path or p.startswith(f"{path}.before.")
+        if seen and step.type in ACTION_TYPES and ".before." not in p and \
+                publishing(definition, step, owner_saved=owner_saved):
+            return True
+    return False
+
+
+def run_scope(store: Any, run: Any) -> dict[str, Any]:
+    """The run's scope as its next step renders it: its params, its trigger, and the values its done steps
+    saved (the journal's private state holds them verbatim), so a locator that names a saved value is checked
+    as the run will find it, never rendered to nothing."""
+    saved: dict[str, Any] = {}
+    private = store.step_states(run.id)
+    for rec in store.steps(run.id):
+        if rec.status == StepStatus.DONE:
+            saved.update((private.get(rec.path) or {}).get("vars") or (rec.result or {}).get("vars") or {})
+    return {**(run.params or {}), "vars": saved, "trigger": getattr(run, "trigger", None) or {}}
 
 
 def acted_added(definition: Any, records: list[Any], scope: dict[str, Any]) -> list[Locator]:
@@ -89,31 +115,47 @@ def acted_added(definition: Any, records: list[Any], scope: dict[str, Any]) -> l
     return out
 
 
-async def placed_refs(driver: Any, outline: str, locs: list[Locator]) -> dict[str, str]:
+PLACE_AT_ONCE = 12  # locators one locator_lines call places (node/flow_css.MAX_SELECTORS)
+
+
+async def placed_refs(driver: Any, outline: str, locs: list[Locator]) -> dict[str, str] | None:
     """{element_checks.key(locator): ref}: where the browser places the one element each locator resolves to on
-    `outline` (FlowDriver.locator_lines). Empty when the driver cannot say."""
+    `outline` (FlowDriver.locator_lines), a few at a time. None when the driver cannot say (no browser to ask):
+    the checks then read the outline alone, and refuse what only a browser could place."""
     lines_of = getattr(driver, "locator_lines", None)
-    if not locs or not callable(lines_of):
-        return {}
-    try:
-        lines = await lines_of(outline, locs)
-    except Exception:  # noqa: BLE001 - a browser that cannot place them places nothing
-        return {}
+    if not callable(lines_of):
+        return None
+    lines: list[int | None] = []
+    for start in range(0, len(locs), PLACE_AT_ONCE):
+        part = locs[start:start + PLACE_AT_ONCE]
+        try:
+            got = list(await lines_of(outline, part) or [])
+        except Exception:  # noqa: BLE001 - a browser that cannot place them places nothing
+            return None
+        lines += (got + [None] * len(part))[:len(part)]
     text = outline.splitlines()
     out: dict[str, str] = {}
-    for loc, at in zip(locs, lines or [], strict=False):
+    for loc, at in zip(locs, lines, strict=False):
         line = text[at] if at is not None and 0 <= at < len(text) else ""
         if "[ref=" in line:
             out[key(loc)] = line.split("[ref=", 1)[1].split("]", 1)[0]
     return out
 
 
+def own_locators(definition: Any, scope: dict[str, Any], records: list[Any]) -> list[Locator]:
+    """What page_for marks as the flow's own (flow_locators) and what an added step pressed, rendered: the
+    browser places each (placed_refs), so one the outline cannot match (CSS) is still the flow's."""
+    return [*flow_locators(definition, "", scope), *acted_added(definition, records, scope)]
+
+
 def page_for(outline: str, definition: Any, path: str, *, scope: dict[str, Any], records: list[Any],
-             publishes: bool = True) -> Page:
+             publishes: bool = True, owner_saved: bool = False, placed: dict[str, str] | None = None) -> Page:
     """`publishes`: the flow, as the run was authorized for it (its version's effect), may publish; a fix added to
-    one that does not may only add a click that closes something (the `raise` check)."""
-    page = Page.of(outline, domain=definition.domain, own_dialogs=own_dialogs(definition, scope), publishes=publishes)
-    page.flow_elements = locators_hit(page, flow_locators(definition, path, scope))
+    one that does not may only add a click that closes something (the `raise` check). `placed`: where the browser
+    placed the fix's elements and own_locators' (placed_refs), None when no browser was asked."""
+    page = Page.of(outline, domain=definition.domain, own_dialogs=own_dialogs(definition, scope), publishes=publishes,
+                   placed=placed, ahead_publishes=publishes_ahead(definition, path, owner_saved=owner_saved))
+    page.flow_elements, page.unplaced = own_hits(page, flow_locators(definition, path, scope))
     page.acted_added = locators_hit(page, acted_added(definition, records, scope))
     return page
 
@@ -128,8 +170,7 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
     except (KeyError, IndexError, ValueError):
         step = None
     for op in parse_ops(ops):
-        if op.op in ("set_locator", "add_alternate") and step is not None and \
-                publishing(definition, step, owner_saved=owner_saved):
+        if op.op in ("set_locator", "add_alternate") and step is not None:  # any step: A3 for every relocate
             new = _rendered(op.locator, scope)
             if new is None:
                 raise CheckFailed("one_element", f"{op.locator.describe()} cannot be placed on the page now")
@@ -147,20 +188,33 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
 
 def _added(page: Page, step: Any, scope: dict[str, Any], attributes: Callable[[Locator], dict[str, str] | None],
            *, when: Locator | None = None, close_ref: str | None = None, dismiss: bool = False,
-           later_ok: bool = False) -> None:
+           later_ok: bool = False, final: bool = False) -> None:
     """One added click or press held to its checks. `later_ok`: an inserted step whose element is not on the page
     now (a later screen of a new screen's steps) is left to the same checks right before it acts
-    (rescue.goes_on), when its page is there."""
+    (rescue.goes_on), when its page is there. `final`: that check, right before it acts: nothing is left for
+    later, so an element no browser could place is refused."""
     if step.type not in ("click", "press"):
         return  # a wait or a pause acts on nothing
     loc = _rendered(getattr(step, "locator", None), scope)
+    key_ = getattr(step, "key", None) if step.type == "press" else None
     if loc is None:
-        if step.type == "press" and getattr(step, "key", None) in ENTER_KEYS:
+        if step.type == "press" and key_ in ENTER_KEYS:
             raise CheckFailed("flow_element", "an Enter with no element acts on whatever has focus, which may be "
                                               "the flow's own form: name the element it presses")
         return  # Escape, Tab, an arrow: a key that submits nothing
-    if css_only(loc) and page.placed is None:
+    if css_only(loc) and page.placed is None and not final:
         return  # no browser to place a CSS locator here: the check right before it presses does (rescue.goes_on)
+    if not final:
+        page = _deferred(page)
     if later_ok and not css_only(loc) and not quiet_hits(page, loc):
         return
-    check_added_click(page, loc, attributes=attributes(loc), when=when, close_ref=close_ref, dismiss=dismiss)
+    check_added_click(page, loc, attributes=attributes(loc), when=when, close_ref=close_ref, dismiss=dismiss,
+                      key=key_)
+
+
+def _deferred(page: Page) -> Page:
+    """A page read with no browser (a reuse at the stop): what only the browser can place is left to the check
+    right before the step acts, which asks it."""
+    if page.placed is None and page.unplaced:
+        return replace(page, unplaced=())
+    return page

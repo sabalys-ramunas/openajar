@@ -89,13 +89,15 @@ async def _locator(ctx: Any, runner: Any, run: Run, fv: Any, ref: str | None, ra
     return Locator.model_validate(templated)
 
 
-async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locator] | None = None
-                   ) -> tuple[str, dict[str, dict[str, str]], dict[str, str]]:
+async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locator] | None = None,
+                   own: list[Locator] | None = None, scope: dict[str, Any] | None = None
+                   ) -> tuple[str, dict[str, dict[str, str]], dict[str, str] | None]:
     """The page now (its outline: the element checks read it, and the repair's recording keeps it), after
     checking each locator of `check` resolves to exactly one element as the run renders it, the attributes the
     driver reads of each locator of `check` and `look` (the steps an insert adds), by locator, rendered, and where
-    the browser places each one on that outline ({element_checks.key(locator): ref})."""
-    scope = {**run.params, "vars": {}}
+    the browser places each one, and each of `own` (the flow's own elements, rendered already:
+    fix_checks.own_locators), on that outline ({element_checks.key(locator): ref}; None with no browser)."""
+    scope = scope if scope is not None else {**run.params, "vars": {}}
     attrs: dict[str, dict[str, str]] = {}
     async with runner.lane_session(run.lane or "") as driver:
         for loc in check:
@@ -121,7 +123,8 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
             outline = await driver.outline()
         except Exception:  # noqa: BLE001 - with no outline the checks find nothing, and refuse
             outline = ""
-        placed = await fix_checks.placed_refs(driver, outline, [loc.render(scope) for loc in [*check, *(look or [])]])
+        placed = await fix_checks.placed_refs(driver, outline, [*(loc.render(scope) for loc in [*check, *(look or [])]),
+                                                                *(own or [])])
     return outline, attrs, placed
 
 
@@ -289,8 +292,10 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
         _check_grants(ctx, runner, run, checked.effect)
         look = [Locator.model_validate(st["locator"]) for st in ops[0].get("steps") or [] if st.get("locator")] \
             if kind == "insert" else []
-        page, attrs, placed = await _on_lane(runner, run, checks, look)
-        _element_checks(runner, run, fx, ops, page, attrs, publishes=_publishes(fv), css=placed)
+        scope = fix_checks.run_scope(runner.store, run)  # a locator naming a saved value renders as the run's
+        own = fix_checks.own_locators(fx.current, scope, runner.store.steps(run.id))
+        page, attrs, placed = await _on_lane(runner, run, checks, look, own, scope)
+        _element_checks(runner, run, fx, ops, page, attrs, publishes=_publishes(fv), css=placed, scope=scope)
     except CheckFailed as e:
         return _refused(runner, run, f"the fix was {e.words()}")
     except FixRefused as e:
@@ -316,13 +321,12 @@ def _publishes(fv: Any) -> bool:
 
 
 def _element_checks(runner: Any, run: Run, fx: Fixing, ops: list[dict[str, Any]], page: str,
-                    attrs: dict[str, dict[str, str]], *, publishes: bool, css: dict[str, str]) -> None:
+                    attrs: dict[str, dict[str, str]], *, publishes: bool, css: dict[str, str] | None,
+                    scope: dict[str, Any]) -> None:
     """The checks that stand where a person's yes stood (rescue/element_checks.py), on the page now."""
-    scope = {**run.params, "vars": {}}
     close = ((((run.rescue or {}).get("needed") or {}).get("blocking") or {}).get("close") or {}).get("ref")
     held = fix_checks.page_for(page, fx.current, fx.static, scope=scope, records=runner.store.steps(run.id),
-                               publishes=publishes)
-    held.placed = css
+                               publishes=publishes, owner_saved=fx.owner_saved, placed=css)
     fix_checks.check_ops(held, fx.current, fx.static, ops, owner_saved=fx.owner_saved, scope=scope,
                          attributes=lambda loc: attrs.get(_key(loc)), close_ref=close)
 

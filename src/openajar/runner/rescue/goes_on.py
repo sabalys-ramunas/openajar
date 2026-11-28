@@ -68,33 +68,53 @@ class RescueGoesOnMixin:
         """Before an added click or press acts: the element checks on the page now (the module's docstring)."""
         if step.type not in ("click", "press") or not is_added(state, path):
             return
-        from openajar.runner.rescue.fix_checks import _added, page_for, placed_refs
+        from openajar.runner.rescue.fix_checks import _added
 
-        scope = state.scope
         m = INT_PATH.match(path)
         met = static_path(m["step"] if m else path.split(".before.")[0])
-        try:
-            outline = await state.driver.outline()  # type: ignore[union-attr]
-        except Exception as e:
-            raise StepFailure("fix_check_failed", f"step {path} was added by a fix, and the page could not be read "
-                              f"to check its element before it acts: {type(e).__name__}", acted=False) from e
-        records = list((state.journal.load() if state.journal is not None else state.records).values())
-        page = page_for(outline, state.flow, met, scope=scope, records=records, publishes=state.base_publishes)
         own = getattr(step, "locator", None)
-        page.placed = await placed_refs(state.driver, outline, [own.render(scope)] if own is not None else [])
+        mine = [own.render(state.scope)] if own is not None else []
+        page, attrs = await self._live_page(state, path, met, mine)
         when = None
         if m is not None:
             when = (state.flow.interruptions or [])[int(m["k"])].when
             try:
-                when = when.render(scope)
+                when = when.render(state.scope)
             except Exception:  # noqa: BLE001 - a when that cannot render was not found either
                 when = None
         try:
-            _added(page, step, scope, lambda _loc: None, when=when, dismiss=m is not None,
-                   close_ref=_closer_ref(page, when))
+            _added(page, step, state.scope, lambda loc: attrs.get(_loc_key(loc)), when=when, dismiss=m is not None,
+                   close_ref=_closer_ref(page, when), final=True)
         except CheckFailed as e:
             raise StepFailure("fix_check_failed", f"step {path} was added by a fix, and before it acted it was "
                               f"{e.words()}; nothing was pressed", acted=False) from e
+
+    async def _live_page(self, state: ExecState, path: str, met: str, mine: list[Any]
+                         ) -> tuple[Any, dict[str, dict[str, str]]]:
+        """The page now as the element checks read it: its outline, where the browser places the step's own
+        element and the flow's (fix_checks.own_locators), and the attributes the driver reads of the step's
+        element (a destructive word in its title or data-action is read as in its name)."""
+        from openajar.runner.rescue.fix_checks import own_locators, page_for, placed_refs
+
+        try:
+            outline = await state.driver.outline()  # type: ignore[union-attr]
+        except Exception as e:
+            raise StepFailure("fix_check_failed", f"step {path} was changed or added by a fix, and the page could "
+                              f"not be read to check its element before it acts: {type(e).__name__}",
+                              acted=False) from e
+        records = list((state.journal.load() if state.journal is not None else state.records).values())
+        placed = await placed_refs(state.driver, outline, [*mine, *own_locators(state.flow, state.scope, records)])
+        page = page_for(outline, state.flow, met, scope=state.scope, records=records, publishes=state.base_publishes,
+                        owner_saved=state.owner_saved, placed=placed)
+        attrs: dict[str, dict[str, str]] = {}
+        for loc in mine:
+            try:
+                st = await state.driver.read_state(loc)  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001, S112 - attributes it cannot read say nothing; its name is still checked
+                continue
+            if st.found:
+                attrs[_loc_key(loc)] = dict(st.attributes or {})
+        return page, attrs
 
     def _replay_after_fix(self, state: ExecState, journal: Journal) -> list[str]:
         """Back to the last navigate before the failed step when the page cannot be trusted any more (the
@@ -149,6 +169,12 @@ def _step(state: ExecState, path: str) -> Any:
 def _type(state: ExecState, path: str) -> str | None:
     step = _step(state, path)
     return getattr(step, "type", None)
+
+
+def _loc_key(loc: Any) -> str:
+    from openajar.runner.rescue.element_checks import key
+
+    return key(loc)
 
 
 def _closer_ref(page: Any, when: Any) -> str | None:

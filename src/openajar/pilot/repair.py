@@ -18,9 +18,10 @@ fix. Code owns the loop, as in `goal` mode:
   publishes, so it is not waited on: the model hears that nothing was sent, and the approval dies
   with the child grant when the rescue ends.
 - Nobody is asked about a fix (docs/design/rescue.md 13, D6), and page text can steer a model, so the
-  pilot has fewer ways to name an element than a calling agent (A6): on a step that may publish it only
-  picks one of the brief's own ranked candidates, by its index (`candidate`), never a ref or a locator
-  it writes; a click it adds (a dismiss, an inserted click) is only the brief's own close
+  pilot has fewer ways to name an element than a calling agent (A6): on every step it only picks one
+  of the brief's own ranked candidates, by its index (`candidate`), never a ref or a locator it writes
+  (a step the owner marked `publishes: false` is no exception: "Load more" moved onto "Delete account"
+  would still delete); a click it adds (a dismiss, an inserted click) is only the brief's own close
   (`blocking.close`); it never inserts what it did on the page (`recorded`). The node then holds the
   pick to the same element checks as any rescuer's (runner/rescue/element_checks.py). A refused fix
   says which check failed and may be tried again within the limits.
@@ -55,6 +56,7 @@ REASON_CHARS = 200
 WAIT_S = 10.0                  # one browser_wait, at most
 BRIEF_KEYS = ("flow", "step", "error", "url", "blocking", "candidates", "checks", "untrusted")
 FIX_ARGS: dict[str, frozenset[str]] = {
+    # a ref or a locator is read only to say it back: fix_call sends the candidate's index alone (A6)
     "relocate": frozenset({"candidate", "ref", "locator", "keep_old"}),
     "dismiss": frozenset({"name"}),  # what it presses and what stands in the way: the brief's own (A6)
     "insert": frozenset({"steps"}),
@@ -142,10 +144,6 @@ def shown_brief(brief: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def publishing(brief: dict[str, Any]) -> bool:
-    return bool((brief.get("step") or {}).get("may_publish"))
-
-
 INSTRUCTIONS = """\
 You repair one broken step of a saved browser flow. Nobody is watching this run.
 Reply with ONE JSON object and nothing else, either a look or a fix.
@@ -153,8 +151,7 @@ Look: {"look": "<tool>", "args": {...}}. browser_find (role, name, text, locator
 browser_inspect (ref), browser_snapshot (main_only), browser_wait (for_text, gone_text, wait_s), \
 browser_act (ref, action: click, hover, scroll or press).
 Fix: {"fix": "<kind>", ...}. The kinds:
-relocate (candidate: the index of one of the brief's candidates, keep_old: true): the step finds its element there. \
-On a step that does not publish, a ref or a locator works too.
+relocate (candidate: the index of one of the brief's candidates, keep_old: true): the step finds its element there.
 dismiss: presses the brief's blocking.close whenever what stands in the way shows.
 insert (steps of wait_for, pause, press of a key like Escape, or {"type": "click", "close": true} for the \
 brief's close): steps before this one, for a new screen.
@@ -233,11 +230,13 @@ def parse_reply(text: str) -> Look | Fix | str:
 
 def fix_problem(fix: Fix, brief: dict[str, Any] | None = None) -> str | None:
     brief = brief or {}
-    if fix.kind == "relocate":
-        if publishing(brief) and fix.args.get("candidate") is None:
-            return "this step may publish, so relocate takes only candidate: the index of one of the brief's candidates"
-        if not (fix.args.get("candidate") is not None or fix.args.get("ref") or fix.args.get("locator")):
-            return "relocate needs a candidate, a ref or a locator"
+    candidate = fix.args.get("candidate")
+    if fix.kind == "relocate" and (not isinstance(candidate, int) or isinstance(candidate, bool)):
+        if fix.args.get("ref") or fix.args.get("locator"):
+            why = "this step may publish, so " if (brief.get("step") or {}).get("may_publish") else ""
+            return (f"{why}relocate takes only candidate: the index of one of the brief's candidates, never a ref "
+                    "or a locator, on every step")
+        return "relocate needs a candidate: the index of one of the brief's candidates"
     if fix.kind == "dismiss" and not ((brief.get("blocking") or {}).get("close")):
         return "the brief names no close for what stands in the way, and a dismiss only presses that"
     if fix.kind == "insert":
@@ -260,10 +259,11 @@ def _insert_problem(steps: Any, brief: dict[str, Any]) -> str | None:
 
 
 def fix_call(fix: Fix, brief: dict[str, Any]) -> dict[str, Any]:
-    """The arguments the code sends to run_rescue for a fix fix_problem let through (A6): on a step that may
-    publish only the candidate's index; an inserted click is the brief's own close, by its ref or locator."""
+    """The arguments the code sends to run_rescue for a fix fix_problem let through (A6), the one place the
+    pilot's rule lives: a relocate is only the candidate's index, on every step; an inserted click is the brief's
+    own close, by its ref or locator."""
     args = dict(fix.args)
-    if fix.kind == "relocate" and publishing(brief):
+    if fix.kind == "relocate":
         args = {k: v for k, v in args.items() if k in ("candidate", "keep_old")}
     if fix.kind == "insert":
         close = (brief.get("blocking") or {}).get("close") or {}

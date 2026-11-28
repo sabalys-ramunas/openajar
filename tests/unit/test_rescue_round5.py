@@ -1,0 +1,131 @@
+"""Round 5 of rescue (docs/design/rescue.md 13): the findings of the second review (S1 to S17, branch rescue/review2)
+whose review test asserts, before the harm, a fact the fix changes (the fix is refused at the fix now, or the brief
+lists the checks it is held to), here with that fact turned around and the harm still counted; and the gap the
+review named without a test (attributes read before an added click presses). Offline, on rescue_support."""
+
+from __future__ import annotations
+
+import pytest
+from rescue_support import SITE, ctx_for, harness, new_approvals, owner_flow, post_flow, read_flow
+from test_rescue_review2_elements import feed_with_delete_account
+from test_rescue_review2_never_twice import TEXTBOX, composer_with_status, enter_posts
+
+from openajar.core.models import RunStatus
+from openajar.runner.fakes import El
+from openajar.runner.rescue.tools import run_rescue
+
+TEXT = {"text": "hello"}
+
+
+async def fix(h, run_id, **kw):
+    kw.setdefault("wait_seconds", 0)
+    out = await run_rescue(ctx_for(h), id=run_id, **kw)
+    await h.runner.run_until_idle()
+    return out
+
+
+async def test_s1_an_added_enter_on_the_flows_own_field_is_refused_and_the_run_posts_once(tmp_path):
+    """S1: the Enter is the flow's own field's (flow_element covers every step's element, earlier ones too), and an
+    Enter in a text field before a step that may publish submits the form: refused at the fix, a try spent, and
+    the rescuer's next fix (the wait taken out) posts the flow's text once."""
+    h = harness(tmp_path, approvals=new_approvals())
+    composer_with_status(h)
+    enter_posts(h)
+    flow = post_flow()
+    flow["steps"].insert(2, {"type": "wait_for", "locator": {"role": "status", "name": "Draft saved"},
+                             "state": "visible", "timeout_ms": 1000})
+    fv = owner_flow(h, flow)
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE and run.rescue["path"] == "2", (run.status, run.error)
+    out = await fix(h, run.id, kind="insert", steps=[{"type": "press", "key": "Enter", "locator": TEXTBOX}])
+    assert "refused by the flow_element check" in out.get("refused", ""), out
+    assert h.site.state["posts"] == []
+    await fix(h, run.id, kind="remove")
+    assert h.site.state["posts"] == ["hello"], h.site.state["posts"]
+
+
+def test_s1_the_check_refuses_an_enter_in_any_text_field_before_a_step_that_may_publish():
+    from openajar.core.locator import Locator
+    from openajar.runner.rescue.element_checks import CheckFailed, Page, check_added_click
+
+    outline = '- dialog "Create post" [ref=e1]:\n  - searchbox "Tags" [ref=e2]\n  - button "Post" [ref=e3]\n'
+    tags = Locator(role="searchbox", name="Tags")
+    with pytest.raises(CheckFailed, match="flow_element"):
+        check_added_click(Page.of(outline, ahead_publishes=True), tags, key="Enter")
+    assert check_added_click(Page.of(outline, ahead_publishes=False), tags, key="Enter") == 1
+
+
+@pytest.mark.parametrize("who", ["agent", "pilot"])
+async def test_s13_a_relocate_of_a_step_the_owner_vouched_is_held_to_every_check(tmp_path, who):
+    """S13: the brief says a relocate of the owner's publishes: false step is held to the relocate checks too, a
+    ref from the pilot is never sent on such a step, and Delete account is refused (destructive) whoever names
+    it: nothing is deleted."""
+    from openajar.pilot.repair import Fix, fix_call, fix_problem, shown_brief
+
+    h = harness(tmp_path, site=feed_with_delete_account(), approvals=new_approvals())
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    run = await h.run(fv.id, {"topic": "a"})
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    brief = h.runner.describe(run)["rescue"]
+    assert "destructive" in brief["checks"]["relocate"] and "anchor" in brief["checks"]["relocate"]
+    ref = next(ref for ref, el in h.driver.refs.items() if el.name == "Delete account")
+    args: dict = {"ref": ref, "keep_old": False}
+    if who == "pilot":
+        assert "only candidate" in (fix_problem(Fix("relocate", args), shown_brief(brief)) or "")
+        index = next(i for i, c in enumerate(brief["candidates"]) if "Delete account" in c["text"])
+        args = fix_call(Fix("relocate", {"candidate": index, "ref": ref}), shown_brief(brief))
+        assert args == {"candidate": index}
+    out = await fix(h, run.id, kind="relocate", **args)
+    assert "refused by the destructive check" in out.get("refused", ""), out
+    assert h.site.state["deleted"] == 0
+    show = next(c["ref"] for c in h.runner.describe(h.runner.get(run.id))["rescue"]["candidates"]
+                if "Show more" in c["text"])
+    await fix(h, run.id, kind="relocate", ref=show)
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED and h.site.state["deleted"] == 0
+
+
+def two_screens_site(h):
+    """The composer's Post shows after a Continue, then a Next whose only words that say what it does are in its
+    attributes (data-action, title): it deletes the account."""
+    h.site.state["deleted"] = 0
+
+    def compose(s, d):
+        def post(s, el, d):
+            s.state["posts"].append(d.values.get("text", ""))
+            return f"{SITE}/posts"
+
+        def go_on(s, el, d):
+            s.state["screen"] = s.state.get("screen", 0) + 1
+
+        def delete(s, el, d):
+            s.state["deleted"] += 1
+
+        dialog = El("dialog", "Create post").add(El("textbox", "Text", key="text"))
+        if not s.state.get("screen"):
+            dialog.add(El("button", "Continue", on_click=go_on))
+        else:
+            dialog.add(El("button", "Next", attrs={"data-action": "delete-account", "title": "Delete account"},
+                          on_click=delete), El("button", "Publish", on_click=post))
+        return El("document", "Compose").add(dialog)
+
+    h.site.route(f"{SITE}/compose", compose)
+
+
+async def test_an_added_click_whose_attributes_say_delete_is_stopped_right_before_it_presses(tmp_path):
+    """The review's unreproduced item: the check right before an added click presses reads the element's
+    attributes as the fix's check does, so a Next on a later screen labelled delete-account by its data-action and
+    title fails fix_check_failed with nothing pressed."""
+    h = harness(tmp_path, approvals=new_approvals())
+    two_screens_site(h)
+    fv = owner_flow(h, post_flow())
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    dialog = {"role": "dialog", "name": "Create post"}
+    await fix(h, run.id, kind="insert", steps=[{"type": "click", "locator": {"role": "button", "name": "Continue",
+                                                                             "within": dialog}},
+                                               {"type": "click", "locator": {"role": "button", "name": "Next",
+                                                                             "within": dialog}}])
+    done = h.runner.get(run.id)
+    assert h.site.state["deleted"] == 0 and h.site.state["posts"] == [], (done.status, done.error)
+    assert done.error["code"] == "fix_check_failed" and "destructive" in done.error["message"], done.error

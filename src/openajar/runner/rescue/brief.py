@@ -61,11 +61,11 @@ def fixes_for(step: Any, path: str) -> list[str]:
     return [*out, "give_up"]
 
 
-def checks_of(step: Any, path: str, *, publishing: bool) -> dict[str, str]:
+def checks_of(step: Any, path: str) -> dict[str, str]:
     """Per fix kind this step takes, the element checks a fix of that kind is held to past one_element (A3)."""
     from openajar.runner.rescue.element_checks import checks_for
 
-    per = checks_for(publishing=publishing)
+    per = checks_for()
     return {k: per[k] for k in fixes_for(step, path) if k in per}
 
 
@@ -120,9 +120,10 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
             error["explain"] = _clip(explain(target, page).text, 200)
         except Exception:  # a locator the outline cannot parse explains nothing
             log.debug("no explanation for %s", target.describe(), exc_info=True)
-        publishing = step.type in ACTION_TYPES and state.publishes(step)  # nothing framed or unseen offered
+        # every relocate is held to the element checks (A3), so the brief offers nothing they refuse for where it
+        # is: nothing in a frame, unseen, outside the step's anchor or of another role
         found_candidates = [c.as_dict() for c in candidates(target, page, action=step.type,
-                                                            near=_last_acted(state, page), publishing=publishing)]
+                                                            near=_last_acted(state, page), publishing=True)]
     stood = blocking(page, skip=_own_dialogs(state)) if page else None
     if stood is None and cover:
         stood = cover_blocker(page, cover)
@@ -142,7 +143,7 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         "acted": [{"path": p, "type": t, "may_publish": pub} for p, t, pub in state.acted_steps[-MAX_ACTED:]],
         "fixes": fixes_for(step, f.path),
         # what the node checks of the element each fix names, with nobody asked (rescue/element_checks.py)
-        "checks": checks_of(step, f.path, publishing=bool(step.type in ACTION_TYPES and state.publishes(step))),
+        "checks": checks_of(step, f.path),
         "untrusted": list(UNTRUSTED),
     }
     return capped(state.scrub(out))

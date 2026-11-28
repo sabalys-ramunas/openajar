@@ -81,9 +81,6 @@ def css_commit_site(h):
     h.site.route(f"{SITE}/compose", compose)
 
 
-@pytest.mark.xfail(strict=True, reason="S2: flow_element reads the flow's locators on the outline only, so a "
-                                       "commit found by CSS is never 'the flow's own element' and an insert may "
-                                       "press it early; the commit then presses it again")
 async def test_s2_an_insert_never_presses_a_commit_the_flow_finds_by_css(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     css_commit_site(h)
