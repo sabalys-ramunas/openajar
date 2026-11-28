@@ -20,6 +20,7 @@ from openajar.core.errors import (
 from openajar.core.models import LaneState, RunKind, RunStatus, Signal
 from openajar.core.pauses import pause_why
 from openajar.runner.execution import Journal, Outcome, RunControl
+from openajar.runner.fanout import fanout_turn
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.records import TERMINAL, Run
 from openajar.runner.run_rules import HOLD_BACKOFF_MAX_S, HOLD_MESSAGES
@@ -164,6 +165,8 @@ class DispatchMixin:
                 await self.cancel(pick.id)
                 continue
             if self._retired(pick, now):
+                continue
+            if not fanout_turn(self, pick):  # its fan-out already runs `parallel` accounts at once
                 continue
             if not self._lane_ready(pick):
                 continue

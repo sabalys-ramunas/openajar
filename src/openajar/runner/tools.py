@@ -157,6 +157,10 @@ async def _run_flow_inner(ctx: ToolContext, flow_id: str, params: dict[str, Any]
     fv = seen_flow(ctx, flow_id, version)
     lane = flows.resolve_lane(fv, on)
     params = flows.validate_params(fv, params)
+    if not idempotency_key or runner.store.run_by_key(idempotency_key) is None:
+        from openajar.runner.same_content import check_posts, content_of
+
+        check_posts(runner, fv, [content_of(ctx.runtime, fv, lane, lane, params)])  # another account's post
     if idempotency_key:
         existing = runner.existing_run(idempotency_key, flow_id=fv.id, lane=lane)
         if existing is not None:
@@ -264,7 +268,9 @@ async def flow_get(ctx: ToolContext, *, name: str, version: str | None = None) -
 async def flow_run(ctx: ToolContext, *, name: str, params: dict | None = None, on: str | None = None,
                    version: str | None = None, wait_seconds: float = DEFAULT_WAIT_S,
                    idempotency_key: str | None = None, not_before: str | None = None,
-                   rescue: Literal["off", "caller", "pilot"] | None = None, trail: bool = False) -> dict:
+                   rescue: Literal["off", "caller", "pilot"] | None = None, trail: bool = False,
+                   accounts: list[str] | str | None = None, per_account: dict | None = None,
+                   parallel: int | None = None) -> dict:
     """Run a saved flow by id (for example 'biz-a.instagram.post') with typed params.
     Replays with no model. `on` picks the browser when the flow's browser is a pattern. Waits up
     to wait_seconds and returns the run with an honest status: succeeded_verified (every
@@ -275,13 +281,42 @@ async def flow_run(ctx: ToolContext, *, name: str, params: dict | None = None, o
     text) asks the owner now, and an approved run waits for its slot. A run whose step no longer finds
     its element may stop and wait (status waiting_rescue, with a small `rescue` brief) for run_rescue:
     `rescue` off turns that off, caller (the default) waits for you, pilot for the node's own pilot.
-    `trail` keeps what each step changed on the page, for run_trail."""
+    `trail` keeps what each step changed on the page, for run_trail. `accounts` runs it once per account
+    on this machine (a list of browsers, or a pattern like '*/linkedin'), each as itself with its own
+    pace and holds, `per_account` giving one account its own params; it returns one result per account
+    under one id for run_status and run_cancel, `parallel` at most that many at once."""
     if is_connector_id(name):  # its binding (lane, acting as) is filled by the connector layer, never the caller
         raise PolicyDenied(f"{name} is a connector operation; call its connector tool instead of flow_run")
     if rescue is not None and rescue not in ("off", "caller", "pilot"):
         raise InvalidRequest("rescue is off, caller or pilot")
+    if accounts is not None:
+        return await run_accounts(ctx, name, params, on, version, wait_seconds, idempotency_key, not_before,
+                                  rescue, bool(trail), accounts=accounts, per_account=per_account, parallel=parallel)
+    if per_account is not None or parallel is not None:
+        raise InvalidRequest("per_account and parallel go with accounts (the browsers to run it for)")
     return await _run_flow(ctx, name, params, on, version, wait_seconds, idempotency_key, not_before, rescue,
                            bool(trail))
+
+
+async def run_accounts(ctx: ToolContext, flow_id: str, params: dict[str, Any] | None, on: str | None,
+                       version: str | None, wait_seconds: float, idempotency_key: str | None,
+                       not_before: str | None, rescue: str | None, trail: bool, *, accounts: Any,
+                       per_account: dict | None, parallel: int | None) -> dict[str, Any]:
+    """A fan-out of a flow for several accounts (openajar.runner.fanout)."""
+    from openajar.runner import fanout
+
+    if on is not None:
+        raise InvalidRequest("pass either on (one browser) or accounts (several), not both")
+    runner = ctx.runtime.require("runner")
+    start = parse_not_before(not_before, runner.clock.now())
+    fv = seen_flow(ctx, flow_id, version)
+    names = fanout.expand(ctx, fv, accounts)
+    for lane in names:
+        if not flow_seen(ctx, lane):
+            raise PolicyDenied(f"your grant does not reach {lane}")
+    accs = fanout.accounts_of(ctx, runner, fv, names, params, per_account)
+    return await fanout.start(ctx, fv, accs, wait_seconds=wait_seconds, parallel=parallel, key=idempotency_key,
+                              start_at=start, rescue=rescue, trail=trail)
 
 
 async def run_status(ctx: ToolContext, *, id: str, steps: bool = True) -> dict:
@@ -292,6 +327,10 @@ async def run_status(ctx: ToolContext, *, id: str, steps: bool = True) -> dict:
         id: The run.
         steps: False leaves out the journal.
     """
+    from openajar.runner import fanout
+
+    if fanout.is_fanout(id):
+        return await fanout.status(ctx, id)
     runner = ctx.runtime.require("runner")
     run = seen_run(ctx, id)
     await ctx.authorize(Effect.READ, lane_id=run.target)  # a connector run: its surface
@@ -313,7 +352,12 @@ async def run_status(ctx: ToolContext, *, id: str, steps: bool = True) -> dict:
 
 
 async def run_cancel(ctx: ToolContext, *, id: str) -> dict:
-    """Cancel a queued, waiting or running run. A running flow stops at its next step."""
+    """Cancel a queued, waiting or running run. A running flow stops at its next step. A fan-out's id
+    cancels every account's run that has not finished."""
+    from openajar.runner import fanout
+
+    if fanout.is_fanout(id):
+        return await fanout.cancel(ctx, id)
     runner = ctx.runtime.require("runner")
     run = seen_run(ctx, id)
     await ctx.authorize(Effect.DRAFT, lane_id=run.target, summary=f"Cancel run {id} on {run.target}")
@@ -574,6 +618,20 @@ def flow_view(lane: str) -> Any:
     return view
 
 
+FANOUT_ARGS: list[tuple[str, Any, str]] = [
+    ("accounts", list[str] | str | None, ("several browsers to run it for, one run each (or a pattern like "
+     "'*/linkedin'), instead of on")),
+    ("per_account", dict | None, "params of one account over the shared ones: {'biz-b/linkedin': {...}}"),
+    ("parallel", int | None, "at most this many accounts at once (default: the machine's warm browser cap)"),
+]
+FANOUT_SCHEMA: dict[str, Any] = {
+    "accounts": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}],
+                 "description": FANOUT_ARGS[0][2]},
+    "per_account": {"type": "object", "additionalProperties": {"type": "object"}, "description": FANOUT_ARGS[1][2]},
+    "parallel": {"type": "integer", "minimum": 1, "description": FANOUT_ARGS[2][2]},
+}
+
+
 def make_flow_handler(fv: FlowVersion, name: str):
     """A handler whose keyword-only signature is the flow's params, so the MCP layer
     derives a typed input schema. The full JSON schema is on `__openajar_input_schema__`."""
@@ -594,8 +652,10 @@ def make_flow_handler(fv: FlowVersion, name: str):
             ann = Annotated[ann, Field(description=desc)]
         sig.append(inspect.Parameter(pname, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=ann))
     if d.lane_is_pattern:
-        sig.append(inspect.Parameter("on", inspect.Parameter.KEYWORD_ONLY, annotation=Annotated[
-            str, Field(description=f"the browser to run on, matching {d.lane}")]))
+        sig.append(inspect.Parameter("on", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=Annotated[
+            str | None, Field(description=f"the browser to run on, matching {d.lane}")]))
+        sig += [inspect.Parameter(n, inspect.Parameter.KEYWORD_ONLY, default=None, annotation=Annotated[t, Field(
+            description=desc)]) for n, t, desc in FANOUT_ARGS]
     sig.append(inspect.Parameter("wait_seconds", inspect.Parameter.KEYWORD_ONLY, default=DEFAULT_WAIT_S,
                                  annotation=float))
     sig.append(inspect.Parameter("idempotency_key", inspect.Parameter.KEYWORD_ONLY, default=None,
@@ -606,10 +666,18 @@ def make_flow_handler(fv: FlowVersion, name: str):
         on = kwargs.pop("on", None)
         wait = kwargs.pop("wait_seconds", DEFAULT_WAIT_S)
         key = kwargs.pop("idempotency_key", None)
+        fan = {n: kwargs.pop(n, None) for n, _, _ in FANOUT_ARGS}
         params = {k: v for k, v in kwargs.items() if v is not None}
+        if fan["accounts"] is not None:
+            return await run_accounts(ctx, flow_id, params, on, None, wait, key, None, None, False, **fan)
+        if fan["per_account"] is not None or fan["parallel"] is not None:
+            raise InvalidRequest("per_account and parallel go with accounts (the browsers to run it for)")
+        if d.lane_is_pattern and not on:
+            raise InvalidRequest(f"pass on (one browser matching {d.lane}) or accounts (several)")
         return await _run_flow(ctx, flow_id, params, on, None, wait, key)
 
-    where = f"browsers matching {d.lane} (pass on)" if d.lane_is_pattern else d.lane
+    where = (f"browsers matching {d.lane} (pass on, or accounts for several at once)" if d.lane_is_pattern
+             else d.lane)
     handler.__name__ = name
     handler.__qualname__ = name
     handler.__doc__ = (f"{d.title or d.id}. {d.description}".strip() +
@@ -621,7 +689,7 @@ def make_flow_handler(fv: FlowVersion, name: str):
     schema_required = sorted(required)
     if d.lane_is_pattern:
         schema_props["on"] = {"type": "string", "description": f"the browser to run on, matching {d.lane}"}
-        schema_required.append("on")
+        schema_props.update(FANOUT_SCHEMA)
     schema_props["wait_seconds"] = {"type": "number", "default": DEFAULT_WAIT_S}
     schema_props["idempotency_key"] = {"type": "string"}
     handler.__openajar_input_schema__ = {"type": "object", "properties": schema_props, "required": schema_required}
