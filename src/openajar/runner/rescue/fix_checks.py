@@ -76,6 +76,23 @@ def flow_locators(definition: Any, path: str, scope: dict[str, Any]) -> list[Loc
     return out
 
 
+def others_hit(page: Page, definition: Any, path: str, scope: dict[str, Any], *, owner_saved: bool = False
+               ) -> frozenset[int]:
+    """What the flow's own later steps that may publish (the commit above all) find on the page, rendered, where
+    the browser placed it or the outline matches one to three: a relocate never moves a step before them onto one
+    of them, or the run would press it before they do."""
+    later = [s for s in publishing_ahead(definition, path, owner_saved=owner_saved)
+             if s is not _step_or_none(definition, path)]
+    return locators_hit(page, [r for s in later for loc in locators_of(s) if (r := _rendered(loc, scope)) is not None])
+
+
+def _step_or_none(definition: Any, path: str) -> Any:
+    try:
+        return step_at(definition.steps, path)
+    except (KeyError, IndexError, ValueError):
+        return None
+
+
 def publishing_ahead(definition: Any, path: str, *, owner_saved: bool) -> list[Any]:
     """The flow's own steps from `path` (static) on, the commit included, that may publish."""
     seen, out = False, []
@@ -190,7 +207,8 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
                 raise CheckFailed("one_element", f"{op.locator.describe()} cannot be placed on the page now")
             if css_only(new) and page.placed is None:
                 continue  # no browser to place a CSS locator: the fix's own check placed it (a reuse at the stop)
-            check_relocate(page, _rendered(step.locator, scope), new, step_type=step.type, attributes=attributes(new))
+            check_relocate(page, _rendered(step.locator, scope), new, step_type=step.type, attributes=attributes(new),
+                           others=others_hit(page, definition, path, scope, owner_saved=owner_saved))
         elif op.op == "add_interruption":
             when = _rendered(op.interruption.when, scope)
             for added in op.interruption.steps:

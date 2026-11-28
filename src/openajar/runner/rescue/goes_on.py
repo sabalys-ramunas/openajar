@@ -166,12 +166,14 @@ class RescueGoesOnMixin:
         if first is None or matched < first or loc is None:
             return False
         from openajar.runner.rescue.element_checks import check_relocate
+        from openajar.runner.rescue.fix_checks import others_hit
 
         met = static_path(path)
         page, attrs = await self._live_page(state, path, met, [loc])
         old = _origin_locator(state, met)
         try:
-            check_relocate(page, old, loc, step_type=step.type, attributes=attrs.get(_loc_key(loc)))
+            check_relocate(page, old, loc, step_type=step.type, attributes=attrs.get(_loc_key(loc)),
+                           others=others_hit(page, state.flow, met, state.scope, owner_saved=state.owner_saved))
         except CheckFailed as e:
             raise StepFailure("fix_check_failed", f"step {path} finds its element with a locator a fix gave it, and "
                               f"before it acted it was {e.words()}; nothing was pressed", acted=False) from e

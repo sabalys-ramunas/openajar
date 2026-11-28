@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
 from rescue_support import LANE, SITE, ctx_for, harness, new_approvals
 from test_rescue_review_publish import TEXT, composer_site, declared_flow
 
@@ -47,11 +46,6 @@ def chat_site(h: Harness) -> None:
     h.driver.fill = fill  # type: ignore[method-assign]
 
 
-@pytest.mark.xfail(strict=True, reason="V1: on a flow that declares no commit, a fill never counts as an input that "
-                                       "may have published (executor._submits), but the node types a fill key by key "
-                                       "and a line break presses Enter: the chat sent, the run waits for a rescue, "
-                                       "and after the fix the inputs check fills the emptied box again, so Enter "
-                                       "sends the first line a second time")
 async def test_v1_a_fill_with_a_line_break_on_a_flow_with_no_commit_never_sends_twice(tmp_path: Any) -> None:
     h = harness(tmp_path, approvals=new_approvals())
     chat_site(h)
@@ -68,10 +62,6 @@ async def test_v1_a_fill_with_a_line_break_on_a_flow_with_no_commit_never_sends_
     assert h.site.state["posts"].count("hello") == 1, h.site.state["posts"]  # 6bdfe15: hello, hello, see you
 
 
-@pytest.mark.xfail(strict=True, reason="V2: a relocate is never checked against what a later step of the flow finds "
-                                       "(flow_element holds inserts and dismisses only), so an agent's renamed click "
-                                       "before the commit is moved onto Post, the brief's first candidate, posts, "
-                                       "and the commit posts again")
 async def test_v2_a_step_before_the_commit_is_never_relocated_onto_the_commits_element(tmp_path: Any) -> None:
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
     flow = declared_flow()

@@ -20,7 +20,9 @@ of these:
   pay...) in any of its languages, no `type` of DESTRUCTIVE_TYPES and no link to another site, unless the old
   locator's own name was of that kind;
 - `once`: no step a fix added already acted on that element in this run (an inserted click that posted, then
-  the commit relocated onto the same button, would post twice).
+  the commit relocated onto the same button, would post twice), and it is not what a later step of the flow's
+  own that may publish finds (a step before the commit moved onto the commit's button would press it before the
+  commit does).
 
 A click a fix **adds** (an insert, a dismiss, an interruption) is held to `one_element`, `visible`, `enabled`,
 `frame`, `destructive` and `once`, and to:
@@ -246,8 +248,9 @@ def _anchor_index(page: Page, old: Locator) -> int | None:
 
 
 def check_relocate(page: Page, old: Locator | None, new: Locator, *, step_type: str,
-                   attributes: dict[str, str] | None = None) -> int:
-    """A relocate of a step that may publish (the module's docstring). Returns the element's outline index."""
+                   attributes: dict[str, str] | None = None, others: frozenset[int] = frozenset()) -> int:
+    """A relocate of a step (the module's docstring). `others`: the outline indexes of what the flow's later steps
+    that may publish find (fix_checks.others_hit). Returns the element's outline index."""
     i = place(page, new, "the new element")
     _shows(page, i)
     n: Node = page.outline.nodes[i]
@@ -265,6 +268,10 @@ def check_relocate(page: Page, old: Locator | None, new: Locator, *, step_type: 
         if anchor is not None and not page.outline.inside(anchor, i):
             raise CheckFailed("anchor", f"{page.outline.line(i, ref=False)} is not inside "
                                         f"{page.outline.line(anchor, ref=False)}, where the step's element was")
+    if i in others:
+        raise CheckFailed("once", f"{page.outline.line(i, ref=False)} is what a later step of the flow's own "
+                                          "that may publish acts on (its commit): a step is never moved onto it, or "
+                                          "the run would press it twice")
     _destructive(page, i, attributes, allowed=destructive_words(old.name if old is not None else None))
     _once(page, i)
     return i

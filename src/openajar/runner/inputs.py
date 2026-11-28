@@ -10,7 +10,7 @@ a check the commit posts whatever the page holds at that moment, and the run sti
 So on a run that may be rescued (rescue is on for it, or a fix is in its patch: with rescue off a run behaves
 as it did before rescue existed), every value the flow itself entered on the page the run is on (each done
 fill, type, select or upload since the last navigate, or since the last input that may have sent the form: a
-typed newline, or on a flow that declares no commit a click or a press) is read back and compared with what
+line break entered in a field, or on a flow that declares no commit a click or a press) is read back and compared with what
 the step entered (params rendered, hidden ones compared but never shown: a failure names the step and never
 the value), when the run starts again with steps done before its commit, and again right before the commit
 whenever a step a fix added acted:
@@ -49,9 +49,9 @@ def _norm(value: Any) -> str:
 
 
 def _sends(step: Any, state: ExecState) -> bool:
-    """An input that may have sent the form it was in, so what was entered before it is history: a typed
-    newline (the node presses Enter for it), or, on a flow that declares no commit, a click or a press."""
-    if step.type == "type":
+    """An input that may have sent the form it was in, so what was entered before it is history: a line break in
+    a fill or a type (the node presses Enter for it), or, on a flow that declares no commit, a click or a press."""
+    if step.type in ("type", "fill"):  # the node presses Enter for a line break in either
         try:
             text = state.scope.get(step.param) if step.param is not None else getattr(step, "text", "")
         except Exception:  # noqa: BLE001 - a value that cannot be read again may have held a newline

@@ -307,12 +307,11 @@ class ExecState:
 
 
 def submits(step: Any, scope: dict[str, Any]) -> bool:
-    """Could this input step, once it acted, have published on its own? Text entered into a field (a fill, or a
-    type whose text holds no newline, which would press Enter) posts nothing by itself: a click, a press, a
-    choice or an upload may (rescue.stop: on a flow that declares no commit, only those block a rescue)."""
-    if step.type == "fill":
-        return False
-    if step.type != "type":
+    """Could this input step, once it acted, have published on its own? Text entered into a field (a fill or a
+    type whose text holds no newline: the node enters both key by key and presses Enter for a line break) posts
+    nothing by itself: a click, a press, a choice or an upload may (rescue.stop: on a flow that declares no
+    commit, only those block a rescue)."""
+    if step.type not in ("fill", "type"):
         return True
     try:
         value = scope.get(step.param) if step.param is not None else render(step.text, scope)
