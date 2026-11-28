@@ -8,6 +8,7 @@
     uv run python tests/env_eval/run.py smoke                    # the budgets, with no node and no model
     uv run python tests/env_eval/run.py rescue                   # the rescue measure, on the dev node in-process
     uv run python tests/env_eval/run.py clean                    # what a killed run left in Docker
+    uv run python tests/env_eval/run.py tasks list|check|run|report   # the agent task matrix (docs/AGENT-TASKS.md)
 
 Each task runs on a node of its own: openajar's local node with the docker provider in a scratch home
 (tests/env_eval/node.py), the task's fixture repository as a local bare repository, a stand-in for
@@ -511,6 +512,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_smoke()
     if argv[:1] == ["rescue"]:
         return cmd_rescue()
+    if argv[:1] == ["tasks"]:
+        from env_eval.agent_tasks import runner
+
+        return runner.main(argv[1:])
     if argv[:1] == ["clean"]:
         print(f"removed: {sweep_stale()}")
         return 0
