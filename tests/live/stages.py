@@ -2,10 +2,11 @@
 
 Everything goes over the node's MCP tools with an agent's grant, as an outside agent's calls would:
 browser_navigate, browser_find, browser_act, flow_record_start and flow_record_stop to record;
-flow_save, flow_run and run_status to run; run_rescue, flow_repairs and flow_repair_accept once
-the node has them. The owner is the only other party: a run that waits for a person (an agent's
-commit after it read a web page, docs/CONFIRMATIONS.md) is approved by the owner, who is present
-for this suite, and each approval is counted in the row.
+flow_save, flow_run and run_status to run; run_rescue, flow_repairs and flow_repair_get once the node
+has them. Nobody is asked about a rescue (docs/design/rescue.md 13, D6): a run's own start that waits
+for a person (an agent's commit after it read a web page, docs/CONFIRMATIONS.md) is approved by the
+owner, who is present, and counted in the row; an approval while a run holds a fix (after run_rescue,
+or on a run with a patch) is a rescue's, counted apart, and any such fails the row.
 
 Stages (report.STAGES), each passed, failed, skipped with its reason, or xfail with a finding:
 
@@ -19,10 +20,8 @@ rescue    the waiting run is rescued over run_rescue by the scripted rescuer (re
           brief, browser_find and browser_inspect only (package 3)
 repair    the repair holds the patch operations expected, `openajar flow repair apply` on a copy of
           the YAML changes only that step, and `openajar flow test` passes offline (package 4)
-rerun     the broken copy runs again with no rescue (the proven repair is reused), and the accepted
-          patched version runs verified; `waits` (not a pass) when the repair waits for a person (D4)
-accepted  the second pass: the owner accepts the repair in person (`openajar flows repair accept`), and the
-          flow then runs again verified with no rescue
+rerun     the broken copy runs again verified with no rescue stop: the node saved the proven repair as a
+          new version on its own (rescue_accept), or the run reuses it with no wait (A5); nobody accepts it
 """
 
 from __future__ import annotations
@@ -45,7 +44,7 @@ from typing import Any
 from live import features as feat
 from live import rescuer
 from live.meter import Meter, Result, screenshot_tokens, tokens
-from live.report import FAILED, NOT_BUILT, PASSED, SKIPPED, WAITS, XFAIL, FlowRow, QuestionRow
+from live.report import FAILED, NOT_BUILT, PASSED, SKIPPED, XFAIL, FlowRow, QuestionRow
 from live.sites import Drift, LiveFlow, Site
 
 DONE = frozenset({"succeeded_verified", "succeeded_unverified", "partial", "failed", "cancelled"})
@@ -66,8 +65,6 @@ class Target:
     cli_env: dict[str, str] = field(default_factory=dict)  # env for `openajar flow ...` against this node
     client: Callable[[], Any] | None = None         # an async context manager giving an MCP session
     poll_s: float = POLL_S                          # how often a waiting run is read again
-    # the owner, present, accepts one repair in person (`openajar flows repair accept`): its answer, or None
-    accept: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None
 
 
 def flow_id(flow: LiveFlow, lane: str) -> str:
@@ -209,14 +206,19 @@ class FlowRun:
             return {"status": "error", "error": {"code": "tool_error", "message": res.text[:400]}}
         return await self.follow(res.data)
 
-    async def follow(self, run: dict[str, Any]) -> dict[str, Any]:
-        """Approve what waits for the owner and poll until the run ends or waits for a rescue."""
+    async def follow(self, run: dict[str, Any], *, fixed: bool = False) -> dict[str, Any]:
+        """Approve what waits for the owner and poll until the run ends or waits for a rescue. `fixed`: the run holds
+        a fix (it is followed after run_rescue): an approval it waits on then is a rescue's, which D6 says never
+        happens, and it is counted apart (the row fails)."""
         approved: set[str] = set()
         deadline = time.monotonic() + RUN_WAIT_S
         while run_status(run) not in DONE and run_status(run) != WAITING_RESCUE:
             ap = run.get("approval_id")
             if run_status(run) == "waiting_approval" and ap and ap not in approved:
                 approved.add(ap)
+                if fixed or (run.get("rescue") or {}).get("fixes"):
+                    self.row.rescue_approvals += 1
+                    self.row.notes.append(f"a rescue waited for approval {ap}: {json.dumps(run.get('rescue'))[:160]}")
                 if await self.target.approve(ap):
                     self.row.approvals += 1
             if time.monotonic() > deadline:
@@ -469,7 +471,7 @@ class FlowRun:
             if fix.kind == "give_up":
                 break
             got = await self.call("run_status", {"id": run["id"]}, role="runner") if res.error else res
-            run = await self.follow(got.data if isinstance(got.data, dict) and got.data.get("id") else run)
+            run = await self.follow(got.data if isinstance(got.data, dict) and got.data.get("id") else run, fixed=True)
         if run_status(run) == WAITING_RESCUE:  # out of tries: end it now rather than leave it to expire
             await self.call("run_rescue", {"id": run["id"], "kind": "give_up",
                                            "reason": f"the scripted rescuer is out of its {MAX_TRIES} tries"},
@@ -559,6 +561,8 @@ class FlowRun:
         return None
 
     async def rerun(self) -> None:
+        """The broken copy, run again: it must pass with no rescue stop (A5: the node saved the proven repair as a new
+        version on its own, or the run reuses it with no wait). Nobody accepts anything."""
         if not self.row.rescued:
             self.row.set("rerun", SKIPPED, "nothing was rescued, so there is nothing to run again")
             return
@@ -566,65 +570,22 @@ class FlowRun:
         name = broken(self.definition or {}, self.flow.drift)["id"]
         again = await self.run(name, rescue=True)
         await self.page_load()
-        if run_status(again) != "succeeded_verified":
-            await self.end_waiting(again, "run again: the repair was not reused")
-            doc = getattr(self, "repair_doc", None) or {}
-            decided = doc.get("decided") or {}
-            if doc.get("touches_publishing") and not (doc.get("state") == "accepted" and decided.get("person")):
-                step = (doc.get("failure") or {}).get("path", "?")
-                self.row.set("rerun", WAITS, f"the repair waits for a person: it changes step {step}, which may "
-                                             "publish on a flow an agent saved (docs/design/rescue.md D4)")
-                return
-            self.row.set("rerun", FAILED, f"the broken copy ran {run_status(again)} after its rescue "
-                                          "(the proven repair was not reused)")
+        fixes = (again.get("rescue") or {}).get("fixes") or []
+        if run_status(again) == "succeeded_verified" and set(fixes) <= {"reuse"}:
+            how = "the repair reused with no wait" if fixes else "the version the node saved from the repair"
+            self.row.set("rerun", PASSED, f"ran verified with no rescue: {how}")
             return
-        if self.features.missing("accept") or not getattr(self, "repair_id", None):
-            self.row.set("rerun", PASSED, f"the repair was reused; accepting it: {NOT_BUILT}")
-            return
-        accepted = await self.call("flow_repair_accept", {"id": self.repair_id})
-        if accepted.error:
-            self.row.set("rerun", FAILED, f"flow_repair_accept: {accepted.text[:300]}")
-            return
-        version = (accepted.get("decided") or {}).get("version") or accepted.get("version")
-        patched = await self.run(name, version=version)
-        await self.page_load()
-        if run_status(patched) == "succeeded_verified":
-            self.row.set("rerun", PASSED, "reused, then the patched version ran verified")
+        await self.end_waiting(again, "run again: it stopped for a rescue")
+        ran = f"the broken copy ran {run_status(again)} {error_of(again).get('code', '')}".strip()
+        if self.flow.varies:  # the page renamed the element again on this load: what the row's flow is about
+            self.row.set("rerun", XFAIL, f"{ran}: {self.flow.varies}")
         else:
-            self.row.set("rerun", FAILED, f"the patched version ran {run_status(patched)}")
+            self.row.set("rerun", FAILED, f"{ran} after its rescue (no saved version or reuse held)")
 
     async def end_waiting(self, run: dict[str, Any], why: str) -> None:
         """A run left waiting for a rescue is ended now, so nothing waits for its expiry."""
         if run_status(run) == WAITING_RESCUE and run.get("id"):
             await self.call("run_rescue", {"id": run["id"], "kind": "give_up", "reason": why}, role="runner")
-
-    async def accept_pass(self) -> None:
-        """The second pass: the owner accepts the repair in person (`openajar flows repair accept`, as a waiting fix
-        is approved), and the flow then runs again with no rescue: its head is the patched version."""
-        if not self.row.rescued or not getattr(self, "repair_id", None):
-            self.row.set("accepted", SKIPPED, "no repair to accept")
-            return
-        if self.target.accept is None:
-            self.row.set("accepted", SKIPPED, "no owner at this node to accept a repair")
-            return
-        assert self.flow.drift is not None
-        got = await self.target.accept(str(self.repair_id))
-        if not got or got.get("state") != "accepted":
-            self.row.set("accepted", FAILED, f"the owner's accept answered {json.dumps(got)[:200]}")
-            return
-        name = broken(self.definition or {}, self.flow.drift)["id"]
-        run = await self.run(name, rescue=True)
-        await self.page_load()
-        if run_status(run) == "succeeded_verified" and not run.get("rescue"):
-            self.row.set("accepted", PASSED, f"accepted as version {str(got.get('version'))[:20]}, then ran verified "
-                                             "with no rescue")
-            return
-        await self.end_waiting(run, "after accept: the patched version still broke")
-        ran = f"after the owner accepted it, the flow ran {run_status(run)} {error_of(run).get('code', '')}".strip()
-        if self.flow.varies:  # the page renamed the element again on this load: what the row's flow is about
-            self.row.set("accepted", XFAIL, f"{ran}: {self.flow.varies}")
-        else:
-            self.row.set("accepted", FAILED, ran)
 
     # ---- the whole flow ------------------------------------------------------------------------
 
@@ -673,7 +634,6 @@ class FlowRun:
             await self.rescue()
             await self.repair()
             await self.rerun()
-            await self.accept_pass()
         if popup:
             await self.run_plain()
         await self.data_fix()

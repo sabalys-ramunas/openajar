@@ -16,14 +16,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-STAGES = ("author", "run", "drift", "data_fix", "rescue", "repair", "rerun", "accepted")
+STAGES = ("author", "run", "drift", "data_fix", "rescue", "repair", "rerun")
 STAGE_TITLES = {"author": "author", "run": "run", "drift": "break", "data_fix": "fix as data",
-                "rescue": "rescue", "repair": "repair", "rerun": "run again", "accepted": "after accept"}
-# WAITS: run again did not run on its own because the repair waits for a person (docs/design/rescue.md D4: a
-# repair that changes a step that may publish is reused only once a person accepted it). Not a pass, and not a
-# failure of the product either: the second pass (`accepted`) has the owner accept it and runs again.
-PASSED, FAILED, SKIPPED, XFAIL, WAITS = "passed", "failed", "skipped", "xfail", "waits"
-CELL = {PASSED: "ok", FAILED: "FAIL", SKIPPED: "skip", XFAIL: "xfail", WAITS: "person"}
+                "rescue": "rescue", "repair": "repair", "rerun": "run again"}
+PASSED, FAILED, SKIPPED, XFAIL = "passed", "failed", "skipped", "xfail"
+CELL = {PASSED: "ok", FAILED: "FAIL", SKIPPED: "skip", XFAIL: "xfail"}
 NOT_BUILT = "not built yet"
 
 
@@ -52,7 +49,8 @@ class FlowRow:
     read_tokens: int = 0
     author_tokens: int = 0   # tool output read while authoring the flow (recording it, or saving it)
     screenshots: int = 0
-    approvals: int = 0
+    approvals: int = 0          # every approval a run of this row waited on (a run's own start included)
+    rescue_approvals: int = 0   # those a rescue opened: after a fix, or on a run that holds a patch. Must be 0 (D6)
     seconds: float = 0.0
     notes: list[str] = field(default_factory=list)
 
@@ -71,7 +69,8 @@ class FlowRow:
 
     @property
     def passed(self) -> bool:
-        return self.screenshots == 0 and all(self.stages.get(s, Stage(FAILED, "never decided")).ok() for s in STAGES)
+        return self.screenshots == 0 and self.rescue_approvals == 0 and \
+            all(self.stages.get(s, Stage(FAILED, "never decided")).ok() for s in STAGES)
 
     def public(self) -> dict[str, Any]:
         out = asdict(self)
@@ -123,14 +122,18 @@ def summary(flows: list[dict[str, Any]], asked: list[dict[str, Any]]) -> dict[st
     def count(stage: str, status: str = PASSED) -> int:
         return stages[stage].get(status, 0)
 
+    rescue_approvals = sum(int(r.get("rescue_approvals") or 0) for r in flows)
     return {"flows": len(flows), "sites": len({r["site"] for r in flows}),
-            # the three numbers, in both passes: repair waiting for a person, and after the owner accepts it
+            # the three numbers: rescued, repaired with a test case that passes offline, run again with no rescue
             "rescued": sum(1 for r in flows if r.get("rescued")), "repaired": count("repair"),
-            "run_again": count("rerun"), "run_again_waits": count("rerun", WAITS), "after_accept": count("accepted"),
+            "run_again": count("rerun"),
+            # D6: no rescue asks a person. A rescue's approvals must be 0, or the suite fails
+            "approvals": sum(int(r.get("approvals") or 0) for r in flows), "rescue_approvals": rescue_approvals,
             "flows_passed": sum(1 for r in flows if r["passed"]), "questions": len(asked),
             "questions_passed": sum(1 for q in asked if q["passed"]),
             "screenshots": sum(r["screenshots"] for r in flows), "stages": stages,
-            "all_passed": all(r["passed"] for r in flows) and all(q["passed"] for q in asked)}
+            "all_passed": all(r["passed"] for r in flows) and all(q["passed"] for q in asked)
+            and rescue_approvals == 0}
 
 
 def _num(n: Any) -> str:
@@ -139,14 +142,15 @@ def _num(n: Any) -> str:
 
 def flow_table(flows: list[dict[str, Any]]) -> list[str]:
     head = ["site", "flow", "drift", *(STAGE_TITLES[s] for s in STAGES), "rescued", "tries", "brief tok",
-            "calls", "read tok", "shots", "s"]
+            "calls", "read tok", "shots", "rescue appr", "s"]
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for r in flows:
         cells = [r["site"], r["flow"], r["drift"]]
         cells += [CELL.get((r["stages"].get(s) or {}).get("status", SKIPPED), "?") for s in STAGES]
         rescued = {True: "yes", False: "no", None: "–"}[r["rescued"]]
         cells += [rescued, _num(r["tries"]), _num(r["brief_tokens"]), _num(r["rescuer_calls"]),
-                  _num(r["read_tokens"]), str(r["screenshots"]), f"{r['seconds']:.0f}"]
+                  _num(r["read_tokens"]), str(r["screenshots"]), str(int(r.get("rescue_approvals") or 0)),
+                  f"{r['seconds']:.0f}"]
         lines.append("| " + " | ".join(cells) + " |")
     return lines
 
@@ -170,7 +174,7 @@ def reasons(flows: list[dict[str, Any]]) -> list[str]:
     for r in flows:
         for s in STAGES:
             st = r["stages"].get(s) or {}
-            if st.get("status") in (SKIPPED, XFAIL, FAILED, WAITS) and st.get("why"):
+            if st.get("status") in (SKIPPED, XFAIL, FAILED) and st.get("why"):
                 key = f"{CELL[st['status']]} {STAGE_TITLES[s]}: {st['why']}"
                 seen.setdefault(key, []).append(f"{r['site']}/{r['flow']}")
     return [f"- {k} ({len(v)}: {', '.join(v[:6])}{', ...' if len(v) > 6 else ''})" for k, v in seen.items()]
@@ -181,8 +185,10 @@ def render(report: dict[str, Any]) -> str:
     out = [(f"live suite, {report.get('date', '?')}, commit {report.get('commit', '?')}"
            f"{' (dirty)' if report.get('dirty') else ''}: {s['flows']} flows on {s['sites']} sites, "
            f"{s['flows_passed']} passed or skipped with a reason; {s['screenshots']} screenshots"),
-           (f"rescued {s.get('rescued', 0)}, repaired {s.get('repaired', 0)}, run again {s.get('run_again', 0)} "
-            f"({s.get('run_again_waits', 0)} wait for a person), after the owner accepts {s.get('after_accept', 0)}"),
+           (f"rescued {s.get('rescued', 0)}, repaired {s.get('repaired', 0)}, run again with no rescue "
+            f"{s.get('run_again', 0)}; approvals a rescue opened: {s.get('rescue_approvals', 0)} (must be 0); "
+            f"approvals a run's own start waited on (the node's policy, not a rescue's): "
+            f"{s.get('approvals', 0) - s.get('rescue_approvals', 0)}"),
            ""]
     out += flow_table(report["rows"])
     if report["questions"]:

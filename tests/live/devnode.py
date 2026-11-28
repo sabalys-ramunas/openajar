@@ -1,6 +1,7 @@
 """The dev node (openajar dev up's composition) in this process, as the live suite's target: the whole
 harness with no network and no browser (tests/live/test_harness.py, and the rescue measure of the evals,
-tests/env_eval/rescue.py). The owner's approve and accept run in this process as the CLI would run them.
+tests/env_eval/rescue.py). The owner's approve of a run's own start runs in this process as the CLI would run it;
+nothing about a rescue asks the owner (docs/design/rescue.md 13, D6).
 """
 
 from __future__ import annotations
@@ -49,28 +50,9 @@ def approve_here(home: Path, approval_id: str) -> bool:
     return True
 
 
-def accept_here(home: Path, repair_id: str) -> dict[str, Any]:
-    """What `openajar flows repair accept` does (live.node.accept_in), in this process."""
-    from openajar.core.models import Principal
-    from openajar.core.runtime import Runtime
-    from openajar.runner.rescue.repair_cli import CLI_OWNER
-    from openajar.runner.service import build
-
-    runtime = Runtime()
-    runner = build(runtime, home=home)
-    try:
-        owner = Principal(kind="human", id="owner", owner="owner", grant_id="owner")
-        return runtime.require("repairs").accept_in_person(repair_id, owner=owner, by=CLI_OWNER)
-    finally:
-        runner.store.close()
-
-
 def dev_target(node: Any) -> stages.Target:
     async def approve(approval_id: str) -> bool:
         return await asyncio.to_thread(approve_here, node.home, approval_id)
 
-    async def accept(repair_id: str) -> dict[str, Any]:
-        return await asyncio.to_thread(accept_here, node.home, repair_id)
-
-    return stages.Target(url=node.mcp_url, token=node.agent_token, approve=approve, accept=accept,
+    return stages.Target(url=node.mcp_url, token=node.agent_token, approve=approve,
                          lane_of=lambda site: "biz-a/social", pause=no_pause, poll_s=0.1)

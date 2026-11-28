@@ -95,7 +95,7 @@ def test_a_skipped_stage_needs_its_reason():
 
 def test_a_row_passes_on_passed_skipped_with_a_reason_or_xfail_and_never_with_a_screenshot():
     good = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=SKIPPED, rescue=SKIPPED, repair=SKIPPED,
-               rerun=XFAIL, accepted=SKIPPED)
+               rerun=XFAIL)
     assert good.passed
     assert not row(author=PASSED, run=FAILED).passed
     assert not row(author=PASSED).passed  # stages never decided count as not run
@@ -113,7 +113,7 @@ def test_skip_rest_fills_only_what_is_not_decided():
 
 def test_the_table_has_one_line_per_flow_and_says_why_a_stage_did_not_pass(tmp_path):
     r1 = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=SKIPPED, rescue=PASSED, repair=PASSED,
-             rerun=PASSED, accepted=PASSED)
+             rerun=PASSED)
     r1.rescued, r1.tries, r1.brief_tokens, r1.rescuer_calls, r1.read_tokens, r1.seconds = True, 1, 180, 3, 420, 12.4
     r2 = row(author=PASSED, run=FAILED)
     r2.skip_rest("the flow did not run")
@@ -123,7 +123,7 @@ def test_the_table_has_one_line_per_flow_and_says_why_a_stage_did_not_pass(tmp_p
     text = report.render(rep)
     lines = text.splitlines()
     assert lines[0].startswith("live suite, 2026-11-27, commit abc1234: 2 flows on 1 sites, 1 passed")
-    assert "| books | poetry | renamed: \"Poems\" | ok | ok | ok | skip | ok | ok | ok | ok | yes | 1 | 180 | 3 | 420 | 0 | 12 |" \
+    assert "| books | poetry | renamed: \"Poems\" | ok | ok | ok | skip | ok | ok | ok | yes | 1 | 180 | 3 | 420 | 0 | 0 | 12 |" \
         in lines
     assert any(line.startswith("| books | poetry |") and "FAIL" in line for line in lines)
     assert "| books | is it there | browser_find | 225 | 7000 | 1366 | 97% |" in lines
@@ -138,21 +138,21 @@ def test_the_table_has_one_line_per_flow_and_says_why_a_stage_did_not_pass(tmp_p
     assert report.main([]) == 2
 
 
-def test_run_again_that_waits_for_a_person_is_its_own_result_and_both_passes_are_counted():
-    waiting = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=PASSED, rescue=PASSED, repair=PASSED)
-    waiting.rescued = True
-    waiting.set("rerun", report.WAITS, "the repair waits for a person")
-    waiting.set("accepted", PASSED)
-    failed = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=PASSED, rescue=PASSED, repair=PASSED,
-                 rerun=FAILED, accepted=FAILED)
-    failed.rescued = True
-    assert not waiting.passed and waiting.stages["rerun"].status != FAILED
-    built = report.build([waiting, failed], [], meta={"date": "d", "commit": "c"})
+def test_an_approval_a_rescue_opened_fails_the_row_and_the_suite():
+    """D6: nobody is asked about a rescue. An approval a run waited on while it held a fix is counted apart, shown in
+    the table, and fails the row and the suite; one a run's own start waited on (the node's policy) is only told."""
+    clean = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=PASSED, rescue=PASSED, repair=PASSED, rerun=PASSED)
+    clean.rescued, clean.approvals = True, 2  # two runs' own starts waited for the owner: not a rescue's
+    asked = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=PASSED, rescue=PASSED, repair=PASSED, rerun=PASSED)
+    asked.rescued, asked.approvals, asked.rescue_approvals = True, 1, 1
+    assert clean.passed and not asked.passed
+    built = report.build([clean, asked], [], meta={"date": "d", "commit": "c"})
     s = built["summary"]
-    assert (s["rescued"], s["repaired"], s["run_again"], s["run_again_waits"], s["after_accept"]) == (2, 2, 0, 1, 1)
+    assert (s["rescued"], s["repaired"], s["run_again"], s["approvals"], s["rescue_approvals"]) == (2, 2, 2, 3, 1)
+    assert built["summary"]["all_passed"] is False
     text = report.render(built)
-    assert "| person | ok |" in text and "rescued 2, repaired 2, run again 0 (1 wait for a person)" in text
-    assert "person run again: the repair waits for a person" in text
+    assert "approvals a rescue opened: 1 (must be 0)" in text and "(the node's policy, not a rescue's): 2" in text
+    assert report.build([clean], [], meta={})["summary"]["all_passed"] is True
 
 
 def test_tokens_and_the_screenshot_estimate():
@@ -361,16 +361,16 @@ async def test_the_harness_runs_end_to_end_on_the_dev_node(tmp_path):
         assert r.stages["run"].status == PASSED, r.stages["run"]
         assert r.stages["drift"].status == PASSED, r.stages["drift"]
         assert "element_not_found" in r.stages["drift"].why or "waits" in r.stages["drift"].why
-        for stage in ("data_fix", "rescue", "repair", "rerun", "accepted"):
+        for stage in ("data_fix", "rescue", "repair", "rerun"):
             st = r.stages[stage]
             assert st.status in (PASSED, FAILED) or st.why, (stage, st)
-        if r.rescued:  # the second pass: the owner accepted the repair, and the flow ran with no rescue
-            assert r.stages["accepted"].status == PASSED, r.stages["accepted"]
-            assert r.stages["rerun"].status in (PASSED, report.WAITS), r.stages["rerun"]
+        if r.rescued:  # run again: verified with no rescue, and nobody accepted anything
+            assert r.stages["rerun"].status == PASSED, r.stages["rerun"]
+        assert r.rescue_approvals == 0  # D6: no approval while a run held a fix
         if r.stages["rescue"].status != SKIPPED:  # run_rescue is on this node: the rescuer read a brief
             assert r.tries >= 1 and r.brief_tokens > 0 and r.rescuer_calls >= 1
         assert r.screenshots == 0
-        assert r.approvals >= 1  # the agent read the page, so its run of a commit flow waited for the owner
+        assert r.approvals >= 1  # the agent read the page, so its run of a commit flow's start waited for the owner
         assert definition is not None and definition["id"] == "biz-a.social.compose"
         asked = await stages.ask(target, DEV_SITE, flow, definition)
         assert [q.question for q in asked] == [q for q, _, _ in stages.QUESTIONS]

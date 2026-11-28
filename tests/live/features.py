@@ -18,7 +18,6 @@ from live.report import NOT_BUILT
 NEEDS: dict[str, tuple[str, ...]] = {
     "rescue": ("run_rescue",),
     "repair": ("flow_repairs",),
-    "accept": ("flow_repair_accept",),
     "find": ("browser_find",),
     "inspect": ("browser_find", "browser_inspect"),
     "probe": ("flow_probe",),
