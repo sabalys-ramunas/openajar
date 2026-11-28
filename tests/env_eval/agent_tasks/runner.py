@@ -173,7 +173,7 @@ async def setup_task(task: AgentTask, own: Owner, notes: dict[str, Any], node: A
     import hashlib
 
     staged: dict[str, str] = {}
-    if task.node == "lanes":   # an owner's account browser sits on its site (they signed it in in the live view)
+    if task.node == "lanes" and task.setup.get("park", True):   # a browser sits on its site, as an owner leaves it
         from env_eval.web.state import PORTAL, SOCIAL
 
         for lane in task.lanes:
