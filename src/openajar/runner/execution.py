@@ -218,6 +218,12 @@ class ExecState:
     rescue_fresh: bool = False  # runner.trail: that page was read once it had settled
     rescue_fix_read: bool = False  # runner.trail: the page right after the fix was read
     last_found: Locator | None = None  # the element the last input step acted on, as rendered (rescue.brief)
+    # rescue.goes_on: what this run's patch added (inserted steps' static paths, interruption indexes), checked
+    # on the page before they press; and the failed step a replay since the last navigate runs up to
+    added_before: frozenset[str] = frozenset()
+    added_ints: frozenset[int] = frozenset()
+    replay_until: str | None = None
+    base_publishes: bool = True  # the flow version the run pinned may publish (rescue.element_checks `raise`)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

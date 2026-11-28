@@ -114,6 +114,12 @@ class TrailMixin:
                 await self._rescued_fix_page(state)
             return
         url, outline = await _page_now(state, result)
+        if INT_STEP.search(path):  # a dismiss's press, made by the run's interruption: read again while it closes
+            for wait_s in FIX_REREAD_S:
+                if not outline or not _still_there(state, outline):
+                    break
+                await asyncio.sleep(wait_s)
+                url, outline = await _page_now(state, {})
         page: dict[str, Any] = {"url": url, "outline": outline, "at": round(time.time(), 6)}
         if after is not None:
             page["after"] = after
@@ -166,6 +172,9 @@ class TrailMixin:
         except Exception:
             log.debug("run %s: no outline for the trail", state.run.id, exc_info=True)
             return ""
+
+
+INT_STEP = re.compile(r"\.int\d+\.\d+$")
 
 
 def _still_there(state: ExecState, outline: str) -> bool:

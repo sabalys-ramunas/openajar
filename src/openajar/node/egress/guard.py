@@ -120,6 +120,7 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         # reads (a rescue's brief, its check, the run going on after a fix) finds the page as it was left;
         # an agent's act empties it
         self._clean_pages: list[Any] = []
+        self.flow_reloaded = False  # flow() reloaded the page when the flow running now took it
         # the commit request the connector run holding the lane declared (scope_flow), and the route
         # that refuses its page's other commits and writes before they leave
         self._flow_commit: FlowCommit | None = None

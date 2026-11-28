@@ -1,0 +1,161 @@
+"""A rescued run going on, on the executor's side (docs/design/rescue.md 2 and 13, A2 and A3).
+
+Two things, both with no model and no person:
+
+- **The element checks, again, right before an added click acts.** A step this run's patch added (an
+  inserted click or press, an interruption's) reads the page's outline before it presses anything, and is held
+  to the same checks as at the fix (rescue/fix_checks.py): visible, enabled, not in another site's frame, not
+  the element the flow's commit or a later step finds, inside what stands in the way for a dismiss, no
+  destructive word, and not what an added step already pressed. So a proven repair reused on a later run, a
+  step of an insert that was on a later screen at the fix, and a replay are checked on the page they press,
+  not only on the page the rescuer saw. A failed check fails the step with `fix_check_failed` before it acts,
+  and nothing is pressed.
+
+- **The replay after the rescuer acted.** When the rescuer acted on the lane during the stop (its acts are
+  recorded: `run.rescue.replay`), or the lane reloaded the page when the run took it again (the egress guard
+  reloads a page an agent acted on: the driver says `reloaded`), what the run did since the last navigate is
+  no longer on the page, and what the rescuer did is not the flow's. So the run goes back to that navigate
+  and does those steps again, under the patched flow, a recorded insert's steps included: nothing is
+  trusted that the flow itself did not do. Every step there is before the commit (a run past its commit is
+  never rescued). A step a fix added that finds no element in that pass is passed over (a one-time screen the
+  rescuer already clicked through does not show again), and a step a fix added that acted and may publish
+  keeps the run from replaying at all (it would press it twice): the check of what the flow entered
+  (runner/inputs.py) then decides, as after any wait.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from openajar.runner.execution import ExecState, Journal, StepFailure
+from openajar.runner.interruptions import INT_PATH, journal_step
+from openajar.runner.records import StepRecord, StepStatus
+from openajar.runner.rescue.element_checks import CheckFailed
+from openajar.runner.rescue.stop import fixed
+from openajar.runner.steps import iter_steps, may_publish, static_path
+
+log = logging.getLogger("openajar.runner")
+
+SKIPPABLE = frozenset({"element_not_found", "timeout"})
+
+
+def added_steps(base: Any, patched: Any) -> tuple[frozenset[str], frozenset[int]]:
+    """(static paths of the steps a patch inserted, indexes of the interruptions it added)."""
+    had = {p for p, _ in iter_steps(base.steps) if ".before." in p}
+    now = {p for p, _ in iter_steps(patched.steps) if ".before." in p}
+    ints = range(len(base.interruptions or []), len(patched.interruptions or []))
+    return frozenset(now - had), frozenset(ints)
+
+
+def is_added(state: ExecState, path: str) -> bool:
+    m = INT_PATH.match(path)
+    if m is not None:
+        return int(m["k"]) in state.added_ints
+    return static_path(path) in state.added_before
+
+
+def _key(order: dict[str, int], path: str) -> tuple[int, list[int]]:
+    met = re.sub(r"\.int\d+\.\d+$", "", path)
+    return order.get(static_path(met), -1), [int(k) for k in re.findall(r"\.each(\d+)\.", met)]
+
+
+class RescueGoesOnMixin:
+    """The executor's side of a run going on after a fix (FlowExecutor)."""
+
+    async def _added_gate(self, state: ExecState, step: Any, path: str) -> None:
+        """Before an added click or press acts: the element checks on the page now (the module's docstring)."""
+        if step.type not in ("click", "press") or not is_added(state, path):
+            return
+        from openajar.runner.rescue.fix_checks import _added, page_for
+
+        scope = state.scope
+        m = INT_PATH.match(path)
+        met = static_path(m["step"] if m else path.split(".before.")[0])
+        try:
+            outline = await state.driver.outline()  # type: ignore[union-attr]
+        except Exception as e:
+            raise StepFailure("fix_check_failed", f"step {path} was added by a fix, and the page could not be read "
+                              f"to check its element before it acts: {type(e).__name__}", acted=False) from e
+        records = list((state.journal.load() if state.journal is not None else state.records).values())
+        page = page_for(outline, state.flow, met, scope=scope, records=records, publishes=state.base_publishes)
+        when = None
+        if m is not None:
+            when = (state.flow.interruptions or [])[int(m["k"])].when
+            try:
+                when = when.render(scope)
+            except Exception:  # noqa: BLE001 - a when that cannot render was not found either
+                when = None
+        try:
+            _added(page, step, scope, lambda _loc: None, when=when, dismiss=m is not None,
+                   close_ref=_closer_ref(page, when))
+        except CheckFailed as e:
+            raise StepFailure("fix_check_failed", f"step {path} was added by a fix, and before it acted it was "
+                              f"{e.words()}; nothing was pressed", acted=False) from e
+
+    def _replay_after_fix(self, state: ExecState, journal: Journal) -> list[str]:
+        """Back to the last navigate before the failed step when the page cannot be trusted any more (the
+        module's docstring). The journal paths that run again."""
+        run = state.run
+        rescue = run.rescue or {}
+        if not fixed(run) or not (rescue.get("replay") or getattr(state.driver, "reloaded", False)):
+            return []
+        resume = str(rescue.get("resume_at") or "")
+        order = {p: i for i, (p, _) in enumerate(iter_steps(state.flow.steps))}
+        until = _key(order, resume)
+        done = [r for r in state.records.values() if r.status in (StepStatus.DONE, StepStatus.SKIPPED)
+                and _key(order, r.path) < until]
+        navs = [r for r in done if _type(state, r.path) == "navigate"]
+        if not navs:
+            log.info("run %s: no navigate before step %s, so nothing is replayed", run.id, resume)
+            return []
+        start = _key(order, max(navs, key=lambda r: _key(order, r.path)).path)
+        again = [r for r in done if _key(order, r.path) >= start]
+        for r in again:
+            step = _step(state, r.path)
+            if is_added(state, r.path) and (r.result or {}).get("acted") and step is not None \
+                    and may_publish(step, owner_saved=state.owner_saved):
+                log.info("run %s: step %s a fix added acted already, so the run does not replay", run.id, r.path)
+                return []
+        for r in again:
+            journal.reset(r.path)
+            state.records.pop(r.path, None)
+        state.replay_until = resume
+        return [r.path for r in again]
+
+    def _skip_on_replay(self, state: ExecState, step: Any, path: str, f: StepFailure, journal: Journal
+                        ) -> StepRecord | None:
+        """A step a fix added that finds nothing while the run replays: passed over (the module's docstring)."""
+        if state.replay_until is None or f.code not in SKIPPABLE or f.acted is not False or not is_added(state, path):
+            return None
+        order = {p: i for i, (p, _) in enumerate(iter_steps(state.flow.steps))}
+        if _key(order, path) >= _key(order, state.replay_until):
+            return None
+        result = {"skipped": "a step a fix added, not on the page when the run replayed: the page it was for is gone"}
+        journal.skip(path, result=result)
+        return StepRecord(run_id=state.run.id, path=path, status=StepStatus.SKIPPED, result=result)
+
+
+def _step(state: ExecState, path: str) -> Any:
+    try:
+        return journal_step(state.flow, path)
+    except (KeyError, IndexError, ValueError):
+        return None
+
+
+def _type(state: ExecState, path: str) -> str | None:
+    step = _step(state, path)
+    return getattr(step, "type", None)
+
+
+def _closer_ref(page: Any, when: Any) -> str | None:
+    from openajar.node.locate import closer
+
+    if when is None:
+        return None
+    from openajar.runner.rescue.element_checks import quiet_hits
+
+    hits = quiet_hits(page, when)
+    found = closer(page.outline, page.outline.nodes[hits[0]]) if len(hits) == 1 else None
+    return found.ref if found is not None else None

@@ -61,7 +61,7 @@ from openajar.core.errors import (
     PolicyDenied,
 )
 from openajar.core.locator import Locator
-from openajar.core.models import RunStatus, Signal
+from openajar.core.models import Effect, RunStatus, Signal
 from openajar.core.template import TemplateError, render
 from openajar.runner import signed_out
 from openajar.runner.alternates import AlternatesMixin
@@ -93,6 +93,7 @@ from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.rescue import stop as rescue_stop
+from openajar.runner.rescue.goes_on import RescueGoesOnMixin, added_steps
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -115,7 +116,8 @@ from openajar.runner.util import Clock, clip, url_problem
 log = logging.getLogger("openajar.runner")
 
 
-class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin):
+class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
+                   RescueGoesOnMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -154,6 +156,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                        scope={**run.params, "vars": {}, "trigger": run.trigger or {}},
                        owner_saved=fv.owner_saved, scrub=self.flows.scrubber(fv, run.params), journal=journal,
                        strict_scope=learned_flow(fv))
+        if (run.patch or {}).get("ops"):  # what the patch added is checked on the page before it presses
+            state.added_before, state.added_ints = added_steps(fv.definition, flow)
+            state.base_publishes = (fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0)
         factory = self._factory()
         if factory is None:
             return Outcome("finish", RunStatus.FAILED, error={
@@ -227,6 +232,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
     async def _run_all(self, state: ExecState, journal: Journal, control: RunControl) -> Outcome:
         try:
             await self._reposition(state)
+            self._replay_after_fix(state, journal)  # the rescuer acted: back to the last navigate (rescue.goes_on)
             await self._inputs_hold(state, journal)  # after any wait: what the flow entered is still there
             await self._run_list(state.flow.steps, "", state, journal, control)
         except StopRun as s:
@@ -308,6 +314,10 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             except Exception as e:
                 raise classify(e, "act") from e
         except StepFailure as f:
+            passed = self._skip_on_replay(state, step, path, f, journal)
+            if passed is not None:
+                await self._trail_end(state, path, trail)
+                return passed
             await self._step_failed(f, step, path, state, journal)
             await self._trail_end(state, path, trail)
             raise
@@ -557,6 +567,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         loc = locs[0] if locs else None
         check = self._resolve(step.readback, loc, path, state) if step.readback is not None else None
         el, matched = await self._find(locs, step.timeout_ms, state) if locs else (None, 0)
+        await self._added_gate(state, step, path)  # a step a fix added: the element checks first (rescue.goes_on)
         await self._rescued_before_act(state, path)  # a rescued run's recording: the page this acts on (runner.trail)
         if matched:
             loc = locs[matched]

@@ -47,8 +47,8 @@ def entered(state: ExecState) -> list[tuple[str, Any, StepRecord]]:
     order = [(p, s) for p, s in iter_steps(state.flow.steps) if ".steps." not in p]  # not a for_each body
     nxt = next((i for i, (p, _) in enumerate(order)
                 if (r := state.records.get(p)) is None or r.status not in ENDED), None)
-    if nxt is None or nxt == 0:
-        return []
+    if nxt is None or nxt == 0 or order[nxt][1].type == "navigate":
+        return []  # nothing done yet, or the next step loads the page again (a replay: rescue.goes_on)
     commit = next((i for i, (_, s) in enumerate(order) if _is_commit(s, state)), None)
     if commit is not None and nxt > commit:
         return []  # the commit is behind the run: what it entered before is history

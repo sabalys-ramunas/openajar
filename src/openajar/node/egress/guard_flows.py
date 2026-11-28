@@ -74,10 +74,12 @@ class GuardFlows:
         run going on after it see the page the failure left, with what was typed and the same refs
         (docs/design/rescue.md 4.3 and 13)."""
         clean = page
+        self.flow_reloaded = False  # did this flow's session start on a page it reloaded (rescue.goes_on reads it)
         if self._drive_route is not None and not any(p is page for p in self._clean_pages):
             try:
                 await asyncio.wait_for(page.reload(wait_until="commit"), FLOW_RELOAD_S)
                 self._keep_clean(page)
+                self.flow_reloaded = True
             except Exception as e:  # noqa: BLE001 - its old document may still run: keep gating it
                 log.warning("%s: a flow could not reload the page an agent drove (%s); the drive keeps gating it",
                             self.lane_id, first_line(e))
