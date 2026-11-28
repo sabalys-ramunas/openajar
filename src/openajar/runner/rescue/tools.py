@@ -91,7 +91,7 @@ async def _locator(ctx: Any, runner: Any, run: Run, fv: Any, ref: str | None, ra
 
 async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locator] | None = None,
                    own: list[Locator] | None = None, scope: dict[str, Any] | None = None
-                   ) -> tuple[str, dict[str, dict[str, str]], dict[str, str] | None]:
+                   ) -> tuple[str, dict[str, dict[str, str]], dict[str, str] | None, frozenset[str]]:
     """The page now (its outline: the element checks read it, and the repair's recording keeps it), after
     checking each locator of `check` resolves to exactly one element as the run renders it, the attributes the
     driver reads of each locator of `check` and `look` (the steps an insert adds), by locator, rendered, and where
@@ -123,9 +123,10 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
             outline = await driver.outline()
         except Exception:  # noqa: BLE001 - with no outline the checks find nothing, and refuse
             outline = ""
-        placed = await fix_checks.placed_refs(driver, outline, [*(loc.render(scope) for loc in [*check, *(look or [])]),
-                                                                *(own or [])])
-    return outline, attrs, placed
+        mine = [loc.render(scope) for loc in [*check, *(look or [])]]
+        placed = await fix_checks.placed_refs(driver, outline, [*mine, *(own or [])])
+        unseen = await fix_checks.unseen_refs(driver, placed, mine)
+    return outline, attrs, placed, unseen
 
 
 def _key(loc: Locator) -> str:
@@ -294,8 +295,9 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
             if kind == "insert" else []
         scope = fix_checks.run_scope(runner.store, run)  # a locator naming a saved value renders as the run's
         own = fix_checks.own_locators(fx.current, scope, runner.store.steps(run.id))
-        page, attrs, placed = await _on_lane(runner, run, checks, look, own, scope)
-        _element_checks(runner, run, fx, ops, page, attrs, publishes=_publishes(fv), css=placed, scope=scope)
+        page, attrs, placed, unseen = await _on_lane(runner, run, checks, look, own, scope)
+        _element_checks(runner, run, fx, ops, page, attrs, publishes=_publishes(fv), css=placed, scope=scope,
+                        unseen=unseen)
     except CheckFailed as e:
         return _refused(runner, run, f"the fix was {e.words()}", _named_ref(run, args))
     except FixRefused as e:
@@ -332,11 +334,12 @@ def _publishes(fv: Any) -> bool:
 
 def _element_checks(runner: Any, run: Run, fx: Fixing, ops: list[dict[str, Any]], page: str,
                     attrs: dict[str, dict[str, str]], *, publishes: bool, css: dict[str, str] | None,
-                    scope: dict[str, Any]) -> None:
+                    scope: dict[str, Any], unseen: frozenset[str] = frozenset()) -> None:
     """The checks that stand where a person's yes stood (rescue/element_checks.py), on the page now."""
     close = ((((run.rescue or {}).get("needed") or {}).get("blocking") or {}).get("close") or {}).get("ref")
     held = fix_checks.page_for(page, fx.current, fx.static, scope=scope, records=runner.store.steps(run.id),
                                publishes=publishes, owner_saved=fx.owner_saved, placed=css)
+    held.unseen_refs = unseen
     fix_checks.check_ops(held, fx.current, fx.static, ops, owner_saved=fx.owner_saved, scope=scope,
                          attributes=lambda loc: attrs.get(_key(loc)), close_ref=close)
 

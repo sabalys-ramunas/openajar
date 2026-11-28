@@ -172,6 +172,19 @@ async def placed_refs(driver: Any, outline: str, locs: list[Locator]) -> dict[st
     return out
 
 
+async def unseen_refs(driver: Any, placed: dict[str, str] | None, locs: list[Locator]) -> frozenset[str]:
+    """The refs, of where the browser placed these locators, that a person could not see (FlowDriver.reach)."""
+    read = getattr(driver, "reach", None)
+    refs = [r for loc in locs if (r := (placed or {}).get(key(loc)))]
+    if not callable(read) or not refs:
+        return frozenset()
+    try:
+        got = dict(await read("", refs))
+    except Exception:  # noqa: BLE001 - a browser that cannot say leaves the outline's box to say it
+        return frozenset()
+    return frozenset(r for r, kind in got.items() if kind == "unseen")
+
+
 def own_locators(definition: Any, scope: dict[str, Any], records: list[Any]) -> list[Locator]:
     """What page_for marks as the flow's own (flow_locators) and what an added step pressed, rendered: the
     browser places each (placed_refs), so one the outline cannot match (CSS) is still the flow's."""

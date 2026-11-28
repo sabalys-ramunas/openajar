@@ -394,9 +394,16 @@ class FakeDriver:
         self._hook("cover", locator)
         return self.site.cover(self.site, self) if self.site.cover is not None else None
 
-    async def covered_refs(self, outline: str, refs: list[str]) -> set[str]:
-        """Those refs whose element a test marked covered (attrs "covered"), as the node's driver reads an overlay."""
-        return {r for r in refs if (el := (self.refs or {}).get(r)) is not None and el.attrs.get("covered")}
+    async def reach(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """{ref: "unseen" | "covered"} for the elements a test marked so (attrs "unseen", "covered"), as the node's
+        driver reads them (FlowDriver.reach)."""
+        out: dict[str, str] = {}
+        for r in refs:
+            el = (self.refs or {}).get(r)
+            for kind in ("unseen", "covered"):
+                if el is not None and el.attrs.get(kind):
+                    out[r] = kind
+        return out
 
     async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
         """The outline's line of the one element each locator finds, by its ref (FlowDriver.locator_lines)."""

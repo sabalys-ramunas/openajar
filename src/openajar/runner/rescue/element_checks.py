@@ -114,6 +114,9 @@ class Page:
     # the names (words.normal) of the flow's own steps from the failed one on that may publish: an added click on
     # another element of the same name (a twin of Post the page planted, found by CSS) may do what that step does
     publish_names: frozenset[str] = frozenset()
+    # refs the browser says a person could not see (FlowDriver.reach: hidden, transparent, outside the document),
+    # for a box the outline does not give: the `visible` check reads them too
+    unseen_refs: frozenset[str] = frozenset()
     # {locator: ref}: the outline's ref of the one element a locator resolves to, as the browser placed it by the
     # run's own rules (FlowDriver.locator_lines, keyed by `key`); None when no browser was asked (a reuse at the
     # stop: checked again when it presses). A name the outline spells otherwise than the browser cannot hide it
@@ -186,7 +189,7 @@ def _same_site(host: str | None, domain: str | None) -> bool:
 
 def _shows(page: Page, i: int) -> None:
     n = page.outline.nodes[i]
-    if n.ref is None or page.outline.hidden(i):
+    if n.ref is None or page.outline.hidden(i) or n.ref in page.unseen_refs:
         raise CheckFailed("visible", f"{page.outline.line(i, ref=False)} shows nothing on the page (no size, off "
                                      "screen, or no box at all), so a person could not see what it is")
     if "disabled" in n.flags:

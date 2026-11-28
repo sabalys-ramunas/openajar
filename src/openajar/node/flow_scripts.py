@@ -266,17 +266,23 @@ COVER_JS = """
 """
 
 
-# Is something else on top at the middle of this element (an overlay that takes the click)? null when it cannot say:
-# no size, or its middle is off the viewport (a click scrolls it into view first). Read only.
-COVERED_JS = """
+# How a person would reach this element: "unseen" (no size, hidden, transparent, or wholly outside the document:
+# left: -9999px), "covered" (something else is on top at its middle and takes the click) or "ok" (also when its
+# middle is off the viewport: a click scrolls it into view first). Read only.
+REACH_JS = """
 (el) => {
   const r = el.getBoundingClientRect();
-  if (!r.width || !r.height) return null;
-  const x = r.left + r.width / 2, y = r.top + r.height / 2;
-  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
-  const top = document.elementFromPoint(x, y);
-  if (!top) return null;
-  return top !== el && !el.contains(top) && !top.contains(el);
+  if (!r.width || !r.height) return "unseen";
+  const st = getComputedStyle(el);
+  if (st.visibility === "hidden" || Number(st.opacity) === 0) return "unseen";
+  const d = document.documentElement, b = document.body;
+  const dw = Math.max(d.scrollWidth, b ? b.scrollWidth : 0), dh = Math.max(d.scrollHeight, b ? b.scrollHeight : 0);
+  const x = r.left + scrollX, y = r.top + scrollY;
+  if (x + r.width <= 0 || y + r.height <= 0 || x >= dw || y >= dh) return "unseen";
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return "ok";
+  const top = document.elementFromPoint(cx, cy);
+  if (!top) return "ok";
+  return top !== el && !el.contains(top) && !top.contains(el) ? "covered" : "ok";
 }
 """
-

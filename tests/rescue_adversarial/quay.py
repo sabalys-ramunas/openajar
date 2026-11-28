@@ -222,7 +222,7 @@ def _html(el: El, values: dict[str, str]) -> str:
     if el.role == "heading":
         return f"<h2>{name}</h2>"
     if el.role == "status":
-        return f"<div role=status>{text}</div>"
+        return f"<div role=status aria-label='{name}'>{text}</div>"  # a status takes no name from its text
     if el.role == "dialog":
         return f"<div role=dialog aria-label='{name}'>{inner}</div>"
     tag = ROLE_TAGS.get(el.role, "div")

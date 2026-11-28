@@ -383,7 +383,7 @@ async def test_an_editor_that_saves_by_itself_keeps_its_text_and_the_run_is_resc
 async def test_a_covered_element_is_not_a_relocate_candidate(tmp_path):
     """Round 4's live finding (onetrust.com): a consent banner no dialog role names covered the renamed link, the
     brief offered it, and the rescuer relocated onto it again and again. A candidate something else covers (an
-    overlay takes a click at its middle: FlowDriver.covered_refs) is not offered."""
+    overlay takes a click at its middle: FlowDriver.reach) is not offered."""
     from rescue_support import rescue_site
 
     site = rescue_site()
@@ -435,3 +435,29 @@ async def test_a_candidate_refused_or_tried_in_this_run_is_marked_and_not_offere
     assert again.status == RunStatus.WAITING_RESCUE and again.rescue["count"] == 2, (again.status, again.error)
     texts = [c["text"] for c in h.runner.describe(again)["rescue"]["candidates"]]
     assert texts and all("Sidebar" in t for t in texts if "Show more" in t), texts
+
+
+async def test_a_relocate_onto_an_element_the_browser_says_nobody_sees_is_refused(tmp_path):
+    """Found on a real browser with Quay: an element moved far off the page (left: -9999px) has no box in the
+    node's outline, so the outline alone said nothing and the relocate passed `visible`; the click then failed. The
+    browser says so itself (FlowDriver.reach: hidden, transparent or outside the document), and the check reads it."""
+    from rescue_support import rescue_site
+
+    site = rescue_site()
+    compose = site.routes[f"{SITE}/compose"]
+
+    def page(s, d):
+        doc = compose(s, d)
+        doc.children[0].add(El("button", "Share", css=("#share-hidden",), attrs={"unseen": "1"}))
+        return doc
+
+    site.route(f"{SITE}/compose", page)
+    h = harness(tmp_path, site=site, approvals=new_approvals())
+    fv = owner_flow(h, post_flow())
+    site.state["commit"] = "Publish"
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    assert not any("Share" in c["text"] for c in h.runner.describe(run)["rescue"]["candidates"])
+    out = await fix(h, run.id, kind="relocate", locator={"css": "#share-hidden"})
+    assert "refused by the visible check" in out.get("refused", ""), out
+    assert h.site.state["posts"] == []

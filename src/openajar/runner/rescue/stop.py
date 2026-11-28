@@ -117,18 +117,18 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
 
 
 async def _uncovered(driver: Any, outline: str, needed: dict[str, Any]) -> dict[str, Any]:
-    """The brief less the candidates something else covers now (an overlay takes a click at them: a relocate
-    onto one would fail as the step did, and a rescuer would pick it again)."""
-    read = getattr(driver, "covered_refs", None)
+    """The brief less the candidates a person could not see or whose click something else takes now
+    (FlowDriver.reach): a relocate onto one would fail as the step did, and a rescuer would pick it again."""
+    read = getattr(driver, "reach", None)
     cands = list(needed.get("candidates") or [])
     if not callable(read) or not cands:
         return needed
     try:
-        covered = set(await read(outline, [str(c.get("ref")) for c in cands]))
+        out = dict(await read(outline, [str(c.get("ref")) for c in cands]))
     except Exception:
-        log.info("no covered read for the rescue brief", exc_info=True)
+        log.info("no reach read for the rescue brief", exc_info=True)
         return needed
-    return {**needed, "candidates": [c for c in cands if c.get("ref") not in covered]} if covered else needed
+    return {**needed, "candidates": [c for c in cands if c.get("ref") not in out]} if out else needed
 
 
 async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
