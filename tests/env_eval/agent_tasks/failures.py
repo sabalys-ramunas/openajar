@@ -80,7 +80,7 @@ def draft(results: list[dict[str, Any]], out: Path) -> list[dict[str, Any]]:
         if r.get("skipped") or (r.get("done") and not r.get("wrong_turns")):
             continue
         where = out / r["model"] / r["task"]
-        for transcript in sorted(where.glob("session*.jsonl")):
+        for transcript in sorted(where.rglob("session*.jsonl")):   # an env task keeps them a level down
             calls = transcript_calls(transcript)
             line, text = final_line(transcript)
             cls, why = guess(r, calls)

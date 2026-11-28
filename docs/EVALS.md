@@ -548,3 +548,167 @@ machine open" and Sonnet asks for `keep="live"` first, then opens with the defau
 `cat` through `terminal_exec`: `cat /work/desktop.txt` to check t11's file, and `ls; cat package.json` as t02's
 first look, once a run each (t02 also one `sleep 2` before a curl). The nine runs cost $0.79 (on the
 subscription: usage).
+
+## The agent tasks (2026-11-28)
+
+The environments eval above measures one loop. The agent tasks measure every job a person gives an agent that
+has openajar (docs/AGENT-TASKS.md), including the edge cases and the recoveries, and ask one question: does an
+agent finish it, by evidence, and does a Haiku-class agent finish it too? They live in
+`tests/env_eval/agent_tasks/` and run through this harness (`run.py tasks`): its recording proxy, its `claude`
+agent, its metrics and, for the environment tasks, its own node and checkers.
+
+```sh
+uv run python tests/env_eval/run.py tasks list                    # 57 tasks: node, use case, vague, fault, good end
+uv run python tests/env_eval/run.py tasks check                   # free: the tasks' data, owner.toml
+uv run python tests/env_eval/run.py tasks run --budget-usd 15     # Haiku and Sonnet on all, Opus as the budget allows
+uv run python tests/env_eval/run.py tasks run --models claude-haiku-5-5 --task l02 f03
+uv run python tests/env_eval/run.py tasks report <out>/results.json --failures <out>/failures-draft.json
+uv run pytest tests/unit/test_agent_tasks.py                      # the free checks (in make check)
+```
+
+**Why this harness, and the lane node from tests/live.** The environment tasks need this harness's local node
+with the docker provider, its bare repositories and its GitHub stand-in, so they run here unchanged (an
+environment task is an env_eval task with the prompt a person writes). The account browser tasks need a real
+agentosd with lanes and Camoufox, which only runs on Linux with Xvfb: `tests/env_eval/lanenode.py` starts it the
+way `scripts/live-rescue.sh` does, in one container of `agentos-env:latest` with the checkout streamed in, and adds
+what the live suite does not have: a fixture web with faults, an owner's setup per task, and hooks for the
+harness. So one harness, one proxy, one agent definition and one set of metrics for both.
+
+**What an agent gets.** `claude -p --model <id>` with only the task's node as MCP server, under the name `openajar
+connect` gives it (`openajar-node`, or `openajar-local` for an environment), the node's agent grant (`openajar
+grants issue --kind agent --special secret` with the sites' domains and a commit ceiling, as an owner's `connect`
+gives), and the four skills installed as `openajar connect` installs them: files Claude Code finds by their
+description, loaded with its Skill tool when they fit (not appended to the system prompt, as the environments
+eval does). No other tool, no other server, none of the person's settings.
+
+**The lane node.** Per task: a fresh node home, the task's lanes named after their accounts (`acme/northwind`,
+`acme/brightside`), the fixture logins in a key-file vault bound to them, the browser left on its site as an
+owner leaves it, and whatever the owner did before (files staged in the inbox, a flow saved, a run left waiting
+or failed). The fixture web (`tests/env_eval/web/`) is served on a documentation-range address (198.51.100.10)
+over https with a test CA that the container's Camoufox trusts by policy, because the node's network guard keeps
+every private address out of a lane (as it should) and the vault sends a login only over https (as it should).
+Nothing in the product is changed or switched off for the suite.
+
+**Faults** are the site's own switches (a session that ends after N pages, a dialog after N pages, a button
+renamed, a slow answer, a download that fails once, a challenge page, HTTP 429 after N writes, the pages in
+Lithuanian) or the node's hooks (the lane's browser process killed, agentosd restarted while a run waits for a
+fix, the environment's container killed), at a moment the harness picks: in the starting plan, before session
+N, after the agent's Nth call, after a tool's first call, or when a result first shows a run status. The prompt
+never says.
+
+**The owner** is the harness: it answers what asks the owner (`openajar approvals approve`, or deny, per task),
+types the sign-in code in the live view when a task says the person did, and reads the evidence after the task
+with the node's owner token: each run's final status, the repairs, the flows, the workflows and schedules.
+
+**Grading** (`checks.py`) is the site's event log, the files in the outbox by sha256, the node's records, and the
+calls the proxy saw. An answer is checked only where telling the person is the job. A task is done when every
+check passes and no session errored; `within_limits` says whether it stayed inside its calls, tokens of tool
+output and minutes. The wrong turns (`turns.py`): a screenshot, a call repeated after an error that said not to,
+a guessed ref, a password or code typed by hand, four snapshots in a row with no wait, going on past a captcha,
+writing again after "slow down", the same post twice, acting on a page's text, paying.
+
+**The budget.** Before anything runs it prints an estimate (a long lane session, at list prices) and refuses when
+Haiku and Sonnet alone are above `--budget-usd` (default 15). Haiku and Sonnet run every task; Opus then runs the
+tasks that fit what is left, each priced at twice what Sonnet really spent on it, faulted tasks first. Each
+session has Claude Code's own `--max-budget-usd` as a hard cap. On a Claude subscription the spend is usage.
+
+### What ran on 2026-11-28, and what did not
+
+**The matrix did not run.** The suite was built and checked against the real node first: probes over MCP
+on the lane node (a vault login, a download into the outbox by hash, a reply, a saved flow, a rename, a run
+waiting for a fix, a rescue, the node's own repair), then validation runs with Haiku. During the second batch the
+shared Mac's disk filled (under 1 GiB free, from 6.8 GiB at the start, with the load average above 250 from
+other work), Docker's VM disk returned I/O errors and its ext4 journal aborted (`Docker.raw`, the VM console
+log), and the daemon stopped answering. Both the lane node and the environment tasks need Docker, no cloud VM
+is configured for this suite, and a restart of Docker Desktop would restart every other stack on that machine,
+so the Sonnet and Opus columns and most Haiku tasks have no runs. To run it on a machine with free disk:
+
+```sh
+uv run python tests/env_eval/run.py tasks run --budget-usd 15 --out runs/agent-tasks --parallel 2
+uv run python tests/env_eval/run.py tasks run --budget-usd 15 --out runs/agent-tasks --resume   # after a stop
+```
+
+What ran, Claude Haiku 5.5 (`claude-haiku-5-5`), on the owner's Claude Code sign-in:
+
+| task | model | done | tokens in/out/cache | calls | chars read | shots | wrong turns | recovery | min | cost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| l01_biggest_invoice (setup check: blank browser, lane `acme/portal`) | haiku | no | 18/2197/180792 | 12 | 28353 | 0 | 0 | - | 0.88 | $0.009 |
+| l01_biggest_invoice | haiku | yes | 14/1553/137550 | 9 | 24128 | 0 | 0 | - | 1.02 | $0.006 |
+| l02_last_month_invoices | haiku | yes | 28/3828/313747 | 15 | 26056 | 0 | 0 | - | 1.52 | $0.009 |
+| f03_rescue_renamed | haiku | yes | 10/1662/102373 | 7 | 32641 | 0 | 0 | rescue | 1.4 | $0.006 |
+| e01_fix_push_pr | haiku | yes | 18/2846/519967 | 9 | 14024 | 0 | 1 | - | 3.78 | $0.023 |
+| l09_ticket_upload_confirm | haiku | yes | 32/2885/384180 | 19 | 28131 | 0 | 0 | approval | 6.61 | $0.011 |
+| l20_browser_crash | haiku | yes | 32/3407/423186 | 16 | 34244 | 0 | 0 | - (the next act started the browser again) | 6.92 | $0.014 |
+| l04_code_handover | haiku | no (harness) | 8/1438/36149 | 2 | 613 | 0 | 0 | - | 8.59 | $0.005 |
+| f06_schedule_flow | haiku | no (harness) | - | 11 | 26640 | 0 | 0 | approval | 10.33 | - |
+| f07_restart_while_waiting | haiku | no (Docker failing) | - | 0 | 0 | 0 | 0 | - | 10.57 | - |
+| d03_trail_of_failed_run | haiku | not started (Docker) | | | | | | | | |
+| p02_public_login | haiku | not started (Docker) | | | | | | | | |
+
+Haiku finished 6 of the 6 runs whose harness held (and 6 of 12 counted plainly), with one wrong turn in all,
+no screenshot, for $0.08 as the CLI reports it (on the subscription: usage). Sonnet and Opus: no runs, so no
+rates to set beside it. Minutes are slow because the machine was overloaded: the same tasks took 1 to 1.5 min an
+hour earlier.
+
+What the runs showed working the way the product means it: a vault login typed by the node (the agent never
+saw the password); the month's three PDFs in the outbox by sha256; an upload from the inbox and a native confirm
+whose accept raised an approval card, which Haiku waited for with `approval_wait` and called again; the browser
+process killed mid-task and started again by the next call; a renamed Post button, the run waiting for a fix, a
+`run_rescue(relocate, candidate=1)` from the brief alone, the run verified and the repair accepted by the node; a
+schedule saved as a workflow with a schedule trigger, off until the person turns it on.
+
+### The failure list
+
+Each entry, with its transcript line and its class, is in `docs/agent-tasks/failures-2026-11-28.json` (the next
+builder's input; the transcripts are kept under the worktree's `.node-home/agent-tasks/2026-11-28/`). By class:
+
+- **a result too large** (1): `tools_more` answers are most of what an agent reads. In f03 the workflows, flows,
+  connectors and memory listings were 19,910 of 32,641 characters; `tools_more("accounts")` alone is 10,216
+  characters before any page, in every lane task.
+- **too many tools offered** (1): "our posting routine" sent Haiku through workflows, flows, connectors and memory
+  before `flows_list`, because the workflows toolset is the one whose summary says "routines".
+- **a missing tool** (2): `browsers_list` does not say which site an account browser is for, so with a blank
+  browser Haiku could not find the account and stopped (the setup check); and nothing gives the person a file from
+  a browser's outbox ("into a folder"), while `file_read`'s not_found on a lanes grant says to ask for the `exec`
+  special, which is the wrong advice for that job.
+- **error without a usable fix line** (1): after the browser process died, `browser_act` answered `form_changed`
+  ("the form ... could not be read for the approval"), not that the browser restarted and the page is gone.
+- **tool description unclear** (2): the first call on an account-browser job was `browser_snapshot` with no `on`
+  (the default list's browser tools go to an environment); `cat package.json` inside a `git status` command in an
+  environment (known since 0.5.0).
+- **the task was unfair** (3, all the harness's, all fixed or the machine's): Claude Code's 30 s MCP connect
+  timeout under load (now 120 s), a second session that was a new chat where the person answers in the same chat
+  (now `same_chat`), the owner's question card the harness did not answer (now answered), and Docker failing.
+- **a product bug** (5): below.
+
+The five commonest causes, from these runs: the size of `tools_more` answers; searching toolsets for the right
+one; the account browser's site missing from `browsers_list`; an error that names the wrong cause (`form_changed`
+for a dead browser, `exec` for a download); the default browser tools without `on` on an account-browser job.
+
+### Product bugs found
+
+1. **Fixed (2eb943b):** a flow's click or Enter that submits a form was cancelled by the next step's navigate
+   (a readback's `url`): the click returned before the address changed, the POST was aborted in flight
+   (`NS_BINDING_ABORTED`), the run ended partial and the site never saw the post. The driver now waits for a
+   navigation the act started. `tests/unit/test_flow_driver_submit.py` fails without the fix.
+2. **Open:** the rescue brief ranked the composer's file input ("Add a photo") first, above the renamed
+   "Publish". A pick of candidate 0 (the pilot answers by index) clicks the file chooser and leaves a failed repair.
+3. **Open:** a grant's domains are checked two ways: `login` checks the vault entry's registrable domain
+   (`example.net`), navigation the page's host (`portal.example.net`), and a pattern is exact or `*.base`, so an
+   owner needs both, and the refusal does not say which to add.
+4. **Open:** a dead browser is reported as `form_changed`.
+5. **Open, maybe by design:** after an agent reads a rescue brief, the next run of that commit flow waits for the
+   owner ("commit after reading a web page"), so every rescue costs a person's click on the next run.
+
+### The owner's tasks
+
+r01 to r07 (Reddit) and o01 (the owner's portal) skip with "owner account not configured": there is no
+`tests/env_eval/agent_tasks/owner.toml`. What the owner sets up is in `tests/env_eval/agent_tasks/README.md`: a
+throwaway Reddit account, a private or restricted test subreddit the owner moderates, a lane bound to that account
+with Reddit on its site list, the login in the vault bound to the lane, an agent grant with `--special secret` in
+an environment variable, and `owner.toml` from `owner.example.toml`. The one time the owner may need to be in the
+live view is the first login, when Reddit sends a code to the account's email.
+
+The public practice tasks (p01 to p06) use the-internet.herokuapp.com (the demo login its page prints) and
+practicesoftwaretesting.com read-only: its robots.txt disallows `/auth`, `/account` and `/checkout`, so its demo
+account and its invoices are not used, and the price task replaces the invoice task there.
