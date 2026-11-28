@@ -42,9 +42,6 @@ async def _clean_after_a_flow(tmp_path, monkeypatch):
     return guard, flow_page
 
 
-@pytest.mark.xfail(strict=True, reason="R3: browser_upload clicks the file button and attaches a file outside "
-                                       "guarded(), so the page stays 'clean' and the next flow's commit sends the "
-                                       "agent's attachment under the flow's approval, ungated")
 async def test_r3_an_upload_between_two_flows_makes_the_next_flow_reload(tmp_path, monkeypatch, env):
     runtime, _, interaction = env
     guard, flow_page = await _clean_after_a_flow(tmp_path, monkeypatch)
@@ -57,8 +54,6 @@ async def test_r3_an_upload_between_two_flows_makes_the_next_flow_reload(tmp_pat
     assert flow_page.reloads == 2
 
 
-@pytest.mark.xfail(strict=True, reason="R3: answering a prompt dialog with text is an act outside guarded(), so it "
-                                       "does not clear the clean pages and the next flow does not reload")
 async def test_r3_a_dialog_answer_between_two_flows_makes_the_next_flow_reload(tmp_path, monkeypatch, env):
     runtime, lanes, _ = env
     guard, flow_page = await _clean_after_a_flow(tmp_path, monkeypatch)
