@@ -983,15 +983,13 @@ readbacks say verified.
 
 **What the run entered, after any wait.** A run that waited (for a fix, an approval of its own, a retry,
 a restart) left the browser to others meanwhile: you may have typed into the composer, or acted on the
-page so that the run's next session reloads it and empties it. So on a run that may be rescued (rescue is
-on for it, or a fix is in its patch: with rescue off a run behaves as it did before rescue existed), before
-it goes on to a step at or before its commit, every value the flow itself entered on the page it is on
+page so that the run's next session reloads it and empties it. So before a run goes on to a step at or
+before its commit, every value the flow itself entered on the page it is on
 (since the last navigate, or since a line break the node entered with Enter) is read back and compared: a
-hidden param is compared, never shown; a typed text must be exactly what the flow typed; an upload must still
-be in its file input. A `fill` or `select` that no longer holds is entered again in its place, and so is an
-upload into a file input; a `fill` into a password box, whose value the node never reads, is always entered
-again (a `type` into one is compared by its length); a `type` that no longer holds (it adds to what is there),
-an upload through a button, or a field that is gone, stops the run with `inputs_changed` and nothing more is
+hidden param is compared, never shown; a typed text must be exactly what the flow typed; after a rescue, an
+upload must still be in its file input. A `fill` or `select` that no longer holds is entered again in its place; a `fill` into a password box, whose value the node never reads, is always entered
+again (a `type` into one is compared by its length); a `type` or an upload that no longer holds (it adds to what is
+there), or a field that is gone, stops the run with `inputs_changed` and nothing more is
 posted. The same read runs again right before the commit whenever a step a fix added acted (a click that
 rewrote the composer). A connector's preflight still checks the composer again right before the commit. So
 the commit posts the flow's text, never what the page happens to hold.

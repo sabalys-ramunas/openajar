@@ -248,9 +248,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         try:
             await self._reposition(state)
             self._replay_after_fix(state, journal)  # the rescuer acted: back to the last navigate (rescue.goes_on)
-            state.reads_back = self._reads_back(state)
-            if state.reads_back:  # after any wait: what the flow entered is still there (runner.inputs)
-                await self._inputs_hold(state, journal)
+            await self._inputs_hold(state, journal)  # after any wait: what the flow entered is still there (inputs)
             await self._run_list(state.flow.steps, "", state, journal, control)
         except StopRun as s:
             if s.why == "drain":
@@ -587,7 +585,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             raise StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
                               locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
                               readback=public_readback(rb))
-        rb = proves_nothing(rb) if path in state.held_before else rb  # it held before a relocated step acted
+        if path in getattr(state, "held_before", ()):  # it held already before a relocated step acted
+            rb = proves_nothing(rb)
         out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
                **self._matched(locs, matched)}
         if step.save_as and step.locator is not None:

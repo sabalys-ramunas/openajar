@@ -7,23 +7,23 @@ guard's rule: a page the agent acted on is reloaded before a flow's requests go 
 flow filled is then gone. A step a fix added may rewrite the composer too (a "Polish and continue"). Without
 a check the commit posts whatever the page holds at that moment, and the run still reads succeeded_verified.
 
-So on a run that may be rescued (rescue is on for it, or a fix is in its patch: with rescue off a run behaves
-as it did before rescue existed), every value the flow itself entered on the page the run is on (each done
-fill, type, select or upload since the last navigate, or since the last input that may have sent the form: a
-line break entered in a field, or on a flow that declares no commit a click or a press) is read back and compared with what
-the step entered (params rendered, hidden ones compared but never shown: a failure names the step and never
-the value), when the run starts again with steps done before its commit, and again right before the commit
-whenever a step a fix added acted:
+So every value the flow itself entered on the page the run is on (each done fill, type or select, and after a
+rescue each upload, since the last navigate, or since the last input that may have sent the form: a line break entered in a field, which
+the node enters with Enter, or on a flow that declares no commit a click or a press) is read back and compared
+with what the step entered (params rendered, hidden ones compared but never shown: a failure names the step and
+never the value), when the run starts again with steps done before its commit, and again right before the
+commit whenever a step a fix added acted:
 
 - it holds (exactly the text, the option or the file the step entered): nothing to do;
-- it does not, and the step is safe to repeat (a fill or a select replaces the field's whole value, an upload
-  into a file input replaces its files): the step is entered again in its place, before the commit;
+- it does not, and the step is safe to repeat (a fill or a select replaces the field's whole value): the step is
+  entered again in its place, before the commit;
 - a password field, whose value the driver never reads (only its length): a fill into one is entered again
   every time (it is safe to repeat, and a length proves nothing); a type into one is compared by its length;
-- it does not, and the step is not safe to repeat (a type adds to what is there, an upload through a button
-  adds another file), or the field is gone (the page lost the composer), or it cannot say what it holds (a
-  button that opens the file chooser): the run stops with `inputs_changed`, as partial or failed exactly as
-  a failure there would be, and never posts what the page holds.
+- it does not, and the step is not safe to repeat (a type adds to what is there; an upload may add another
+  file, and a composer that lost its file was rebuilt by the page, which the preflight then judges), or the
+  field is gone (the page lost the composer), or it cannot say what it holds (a button that opens the file
+  chooser): the run stops with `inputs_changed`, as partial or failed exactly as a failure there would be, and
+  never posts what the page holds.
 
 The preflight of a connector's commit runs again after any wait already (executor._recheck): it is done
 before a commit step that has not acted, so it checks the page again right before the commit.
@@ -87,10 +87,16 @@ def entered(state: ExecState, records: dict[str, StepRecord] | None = None, upto
         acted = bool(result.get("acted")) and rec.status == StepStatus.DONE
         if step.type == "navigate" or (acted and _sends(step, state)):
             out = []
-        elif step.type in ENTRY_TYPES and acted:
+        elif step.type in ENTRY_TYPES and acted and (step.type != "upload" or _rescued(state)):
             out.append((path, step, rec))
         last_url = result.get("url") or last_url
     return [e for e in out if (e[2].result or {}).get("url") in (None, last_url)]  # on the page the run is on
+
+
+def _rescued(state: ExecState) -> bool:
+    """The run waited for a rescue (an upload is read back only then: a restart's fresh browser holds no file, and
+    a run that resumes after one goes on as it always did, its preflight judging the composer)."""
+    return bool((state.run.patch or {}).get("ops") or (state.run.rescue or {}).get("count"))
 
 
 def _secret(st: Any) -> bool:
@@ -117,11 +123,9 @@ def _holds(step: Any, st: Any, want: str) -> bool:
 
 
 def _again(step: Any, st: Any) -> bool:
-    """Is entering it again safe: a fill or a select replaces the whole value, an upload into a file input
-    (`type=file`) replaces its files; a type adds, and an upload through a button adds another file."""
-    if step.type == "upload":
-        return str((st.attributes or {}).get("type") or "").lower() == "file" or bool(step.idempotent)
-    return is_idempotent(step)
+    """Is entering it again safe: a fill or a select replaces the whole value; a type adds, and an upload is
+    never repeated on its own (it may add another file)."""
+    return step.type != "upload" and is_idempotent(step)
 
 
 def _is_commit(step: Any, state: ExecState) -> bool:

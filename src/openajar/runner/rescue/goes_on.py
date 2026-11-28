@@ -204,18 +204,6 @@ class RescueGoesOnMixin:
             return False
         return got.passed is True
 
-    def _reads_back(self, state: ExecState) -> bool:
-        """Is what the flow entered read back on this run (runner.inputs)? When a fix is in its patch, or rescue is
-        on for it: with rescue off a run behaves as it did before rescue existed."""
-        if (state.run.patch or {}).get("ops") or (state.run.rescue or {}).get("count"):
-            return True
-        gate = getattr(self, "rescue_gate", None)
-        try:
-            return bool(gate is not None and gate(state.run))
-        except Exception:
-            log.debug("run %s: the rescue gate could not say", state.run.id, exc_info=True)
-            return True
-
     async def _inputs_before(self, step: Any, path: str, state: ExecState, journal: Journal, control: Any) -> None:
         """Right before the commit, when a step a fix added acted since what the flow entered was last read: read it
         again, and enter again in its place what is safe to (runner.inputs), so a click that rewrote the composer

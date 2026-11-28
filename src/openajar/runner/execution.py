@@ -227,9 +227,8 @@ class ExecState:
     added_ints: frozenset[int] = frozenset()
     replay_until: str | None = None
     base_publishes: bool = True  # the flow version the run pinned may publish (rescue.element_checks `raise`)
-    # runner.inputs: what the flow entered is read back on this run (rescue is on for it, or it was rescued), and
-    # a step a fix added acted since it was last read, so it is read again right before the commit
-    reads_back: bool = False
+    # runner.inputs: a step a fix added acted since what the flow entered was last read back, so it is read again
+    # right before the commit
     inputs_dirty: bool = False
     # rescue.goes_on: the definition before this run's fixes or the repair this version is (its origin), and per
     # relocated step (static path) the first of its locators a fix gave it; the readback steps whose check held
