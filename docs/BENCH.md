@@ -251,6 +251,54 @@ On the long pages (a catalogue, Wikipedia, Hacker News, MDN) each answer is 211 
 9,000 to 10,000 for a full snapshot: 96 to 98% less, and also less than a screenshot. On small pages
 (a login form) a snapshot is already smaller than any of the answers, so there the tools save nothing.
 
+### After the join (2026-11-28, commit 0e09297)
+
+The same suite on `rescue/join`, once the live findings were fixed (docs/design/rescue.md, section 13):
+the page stays where the failure left it for a lane the agent used, form flows wait for a fix, a plain
+overlay is named in the brief, and a repair's recording holds the pages after its fix. Of 25 rows, 18 are
+rescued, 12 of those repair with a test case that passes offline, and 2 (the two popups) run again with no
+rescue. Four rows skipped because the site did not load (uitestingplayground.com three times, didomi.io).
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 371 | 2 | 1118 | 0 | 30 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | ok | FAIL | FAIL | yes | 1 | 345 | 2 | 1038 | 0 | 30 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 417 | 2 | 1150 | 0 | 29 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | ok | FAIL | FAIL | yes | 1 | 335 | 2 | 1033 | 0 | 29 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | ok | FAIL | FAIL | yes | 1 | 187 | 2 | 878 | 0 | 40 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | ok | ok | FAIL | yes | 1 | 276 | 2 | 831 | 0 | 27 |
+| internet | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 197 | 2 | 914 | 0 | 45 |
+| internet | entry-ad | popup | ok | FAIL | ok | skip | ok | ok | ok | yes | 1 | 287 | 1 | 703 | 0 | 20 |
+| internet | dynamic | renamed: "Begin" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 192 | 2 | 889 | 0 | 33 |
+| internet | challenging | renamed: "quux" | ok | xfail | ok | ok | ok | ok | FAIL | yes | 1 | 342 | 2 | 1084 | 0 | 28 |
+| internet | add-remove | renamed: "Add" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 202 | 2 | 916 | 0 | 27 |
+| playground | dynamic-id | renamed: "Button with Static ID" | ok | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 761 |
+| playground | client-delay | renamed: "Button Triggering Server Side Logic" | skip | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 96 |
+| playground | text-input | renamed: "Button That Changes Its Name" | skip | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 96 |
+| demoqa | text-box | renamed: "Send" | ok | ok | ok | ok | ok | FAIL | FAIL | yes | 1 | 185 | 2 | 862 | 0 | 38 |
+| demoqa | modal | renamed: "Small dialog" | ok | ok | ok | ok | ok | FAIL | FAIL | yes | 1 | 244 | 2 | 941 | 0 | 31 |
+| sauce | login | renamed: "Log in" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 193 | 2 | 934 | 0 | 34 |
+| sauce | cart | renamed: "Sign in" | ok | ok | ok | FAIL | FAIL | skip | skip | no | 2 | 190 | 3 | 1741 | 0 | 43 |
+| pst | search | renamed: "Find" | ok | ok | ok | ok | FAIL | skip | skip | no | 1 | 342 | 2 | 1028 | 0 | 40 |
+| pst | category | renamed: "Hand tools" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 472 | 3 | 3922 | 0 | 49 |
+| wiki | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 374 | 2 | 1157 | 0 | 40 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | ok | FAIL | FAIL | yes | 1 | 320 | 2 | 979 | 0 | 58 |
+| mdn | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | FAIL | yes | 1 | 352 | 2 | 1086 | 0 | 40 |
+| didomi | consent | popup | ok | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 746 |
+
+Why the other rows did not pass:
+
+- **Run again** fails on 15 rescued rows by design: these flows were saved by an agent, so every click may
+  publish, and a repair that changes a step that may publish is never reused without a person (the
+  owner accepts it as a new version; the patched version then runs with no rescue). quotes/delayed fails
+  it because the node accepted the repair on its own and the suite's second accept is refused.
+- **Repair** fails on 6: quotes/login's flow types a literal password, which a flow test refuses; on the
+  others the replayed case still finds a page the recording does not hold (a page a click led to that no
+  later reading step settled).
+- **Not rescued**: sauce/cart breaks a CSS locator, so no candidate is named; pst/search's top candidate
+  was the wrong button and its readback said so; pst/category dismissed a layout panel taken for an
+  overlay (fixed after this run, in 136daaf, and not run again).
+
 ### What the real pages found
 
 | Where | What happened | Reproduction |
