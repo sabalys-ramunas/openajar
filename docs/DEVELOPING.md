@@ -59,6 +59,13 @@ and the live view; hand it back from the panel once you have looked.
 For the devtools tools, `browser_navigate` to `https://social.example/u/biz-a`, then
 `tools_call` `browser_console` (level `error`) and `browser_network` (`failed_only`, then `id` of
 the 500 to read its body).
+For rescue (docs/WORKFLOWS.md, "Rescue and repairs"), `browser_navigate` to
+`https://social.example/dev/switches` and click a switch: a cookie popup over the feed, "New post"
+renamed to "Create", or "Share" renamed to "Post now" (`src/openajar/dev/breaks.py`). Then save
+the flow `caption_flow()` in that file gives (`flow_save`), `flow_run` it: it stops with status
+`waiting_rescue` and a brief, and `run_rescue` with a ref from the brief fixes it. A rename of Share is the commit step, so its fix
+waits for your yes in the panel. `test_dev_rescue.py` does this over MCP for plan scenarios 1, 3,
+4, 7 and 8.
 
 Tests for this path: `uv run pytest tests/unit/test_dev_*.py`. `test_dev_up.py` runs the node
 in process, calls MCP over HTTP with the printed agent grant (and checks a post after reading a

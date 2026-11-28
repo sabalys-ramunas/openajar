@@ -96,6 +96,10 @@ async def node_agent_panel():
         Client(streamable_http_client(node.mcp_url, http_client=http), mode="legacy") as client,
         httpx2.AsyncClient(base_url=f"http://localhost:{node.port}") as panel_http,
     ):
+        from openajar.dev.breaks import caption_flow
+        from openajar.dev.node import OWNER
+
+        node.runtime.flows.save(caption_flow(), by=OWNER)  # the owner saved it: the flow the switches break
         panel = Panel(panel_http)
         await panel.sign_in(node.panel_link)
         yield node, Agent(client), panel

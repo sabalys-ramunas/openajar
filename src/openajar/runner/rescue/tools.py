@@ -235,7 +235,8 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
     try:
         fx = Fixing(base=fv.definition, ops_so_far=list((run.patch or {}).get("ops") or []), path=path,
                     static=static_path(path), owner_saved=fv.owner_saved,
-                    commit_label=((fv.definition.connector or {}).get("commit") or {}).get("step"))
+                    commit_label=((fv.definition.connector or {}).get("commit") or {}).get("step"),
+                    connector=fv.definition.connector is not None)
         ops, checks, interruption = await _build(ctx, runner, run, fv, fx, kind, args)
         checked = fixes.check(fx, ops, secret=runner.flows.vault_scrub)
         _check_grants(ctx, runner, run, checked.effect)

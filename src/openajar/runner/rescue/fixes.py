@@ -59,6 +59,7 @@ class Fixing:
     static: str  # the definition's path ('6.steps.1')
     owner_saved: bool = False
     commit_label: str | None = None
+    connector: bool = False  # a compiled connector flow: only its commit step publishes (connectors.lint)
     current: FlowDefinition = field(init=False)
 
     def __post_init__(self) -> None:
@@ -106,14 +107,23 @@ def ops_for(kind: str, fx: Fixing, *, locator: Locator | None = None, keep_old: 
             raise FixRefused("dismiss needs `when`, the dialog that stands in the way: the brief shows none, so "
                              "pass its ref or a locator")
         interruption = {"name": (name or name_for(when)).strip()[:NAME_CHARS], "when": _dump(when),
-                        "steps": [{"type": "click", "locator": _dump(locator)}]}
+                        "steps": [_marked(fx, {"type": "click", "locator": _dump(locator)})]}
         return [{"op": "add_interruption", "interruption": interruption}]
     if kind == "insert":
         if not steps:
             raise FixRefused("insert needs steps (click, press, wait_for, pause), or recorded: true after you acted "
                              "on the browser with browser_act")
-        return [{"op": "insert_steps", "path": _insert_path(fx), "steps": steps}]
+        return [{"op": "insert_steps", "path": _insert_path(fx), "steps": [_marked(fx, s) for s in steps]}]
     return [{"op": "remove_step", "path": fx.static}]
+
+
+def _marked(fx: Fixing, step: dict[str, Any]) -> dict[str, Any]:
+    """A click or press a fix adds to a connector flow publishes nothing: only the connector's commit step
+    publishes (its lint's rule), and the lane's egress guard holds the run's page to the one commit request
+    it declared (node.egress.FlowCommit), so an added click cannot publish anything else."""
+    if fx.connector and step.get("type") in ("click", "press") and "publishes" not in step:
+        return {**step, "publishes": False}
+    return step
 
 
 def _insert_path(fx: Fixing) -> str:

@@ -6,6 +6,41 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+This version adds node settings (`rescue_default`, `rescue_scheduled`, `rescue_minutes` and
+`rescue_accept` in node.toml) and a run status, `waiting_rescue`. A flow with no alternates, no
+interruptions and `rescue: off` runs, hashes and journals exactly as before.
+
+### Added
+
+- A flow run whose step no longer finds its element (a renamed button, a cookie popup over the page) can
+  stop at that step and wait for a fix instead of failing. It takes status `waiting_rescue` and carries a
+  small brief under `rescue`: the one step, why it failed, the dialog in the way and a few elements that
+  could be the answer, each with a ref, in under about 600 tokens and with no screenshot. `run_rescue`
+  answers with one of five fixes (relocate, dismiss, insert, remove, give_up), and the run goes on from
+  that step under the patched flow. A fix never changes a param, a typed value, a URL, the effect or a
+  readback, a fix on a step that may publish waits for a person, and a run nobody fixes ends with exactly
+  the error it would have had. Inputs before the flow's commit (typing the text) do not stop a rescue;
+  the commit itself, or anything after it, does.
+- A step may carry `alternates` (up to 4 more locators, tried only when its locator finds nothing) and a
+  flow `interruptions` (a cookie banner, a tour: what to press when it stands in the way). Both run with
+  no model, and the run's steps say which locator matched and which interruptions were handled.
+- A rescued run's fix is kept as a repair, proven when the flow's own readbacks pass. The next run of
+  the same version reuses a proven repair with no wait. `flow_repairs`, `flow_repair_get`,
+  `flow_repair_accept` and `flow_repair_reject` over MCP, `openajar flows repairs` and `openajar flows
+  repair apply` (it writes the change into the flow file in git, with a recording and a test case),
+  `openajar connector repair export`, and a `flow.repaired` event carry it back to where the flow came
+  from. `flow_stats` and `openajar flows stats` count runs, runs with no model, alternates matched,
+  interruptions handled, rescues and what they cost.
+- For a scheduled run nobody watches, the browser worker's `rescue` job can answer the wait itself,
+  within a budget per rescue (`repair_usd`, `repair_turns`, `repair_wall_s` in the pilot's settings) that
+  also counts toward the worker's day. It looks under a grant held at draft, so a click it makes while
+  it looks can never publish. When it cannot fix the run, the owner gets one notification per breakage.
+- `browser_find`, `browser_inspect`, `flow_probe` and `run_trail` answer "is it there", "why does my
+  click do nothing", "which steps still match" and "what did that run do" in a few lines of text, with
+  no screenshot. `flow_run(trail=true)` keeps what each step changed on the page for `run_trail`.
+- The dev node's site can be broken on demand (a cookie popup, renamed buttons) at
+  `https://social.example/dev/switches`, with a flow to try rescue on in `src/openajar/dev/breaks.py`.
+
 ## [0.6.0] - 2026-11-24
 
 This version adds settings (`browser_proxies` and `browser_language` in `environments.toml`) and changes

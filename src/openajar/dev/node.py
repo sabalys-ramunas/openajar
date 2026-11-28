@@ -30,7 +30,6 @@ from openajar.core.errors import AgentPaused, HumanInControl
 from openajar.core.models import LaneSpec, Principal
 from openajar.core.runtime import Runtime
 from openajar.dev import fakecli
-from openajar.dev.breaks import caption_flow
 from openajar.dev.health import seed_health
 from openajar.dev.lanes import DevLaneManager
 from openajar.dev.web import CHALLENGE_URL, DevInteraction, frame_of_page, new_tab
@@ -210,7 +209,6 @@ async def seed(runtime: Runtime, lanes: DevLaneManager) -> None:
     seed_health(lanes, fresh)  # a profile and a pin each, and past holds, for lane health to grade
 
     runtime.flows.save(post_flow(id="biz-a.social.post", lane="biz-a/social", title="Post a photo"), by=OWNER)
-    runtime.flows.save(caption_flow(), by=OWNER)  # what the dev site's switches break (openajar.dev.breaks)
 
     interaction = runtime.interaction
     if "biz-a/social" in fresh:
