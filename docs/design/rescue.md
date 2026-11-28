@@ -926,6 +926,79 @@ tell from the right one (a button with a harmless name and the same role in the 
 something else), on a page that changed in meaning rather than in markup, and on a repair the node now saves as
 a version on its own. docs/THREAT-MODEL.md says it in a paragraph.
 
+### Round 4 as verified (`rescue/round4-verify`, on 6bdfe15)
+
+The check and report round 4's builder owed. The second review (`rescue/review2` at 6eb4763, S1 to S17) is cited
+by id; round 5 (`rescue/round5`) fixes it, and the two double posts found here that it does not hold, V1 and V2
+(strict xfails in `tests/unit/test_rescue_verify4.py`; their fixes went to round 5 as patches, its files).
+
+| | Done | Tests | Open |
+|---|---|---|---|
+| D6, nobody asked | yes: no card, park or wait for a rescue on any path | test_rescue_self_approval, test_dev_rescue, test_pilot_repair, the live suite's `rescue appr` (0) | none found |
+| A1, never twice | the paths it lists | test_rescue_never_twice (10), test_rescue_rules, test_rescue_publish_rules | S1, S2, S3, V1, V2 |
+| A2, the flow's content | readback and re-entry, fix scope, replay after the rescuer acted | test_rescue_inputs, test_rescue_never_twice, test_rescue_patch | S7, S8, S9, S10, S16 |
+| A3, the right element | at the fix, at reuse, before an added press | test_rescue_attacks (14, agent and pilot), test_rescue_join | S2, S11, S13, S14, S15, V2 |
+| A4, only the proof | no retry in the run, ranked last next run | test_rescue_never_twice, test_rescue_candidates, test_rescue_review_proof | S6 |
+| A5, reuse and accept | reused, accepted, withdrawn and rolled back | test_rescue_withdraw_and_pay, test_rescue_repairs, test_rescue_repair_cli, test_rescue_repair_tools | S5, S17 |
+| A6, the pilot | candidates by index, the brief's close only | test_pilot_repair, test_rescue_attacks, test_rescue_publish_rules | S13, V2 (Post is its first candidate) |
+| A7, pay | declared `pay`/`irreversible` not rescued | test_rescue_withdraw_and_pay | S12 |
+
+**Never twice since 619831e.** Round 3's narrowing (D1, after R1) still stands; 619831e exempts one kind of input
+from it: `ExecState.acted_submits` counts every acted input but text entry (a `fill`, a `type` with no line break),
+and on a flow that declares no commit only those block a rescue. Nothing new took the narrowing's place: "never
+twice" rests on the premise that text entry posts nothing, and on the unchanged `committed`, `once`,
+`flow_element`, the replay refusal and A2's re-entry. The R1 attacks (test_rescue_review_publish,
+test_rescue_review_pilot, test_rescue_publish_rules) pass: 26 of 26. The premise is false for a fill (V1): the node
+types a fill key by key and a line break presses Enter (`node/human.py`), yet every fill is exempt, so a chat sends
+on the fill, the run waits, and after the fix the re-entry fills the emptied box: the first line is sent twice. V2:
+a relocate is never held to `flow_element`, so a renamed click before the commit is moved onto Post (the brief's
+first candidate), which posts, and the commit posts again. A double post is possible on 6bdfe15: yes, S1, S2 and
+S3 (being fixed in round 5), and V1 and V2.
+
+**Tests round 4 rewrote from "a person is asked" to an outcome.** Old: `waiting_approval`, then a yes or a no.
+New, in test_rescue_stop, test_rescue_join, test_rescue_publish_rules, test_rescue_review_publish,
+test_rescue_self_approval, test_pilot_repair, test_rescue_repair_cli and test_dev_rescue: no card
+(`not approvals.items`) and either the fix goes on, verified, posting once (a relocated commit, a dismiss whose
+press may publish, a proven repair of a publishing step reused, scenario 4 and the agent's renamed commit), or
+it is "refused by the `<check>` check", pressing and posting nothing (an inserted Post, Delete account, a
+dismiss on Post, the pilot's insert, scenario 12's injected button, three refusals end the run `partial`). The
+owner's accept became the node's own (`accepted`), a reject rolls back, and every approval the dev node's owner
+gives is a run's own start. Each test, old and new assertion: docs/design/rescue-round4-tests.md.
+
+**A renamed Post on an agent-saved flow, now** (navigate, fill the text, click Post, readback; Post is now
+Publish): the fill acts; the click finds nothing, having done nothing (`acted: false`); the run is rescuable (no
+commit acted; on a flow with no `writes: true` only text was entered) and waits, `waiting_rescue`, with a brief
+(Publish ranked first, the checks each fix kind meets); the calling agent or the pilot sends `relocate` with
+Publish's ref; the node holds Publish to the A3 checks on the page (one, visible, enabled, same frame, a button,
+inside the composer, no destructive word, not pressed by an added step); the run reads back the filled text and
+fills it again if it changed (A2), clicks Publish once, and its readback proves it: `succeeded_verified`. The
+repair is proven, the node saves it as a new version (`rescue_accept proven`), and the next run runs that version
+with no stop. Nobody sees a card at any point.
+
+**The checks** (Hetzner cx43, 8 CPU, the unit suite in its 4 shards side by side): lint, layers, size limits, dead
+code, shell, em dash, type check (90 files), TOOLS.md, ERRORS.md and PROTOCOL.md pass. Unit: 14,807 passed, 303
+skipped, 42 failed; each of the 42 rerun alone fails the same way on 87be1df (the VM runs as root, so the
+permission tests read what they expect to be refused; the environment's own running job shows in the tests that
+list a machine's processes and ports), none is round 4's. Web: typecheck, lint, knip pass; 1,431 of 1,435 tests,
+and the 4 (5 s timeouts while the shards ran) pass alone. Live (tests/live on the VM's own
+Camoufox, 6bdfe15, 45 min): 25 rows, 24 rescued, 23 repaired, 23 run again with no rescue, 0 approvals a rescue
+opened, 95 a run's own start waited on, 0 screenshots (round 4 on 53bf02a: 23, 22, 22, 0). playground/text-input
+loaded this time (skipped in round 4): rescued, repaired, run again. onetrust/consent was not rescued, twice from
+the VM: the banner covers the link and is not a dialog the brief names, so three relocates onto the same covered
+link spent the tries (round 4 rescued it from the Mac; no source differs since 53bf02a, so it is the page this
+address is served). Its `run` stage fails as quotes/delayed's and entry-ad's do in round 4's table.
+
+**What is left now that nobody is asked**, most serious first: (1) a second post on a flow that declares its
+commit, through an element the checks do not tie to the commit: S2 (found by CSS), V2 (a relocate onto it), S1 (an
+Enter on the flow's own field); it needs only a rescuer's ordinary fix and, for V2, the brief's first candidate.
+(2) A second post on a flow with no declared commit: V1 (a line break in a fill), S3 (after a pause); it needs a
+multi-line message or a paused run. (3) Content other than the flow's: S7, S8, S9, S10, S16; it needs the page to
+change the composer while the run waits or a fix's own click. (4) A wrong element proven and saved as a version:
+S6, then S5 and S17 keep it in the head; it needs a readback that already held. (5) Spending or deleting: S12 (a
+checkout that declares `commit`), S11, S13, S15 (names the word list misses); it needs an agent's flow with a weak
+effect or a site's wording. (6) Pages that submit on input (an OTP box, an autosaving editor): text entry may act
+by itself, and A1's exemption trusts that it does not; nothing tests it.
+
 ### Round 5 (`rescue/round5`): what the second review broke, closed with no person
 
 The second adversarial review (`rescue/review2`, S1 to S17) and the verification of round 4 (V1, V2) broke the

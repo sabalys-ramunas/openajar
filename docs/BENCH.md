@@ -452,6 +452,61 @@ the element checks; and Wikipedia's brief offered a link for a searchbox step. E
 (Wikipedia and practicesoftwaretesting.com did not show their search boxes as recorded that time); each of the
 14 and 15 then ran again with no rescue.
 
+### Round 4 as verified (2026-11-28, commit 6bdfe15, on a Hetzner VM)
+
+The same suite, run again by the verification of round 4 (docs/design/rescue.md, section 13, "Round 4 as
+verified") on an 8 CPU Hetzner VM in Falkenstein with its own Camoufox, not in Docker on the Mac. No source file
+differs from 53bf02a. 25 rows: 24 rescued, 23 repaired, 23 run again with no rescue, 0 approvals a rescue opened.
+
+| | round 4 (53bf02a, the Mac) | verified (6bdfe15, the VM) |
+|---|---|---|
+| rescued | 23 of 25 | 24 of 25 |
+| repaired (offline case passes) | 22 | 23 |
+| run again with no rescue | 22, with nobody accepting | 23, with nobody accepting |
+| approvals a rescue opened | 0 | 0 |
+| skipped (site did not load) | 2 | 0 |
+
+```
+live suite, 2026-11-28, commit 6bdfe15: 25 flows on 12 sites, 21 passed or skipped with a reason; 0 screenshots
+rescued 24, repaired 23, run again with no rescue 23; approvals a rescue opened: 0 (must be 0); approvals a run's own start waited on (the node's policy, not a rescue's): 95
+```
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | rescue appr | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 432 | 2 | 1008 | 0 | 0 | 28 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 407 | 2 | 961 | 0 | 0 | 28 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 478 | 2 | 1071 | 0 | 0 | 26 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 396 | 2 | 949 | 0 | 0 | 23 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 274 | 2 | 836 | 0 | 0 | 29 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | ok | ok | ok | yes | 1 | 320 | 2 | 876 | 0 | 0 | 26 |
+| internet | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 292 | 2 | 846 | 0 | 0 | 34 |
+| internet | entry-ad | popup | ok | FAIL | ok | skip | ok | ok | ok | yes | 1 | 348 | 1 | 764 | 0 | 0 | 19 |
+| internet | dynamic | renamed: "Begin" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 254 | 2 | 816 | 0 | 0 | 30 |
+| internet | challenging | renamed: "quux" | ok | ok | ok | ok | ok | ok | xfail | yes | 1 | 408 | 2 | 990 | 0 | 0 | 24 |
+| internet | add-remove | renamed: "Add" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 263 | 2 | 839 | 0 | 0 | 22 |
+| playground | dynamic-id | renamed: "Button with Static ID" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 276 | 2 | 855 | 0 | 0 | 22 |
+| playground | client-delay | renamed: "Button Triggering Server Side Logic" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 290 | 2 | 730 | 0 | 0 | 38 |
+| playground | text-input | renamed: "Button That Changes Its Name" | ok | FAIL | ok | FAIL | ok | ok | ok | yes | 1 | 311 | 2 | 919 | 0 | 0 | 26 |
+| demoqa | text-box | renamed: "Send" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 272 | 2 | 819 | 0 | 0 | 36 |
+| demoqa | modal | renamed: "Small dialog" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 283 | 2 | 938 | 0 | 0 | 28 |
+| sauce | login | renamed: "Log in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 288 | 2 | 886 | 0 | 0 | 33 |
+| sauce | cart | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 285 | 2 | 1004 | 0 | 0 | 38 |
+| pst | search | renamed: "Find" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 424 | 2 | 1000 | 0 | 0 | 26 |
+| pst | category | renamed: "Hand tools" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 486 | 2 | 1120 | 0 | 0 | 25 |
+| wiki | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 263 | 2 | 909 | 0 | 0 | 39 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 381 | 2 | 897 | 0 | 0 | 54 |
+| mdn | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 405 | 2 | 1021 | 0 | 0 | 38 |
+| consentmanager | consent | popup | ok | ok | ok | skip | ok | xfail | ok | yes | 1 | 437 | 1 | 842 | 0 | 0 | 26 |
+| onetrust | consent | popup | ok | FAIL | ok | FAIL | FAIL | skip | skip | no | 3 | 494 | 6 | 5397 | 0 | 0 | 44 |
+
+- **playground/text-input** loaded this time (round 4 skipped it): rescued, repaired and run again; its `run`
+  stage fails because the site's button now reads otherwise than the flow, as quotes/delayed's and
+  internet/entry-ad's do in round 4's table.
+- **onetrust/consent, not rescued** (round 4 rescued it), and again on a second run of the site from the VM:
+  the cookie banner covers the "Cookie Notice" link but is not a dialog the brief names, so the scripted rescuer
+  relocated onto the same covered link three times and spent its tries. The page this address is served, not a
+  code change; the brief names no cover that is not a dialog, which is open.
+
 ### What the real pages found
 
 | Where | What happened | Reproduction |
