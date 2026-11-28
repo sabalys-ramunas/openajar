@@ -426,9 +426,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         return nxt.status == StepStatus.FAILED and (nxt.result or {}).get("acted") is False
 
     @staticmethod
-    def _submits(step: Any, state: ExecState) -> bool:
+    def _submits(step: Any, state: ExecState, result: dict[str, Any] | None = None) -> bool:
         """Could this input step, once it acted, have published on its own (execution.submits)?"""
-        return submits(step, state.scope)
+        return submits(step, state.scope, result)
 
     def _apply(self, step: Any, path: str, result: dict[str, Any], state: ExecState) -> None:
         if result.get("url"):
@@ -447,7 +447,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             state.writes_done += 1
         if result.get("acted") and state.publishes(step):
             state.acted += 1
-            state.acted_submits += 1 if self._submits(step, state) else 0
+            state.acted_submits += 1 if self._submits(step, state, result) else 0
         if result.get("acted"):
             state.note_acted(step, path)
             state.inputs_dirty = state.inputs_dirty or is_added(state, path)
@@ -618,10 +618,11 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
         if t == "click":
             await guarded(d.click(el), "act", loc)
-        elif t == "type":
-            await guarded(d.type(el, self._value(step, state, "text")), "act", loc)
-        elif t == "fill":
-            await guarded(d.fill(el, self._value(step, state, "text")), "act", loc)
+        elif t in ("type", "fill"):
+            before = await guarded(d.current_url(), "find", loc)
+            text = self._value(step, state, "text")
+            await guarded(d.type(el, text) if t == "type" else d.fill(el, text), "act", loc)
+            sent = await self._entered_alone(state, step, loc, before, text)  # runner.inputs
         elif t == "select":
             await guarded(d.select(el, self._value(step, state, "option")), "act", loc)
         elif t == "upload":
@@ -631,6 +632,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         else:  # pragma: no cover - the model validates step types
             raise StepFailure("invalid", f"unknown step type {t}")
         out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
+        if t in ("type", "fill") and sent:
+            out["sent"] = True  # the page acted on what was entered by itself: it may have published (execution.submits)
         if check is not None:
             try:
                 rb = await self._run_resolved(check, state)

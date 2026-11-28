@@ -312,3 +312,69 @@ def test_an_added_click_on_another_element_named_as_a_later_step_that_may_publis
     with pytest.raises(CheckFailed, match="flow_element"):
         check_added_click(page, Locator(css="div.twin"))
     assert check_added_click(page, Locator(role="button", name="Not now")) == page.outline.by_ref("e5").index
+
+
+def code_site(h, *, autosave: bool = False):
+    """/code: a one-time-code box that submits by itself when six digits are in it, then empties and shows a
+    Continue (renamed Next); with `autosave`, a notes editor that saves each change itself and keeps its text."""
+    h.site.state.update(submitted=[], saved=[])
+
+    def page(s, d):
+        main = El("main", "Sign in").add(El("textbox", "Code", key="code"))
+        if s.state["submitted"] or s.state["saved"]:
+            main.add(El("button", "Next"))
+        return El("document", "Sign in").add(main)
+
+    def entered(op, target, d):
+        if op not in ("fill", "type") or getattr(target, "key", None) != "code":
+            return
+        value = d.values.get("code", "")
+        if autosave:
+            h.site.state["saved"].append(value)  # saved as it is, the text stays
+        elif len(value) >= 6:
+            h.site.state["submitted"].append(value)
+            d.values["code"] = ""
+        d._render()
+
+    h.site.route(f"{SITE}/code", page)
+    h.driver.after_hooks.append(entered)
+
+
+def code_flow():
+    """An agent's sign-in with no commit declared: enter the code, then Continue (the site renamed it Next)."""
+    return {"id": "biz-a.site.code", "lane": "biz-a/site", "effect": "commit", "domain": "site.example",
+            "params": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "show": True}}},
+            "steps": [{"type": "navigate", "url": f"{SITE}/code"},
+                      {"type": "fill", "locator": {"role": "textbox", "name": "Code"}, "param": "code"},
+                      {"type": "click", "locator": {"role": "button", "name": "Continue"}}]}
+
+
+async def test_a_box_that_submits_by_itself_when_full_is_an_input_that_sent_and_is_never_entered_again(tmp_path):
+    """Round 4's verification, risk 6: "typing posts nothing" assumes typing never acts by itself. A code box that
+    submits when full and empties did: right after the fill the box no longer holds the code, so the fill counts as
+    an input that sent. On a flow that declares no commit the run is not rescued, and nothing enters the code a
+    second time: one submission."""
+    h = harness(tmp_path, approvals=new_approvals())
+    code_site(h)
+    fv = h.save(code_flow())
+    run = await h.run(fv.id, {"code": "123456"})
+    if run.status == RunStatus.WAITING_RESCUE:  # what a rescuer would do: the renamed button
+        ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Next" in c["text"])
+        await fix(h, run.id, kind="relocate", ref=ref)
+    assert h.site.state["submitted"] == ["123456"], h.site.state["submitted"]
+    assert run.status != RunStatus.WAITING_RESCUE, run.status
+    fill = next(r for r in h.runner.store.steps(run.id) if r.path == "1")
+    assert (fill.result or {}).get("sent") is True, fill.result
+
+
+async def test_an_editor_that_saves_by_itself_keeps_its_text_and_the_run_is_rescued_as_before(tmp_path):
+    """The other side: an editor that autosaves keeps what was entered, so the fill did not send anything the
+    commit would send again; the run is rescued at its renamed button and the text is entered once."""
+    h = harness(tmp_path, approvals=new_approvals())
+    code_site(h, autosave=True)
+    fv = h.save(code_flow())
+    run = await h.run(fv.id, {"code": "draft notes"})
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Next" in c["text"])
+    await fix(h, run.id, kind="relocate", ref=ref)
+    assert h.site.state["saved"] == ["draft notes"], h.site.state["saved"]

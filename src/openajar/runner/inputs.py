@@ -85,7 +85,7 @@ def entered(state: ExecState, records: dict[str, StepRecord] | None = None, upto
             continue
         result = rec.result or {}
         acted = bool(result.get("acted")) and rec.status == StepStatus.DONE
-        if step.type == "navigate" or (acted and _sends(step, state)):
+        if step.type == "navigate" or (acted and (_sends(step, state) or result.get("sent"))):
             out = []
         elif step.type in ENTRY_TYPES and acted and (step.type != "upload" or _rescued(state)):
             out.append((path, step, rec))
@@ -135,6 +135,24 @@ def _is_commit(step: Any, state: ExecState) -> bool:
 
 class InputsMixin:
     """The check for FlowExecutor (openajar.runner.executor)."""
+
+    async def _entered_alone(self, state: ExecState, step: Any, loc: Any, before: str, text: str) -> bool:
+        """Did the page act on what a fill or a type entered by itself (a one-time-code box that submits when full,
+        a chat box that sends and empties)? Read right after it: the page moved, or the field no longer holds the
+        text. Such an input may have published, so it blocks a rescue on a flow that declares no commit and ends
+        what is read back (it is never entered again). A password field's length cannot say: never counted."""
+        try:
+            if await state.driver.current_url() != before:  # type: ignore[union-attr]
+                return True
+            st = await state.driver.read_state(loc)  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001 - a page that cannot be read now may have moved on: the safe side
+            return True
+        if not st.found:
+            return True
+        if _secret(st):
+            return False
+        have, want = _norm(st.value), _norm(text)
+        return not (have == want or (step.type == "type" and have.endswith(want)))
 
     async def _inputs_hold(self, state: ExecState, journal: Journal, *, records: dict[str, StepRecord] | None = None,
                            upto: str | None = None) -> list[str]:

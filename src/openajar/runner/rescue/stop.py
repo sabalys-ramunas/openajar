@@ -92,7 +92,7 @@ def submitted_before(state: ExecState) -> bool:
             step = journal_step(state.flow, rec.path)
         except (KeyError, IndexError, ValueError):
             return True  # a step the flow no longer has: counted as one that may have published
-        if step.type in ACTION_TYPES and state.publishes(step) and submits(step, state.scope):
+        if step.type in ACTION_TYPES and state.publishes(step) and submits(step, state.scope, rec.result):
             return True
     return False
 

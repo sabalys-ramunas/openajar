@@ -305,13 +305,13 @@ class ExecState:
         return may_publish(step, owner_saved=self.owner_saved)
 
 
-def submits(step: Any, scope: dict[str, Any]) -> bool:
+def submits(step: Any, scope: dict[str, Any], result: dict[str, Any] | None = None) -> bool:
     """Could this input step, once it acted, have published on its own? Text entered into a field (a fill or a
     type whose text holds no newline: the node enters both key by key and presses Enter for a line break) posts
     nothing by itself: a click, a press, a choice or an upload may (rescue.stop: on a flow that declares no
     commit, only those block a rescue)."""
-    if step.type not in ("fill", "type"):
-        return True
+    if step.type not in ("fill", "type") or (result or {}).get("sent"):
+        return True  # `sent`: the page acted on what was entered by itself (a code box that submits when full)
     try:
         value = scope.get(step.param) if step.param is not None else render(step.text, scope)
     except Exception:  # noqa: BLE001 - a value that cannot be read again counts as one that may have submitted
