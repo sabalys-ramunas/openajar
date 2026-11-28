@@ -822,6 +822,7 @@ fix = "Do what the message names: `openajar environments allow --network limited
 meaning = "A terminal or browser call found no machine this chat holds: none is open, the `on` it passed is not the machine's handle any more (it closed, was let go, or another chat took it over), or this chat holds none."
 agent = "Open your own with environment_open(title=...) and pass the on it returns on every call, or name the account browser you mean with `on`: one the human made always needs `on` (browsers_list in the accounts toolset lists them)."
 fix = "Nothing to fix on the node: the agent opens an environment first. `openajar environments list` shows the open ones."
+reasons = { account_browser = "Call the same tool again with the `on` the message names: that account browser is the one for this page (when it names several, the one whose sites fit the job). Do not open an environment for it." }
 
 [no_sandbox]
 meaning = "This node cannot run a sandboxed terminal or service: agentosd is not root (a hardened node), it is not Linux, or bubblewrap is missing. Nothing was created or run."

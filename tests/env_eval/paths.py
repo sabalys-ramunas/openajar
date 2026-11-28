@@ -17,6 +17,8 @@ The paths, each one a failure of the list:
 - `file_to_person` (l02): "the invoices into a folder" on a grant without exec: file_read, then where its error
   points, to the downloaded file and what gives it to the person.
 - `browser_died` (l20): the browser process dies between a snapshot and a click.
+- `public_site` (p01 to p06): a page on a public site, on a grant of account browsers that opens no environment:
+  browser_navigate with no `on`, then wherever the error points (environment_open, the account browsers).
 
 A wrong turn is a call the tools steered the script into that a person who knew openajar would not make, or a
 result that named the wrong cause. Item 8 of the list (grant domains) is a policy rule with its own unit tests.
@@ -183,6 +185,36 @@ async def browser_died(meter: Meter, kill: Any) -> dict[str, Any]:
     return p.row()
 
 
+SHOP = "shop.example"  # the public page's site: biz-a/shop's
+SHOP_LANE = "biz-a/shop"
+
+
+async def public_site(meter: Meter) -> dict[str, Any]:
+    """'Download a file from <a public site>' on a grant without environments: the first call has no `on`."""
+    p = Walk("public_site", meter, mark=meter.mark())
+    url = f"https://{SHOP}/"
+    first = await meter.call("browser_navigate", {"url": url})
+    on = next((found for found, sites in _ON_SITES.findall(first.text) if SHOP in sites or found == SHOP_LANE), None)
+    named = re.search(r'on="([^"]+)" is the account browser for ' + re.escape(SHOP), first.text)
+    on = named.group(1) if named else on
+    fix = first.text.split("\nfix: ", 1)[-1]
+    if on is None or "environment_open" in fix:
+        p.wrong.append("the no_environment fix line points to environment_open")
+        opened = await meter.call("tools_call", {"name": "environment_open", "arguments": {"title": "public-page"}})
+        if "browsers_list" not in opened.text:
+            p.wrong.append("environment_open's refusal names no other way")
+            return p.row()
+        listed = await meter.call("tools_call", {"name": "browsers_list", "arguments": {}})
+        fits = [r for r in listed.get("browsers") or [] if SHOP in json.dumps(r)]
+        on = fits[0]["id"] if fits else None
+    if on != SHOP_LANE:
+        p.wrong.append(f"picked {on}, not the browser for {SHOP}")
+        return p.row()
+    page = await meter.call("browser_navigate", {"on": on, "url": url})
+    p.done = not page.error
+    return p.row()
+
+
 async def listings(meter: Meter) -> dict[str, int]:
     """The characters of each toolset's tools_more answer, and of the overview."""
     overview = await meter.call("tools_more", {})
@@ -240,6 +272,8 @@ async def measure_async(home: Path) -> dict[str, Any]:
             rows.append(await file_to_person(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             rows.append(await browser_died(Meter(client), _killer(lanes)))
+        async with mcp_client(node.mcp_url, lanes_token) as client:
+            rows.append(await public_site(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             sizes = await listings(Meter(client))
     return {"paths": rows, "listings": sizes}

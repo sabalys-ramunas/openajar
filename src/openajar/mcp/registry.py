@@ -187,6 +187,18 @@ MACHINE_FILES_FIX = ("fix: For a browser's download, call browser_files and brow
                      "message says.")
 
 
+# environment_open on a grant of the account browsers alone (the task suite's p01 to p06): a page on a site is
+# their job, so the refusal points there rather than at a dead end
+ACCOUNT_BROWSERS_FIX = ("fix: For a page on a site, use an account browser the human made: browsers_list (in the "
+                        "accounts toolset) names them with their sites; pass the one for the site as `on` on the browser "
+                        "tools. For a machine of your own, tell the human what the message says.")
+
+
+def is_environment_tool(spec: ToolSpec) -> bool:
+    """A tool that opens or keeps an environment (the environments special: grant_hint says so)."""
+    return spec.name.startswith("environment")
+
+
 def is_machine_tool(spec: ToolSpec) -> bool:
     """A tool that runs on an environment's machine (a command, its files)."""
     return getattr(spec.effect, "value", None) == "exec" and "terminal" in getattr(spec, "tags", ())
@@ -202,7 +214,7 @@ def grant_hint(spec: ToolSpec, has_special: bool = False) -> str:
         what = "reads workspace memory" if special == "memory_read" else "writes workspace memory"
         return (f"{spec.name} {what}, which your grant does not include. Tell the human: "
                 f"`openajar connect <node> --special {special} --new-grant` on their computer gives one that does")
-    if spec.name.startswith("environment"):  # the vm special on env/* lanes, as `connect` gives by default
+    if is_environment_tool(spec):  # the vm special on env/* lanes, as `connect` gives by default
         return (f"{spec.name} needs the environments special, which your grant does not include. Tell the "
                 "human: `openajar connect <node> --special environments --new-grant` on their computer gives one "
                 "that does (keep the other --special flags it has)")
@@ -699,10 +711,11 @@ class ToolServer(MCPServer):
                 if is_machine_tool(spec):  # the browser's files are where an account job's files are
                     return error_result(f"not_found: no tool named {shown!r} for your grant. "
                                         f"{MACHINE_FILES_HINT.format(name=spec.name)}.\n{MACHINE_FILES_FIX}")
+                fix = (ACCOUNT_BROWSERS_FIX if is_environment_tool(spec) and names is not None and "browsers_list" in names
+                       else "fix: Do not look for another way to do it. Tell the human what the message says, and carry "
+                            "on without it.")
                 return error_result(f"not_found: no tool named {shown!r} for your grant. "
-                                    f"{grant_hint(spec, self._has_same_special(spec, names))}\n"
-                                    "fix: Do not look for another way to do it. Tell the human what the "
-                                    "message says, and carry on without it.")
+                                    f"{grant_hint(spec, self._has_same_special(spec, names))}\n{fix}")
             return error_result(unknown_tool(name, self.specs if names is None else names))
         unknown = unknown_arguments(self.specs[name], self.arg_names.get(name), arguments)
         if unknown is not None:
