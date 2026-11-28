@@ -232,6 +232,13 @@ class FlowRun:
     # ---- author ----------------------------------------------------------------------------
 
     async def author(self) -> None:
+        mark = self.meter.mark()
+        try:
+            await self._author()
+        finally:
+            self.row.author_tokens = self.meter.totals(mark, "author")["tokens"]
+
+    async def _author(self) -> None:
         if self.flow.how == "record":
             definition = await self.record()
         else:

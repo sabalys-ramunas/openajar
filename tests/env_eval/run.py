@@ -6,6 +6,7 @@
     uv run python tests/env_eval/run.py compare [--against <sha>] [--agent perfect]
     uv run python tests/env_eval/run.py list                     # the tasks
     uv run python tests/env_eval/run.py smoke                    # the budgets, with no node and no model
+    uv run python tests/env_eval/run.py rescue                   # the rescue measure, on the dev node in-process
     uv run python tests/env_eval/run.py clean                    # what a killed run left in Docker
 
 Each task runs on a node of its own: openajar's local node with the docker provider in a scratch home
@@ -479,6 +480,20 @@ def cmd_smoke() -> int:
     return 0 if all(c["ok"] for c in checks.values()) else 1
 
 
+def cmd_rescue() -> int:
+    """The rescue measure (rescue.py): the dev node in this process, no Docker, no model; exit 1 over a budget."""
+    from env_eval import rescue, smoke
+
+    rows = rescue.measure()
+    for r in rows:
+        print(f"{r['flow']} ({r['how']}): authoring read {r['author_tokens']} tokens; rescued {r['rescued']} in "
+              f"{r['tries']} tries, brief {r['brief_tokens']} tokens, read {r['rescue_tokens']} tokens in "
+              f"{r['rescuer_calls']} calls; {r['screenshots']} screenshots")
+    checks = rescue.checks(rows)
+    print(smoke.show(checks))
+    return 0 if all(c["ok"] for c in checks.values()) else 1
+
+
 def cmd_list() -> int:
     for t in all_tasks():
         extra = f" (needs {', '.join(t.requires)})" if t.requires else ""
@@ -494,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list()
     if argv[:1] == ["smoke"]:
         return cmd_smoke()
+    if argv[:1] == ["rescue"]:
+        return cmd_rescue()
     if argv[:1] == ["clean"]:
         print(f"removed: {sweep_stale()}")
         return 0

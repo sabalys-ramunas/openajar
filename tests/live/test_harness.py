@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
-from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +17,7 @@ import pytest
 
 from live import features as feat
 from live import report, rescuer, stages
+from live.devnode import dev_node, dev_target
 from live.meter import Meter, ScreenshotTaken, screenshot_tokens, tokens
 from live.node import skip_reason
 from live.report import FAILED, PASSED, SKIPPED, XFAIL, FlowRow, QuestionRow
@@ -350,68 +349,6 @@ def test_a_screenshot_call_fails_before_it_reaches_the_node():
 
 
 # ---- the whole harness on the dev node: no network, no browser ----------------------------------
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-@asynccontextmanager
-async def dev_node(home: Path):
-    from openajar.dev.node import run
-
-    announced: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-    stop = asyncio.Event()
-    task = asyncio.create_task(run(home=home, port=free_port(), seed_lanes=True,
-                                   announce=lambda n: announced.done() or announced.set_result(n), stop=stop))
-    try:
-        yield await asyncio.wait_for(announced, 30)
-    finally:
-        stop.set()
-        await asyncio.wait_for(task, 30)
-
-
-async def no_pause(seconds: float) -> None:
-    return None
-
-
-def approve_here(home: Path, approval_id: str) -> bool:
-    """What `openajar approvals approve` does (live.node.approve_in), in this process: the CLI's start
-    alone takes seconds on a Mac."""
-    from openajar.core.config import load_config
-    from openajar.policy.service import PolicyService
-
-    PolicyService(home, node_config=load_config(home)).approvals.decide(approval_id, "approve", by="owner:cli")
-    return True
-
-
-def accept_here(home: Path, repair_id: str) -> dict[str, Any]:
-    """What `openajar flows repair accept` does (live.node.accept_in), in this process."""
-    from openajar.core.models import Principal
-    from openajar.core.runtime import Runtime
-    from openajar.runner.rescue.repair_cli import CLI_OWNER
-    from openajar.runner.service import build
-
-    runtime = Runtime()
-    runner = build(runtime, home=home)
-    try:
-        owner = Principal(kind="human", id="owner", owner="owner", grant_id="owner")
-        return runtime.require("repairs").accept_in_person(repair_id, owner=owner, by=CLI_OWNER)
-    finally:
-        runner.store.close()
-
-
-def dev_target(node: Any) -> stages.Target:
-    async def approve(approval_id: str) -> bool:
-        return await asyncio.to_thread(approve_here, node.home, approval_id)
-
-    async def accept(repair_id: str) -> dict[str, Any]:
-        return await asyncio.to_thread(accept_here, node.home, repair_id)
-
-    return stages.Target(url=node.mcp_url, token=node.agent_token, approve=approve, accept=accept,
-                         lane_of=lambda site: "biz-a/social", pause=no_pause, poll_s=0.1)
 
 
 async def test_the_harness_runs_end_to_end_on_the_dev_node(tmp_path):

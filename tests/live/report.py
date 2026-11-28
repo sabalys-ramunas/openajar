@@ -50,6 +50,7 @@ class FlowRow:
     rescuer_calls: int = 0
     read_chars: int = 0
     read_tokens: int = 0
+    author_tokens: int = 0   # tool output read while authoring the flow (recording it, or saving it)
     screenshots: int = 0
     approvals: int = 0
     seconds: float = 0.0

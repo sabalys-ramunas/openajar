@@ -388,6 +388,26 @@ def test_the_static_checks_hold():
     assert not failing, f"over a budget in tests/env_eval/budgets.toml: {failing}"
 
 
+def test_the_rescue_measure_holds():
+    """Per authored flow and per rescue: the tokens of tool output read and the screenshots (0), on the dev node
+    (tests/env_eval/rescue.py), held to [rescue] in tests/env_eval/budgets.toml, so a costlier rescue fails."""
+    from env_eval import rescue
+
+    rows = rescue.measure()
+    assert rows and all(r["screenshots"] == 0 for r in rows)
+    failing = {name: c for name, c in rescue.checks(rows).items() if not c["ok"]}
+    assert not failing, f"over a budget in tests/env_eval/budgets.toml [rescue]: {failing}"
+
+
+def test_a_costlier_rescue_goes_over_its_budget():
+    from env_eval import rescue
+
+    row = {"flow": "compose", "how": "yaml", "author_tokens": 100, "rescued": True, "tries": 1, "brief_tokens": 190,
+           "rescue_tokens": 5000, "rescuer_calls": 2, "screenshots": 1}
+    over = {name for name, c in rescue.checks([row]).items() if not c["ok"]}
+    assert over == {"compose (yaml): tokens read rescuing it", "compose (yaml): screenshots"}
+
+
 def test_wilson_and_fisher_give_the_textbook_values():
     from env_eval import stats
 
