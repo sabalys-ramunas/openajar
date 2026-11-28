@@ -125,7 +125,8 @@ def flow_driver_factory(lanes: DevLaneManager):
             guard = egress.guard_for(page)
             if guard is not None:
                 await stack.enter_async_context(guard.flow(page))
-            page.driver.reloaded = bool(getattr(guard, "flow_reloaded", False))  # as the node's (rescue.goes_on)
+            if page.driver is not None:  # as the node's (rescue.goes_on)
+                page.driver.reloaded = bool(getattr(guard, "flow_reloaded", False))
             yield page.driver
 
     return open_lane

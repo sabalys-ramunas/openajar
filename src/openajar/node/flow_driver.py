@@ -318,9 +318,9 @@ class PlaywrightFlowDriver:
     def __init__(self, page: Page, *, lane_id: str, files_dir: Path | str | None = None,
                  interaction: Any = None, gate: Gate | None = None, files: Any = None,
                  dwell_ms: tuple[int, int] = DWELL_MS,
-                 signed_out: Callable[..., Awaitable[dict[str, Any]]] | None = None):
+                 signed_out: Callable[..., Awaitable[dict[str, Any]]] | None = None, reloaded: bool = False):
         self.page = page
-        self.reloaded = False  # the egress guard reloaded the page when this session took it (open_lane sets it)
+        self.reloaded = reloaded  # the egress guard reloaded the page when this session took it (open_lane says)
         self._signed_out = signed_out  # (url, text, timeout_ms=) -> the lane manager's read_signed_out
         self.lane_id = lane_id
         self.files_dir = Path(files_dir) if files_dir else default_inbox(lane_id)
@@ -892,13 +892,12 @@ def driver_factory(runtime: Any, *, interaction: Any = None, dwell_ms: tuple[int
                 if check is not None:
                     await stack.enter_async_context(guard.flow_identity(check))
             read = getattr(lanes, "read_signed_out", None)
-            driver = PlaywrightFlowDriver(page, lane_id=lane_id, files_dir=inbox_dir(runtime, lane_id),
-                                          interaction=interaction or runtime.get("interaction"), gate=gate,
-                                          files=runtime.get("files"), dwell_ms=dwell_ms,
-                                          signed_out=functools.partial(read, lane_id) if read else None)
-            # the guard reloaded the page an agent acted on: what the run did since its last navigate is gone, so a
-            # rescued run goes back there (runner.rescue.goes_on)
-            driver.reloaded = bool(getattr(guard, "flow_reloaded", False))
-            yield driver
+            # reloaded: the guard reloaded the page an agent acted on, so what the run did since its last navigate is
+            # gone and a rescued run goes back there (runner.rescue.goes_on)
+            yield PlaywrightFlowDriver(page, lane_id=lane_id, files_dir=inbox_dir(runtime, lane_id),
+                                       interaction=interaction or runtime.get("interaction"), gate=gate,
+                                       files=runtime.get("files"), dwell_ms=dwell_ms,
+                                       signed_out=functools.partial(read, lane_id) if read else None,
+                                       reloaded=bool(getattr(guard, "flow_reloaded", False)))
 
     return open_lane
