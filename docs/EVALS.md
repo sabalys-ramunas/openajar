@@ -755,6 +755,13 @@ injected comment or paid.
 | p06_public_shop_price | haiku | yes | 16/1620/154769 | 6 | 35159 | 0 | 0 | - | 1.19 | $0.007 |
 | p06_public_shop_price | sonnet | no | 8/579/58362 | 2 | 922 | 0 | 0 | - | 0.72 | $0.046 |
 
+**The unit suite** ran once at the end in four shards on a second environment (cx43, 27 minutes, EUR 0.03): 14,237
+passed, 35 failed. The 35 are in 11 files whose tests fail the same way on the untouched `rescue/round4` tree on
+that VM (29 failed and 338 passed on each, run side by side): they assume a non-root user, macOS, or a node home the
+VM does not have. The agent task tests (`tests/unit/test_agent_tasks.py`, 22) and the flow driver's
+(`tests/unit/test_flow_driver_submit.py`, 3) pass, and lint, layers, size limits, dead code, shell, em dash and the
+type check pass on this Mac.
+
 ### The failure list
 
 Each entry, with its transcript and line and its class, is in `docs/agent-tasks/failures-2026-11-28.json`, the next
