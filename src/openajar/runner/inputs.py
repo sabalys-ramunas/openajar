@@ -1,6 +1,6 @@
 """What the flow entered, proved to be on the page again before a run goes on after a wait (review R4).
 
-A run that waited (for a rescue's fix, for a person's yes, for a retry, across a restart) left the lane to
+A run that waited (for a rescue's fix, for an approval of its own, for a retry, across a restart) left the lane to
 others for as long as it waited, up to the approval timeout (a week by default). An agent may have typed
 into the composer meanwhile, or acted on the page so that the next flow session reloaded it (the egress
 guard's rule: a page the agent acted on is reloaded before a flow's requests go ungated), and the text the

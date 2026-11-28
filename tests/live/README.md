@@ -48,7 +48,9 @@ warm browser at a time, and an agent grant (`openajar grants issue --kind agent`
 `live` with every site's domains and a commit ceiling, because the node counts every click a flow
 makes as commit. The suite calls the node only with that grant, over MCP, as an outside agent does.
 The one other party is the owner: a run that waits for a person (an agent's commit after it read a
-web page) is approved with `openajar approvals approve`, and the row counts each approval.
+web page) is approved with `openajar approvals approve`, and the row counts each approval. An approval
+while a run holds a fix would be a rescue's: none may happen (D6), the table's `rescue appr` column counts
+them, and any fails the suite.
 
 Straight pytest, where skip_reason allows it (Linux with Camoufox and Xvfb, a way out):
 
@@ -69,12 +71,11 @@ the finding (stages.py has the details):
 | break | the copy saved with yesterday's name for one step (or with its popup handler taken out) breaks at that step: `failed` with `element_not_found` on today's engine, `waiting_rescue` once the rescue stop is built |
 | rescue | the waiting run is rescued over `run_rescue` by the scripted rescuer (rescuer.py), from the brief, browser_find and browser_inspect only |
 | repair | the repair holds the operations expected (`add_alternate` for a relocate that keeps the old locator, `add_interruption` for a dismiss), `openajar flow repair apply` on a copy of the YAML changes only that step, and `openajar flow test` passes offline |
-| run again | the broken copy runs again with no rescue (the proven repair is reused), then the accepted patched version runs verified. `person` (not a pass) when the repair waits for a person: it changes a step that may publish on a flow an agent saved (docs/design/rescue.md, D4) |
-| after accept | the second pass: the owner accepts the repair in person at the node (`openajar flow repair accept`, as a waiting fix is approved with `openajar approvals approve`), and the flow then runs verified with no rescue |
+| run again | the broken copy runs again verified with no rescue stop: the node saved the proven repair as a new version on its own, or the run reuses it with no wait. Nobody accepts anything (docs/design/rescue.md 13, D6 and A5) |
 | fix as data | the same break with the plan's data instead: the stale locator with today's as an alternate, or the popup as an interruption, runs verified with no model |
 
 A stage whose feature the node does not have yet skips with `not built yet` and the tool or field it
-waited for (features.py): `run_rescue`, `flow_repairs`, `flow_repair_accept`, `browser_find`,
+waited for (features.py): `run_rescue`, `flow_repairs`, `browser_find`,
 `browser_inspect`, `flow_probe`, and for alternates and interruptions at run time, a run that tries
 neither. So the suite runs at every point while the plan is built.
 
@@ -88,7 +89,7 @@ last.
 Measures, all from the tool results: rescued or not, tries, characters and tokens of the brief, the
 rescuer's tool calls, characters and tokens of everything the rescuer read (the brief, the answers of
 browser_find and browser_inspect, the answer of run_rescue), screenshots taken (must be 0), seconds,
-and the owner's approvals. Tokens are estimated as one per 4 characters, the same for every row.
+and the owner's approvals (a run's own start, and a rescue's, which must be 0). Tokens are estimated as one per 4 characters, the same for every row.
 
 For each site, three questions with the debugging tools alone, on the page the broken step acts on:
 
@@ -147,7 +148,7 @@ vault), so the login flows here are written by hand with the password as a hidde
 | `rescuer.py` | the scripted rescuer: pure decisions from the brief and the two tools' answers |
 | `meter.py` | every call measured, and the screenshot rule |
 | `features.py` | which features the node has, from its own tool list and run results |
-| `node.py` | the live agentosd, the owner's approve and accept, and why the suite cannot run here (skip_reason) |
+| `node.py` | the live agentosd, the owner's approve of a run's own start, and why the suite cannot run here (skip_reason) |
 | `devnode.py` | the dev node in this process as a target, for the offline harness test and the evals' rescue measure |
 | `report.py` | rows, the JSON report and the table (`python tests/live/report.py live-<date>.json`) |
 | `test_live.py` | the live tests (`live`, `network`) |

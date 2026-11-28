@@ -31,7 +31,9 @@ may answer, Outcome("rescue") with the plain outcome as the fallback); the runne
 it (`rescue/waiting.py`: the switch, the deadline, the hooks packages register on
 `runner.rescue_hooks`); `rescue/brief.py` builds the brief from one outline with node.locate;
 `rescue/fixes.py` turns a fix into patch operations and holds it to the rules; `rescue/tools.py` is
-run_rescue. A fix that needs a person parks the run on an ordinary approval (approvals.py). The run's
+run_rescue, which asks nobody (docs/design/rescue.md 13, D6): `rescue/element_checks.py` and `fix_checks.py`
+hold the element a fix names, and `rescue/goes_on.py` checks an added click again before it presses and
+replays from the last navigate after the rescuer acted. The run's
 patch (`Run.patch`) is applied to its pinned version on every load (FlowExecutor.execute, recover).
 
 ## Every run carries its grant
