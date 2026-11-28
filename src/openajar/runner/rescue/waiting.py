@@ -45,7 +45,6 @@ Hooks other packages register on `runner.rescue_hooks` (RescueHooks):
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
@@ -88,20 +87,20 @@ class RescueHooks:
     ref_locator: Callable[[Any, str, str], Awaitable[Any]] | None = None
 
 
-async def _dismiss_step(driver: Any, step: dict[str, Any], scope: dict[str, Any], clock: Any) -> None:
-    from openajar.core.locator import Locator
+def _approved_for(found: Any, run: Run, ops: list[dict[str, Any]]) -> bool:
+    """A repair the provider says a person approved, for exactly these operations on this run's own version,
+    with no other fix in the run before it (the node's rescue_reuse_approved switch, read by the provider:
+    rescue/repairs.py reusable)."""
+    from openajar.runner.rescue.patch import dedupe_key
 
-    kind = step.get("type")
-    loc = Locator.model_validate(step["locator"]).render(scope) if step.get("locator") else None
-    timeout = int(step.get("timeout_ms") or 5000)
-    if kind == "click" and loc is not None:
-        await driver.click(await driver.find(loc, timeout_ms=timeout))
-    elif kind == "press":
-        await driver.press(step.get("key") or "Escape", await driver.find(loc, timeout_ms=timeout) if loc else None)
-    elif kind == "wait_for" and loc is not None:
-        await driver.find(loc, timeout_ms=timeout)
-    elif kind == "pause":
-        await clock.sleep(min(int(step.get("min_ms") or 0), 5000) / 1000)
+    yes = found.get("approved") if isinstance(found, dict) else None
+    if not isinstance(yes, dict) or (run.patch or {}).get("ops"):
+        return False
+    try:
+        key = dedupe_key({"flow": run.flow_id, "base": run.flow_version, "ops": ops})
+    except PatchRefused:
+        return False
+    return yes.get("key") == key
 
 
 def page_key(n: int, which: str) -> str:
@@ -214,8 +213,9 @@ class RescueMixin:
             fv = self.flows.get(run.flow_id or "", run.flow_version)
             before = patched(fv.definition, run)
             after = apply(before, list(ops))
-            if touches_publishing_step(before, list(ops), fv.owner_saved) or \
-                    raises_effect(before, after, owner_saved=fv.owner_saved) is not None:
+            if (touches_publishing_step(before, list(ops), fv.owner_saved) or
+                    raises_effect(before, after, owner_saved=fv.owner_saved) is not None) and \
+                    not _approved_for(found, run, list(ops)):
                 return False  # a person says yes to those: the run waits as usual
         except (PatchRefused, InvalidRequest, NotFound):
             return False
@@ -285,7 +285,11 @@ class RescueMixin:
         else:
             history.append({"n": state.get("count"), "path": path, "fix": {**fix, "ops": ops}})
         self._stop_recording(run, state)
-        state.update({"history": history, "needed": None, "pending": None, "refused": [], "resume_at": path})
+        # a dismiss's interruption is handled first when the run goes on at that step, inside the run: its
+        # press is journaled and counted as any step's (runner.interruptions), and a cancel stops it
+        added = [op["interruption"]["name"] for op in ops if op.get("op") == "add_interruption"]
+        state.update({"history": history, "needed": None, "pending": None, "refused": [], "resume_at": path,
+                      "dismiss_now": {"path": path, "name": added[-1]} if added else None})
         run.patch, run.rescue, run.error, run.attempts = patch, state, None, 0
         run.not_before, run.finished_at = None, None
 
@@ -376,15 +380,23 @@ class RescueMixin:
 
         now = self.clock.now()
         pending = dict((run.rescue or {}).get("pending") or {})
+        approver = await self._approver(run.approval_id) if state in APPROVED else None
         if state in APPROVED and await self._consume(run.approval_id) is False:
             state = "consumed"
         if state in APPROVED:
             rescue = dict(run.rescue or {})
-            self.commit_fix(run, rescue, pending.get("ops") or [], {**(pending.get("fix") or {}), "approved": True},
+            journal = Journal(self.store, run.id, self.clock)
+            for path in pending.get("done") or []:  # a recorded insert: the rescuer did these on the page
+                journal.skip(path, result={"done_by": "the rescuer, on the page, before the run went on"})
+            yes = {"approved": True, "approval": run.approval_id, "approver": approver, "approved_at": now.isoformat()}
+            self.commit_fix(run, rescue, pending.get("ops") or [], {**(pending.get("fix") or {}), **yes},
                             str(pending.get("path") or rescue.get("path")))
+            # exactly what the person said yes to: the run's whole patch as it stands now, on its pinned version
+            # (a repair keeps it: rescue/repairs.py, the rescue_reuse_approved switch)
+            run.rescue = {**(run.rescue or {}), "approved": {"ops": list((run.patch or {}).get("ops") or []),
+                                                             "by": approver, "at": now.isoformat(),
+                                                             "approval": run.approval_id}}
             run.status, run.authorized, run.auto = RunStatus.QUEUED, True, False
-            if pending.get("interruption"):
-                await self.run_interruption_now(run, pending["interruption"], quiet=True)
         elif state in DENIED | EXPIRED | CONSUMED or (
                 run.parked_at and (now - run.parked_at).total_seconds() > self.approval_timeout_s):
             self.end_rescue(run, "denied", reason="the owner did not say yes to the fix", at=now)
@@ -396,28 +408,17 @@ class RescueMixin:
             return 1
         return 0
 
-    async def run_interruption_now(self, run: Run, interruption: dict[str, Any], *, quiet: bool = False) -> bool:
-        """A dismiss runs its interruption once at the fix (4.4): when `when` is on the page, its steps run on
-        the lane. False when it was not there. A failure raises FixRefused, or is logged when `quiet`."""
-        from openajar.core.locator import Locator
-        from openajar.runner.rescue.fixes import FixRefused
-
-        scope = {**run.params, "vars": {}}
+    async def _approver(self, approval_id: str | None) -> str:
+        """Who said yes to a fix's card, as the approvals service records it (the owner when it cannot say)."""
+        getter = getattr(self._service("approvals"), "get", None)
+        if not approval_id or not callable(getter):
+            return "owner"
         try:
-            async with self.lane_session(run.lane or "") as driver:
-                when = Locator.model_validate(interruption["when"]).render(scope)
-                with contextlib.suppress(Exception):  # a lane an agent drove is reloaded when a flow takes it
-                    await driver.find(when, timeout_ms=5000)  # (LaneGuard.flow): let it load; read_state decides
-                if (await driver.read_state(when)).count == 0:
-                    return False
-                for step in interruption.get("steps") or []:
-                    await _dismiss_step(driver, step, scope, self.clock)
-            return True
-        except Exception as e:
-            if quiet:
-                log.info("run %s: the dismiss did not run at the fix: %s", run.id, e)
-                return False
-            raise FixRefused(f"pressing it on the page failed: {type(e).__name__}: {e}"[:300]) from e
+            card = await maybe_await(getter(approval_id))
+        except Exception:  # noqa: BLE001 - who decided is a record; the decision itself was read already
+            return "owner"
+        by = card.get("decided_by") if isinstance(card, dict) else getattr(card, "decided_by", None)
+        return str(by or "owner")
 
     # ------------------------------------------------------------ the recording a recorded insert takes
 
@@ -475,4 +476,6 @@ class RescueMixin:
         by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
               "id": last_fix.get("by"),
               **(state.get("by") or {})}  # the pilot's own (its model, cost_usd, tokens, turns: RunnerPort.spent)
+        if state.get("approved"):  # what a person said yes to at the fix, for the repair to keep
+            by["approved"] = state["approved"]
         self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))

@@ -432,7 +432,7 @@ def test_a_fix_never_changes_or_removes_an_interruption():
 def test_a_fix_never_takes_out_or_changes_an_inserted_step():
     before = edited(lambda f: f["steps"][3].update(before=[NOT_NOW]))
     scope_refused(post_flow(), before, "never takes out a step inserted before step 3")
-    scope_refused(edited(lambda f: f["steps"][3].update(before=[{**NOT_NOW, "key": "x", "type": "press"}])), before,
+    scope_refused(edited(lambda f: f["steps"][3].update(before=[{**NOT_NOW, "key": "Escape", "type": "press"}])), before,
                   "make it a press")
 
 
@@ -454,7 +454,31 @@ def test_a_fix_on_a_step_that_may_publish_asks_a_person():
     assert touches_publishing_step(defn, [{"op": "add_alternate", "path": "7", "locator": PUBLISH}], False)
     assert touches_publishing_step(defn, [{"op": "insert_steps", "path": "7", "steps": [NOT_NOW]}], False)
     assert not touches_publishing_step(defn, [{"op": "remove_step", "path": "6"}], False)
-    assert not touches_publishing_step(defn, [{"op": "add_interruption", "interruption": COOKIES}], False)
+    # review R1: a click the patch adds may publish too, whatever the flow's effect already is (the
+    # interruption's Reject all; before, only the step a patch addressed counted)
+    assert touches_publishing_step(defn, [{"op": "add_interruption", "interruption": COOKIES}], False)
+    assert touches_publishing_step(defn, [{"op": "insert_steps", "path": "6", "steps": [NOT_NOW]}], False)
+    wait = {"type": "wait_for", "locator": {"role": "dialog", "name": "Cookies"}, "state": "gone"}
+    assert not touches_publishing_step(defn, [{"op": "insert_steps", "path": "6", "steps": [wait]}], False)
+
+
+def test_an_added_click_on_a_connector_flow_is_held_by_its_commit_scope():
+    """On a compiled connector flow the node marks an added click publishes: false (the egress guard holds
+    the run to its one commit request), and only there does that mark count."""
+    marked = {**NOT_NOW, "publishes": False}
+    plain = post()
+    assert touches_publishing_step(plain, [{"op": "insert_steps", "path": "6", "steps": [marked]}], True)
+    connector = plain.model_copy(update={"connector": {"commit": {"step": "share"}}})
+    assert not touches_publishing_step(connector, [{"op": "insert_steps", "path": "6", "steps": [marked]}], False)
+    assert touches_publishing_step(connector, [{"op": "insert_steps", "path": "6", "steps": [NOT_NOW]}], False)
+
+
+@pytest.mark.parametrize("key", ["x", "Control+V", "Shift+Insert", "Meta+v", "a"])
+def test_an_added_press_never_types_or_pastes(key):
+    with pytest.raises(PatchRefused, match="never enters text|would enter text"):
+        apply(post(), [{"op": "insert_steps", "path": "6", "steps": [{"type": "press", "key": key}]}])
+    with pytest.raises(PatchRefused, match="would enter text"):
+        apply(post(), [{"op": "add_interruption", "interruption": {**COOKIES, "steps": [{"type": "press", "key": key}]}}])
 
 
 def test_an_input_the_owner_vouched_for_asks_nobody():

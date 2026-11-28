@@ -122,8 +122,8 @@ class TaintCtx(FakeCtx):
 
 
 def harness(tmp_path: Any, *, site: FakeSite | None = None, mode: str = "caller", approvals: Any = None,
-            **kw: Any) -> Harness:
-    services = {"approvals": approvals} if approvals is not None else {}
+            services: dict[str, Any] | None = None, **kw: Any) -> Harness:
+    services = {**({"approvals": approvals} if approvals is not None else {}), **(services or {})}
     h = Harness(tmp_path, site=site or rescue_site(), services=services, rescue_default=mode,
                 rescue_scheduled=mode, **kw)
     h.runner.rescue_hooks.ref_locator = lambda ctx, lane, ref: _ref(h, ref)

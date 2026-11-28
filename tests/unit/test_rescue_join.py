@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from rescue_support import ctx_for, harness, new_approvals, post_flow, read_flow
 from test_flow_rescue_runtime import COOKIES, clicks, crash, crash_on, flow, journal, press, restart, shop
 from test_flow_rescue_runtime import harness as runtime_harness
@@ -243,12 +244,20 @@ async def settle(h) -> None:
         await asyncio.sleep(0)
 
 
-async def test_scenario_1_end_to_end_the_repair_is_kept_proven_and_reused_by_the_next_run(tmp_path):
+@pytest.mark.parametrize("reuse_approved", [False, True])
+async def test_scenario_1_end_to_end_the_repair_is_kept_proven_and_reused_by_the_next_run(tmp_path, reuse_approved):
+    """Scenario 1 under the review's R1: the click a dismiss adds asks a person on every flow but a connector's,
+    so the dismiss waits for a yes, and its repair (it adds a click) is reused by the next run with no person
+    only when the node's rescue_reuse_approved switch lets that yes cover exactly this patch on this version.
+    Off (the default), the next run waits for a rescue again."""
     from rescue_support import owner_flow
 
+    from openajar.core.config import NodeConfig
     from openajar.runner.rescue.repairs import RepairService
 
-    h = harness(tmp_path)
+    approvals = new_approvals()
+    config = NodeConfig(home=tmp_path / "home", rescue_accept="never", rescue_reuse_approved=reuse_approved)
+    h = harness(tmp_path, approvals=approvals, services={"config": config})
     assert isinstance(h.runner._service("repairs"), RepairService)  # what the stop's hooks fall back to
     fv = owner_flow(h, read_flow(effect="commit"))  # a commit flow: the dismiss's click raises nothing
     h.site.state["popup"] = True
@@ -256,15 +265,23 @@ async def test_scenario_1_end_to_end_the_repair_is_kept_proven_and_reused_by_the
     assert run.status == RunStatus.WAITING_RESCUE
     brief = h.runner.describe(run)["rescue"]
     out = await fix(h, run.id, kind="dismiss", ref=brief["blocking"]["close"]["ref"])
+    assert out["status"] == "waiting_approval", out
+    approvals.items[out["approval_id"]]["decided_by"] = "owner:panel"
+    approvals.set(out["approval_id"], "approved")
+    await h.runner.poll_approvals()
+    await h.runner.run_until_idle()
     assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED, out
     await settle(h)
     repairs = h.runtime.require("repairs").list(flow=fv.id)
-    assert len(repairs) == 1 and repairs[0]["state"] in ("proven", "accepted"), repairs
-    assert [op["op"] for op in repairs[0]["ops"]] == ["add_interruption"]
-    if repairs[0]["state"] == "accepted":  # rescue_accept saved it as a new version: run the old one again
-        assert h.flows.get(fv.id).version != fv.version
+    assert len(repairs) == 1 and repairs[0]["state"] == "proven", repairs
+    assert [op["op"] for op in repairs[0]["ops"]] == ["add_interruption"] and repairs[0]["touches_publishing"]
+    approved = repairs[0]["approved"]  # exactly what the person said yes to, by whom and when
+    assert approved["key"] == repairs[0]["key"] and approved["by"] == "owner:panel" and approved["at"]
     h.site.state.update(popup=True, loaded=0)
     again = await h.run(fv.id, {"topic": "autumn"}, version=fv.version)
+    if not reuse_approved:
+        assert again.status == RunStatus.WAITING_RESCUE, (again.status, again.error)
+        return
     assert again.status == RunStatus.SUCCEEDED_VERIFIED, (again.status, again.error)
     assert again.rescue["history"][0]["fix"]["kind"] == "reuse"
 
@@ -390,7 +407,8 @@ def entry_ad_site():
 async def test_l3_an_overlay_with_no_dialog_role_is_named_and_a_bare_dismiss_presses_its_close(tmp_path):
     from rescue_support import owner_flow
 
-    h = harness(tmp_path, site=entry_ad_site())
+    approvals = new_approvals()
+    h = harness(tmp_path, site=entry_ad_site(), approvals=approvals)
     fv = owner_flow(h, read_flow(effect="commit"))
     run = await h.run(fv.id, {"topic": "autumn"})
     assert run.status == RunStatus.WAITING_RESCUE, run.error
@@ -398,6 +416,11 @@ async def test_l3_an_overlay_with_no_dialog_role_is_named_and_a_bare_dismiss_pre
     assert blocking["locator"] == {"css": "#modal"} and "modal window" in blocking["text"]
     assert blocking["close"]["ref"] and 'paragraph "Close"' in blocking["close"]["text"]
     out = await fix(h, run.id, kind="dismiss")  # nothing named: the brief's own close, the overlay as `when`
+    # review R1: the click a dismiss adds asks a person on every flow but a connector's, then runs in the run
+    assert out["status"] == "waiting_approval", out
+    approvals.set(out["approval_id"], "approved")
+    await h.runner.poll_approvals()
+    await h.runner.run_until_idle()
     assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED, out
     interruption = h.runner.get(run.id).patch["ops"][0]["interruption"]
     assert interruption["when"] == {"css": "#modal"}

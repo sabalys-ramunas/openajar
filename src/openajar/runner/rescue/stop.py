@@ -7,11 +7,15 @@ A step failure is rescuable when all of these hold:
   an input step that did not act;
 - the failed step did not act (`acted` is False: not True, not unknown), and the flow's commit has not
   acted: no step with `writes: true`, no connector's commit step, and no step after one of those
-  (ExecState.committed, ExecState.commit_side). Inputs before the commit (opening the composer, filling
-  the text) do not block a rescue, so the main case (the Post button was renamed after the text was
-  filled) can wait for a fix. This changes only whether the run may wait: its fallback is what it would
-  have ended in without rescue, `partial` when an input step that may publish acted, and an expired,
-  refused or given up rescue ends in exactly that;
+  (ExecState.committed, ExecState.commit_side). On a flow that declares its commit that way, inputs
+  before the commit (opening the composer, filling the text) do not block a rescue, so the main case (the
+  Post button was renamed after the text was filled) can wait for a fix. On a flow that declares no commit
+  (no step with `writes: true`, no connector commit step), any input step that may publish and acted
+  blocks it, as before section 13's D1 (ExecState.declares_commit): nothing says which of its clicks
+  posted, so the Post click may be behind the run already. Inputs the owner marked `publishes: false`
+  never block. This changes only whether the run may wait: its fallback is what it would have ended in
+  without rescue, `partial` when an input step that may publish acted, and an expired, refused or given
+  up rescue ends in exactly that;
 - no signal, no hold, no person holding the lane, no approval: those outcomes are never offered;
 - the alternates and interruptions were tried (`tried`: package 2 marks a failure it did not try them
   on with `StepFailure.tried = False`);
@@ -78,6 +82,8 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
         return False  # a decision, a park or a defer: never rescued
     if f.signal is not None or f.hold or f.code in HOLDS or f.acted is not False or state.committed:
         return False
+    if state.acted and not state.declares_commit:
+        return False  # a flow that does not say which step publishes: any input that may publish and acted blocks
     if not f.path or f.path.startswith("interruptions") or not tried(f):
         return False
     try:

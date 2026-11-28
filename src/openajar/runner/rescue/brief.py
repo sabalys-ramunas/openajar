@@ -29,6 +29,7 @@ log = logging.getLogger("openajar.runner")
 
 MAX_BRIEF_CHARS = 2400  # about 600 tokens
 TEXT_CHARS = 120
+MAX_ACTED = 8  # the acted input steps the brief lists (the last ones)
 UNTRUSTED = ["error.explain", "blocking.text", "candidates[].text"]
 
 
@@ -117,6 +118,8 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         "url": _page_url(url),
         "blocking": _shown_blocker(stood),
         "candidates": [{"ref": c["ref"], "text": _clip(c["text"]), "why": _clip(c["why"], 60)} for c in found_candidates],
+        # the input steps that acted in this run before the stop: what the run may have done already
+        "acted": [{"path": p, "type": t, "may_publish": pub} for p, t, pub in state.acted_steps[-MAX_ACTED:]],
         "fixes": fixes_for(step, f.path),
         "asks_person": bool(step.type in ACTION_TYPES and state.publishes(step)),
         "untrusted": list(UNTRUSTED),

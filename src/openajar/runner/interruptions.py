@@ -153,6 +153,9 @@ class InterruptionsMixin:
             if await self._handle(k, first, path, state, control):
                 handled.append(flow_ints[k].name)
                 await self._signals(state, "the page after the interruption")
+        elif (k := self._dismissed(path, state)) is not None and k not in done and not self._is_commit(step, state):
+            # a rescue's dismiss, right after its fix: handled before the step tries again, when it shows
+            await self._round(path, done, handled, state, control, only=k)
         original: StepFailure | None = None
         while True:
             try:
@@ -168,13 +171,28 @@ class InterruptionsMixin:
                            else "no interruption cleared the way")
                 raise original
 
+    @staticmethod
+    def _dismissed(path: str, state: ExecState) -> int | None:
+        """The interruption a rescue's dismiss added for this step (run.rescue.dismiss_now), on the run's first
+        start after that fix only (rescue.stop.fixed): its index in the flow's interruptions, else None."""
+        from openajar.runner.rescue.stop import fixed
+
+        now = (state.run.rescue or {}).get("dismiss_now") or {}
+        if now.get("path") != path or not fixed(state.run):
+            return None
+        names = [i.name for i in state.flow.interruptions or []]
+        return names.index(now["name"]) if now.get("name") in names else None
+
     async def _round(self, path: str, done: list[int], handled: list[str], state: ExecState,
-                     control: RunControl) -> int:
-        """Handle each interruption that shows now, within the limits. How many ran to their end."""
+                     control: RunControl, *, only: int | None = None) -> int:
+        """Handle each interruption that shows now (or only interruption `only`), within the limits. How many
+        ran to their end."""
         flow_ints = state.flow.interruptions or []
         await self._signals(state, "the page the step expected")
         ran = 0
         for k, interruption in enumerate(flow_ints):
+            if only is not None and k != only:
+                continue
             if k in done or len(done) >= MAX_PER_STEP or (state.interruptions_run or 0) >= MAX_PER_RUN:
                 continue
             when = self._loc(interruption.when, state)

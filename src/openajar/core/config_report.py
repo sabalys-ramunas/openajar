@@ -97,6 +97,11 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
                          "drafts, that changes no input step); or proven (every repair whose run ended verified). A "
                          "repair of a step that may publish always waits for a person, and none raises a flow's "
                          "effect.",
+        "rescue_reuse_approved": "Off (the default): a repair that changes or adds a step that may publish is "
+                                 "reused by the next run only once a person accepted it as a new flow version. "
+                                 "On: a person's yes to that very fix when the run was rescued also lets the next "
+                                 "runs of the same flow version reuse exactly the same patch; a patch moved onto "
+                                 "a newer version, or changed, always asks again.",
     }),
     ("Agenda (planned actions, docs/AGENDA.md)", {
         "agenda_approval_max_days": "The longest a request for an agenda entry waits in Needs you (1 to 90 days). "

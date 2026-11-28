@@ -78,12 +78,13 @@ def state_for(outcome: Any) -> str:
 
 class RepairService:
     def __init__(self, store: RunnerStore, flows: FlowService, *, clock: Clock | None = None, runtime: Any = None,
-                 accept_mode: Callable[[], str] | None = None):
+                 accept_mode: Callable[[], str] | None = None, reuse_approved: Callable[[], bool] | None = None):
         self.store = RepairStore(store)
         self.flows = flows
         self.clock = clock or flows.clock
         self.runtime = runtime
         self._accept_mode = accept_mode
+        self._reuse_approved = reuse_approved
         self._deciding: set[str] = set()  # a repair being accepted: its own save is no merge
         flows.on_change(self._saved)
 
@@ -104,15 +105,27 @@ class RepairService:
         `code`, counted as one reuse; None when there is none. Never an unproven or failed one, and a
         repair of a step that may publish only once a person accepted it."""
         want = static_path(str(path))
+        approved_ok = self.reuse_approved()
         for doc in self.store.list(flow=flow, base=version, states=("proven", "accepted", "merged")):
             failure = doc.get("failure") or {}
-            if failure.get("path") != want or failure.get("code") != code or not reusable(doc):
+            if failure.get("path") != want or failure.get("code") != code or not reusable(doc, approved_ok):
                 continue
             doc["reused"] = int(doc.get("reused", 0)) + 1
             doc["updated_at"] = iso(self.clock.now())
             self.store.put(doc)
-            return {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}
+            out = {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}
+            if covered_by_approval(doc, approved_ok):
+                out["approved"] = doc["approved"]
+            return out
         return None
+
+    def reuse_approved(self) -> bool:
+        """The node's rescue_reuse_approved switch (off by default): may a person's yes to a fix at rescue
+        time cover the reuse of exactly that patch on exactly that flow version?"""
+        if self._reuse_approved is not None:
+            return bool(self._reuse_approved())
+        cfg = self.runtime.get("config") if self.runtime is not None else None
+        return bool(getattr(cfg, "rescue_reuse_approved", False))
 
     # ------------------------------------------------------------ keeping one
 
@@ -135,6 +148,7 @@ class RepairService:
         cost = float(by.get("cost_usd") or 0.0)
         entry = {"run": getattr(run, "id", None), "outcome": str(getattr(outcome, "value", outcome)), "at": now,
                  "by": kind, **({"cost_usd": cost} if cost else {})}
+        approved = _approval(by.pop("approved", None), p, scrub, key)
         doc = self.store.by_key(key)
         created = doc is None
         if doc is None:
@@ -146,6 +160,8 @@ class RepairService:
                    "count": 0, "rescues": 0, "proven_runs": 0, "proven_rescues": 0, "reused": 0, "cost_usd": 0.0,
                    "runs": [],
                    "created_at": now}
+        if approved is not None:  # a person said yes to exactly this patch, at a rescue of this version
+            doc["approved"] = {**approved, "run": getattr(run, "id", None)}
         before = doc["state"]
         if doc["state"] in OPEN and _RANK[state] > _RANK[doc["state"]]:
             doc["state"] = state  # a later run proved what an earlier one could not
@@ -188,7 +204,7 @@ class RepairService:
         recording (both already masked)."""
         out = {k: doc.get(k) for k in ("id", "flow", "base", "patched", "state", "lane", "failure", "ops", "count",
                                        "rescues", "proven_runs", "reused", "cost_usd", "touches_publishing",
-                                       "created_at", "updated_at")}
+                                       "approved", "created_at", "updated_at")}
         out["changes"] = describe_ops(doc["ops"])
         out["evidence"] = {"runs": doc.get("runs", [])[-5:], "last_outcome": doc.get("last_outcome"),
                            "pages": len((doc.get("recording") or {}).get("pages") or [])}
@@ -339,12 +355,38 @@ class RepairService:
 # ---------------------------------------------------------------- rules
 
 
-def reusable(doc: dict[str, Any]) -> bool:
+def reusable(doc: dict[str, Any], approved_ok: bool = False) -> bool:
     """A repair the next run of its version may apply on its own: proven by its last run (or accepted
-    or merged since), and, when it touches a step that may publish, accepted by a person."""
+    or merged since), and, when it touches a step that may publish (or adds one), accepted by a person.
+    With the node's rescue_reuse_approved switch on (`approved_ok`), a person's yes to exactly this patch at
+    a rescue of exactly this version covers it too (covered_by_approval); never a rebased or changed one."""
+    proven = doc["state"] in ("proven", "accepted", "merged") and doc.get("last_outcome") == "succeeded_verified"
     if doc.get("touches_publishing"):
-        return doc["state"] == "accepted" and bool((doc.get("decided") or {}).get("person"))
-    return doc["state"] in ("proven", "accepted", "merged") and doc.get("last_outcome") == "succeeded_verified"
+        accepted = doc["state"] == "accepted" and bool((doc.get("decided") or {}).get("person"))
+        return accepted or (proven and covered_by_approval(doc, approved_ok))
+    return proven
+
+
+def covered_by_approval(doc: dict[str, Any], approved_ok: bool) -> bool:
+    """The one check the rescue_reuse_approved switch turns on: the person's yes recorded on the repair was
+    for this very patch (its dedupe key holds the flow, the base version and every operation)."""
+    yes = doc.get("approved") or {}
+    return approved_ok and bool(yes.get("key")) and yes.get("key") == doc.get("key")
+
+
+def _approval(approved: Any, p: Patch, scrub: Scrubber, key: str) -> dict[str, Any] | None:
+    """What a person approved at the run's last fix, kept when it is exactly the patch the repair holds:
+    {key, by, at, approval}. A yes to a patch a later fix then changed covers nothing."""
+    if not isinstance(approved, dict) or not approved.get("ops"):
+        return None
+    try:
+        yes_key = dedupe_key(Patch.model_validate({"flow": p.flow, "base": p.base, "ops": scrub(approved["ops"])}))
+    except (ValueError, PatchRefused):
+        return None
+    if yes_key != key:
+        return None
+    return {"key": key, "by": approved.get("by") or "owner", "at": approved.get("at"),
+            "approval": approved.get("approval")}
 
 
 def touches_input(definition: FlowDefinition, ops: list[Any]) -> bool:

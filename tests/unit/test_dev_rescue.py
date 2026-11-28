@@ -131,17 +131,28 @@ async def test_scenario_1_a_popup_is_dismissed_proven_and_reused(tmp_path):
         close = brief["blocking"]["close"]["ref"]
         looked = await agent.call("browser_inspect", on=LANE, ref=close)
         assert "Reject all" in json.dumps(looked), looked
-        done = await agent.fix(run["id"], kind="dismiss", ref=close)
+        out = await agent.fix(run["id"], kind="dismiss", ref=close)
+        # review R1: the click a dismiss adds may publish, so a person says yes first, then the run presses it
+        assert out["status"] == "waiting_approval", out
+        assert site(node).state["popup"] and posts(node) == []
+        await panel.approve(out["approval_id"])
+        done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
         assert done["status"] == "succeeded_verified", done
         assert posts(node) == ["one"]
         (row,) = (await agent.call("flow_repairs", flow=FLOW))["repairs"]
         repair = await agent.call("flow_repair_get", id=row["id"])
         assert repair["state"] == "proven" and [op["op"] for op in repair["ops"]] == ["add_interruption"]
-        site(node).state["popup"] = True  # the next run of the same version: no wait, no model
+        assert repair["approved"]["key"]  # what the person said yes to, kept with the repair
+        site(node).state["popup"] = True  # the next run of the same version: by default it asks again
         again = await agent.run(panel, "two")
+        assert again["status"] == "waiting_rescue", again
+        await agent.fix(again["id"], kind="give_up", reason="checked the default")
+        node.runtime.require("config").rescue_reuse_approved = True  # the owner lets that yes cover reuse
+        site(node).state["popup"] = True
+        again = await agent.run(panel, "three")
         assert again["status"] == "succeeded_verified", again
         assert again["rescue"] == {"fixes": ["reuse"], "ops": 1}  # the proven repair, applied with no wait
-        assert posts(node) == ["one", "two"]
+        assert posts(node) == ["one", "three"]
         no_screenshot(agent)
 
 

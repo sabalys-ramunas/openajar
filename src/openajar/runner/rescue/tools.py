@@ -230,12 +230,15 @@ async def run_rescue(ctx: ToolContext, *, id: str, kind: str, ref: str | None = 
             return runner.describe(run, steps=False)
         out = await _fix(ctx, runner, run, kind, {"ref": ref, "locator": locator, "keep_old": keep_old, "when": when,
                                                   "name": name, "steps": steps, "recorded": recorded})
+    ignored = fixes.dropped(steps) if kind == "insert" and isinstance(steps, list) else []
+    note = {"ignored": ignored, "ignored_why": "a step you add carries only where it acts and how long it waits; "
+                                             "what it means (publishes, writes, a label) is the flow's"} if ignored else {}
     if out is not None:
-        return out
+        return {**out, **note}
     run = runner.get(run.id)
     if run.status == RunStatus.QUEUED and wait_seconds > 0:
         run = await runner.wait(run.id, min(float(wait_seconds), MAX_WAIT_S))
-    return label_brief(ctx, runner.describe(run, steps=False))
+    return {**label_brief(ctx, runner.describe(run, steps=False)), **note}
 
 
 async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any]) -> dict[str, Any] | None:
@@ -256,28 +259,31 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
         page, text = await _on_lane(runner, run, checks)
         page = runner._scrubber(run)(page)
         fix = {"kind": kind, "by": getattr(ctx.principal, "id", None), "at": runner.clock.now().isoformat()}
+        done = _recorded_done(fx, path, kind, args, ops)
         if checked.asks_person:
             summary, card = _card(run, kind, fx, checks, runner._scrubber(run)(text))
             approval_id = await _ask_person(ctx, runner, run, summary, card, ops, checked.why_person)
-            runner.park_fix(run, {"ops": ops, "fix": fix, "path": path, "card": card, "interruption": interruption},
-                            approval_id, page=page)
+            runner.park_fix(run, {"ops": ops, "fix": fix, "path": path, "card": card, "interruption": interruption,
+                                  "done": done}, approval_id, page=page)
             return {**runner.describe(run, steps=False), "message": (
                 f"This fix waits for a person's yes ({checked.why_person}). The run goes on by itself once approved; "
                 "check back with run_status.")}
-        if interruption is not None:
-            await runner.run_interruption_now(run, interruption)
     except FixRefused as e:
         runner.refuse_fix(run, e.message)
         return {**runner.describe(run, steps=False), "refused": e.message,
                 "tries_left": int((run.rescue or {}).get("tries_left") or 0)}
-    done = []
-    if kind == "insert" and args.get("recorded"):  # the rescuer did these on the page already
-        have = len(fx.step.before or [])
-        done = [f"{path}.before.{have + i}" for i in range(len(ops[0]["steps"]))]
     runner.accept_fix(run, ops, fix, page=page, done=done)
     if checked.warnings:
         ctx.trace("run_rescue", run_id=run.id, fix=kind, warnings=checked.warnings[:5])
     return None
+
+
+def _recorded_done(fx: Fixing, path: str, kind: str, args: dict[str, Any], ops: list[dict[str, Any]]) -> list[str]:
+    """The journal paths of a recorded insert's steps: the rescuer did them on the page already."""
+    if kind != "insert" or not args.get("recorded"):
+        return []
+    have = len(fx.step.before or [])
+    return [f"{path}.before.{have + i}" for i in range(len(ops[0]["steps"]))]
 
 
 def tool_specs(runtime: Any) -> list[ToolSpec]:

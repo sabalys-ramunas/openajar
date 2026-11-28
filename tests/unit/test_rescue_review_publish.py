@@ -114,9 +114,6 @@ async def test_r1_an_inserted_click_on_another_element_waits_for_a_person(tmp_pa
     assert h.site.state["delete"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="R2: an agent's inserted step may carry publishes: false, and on an owner's "
-                                       "flow that reads as the owner's word, so a click on anything goes on with no "
-                                       "person on a flow the owner rated draft")
 async def test_r2_an_agent_cannot_vouch_publishes_false_on_an_owners_flow(tmp_path):
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
     # the owner's draft flow: it fills the composer (the owner vouched the fill publishes nothing) and waits
@@ -200,9 +197,6 @@ async def test_r4_the_commit_after_an_approved_fix_posts_the_flows_text_not_what
     assert done.status == RunStatus.SUCCEEDED_VERIFIED
 
 
-@pytest.mark.xfail(strict=True, reason="R11: an inserted press takes any key string, so a fix types characters (or "
-                                       "pastes with Control+V) into the composer before the commit, with no person "
-                                       "on a flow that already commits; section 2 says a fix never enters text")
 @pytest.mark.parametrize("key", ["x", "Control+V", "Shift+Insert"])
 def test_r11_an_inserted_press_cannot_type_or_paste(key):
     from openajar.runner.flows import parse_definition

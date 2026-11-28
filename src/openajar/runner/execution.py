@@ -210,6 +210,9 @@ class ExecState:
     # the flow's commit acted (rescue.stop: a run past it is never rescued): a step with writes: true, the
     # connector's commit step, or any step after one of those in the run's order (commit_side)
     committed: bool = False
+    # the input steps that acted in this run, in order: (path, type, may it publish), for the rescue brief and
+    # the card a person decides a fix on (docs/design/rescue.md 4.3)
+    acted_steps: list[tuple[str, str, bool]] = field(default_factory=list)
     trail_outline: str | None = None  # runner.trail: the page's outline after the last step, for the next delta
     rescue_page: tuple[str, dict[str, Any]] | None = None  # runner.trail: the last page a rescued run kept
     _order: dict[str, int] | None = field(default=None, repr=False)
@@ -260,6 +263,19 @@ class ExecState:
         if at is None:
             return False
         return at > self._first_commit  # an interruption met at the commit step itself is before it
+
+    @property
+    def declares_commit(self) -> bool:
+        """Does the flow say which step is its commit (a step with writes: true, or a connector's commit step)?
+        Only then may inputs before the commit act and the run still wait for a rescue (rescue.stop, D1)."""
+        if self.commit_label:
+            return True
+        return any(s.type in ACTION_TYPES and getattr(s, "writes", False) for _, s in iter_steps(self.flow.steps))
+
+    def note_acted(self, step: Any, path: str) -> None:
+        """An input step acted: kept for the brief, which shows the last few (rescue.brief.MAX_ACTED)."""
+        if step.type in ACTION_TYPES and not any(p == path for p, _, _ in self.acted_steps):
+            self.acted_steps.append((path, step.type, self.publishes(step)))
 
     def publishes(self, step: Any) -> bool:
         """An input step that may publish; a connector's commit step always does."""

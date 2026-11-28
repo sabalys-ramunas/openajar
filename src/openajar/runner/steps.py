@@ -53,6 +53,11 @@ MAX_INTERRUPTIONS = 8
 MAX_INTERRUPTION_STEPS = 4
 # what a fix may add: the steps of an interruption and the steps inserted before a step
 FIX_STEP_TYPES = frozenset({"click", "press", "wait_for", "pause"})
+# the keys such a press may send: they move focus, scroll or close, and none of them types a character or
+# pastes (docs/design/rescue.md 2: a fix never enters text). Enter submits, so it counts as publishing as
+# every added press and click does (rescue/patch.py touches_publishing_step)
+ADDED_KEYS = frozenset({"Escape", "Tab", "Shift+Tab", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+                        "PageUp", "PageDown", "Home", "End"})
 # the steps that find an element with their own `locator`, and so take alternates
 LOCATOR_STEP_TYPES = frozenset({"wait_for", "click", "type", "fill", "select", "upload", "press", "scroll_to",
                                 "readback"})
@@ -579,7 +584,7 @@ def may_publish(step: Any, *, owner_saved: bool) -> bool:
 def check_added_steps(steps: list[Any], what: str) -> None:
     """The steps a fix adds (inserted before a step, or an interruption's) only get past something:
     a click, press, wait_for or pause that saves nothing, writes nothing, has no readback and has no
-    steps inserted before it."""
+    steps inserted before it, and a press only of a key that enters no text (ADDED_KEYS)."""
     for i, step in enumerate(steps):
         where = f"{what} {i} ({step.type})"
         if step.type not in FIX_STEP_TYPES:
@@ -591,6 +596,9 @@ def check_added_steps(steps: list[Any], what: str) -> None:
             raise ValueError(f"{where} writes nothing and has no readback: only the flow's own steps prove a run")
         if step.before:
             raise ValueError(f"{where}: an added step inserts nothing before itself")
+        if step.type == "press" and step.key not in ADDED_KEYS:
+            raise ValueError(f"{where}: an added press sends one of {', '.join(sorted(ADDED_KEYS))}, never "
+                             f"{step.key!r}: a key that types a character or pastes would enter text")
 
 
 def locators_of(step: Any) -> list[Locator]:

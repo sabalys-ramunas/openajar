@@ -4,7 +4,7 @@ the switch's order, the connector's breakage only at the end, and the node's set
 from __future__ import annotations
 
 import pytest
-from rescue_support import harness, owner_flow, read_flow
+from rescue_support import harness, owner_flow, post_flow, read_flow
 
 from openajar.core.config import NodeConfig
 from openajar.core.models import RunStatus, Signal
@@ -57,13 +57,21 @@ def test_what_a_rescue_may_answer(tmp_path, failure, outcome, why):
     assert rescuable(failure, _state(h, fv), outcome) is (why is None), why
 
 
-def test_never_after_the_commit_acted_but_inputs_before_it_do_not_block(tmp_path):
+def test_never_after_the_commit_acted_but_inputs_before_a_declared_commit_do_not_block(tmp_path):
+    """D1 as narrowed by the review (R1): inputs before the commit do not block a rescue only on a flow that
+    declares its commit (writes: true, or a connector's commit step). On a flow that declares none, any input
+    that may publish and acted blocks it, as before D1: nothing says which click posted."""
     h = harness(tmp_path)
-    fv = owner_flow(h, read_flow())
+    fv = owner_flow(h, read_flow())  # declares no commit
+    post = owner_flow(h, post_flow(params={"type": "object", "properties": {
+        "topic": {"type": "string"}, "text": {"type": "string"}}}))
+    # post_flow's Post click has writes: true
     partial = Outcome("finish", RunStatus.PARTIAL)
-    assert not rescuable(_failure(), _state(h, fv, acted=1, writes_done=1, committed=True), partial)
+    assert not rescuable(_failure(), _state(h, post, acted=1, writes_done=1, committed=True), partial)
     assert not rescuable(_failure(), _state(h, fv, committed=True), FAILED)
-    assert rescuable(_failure(), _state(h, fv, acted=1), partial)  # a fill before the commit acted
+    assert rescuable(_failure(), _state(h, post, acted=1), partial)  # a fill before the declared commit acted
+    assert not rescuable(_failure(), _state(h, fv, acted=1), partial)  # an input acted, and no commit declared
+    assert rescuable(_failure(), _state(h, fv, acted=0), FAILED)  # inputs the owner vouched never count
 
 
 def test_alternates_and_interruptions_must_have_been_tried(tmp_path):

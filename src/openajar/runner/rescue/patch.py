@@ -432,14 +432,35 @@ def _same_before(a: dict[str, Any], b: dict[str, Any], path: str) -> None:
                                                "click, press, wait_for and pause")
 
 
+def added_publishing_step(definition: FlowDefinition, op: Any) -> bool:
+    """Does this operation add a step that may publish (an inserted click or press, or one inside a new
+    interruption)? Every added input step may: its marks come from no owner (a rescuer's `publishes` is
+    never kept, rescue/fixes.py), and nothing at the request level stops a plain flow's click from
+    publishing (docs/design/rescue.md 13, D2). The one exception is a compiled connector flow, whose run
+    the lane's egress guard holds to its one declared commit request (node.egress.FlowCommit): there the
+    node marks an added click "publishes": false, and that mark holds."""
+    if isinstance(op, InsertSteps):
+        added = op.steps
+    elif isinstance(op, AddInterruption):
+        added = op.interruption.steps
+    else:
+        return False
+    connector = definition.connector is not None
+    return any(s.type in ACTION_TYPES and not (connector and getattr(s, "publishes", None) is False) for s in added)
+
+
 def touches_publishing_step(definition: FlowDefinition, patch: Patch | Sequence[Any], owner_saved: bool) -> bool:
     """Whether a person has to say yes before a run goes on under this patch: one of its operations
     addresses a step that may publish (steps.may_publish: an input step, unless the owner marked it
     "publishes": false), whether it changes that step's locator or inserts steps right before it, or
-    addresses an inserted step that may publish. An interruption or an inserted input step on a flow
-    that publishes nothing yet raises its effect instead: see raises_effect."""
+    addresses an inserted step that may publish, or it adds a step that may publish (an inserted click
+    or press, an interruption's: added_publishing_step), whatever the flow's effect already is. The
+    reuse of a proven repair and the node's own accept read the same answer (rescue/waiting.py,
+    rescue/repairs.py)."""
     ops = patch.ops if isinstance(patch, Patch) else parse_ops(patch)
     for n, op in enumerate(ops):
+        if added_publishing_step(definition, op):
+            return True
         path = getattr(op, "path", None)
         if path is None:
             continue

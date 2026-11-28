@@ -29,16 +29,22 @@ from openajar.runner.flows import lint
 from openajar.runner.rescue.brief import fixes_for
 from openajar.runner.rescue.patch import (
     PatchRefused,
+    added_publishing_step,
     apply,
     parse_ops,
     raises_effect,
     touches_publishing_step,
 )
-from openajar.runner.steps import step_at
+from openajar.runner.steps import FIX_STEP_TYPES, step_at
 
 KINDS = ("relocate", "dismiss", "insert", "remove", "give_up")
 RECORDED_TYPES = {"click": "click", "press": "press"}  # what a recorded act becomes; a scroll is left out
 NAME_CHARS = 60
+# the fields a rescuer may give on a step it adds: where it acts and how long it waits, nothing that says
+# what the step means. `publishes`, `writes`, `readback`, `save_as`, `idempotent`, `label` (a connector's
+# commit step is known by its label) and `alternates` never come from the rescuer: they are dropped, so an
+# added click is rated as any click (docs/design/rescue.md 2: an agent never lowers a flow below its steps)
+ADDED_FIELDS = frozenset({"type", "locator", "key", "state", "timeout_ms", "min_ms", "max_ms"})
 
 
 class FixRefused(Exception):
@@ -113,15 +119,29 @@ def ops_for(kind: str, fx: Fixing, *, locator: Locator | None = None, keep_old: 
         if not steps:
             raise FixRefused("insert needs steps (click, press, wait_for, pause), or recorded: true after you acted "
                              "on the browser with browser_act")
-        return [{"op": "insert_steps", "path": _insert_path(fx), "steps": [_marked(fx, s) for s in steps]}]
+        for i, step in enumerate(steps):
+            if step.get("type") not in FIX_STEP_TYPES:
+                raise FixRefused(f"inserted step {i} is a {step.get('type')}: only click, press, wait_for and pause "
+                                 "can be added, so a fix never enters text, uploads, leaves the page or reads")
+        return [{"op": "insert_steps", "path": _insert_path(fx), "steps": [_marked(fx, added(s)) for s in steps]}]
     return [{"op": "remove_step", "path": fx.static}]
+
+
+def added(step: dict[str, Any]) -> dict[str, Any]:
+    """A step a rescuer gives, with only the fields it may give (ADDED_FIELDS)."""
+    return {k: v for k, v in step.items() if k in ADDED_FIELDS}
+
+
+def dropped(steps: list[dict[str, Any]] | None) -> list[str]:
+    """The fields of a rescuer's steps that `added` leaves out, to tell it so."""
+    return sorted({k for s in steps or [] if isinstance(s, dict) for k in s if k not in ADDED_FIELDS | {"ref"}})
 
 
 def _marked(fx: Fixing, step: dict[str, Any]) -> dict[str, Any]:
     """A click or press a fix adds to a connector flow publishes nothing: only the connector's commit step
     publishes (its lint's rule), and the lane's egress guard holds the run's page to the one commit request
     it declared (node.egress.FlowCommit), so an added click cannot publish anything else."""
-    if fx.connector and step.get("type") in ("click", "press") and "publishes" not in step:
+    if fx.connector and step.get("type") in ("click", "press"):
         return {**step, "publishes": False}
     return step
 
@@ -172,10 +192,13 @@ def check(fx: Fixing, ops: list[dict[str, Any]], *, secret: Any = None) -> Check
                 raise FixRefused("the fix holds a value from the vault, and a flow never holds a secret")
     effect = after.effective_effect(owner_saved=fx.owner_saved)[0]
     why = None
-    if touches_publishing_step(fx.current, ops, fx.owner_saved) or _touches_commit(fx, ops):
+    adds = any(added_publishing_step(fx.current, op) for op in parse_ops(ops))
+    if not adds and (touches_publishing_step(fx.current, ops, fx.owner_saved) or _touches_commit(fx, ops)):
         why = f"it changes step {fx.path}, which may publish"
     elif (raised := raises_effect(fx.current, after, owner_saved=fx.owner_saved)) is not None:
         why = f"it raises what the run may do to {raised}"
+    elif adds:
+        why = "it adds a click or a key press, and a step a fix adds may publish"
     return Checked(ops=ops, definition=after, effect=effect, asks_person=why is not None, why_person=why,
                    warnings=lint(after, effect=effect))
 

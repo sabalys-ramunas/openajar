@@ -43,15 +43,29 @@ async def fix(h, run_id, ctx=None, **kw):
 
 
 def commit_read_flow(**over):
-    """read_flow declared commit: an interruption's click raises nothing, so a dismiss needs no person."""
+    """read_flow declared commit: an interruption's click raises nothing. Since the review (R1) a click a fix
+    adds asks a person all the same, on any flow (`yes`)."""
     return read_flow(effect="commit", **over)
+
+
+async def yes(h, approvals, out, *, run_after=True):
+    """A person says yes to a fix that waits for one (review R1: a fix that adds a click or a press asks a
+    person on every flow but a connector's), and the run goes on: the run as it is after."""
+    assert out["status"] == "waiting_approval", out
+    approvals.set(out["approval_id"], "approved")
+    await h.runner.poll_approvals()
+    if not run_after:
+        return None
+    await h.runner.run_until_idle()
+    return h.runner.describe(h.runner.get(out["id"]))
 
 
 # ---------------------------------------------------------------- scenario 1: a popup
 
 
 async def test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told(tmp_path):
-    h = harness(tmp_path)
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
     ended = []
     h.runner.rescue_hooks.on_rescued_run_end = lambda run, patch, outcome, brief, pages, *, by: ended.append(
         {"run": run, "patch": patch, "outcome": outcome, "brief": brief, "pages": pages, "by": by})
@@ -61,9 +75,14 @@ async def test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told(tmp_p
     assert brief["blocking"]["text"] == 'dialog "Cookies"' and brief["step"]["path"] == "1"
     assert h.store.get_recording(LANE) is not None  # what the rescuer does from now on is recorded
     out = await fix(h, run.id, kind="dismiss", ref=brief["blocking"]["close"]["ref"])
+    assert h.site.state["popup"]  # nothing is pressed before the person's yes
+    out = await yes(h, approvals, out)
     assert out["status"] == "succeeded_verified", out
     done = h.runner.get(run.id)
     assert [op["op"] for op in done.patch["ops"]] == ["add_interruption"]
+    # the press ran inside the run, journaled under the step it was for (review R1: never outside the journal)
+    journal = {s.path: s.status for s in h.store.steps(run.id)}
+    assert journal["1.int0.0"] == "done" and journal["1"] == "done"
     interruption = done.patch["ops"][0]["interruption"]
     assert interruption["when"] == {"role": "dialog", "name": "Cookies"}
     assert interruption["steps"][0]["locator"]["within"] == {"role": "dialog", "name": "Cookies"}
@@ -72,7 +91,8 @@ async def test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told(tmp_p
     assert len(ended) == 1
     call = ended[0]
     assert call["run"].id == run.id and call["outcome"] == "succeeded_verified" and call["patch"] == done.patch
-    assert call["brief"]["step"]["path"] == "1" and call["by"] == {"kind": "caller", "id": "claude-code"}
+    assert call["brief"]["step"]["path"] == "1" and call["by"]["kind"] == "caller"
+    assert call["by"]["id"] == "claude-code"
     assert "Cookies" in call["pages"][0]["outline"] and call["pages"][0]["url"] == f"{SITE}/feed"
     assert call["pages"][1]["after"] == "the fix: dismiss"
     assert all(p.get("after") for p in call["pages"][2:])  # then each page a step led to after the fix (join, B)
@@ -194,7 +214,8 @@ async def test_commit_step_fix_refused_by_the_person_posts_nothing_and_fails(tmp
 
 
 async def test_new_screen_insert_recorded_after_two_acts(tmp_path):
-    h = harness(tmp_path)
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
     fv = owner_flow(h, commit_read_flow())
     h.site.state["screen"] = 2
     run, _brief = await stopped(h, fv.id)
@@ -205,7 +226,7 @@ async def test_new_screen_insert_recorded_after_two_acts(tmp_path):
         await h.driver.click(el)
         h.flows.recorder.observe(LANE, {"action": "click", "locator": {"role": "button", "name": name,
                                                                       "within": {"role": "main", "name": "What's new"}}})
-    out = await fix(h, run.id, kind="insert", recorded=True)
+    out = await yes(h, approvals, await fix(h, run.id, kind="insert", recorded=True))
     assert out["status"] == "succeeded_verified", out
     done = h.runner.get(run.id)
     assert [s["locator"]["name"] for s in done.patch["ops"][0]["steps"]] == ["Continue", "Got it"]
@@ -219,12 +240,13 @@ async def _refs(h):
 
 
 async def test_insert_given_steps_run_before_the_failed_step(tmp_path):
-    h = harness(tmp_path)
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
     fv = owner_flow(h, commit_read_flow())
     h.site.state["screen"] = 1  # one "Got it" screen, there every time
     run, brief = await stopped(h, fv.id)
     ref = next(c["ref"] for c in brief["candidates"] if "Got it" in c["text"])
-    out = await fix(h, run.id, kind="insert", steps=[{"type": "click", "ref": ref}])
+    out = await yes(h, approvals, await fix(h, run.id, kind="insert", steps=[{"type": "click", "ref": ref}]))
     assert out["status"] == "succeeded_verified", out
     assert {s.path: s.status for s in h.store.steps(run.id)}["1.before.0"] == "done"
 
@@ -443,7 +465,8 @@ async def test_a_restart_keeps_a_waiting_run_waiting_with_its_deadline(tmp_path)
 
 
 async def test_a_restart_in_the_middle_of_an_inserted_step_resumes_by_the_journal(tmp_path):
-    h = harness(tmp_path)
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
     fv = owner_flow(h, commit_read_flow())
     h.site.state["screen"] = 1
     run, brief = await stopped(h, fv.id)
@@ -456,9 +479,10 @@ async def test_a_restart_in_the_middle_of_an_inserted_step_resumes_by_the_journa
 
     h.driver.hooks.append(crash)
     ref = next(c["ref"] for c in brief["candidates"] if "Got it" in c["text"])
-    await fix(h, run.id, kind="insert",
-                     steps=[{"type": "wait_for", "state": "visible", "locator": {"role": "heading"}},
-                            {"type": "click", "ref": ref}], wait_seconds=0)
+    out = await fix(h, run.id, kind="insert",
+                    steps=[{"type": "wait_for", "state": "visible", "locator": {"role": "heading"}},
+                           {"type": "click", "ref": ref}], wait_seconds=0)
+    await yes(h, approvals, out, run_after=False)
     started = await h.runner.dispatch_once()
     await asyncio.gather(*started, return_exceptions=True)
     assert {s.path: s.status for s in h.store.steps(run.id)}["1.before.1"] == "started"
@@ -468,7 +492,8 @@ async def test_a_restart_in_the_middle_of_an_inserted_step_resumes_by_the_journa
 
 
 async def test_a_restart_in_an_idempotent_inserted_step_runs_it_again(tmp_path):
-    h = harness(tmp_path)
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
     fv = owner_flow(h, commit_read_flow())
     h.site.state["screen"] = 1
     run, brief = await stopped(h, fv.id)
@@ -481,9 +506,10 @@ async def test_a_restart_in_an_idempotent_inserted_step_runs_it_again(tmp_path):
 
     h.driver.hooks.append(crash)
     ref = next(c["ref"] for c in brief["candidates"] if "Got it" in c["text"])
-    await fix(h, run.id, kind="insert",
-                     steps=[{"type": "wait_for", "state": "visible", "locator": {"role": "heading"}},
-                            {"type": "click", "ref": ref}], wait_seconds=0)
+    out = await fix(h, run.id, kind="insert",
+                    steps=[{"type": "wait_for", "state": "visible", "locator": {"role": "heading"}},
+                           {"type": "click", "ref": ref}], wait_seconds=0)
+    await yes(h, approvals, out, run_after=False)
     started = await h.runner.dispatch_once()
     await asyncio.gather(*started, return_exceptions=True)
     h2 = harness(tmp_path, site=h.site, clock=h.clock)

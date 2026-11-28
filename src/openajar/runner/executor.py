@@ -336,6 +336,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             state.writes_done += 1
         if f.acted and state.publishes(step):
             state.acted += 1
+        if f.acted:
+            state.note_acted(step, path)
         if f.readback:
             state.readbacks.append(state.unread(state.scrub(f.readback)))
         if not paused:
@@ -396,6 +398,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             state.writes_done += 1
         if result.get("acted") and state.publishes(step):
             state.acted += 1
+        if result.get("acted"):
+            state.note_acted(step, path)
 
     @staticmethod
     def _save_vars(step: Any, path: str, saved: dict[str, Any], state: ExecState) -> None:

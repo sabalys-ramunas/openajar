@@ -84,6 +84,10 @@ class NodeConfig(BaseModel):
     # Repairs (docs/design/rescue.md 5.3): which proven repair of a rescued run the node saves as a new
     # flow version on its own. never, proven_reads (a read or draft flow, no input step changed), proven.
     rescue_accept: str = "proven_reads"
+    # Off: a repair that changes or adds a step that may publish is reused only once a person accepted it
+    # as a new version. On: a person's yes to that very fix at rescue time also covers the next runs of
+    # the same flow version reusing exactly the same patch (never a rebased or changed one).
+    rescue_reuse_approved: bool = False
 
     # Controller channel (docs/PROTOCOL.md), written by `openajar node join`. The node key is
     # secrets/node.key; with controller_url and node_id set, agentosd keeps the channel up.
