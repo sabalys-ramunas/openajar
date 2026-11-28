@@ -124,9 +124,12 @@ class TrailMixin:
     async def _rescued_refresh(self, state: ExecState) -> None:
         assert state.rescue_page is not None and state.journal is not None
         url, outline = await _page_now(state, {})
-        if not outline:
-            return
         key, page = state.rescue_page
+        if not outline:  # still between two documents: keep the address the browser is at, read it again later
+            if url and url != page["url"]:
+                state.rescue_page = (key, {**page, "url": url})
+                state.journal.store.put_step_state(state.run.id, key, state.rescue_page[1])
+            return
         page = {**page, "url": url or page["url"], "outline": outline}
         state.rescue_page, state.rescue_fresh = (key, page), True
         state.journal.store.put_step_state(state.run.id, key, page)
@@ -158,17 +161,17 @@ async def _page_now(state: ExecState, result: dict[str, Any]) -> tuple[str, str]
 
 
 def flow_css(state: ExecState) -> list[str]:
-    """The CSS selectors the flow's locators use (primary, alternates, anchors, an inline readback's, an
-    interruption's `when`), as this run renders them: what a recording must mark for its replay to find."""
+    """The CSS selectors the flow's locators use (primary, alternates, anchors, an inline readback's, a branch's
+    condition, an interruption's `when`), as this run renders them: what a recording must mark for its replay to find."""
     from openajar.core.template import TemplateError
     from openajar.runner.steps import locators_of
 
     roots: list[Any] = [i.when for i in state.flow.interruptions or []]
     for _, step in state.flow.all_steps():
         roots += locators_of(step)
-        rb = getattr(step, "readback", None)
-        if rb is not None and getattr(rb, "locator", None) is not None:
-            roots.append(rb.locator)
+        for check in (getattr(step, "readback", None), getattr(step, "if_", None)):  # an inline readback, a branch
+            if check is not None and getattr(check, "locator", None) is not None:
+                roots.append(check.locator)
     out: dict[str, None] = {}
     for loc in roots:
         while loc is not None:
@@ -183,18 +186,18 @@ def flow_css(state: ExecState) -> list[str]:
 
 async def mark_css(state: ExecState, outline: str) -> str:
     """The outline with `[css=<selector>]` on the line of each element a flow's CSS selector finds on the page
-    now (FlowDriver.css_refs: the outline's ref for it), so a replay of the recording finds it by that CSS as
-    the run did (flowtest.parse_outline). Unchanged when the flow uses no CSS or the driver cannot say."""
+    now (FlowDriver.css_lines), so a replay of the recording finds it by that CSS as the run did
+    (flowtest.parse_outline). Unchanged when the flow uses no CSS or the driver cannot say."""
     selectors = flow_css(state)
-    finder = getattr(state.driver, "css_refs", None)
-    if not selectors or finder is None:
+    finder = getattr(state.driver, "css_lines", None)
+    if not selectors or finder is None or not outline:
         return outline
     try:
-        refs: dict[str, str] = await finder(outline, selectors)
+        at: dict[str, int] = await finder(outline, selectors)
     except Exception:
-        log.debug("run %s: no css refs for the recording", state.run.id, exc_info=True)
+        log.debug("run %s: no css lines for the recording", state.run.id, exc_info=True)
         return outline
-    return css_marked(outline, refs)
+    return css_marked(outline, at)
 
 
 def css_flag(selector: str) -> str:
@@ -202,20 +205,25 @@ def css_flag(selector: str) -> str:
     return "css=" + selector.replace("%", "%25").replace("]", "%5D")
 
 
-def css_marked(outline: str, refs: dict[str, str]) -> str:
-    by_ref: dict[str, list[str]] = {}
-    for selector, ref in refs.items():
-        by_ref.setdefault(ref, []).append(selector)
-    if not by_ref:
+def css_marked(outline: str, at: dict[str, int]) -> str:
+    """The outline with each selector's flag on its line (a line index of outline.splitlines()), after the line's
+    other attributes."""
+    by_line: dict[int, list[str]] = {}
+    for selector, i in at.items():
+        by_line.setdefault(i, []).append(selector)
+    if not by_line:
         return outline
-    lines = []
-    for line in outline.splitlines():
-        m = _REF.search(line)
-        ref = m.group(0).strip()[5:-1] if m else None
-        if ref in by_ref:
-            end = m.end()  # type: ignore[union-attr]
-            line = line[:end] + "".join(f" [{css_flag(c)}]" for c in by_ref[ref]) + line[end:]
-        lines.append(line)
+    from openajar.node.snapshot import parse_line
+
+    lines = outline.splitlines()
+    for i, selectors in by_line.items():
+        if not 0 <= i < len(lines):
+            continue
+        line = parse_line(lines[i])
+        end = line.attrs_span[1] if line.attrs_span is not None else None
+        if end is None:  # a text line: it becomes a text element that carries the flag
+            continue
+        lines[i] = lines[i][:end] + "".join(f" [{css_flag(c)}]" for c in selectors) + lines[i][end:]
     return "\n".join(lines) + ("\n" if outline.endswith("\n") else "")
 
 

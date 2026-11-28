@@ -68,6 +68,7 @@ FORMAT: Literal[1] = 1
 OWNER = Principal(kind="human", id="owner", owner="owner")  # the test saves the flow as the owner would
 # outline attributes that are an ARIA state of the element (`[pressed]` is aria-pressed="true")
 STATES = frozenset({"pressed", "checked", "expanded", "selected", "disabled", "required", "busy", "invalid"})
+LIVE_STATES = frozenset({"disabled", "checked"})  # a lane reads these as attributes too: `checked`, `disabled`
 DROPPED = frozenset({"ref", "cursor", "box", "active"})  # where the element sits, not what it is
 VALUE_ROLES = frozenset({"textbox", "searchbox", "combobox", "spinbutton"})  # `: text` after these is the value
 # roles whose accessible name is their own text: a link's words are on the page, and in its parent's text
@@ -182,8 +183,8 @@ def _attrs(flags: tuple[str, ...]) -> dict[str, str]:
             continue
         if key in STATES:
             out[f"aria-{key}"] = value if sep else "true"
-            if key == "disabled":
-                out["disabled"] = value if sep else "true"
+            if key in LIVE_STATES:  # what a lane reads as the element's live property (FlowDriver.read_state)
+                out[key] = value if sep else "true"
         else:
             out[key] = value if sep else "true"
     return out

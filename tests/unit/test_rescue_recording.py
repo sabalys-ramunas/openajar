@@ -150,7 +150,7 @@ async def test_the_recording_holds_the_page_a_link_led_to_and_what_a_css_step_fi
 def test_a_css_mark_survives_a_selector_with_brackets_and_reads_back_as_the_selector():
     outline = '- main [ref=e1]:\n  - button "Add" [ref=e2]\n  - paragraph [ref=e3]: 1 item\n'
     css = '[data-test="add-to-cart"]'
-    marked = css_marked(outline, {css: "e2", "#count": "e3"})
+    marked = css_marked(outline, {css: 1, "#count": 2})  # the lines of button "Add" and of the paragraph
     assert "[css=[data-test=\"add-to-cart\"%5D]" in marked and marked.endswith("\n")
     root = parse_outline(marked)
     button = root.children[0].children[0]
@@ -160,3 +160,74 @@ def test_a_css_mark_survives_a_selector_with_brackets_and_reads_back_as_the_sele
 
 async def _ref(h, ref):
     return h.driver.ref_locator(ref)
+
+
+def login_site() -> FakeSite:
+    """/login: a user name box, a password box found by its id only, and a Login button (its name in `state`)."""
+    site = FakeSite()
+    site.refs = True
+    site.state = {"submit": "Login"}
+
+    def submit(s: FakeSite, el: El, d: FakeDriver) -> str:
+        return f"{SITE}/home" if d.values.get("pw") else f"{SITE}/login"
+
+    def login(s: FakeSite, d: FakeDriver) -> El:
+        return El("document", "Login").add(El("main", "Login").add(
+            El("textbox", "Username Password", key="user"), El("textbox", "", key="pw", css=("#password",)),
+            El("button", s.state["submit"], on_click=submit)))
+
+    site.route(f"{SITE}/login", login)
+    site.route(f"{SITE}/home", lambda s, d: El("document", "Home").add(El("main", "Home").add(El("link", "Logout"))))
+    return site
+
+
+async def test_the_page_at_the_failure_marks_what_a_step_before_it_found_by_css(tmp_path):
+    """Live finding (quotes/login on rescue/round2): the step before the failure typed into `#password`, and the
+    recording's first page, the one at the failure, did not mark it, so the replay could not type there."""
+    site = login_site()
+    h = Harness(tmp_path, site=site, rescue_default="caller", rescue_scheduled="caller")
+    h.runner.rescue_hooks.ref_locator = lambda ctx, lane, ref: _ref(h, ref)
+    flow = {"id": "biz-a.site.login", "lane": LANE, "effect": "read", "domain": "site.example",
+            "params": {"type": "object", "required": ["user", "password"],
+                       "properties": {"user": {"type": "string", "show": True}, "password": {"type": "string"}}},
+            "steps": [{"type": "navigate", "url": f"{SITE}/login"},
+                      {"type": "type", "locator": {"role": "textbox", "name": "Username Password"}, "param": "user",
+                       "publishes": False},
+                      {"type": "type", "locator": {"css": "#password"}, "param": "password", "publishes": False},
+                      {"type": "click", "locator": {"role": "button", "name": "Login"}, "publishes": False},
+                      {"type": "readback", "locator": {"role": "link", "name": "Logout"}, "condition": {"kind": "exists"}}]}
+    fv = h.save(flow, by=OWNER)
+    site.state["submit"] = "Sign in"
+    run = await h.run(fv.id, {"user": "ana", "password": "s3cret-pw"})
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Sign in" in c["text"])
+    await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
+    await h.runner.run_until_idle()
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle()
+    (row,) = h.runtime.require("repairs").list(flow=fv.id)
+    first = row["recording"]["pages"][0]
+    assert f"[{css_flag('#password')}]" in first["outline"] and "s3cret-pw" not in str(row["recording"])
+    case = Case.model_validate(case_for(row, "r.recording.yaml"))
+    recording = Recording.model_validate(row["recording"])
+    passed = await run_case(apply_ops(fv.definition, row["ops"]), case, recording, tmp_path / "new")
+    assert passed.passed, passed.problems
+    assert not (await run_case(fv.definition, case, recording, tmp_path / "old")).passed
+
+
+def test_a_branchs_css_condition_is_marked_too():
+    from types import SimpleNamespace
+
+    from openajar.runner.flows import parse_definition
+    from openajar.runner.trail import flow_css
+
+    flow = parse_definition({
+        "id": "biz-a.site.cart", "lane": LANE, "effect": "read", "domain": "site.example",
+        "params": {"type": "object", "properties": {}},
+        "steps": [{"type": "navigate", "url": f"{SITE}/shop"},
+                  {"type": "branch", "if": {"locator": {"css": "#remove-backpack"}, "condition": {"kind": "exists"}},
+                   "then": [{"type": "click", "locator": {"css": "#remove-backpack"}}]},
+                  {"type": "click", "locator": {"css": "#add-backpack"}},
+                  {"type": "readback", "locator": {"css": ".badge"}, "condition": {"kind": "text", "equals": "1"}}]})
+    state = SimpleNamespace(flow=flow, scope={"vars": {}})
+    assert flow_css(state) == ["#remove-backpack", "#add-backpack", ".badge"]

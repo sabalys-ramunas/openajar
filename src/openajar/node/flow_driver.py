@@ -62,7 +62,14 @@ from openajar.core.driver import (
     ElementState,
     JsonResponse,
 )
-from openajar.core.errors import AgentPaused, HumanInControl, InvalidRequest, PolicyDenied, ServiceUnavailable
+from openajar.core.errors import (
+    AgentPaused,
+    EngineError,
+    HumanInControl,
+    InvalidRequest,
+    PolicyDenied,
+    ServiceUnavailable,
+)
 from openajar.core.locator import Locator
 from openajar.core.models import NavigateResult, Signal, parse_lane_id
 from openajar.core.text import first_line
@@ -130,7 +137,6 @@ MAX_ATTRS = 80
 DWELL_MS = (600, 1500)       # a look at a freshly loaded page before acting on it
 OUTLINE_MAX_CHARS = 400_000  # a site API's discovery reads a whole page; no model reads this
 MAX_ANCHOR_DEPTH = 3
-MAX_CSS_MARKS = 12          # selectors a rescued run's recording marks on one page (css_refs)
 # what an extract looks at, far above any max_items: past this a page only costs the node time
 MAX_EXTRACT_MATCHES = 5000
 MAX_EXTRACT_CHARS = 1_000_000  # of paths and attribute values, because a deep page has long paths
@@ -352,8 +358,15 @@ class PlaywrightFlowDriver:
         return self.page.url
 
     async def outline(self) -> str:
+        """The page's outline. A page between two documents (a link's navigation that landed after the click
+        returned) is read once it has loaded, and once more when the first read met the old document going."""
         self._check_gate()
-        return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+        await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+        try:
+            return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+        except EngineError:
+            await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+            return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
 
     async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
         """What is on top at `locator`'s element (when it resolves to one) or at the page's centre: an overlay
@@ -379,27 +392,12 @@ class PlaywrightFlowDriver:
                     return n.ref
         return None
 
-    async def css_refs(self, outline: str, selectors: list[str]) -> dict[str, str]:
-        """For a rescued run's recording (runner.trail.mark_css): the outline's ref of the one element each CSS
-        selector finds, among the outline's nodes of that element's role, reading at most 8 a selector."""
-        from openajar.node.locate import Outline
+    async def css_lines(self, outline: str, selectors: list[str]) -> dict[str, int]:
+        """For a rescued run's recording (runner.trail.mark_css): the outline's line of the one element each CSS
+        selector finds (openajar.node.flow_css). Read only."""
+        from openajar.node.flow_css import css_lines
 
-        page = Outline.parse(outline)
-        out: dict[str, str] = {}
-        for css in selectors[:MAX_CSS_MARKS]:
-            with suppress(Exception):
-                target = self.page.locator("css=" + css)
-                if await target.count() != 1:
-                    continue
-                path = await target.evaluate(PATH_JS, timeout=3000)
-                role = str(await target.evaluate(ROLE_JS, timeout=3000) or "")
-                text = " ".join(str(await target.text_content(timeout=3000) or "").split())[:200]
-                for n in _likely_nodes(page, role, text):
-                    node = self.page.locator(f"aria-ref={n.ref}")
-                    if await node.count() == 1 and await node.evaluate(PATH_JS, timeout=3000) == path:
-                        out[css] = n.ref
-                        break
-        return out
+        return await css_lines(self.page, outline, selectors)
 
     async def _cover(self, locator: Locator | None) -> dict[str, Any] | None:
         from openajar.node.locate import CLOSE_WORDS
@@ -818,17 +816,6 @@ def inbox_dir(runtime: Any, lane_id: str) -> Path:
     if cfg is not None and hasattr(cfg, "lane_dir"):
         return cfg.lane_dir(lane_id) / "files" / "inbox"
     return default_inbox(lane_id)
-
-
-def _likely_nodes(page: Any, role: str, text: str) -> list[Any]:
-    """The outline's nodes most likely to be an element of this role and text, at most 8: the same role and
-    words first, then the same role, then the same words."""
-    def score(n: Any) -> int:
-        words = " ".join(x for x in (n.name, n.text) if x)
-        return (2 if role and n.role == role else 0) + (1 if words and text and (words in text or text in words) else 0)
-
-    ranked = sorted((n for n in page.nodes if n.ref and score(n)), key=lambda n: (-score(n), n.index))
-    return ranked[:8]
 
 
 _REF_PREFIXES = ("files:", "file:", "inbox:", "inbox/")
