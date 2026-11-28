@@ -1230,7 +1230,7 @@ List the repairs rescued runs left: each is a patch against one flow version (a 
 
 Toolset: `flows`. Effect: `read`. Needs the `runner` service.
 
-Run a saved flow by id (for example 'biz-a.instagram.post') with typed params. Replays with no model. `on` picks the browser when the flow's browser is a pattern. Waits up to wait_seconds and returns the run with an honest status: succeeded_verified (every readback of the target's own state passed), succeeded_unverified, partial or failed, with the failing step, locator, expected vs found and a screenshot ref. Pass an idempotency_key to make retries safe. `not_before` (an ISO 8601 time with a timezone) queues the run for a slot: a commit that asks first (Ask me first on, or after untrusted text) asks the owner now, and an approved run waits for its slot. A run whose step no longer finds its element may stop and wait (status waiting_rescue, with a small `rescue` brief) for run_rescue: `rescue` off turns that off, caller (the default) waits for you, pilot for the node's own pilot. `trail` keeps what each step changed on the page, for run_trail.
+Run a saved flow by id (for example 'biz-a.instagram.post') with typed params. Replays with no model. `on` picks the browser when the flow's browser is a pattern. Waits up to wait_seconds and returns the run with an honest status: succeeded_verified (every readback of the target's own state passed), succeeded_unverified, partial or failed, with the failing step, locator, expected vs found and a screenshot ref. Pass an idempotency_key to make retries safe. `not_before` (an ISO 8601 time with a timezone) queues the run for a slot: a commit that asks first (Ask me first on, or after untrusted text) asks the owner now, and an approved run waits for its slot. A run whose step no longer finds its element may stop and wait (status waiting_rescue, with a small `rescue` brief) for run_rescue: `rescue` off turns that off, caller (the default) waits for you, pilot for the node's own pilot. `trail` keeps what each step changed on the page, for run_trail. `accounts` runs it once per account on this machine (a list of browsers, or a pattern like '*/linkedin'), each as itself with its own pace and holds, `per_account` giving one account its own params; it returns one result per account under one id for run_status and run_cancel, `parallel` at most that many at once.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1243,6 +1243,9 @@ Run a saved flow by id (for example 'biz-a.instagram.post') with typed params. R
 | `not_before` | `str \| None` | no (default None) |  |
 | `rescue` | `'off' \| 'caller' \| 'pilot' \| None` | no (default None) |  |
 | `trail` | `bool` | no (default False) |  |
+| `accounts` | `list[str] \| str \| None` | no (default None) |  |
+| `per_account` | `dict \| None` | no (default None) |  |
+| `parallel` | `int \| None` | no (default None) |  |
 
 ## flow_save
 
@@ -1670,7 +1673,7 @@ Call this before you work for a profile: who the work is for and what the rules 
 
 Toolset: `flows`. Effect: `draft`. Needs the `runner` service.
 
-Cancel a queued, waiting or running run. A running flow stops at its next step.
+Cancel a queued, waiting or running run. A running flow stops at its next step. A fan-out's id cancels every account's run that has not finished.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

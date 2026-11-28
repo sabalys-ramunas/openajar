@@ -163,6 +163,7 @@ carries one of these codes:
 | [`resources_low`](#resources_low) | The node is short of memory or disk, so the browser was not started. | yes, after 60 s |
 | [`restore_failed`](#restore_failed) | The environment could not be resumed from its save. The save is untouched, and its new machine was deleted. | no |
 | [`rollback_refused`](#rollback_refused) | A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, so the rollback changed nothing. | no |
+| [`same_content`](#same_content) | A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated. | no |
 | [`sandbox_error`](#sandbox_error) | A terminal's or service's sandbox could not be set up or failed. | no |
 | [`save_failed`](#save_failed) | Saving the environment did not finish: its machine did not answer, its disk was full, or the snapshot failed. Nothing was deleted: the machine is kept and still bills, and the owner was told. | no |
 | [`save_limit`](#save_limit) | The save would pass this node's limit for saves (max_saves_gb, 5 GB of file parts by default), even after the oldest saves of the title were removed. | no |
@@ -1630,6 +1631,15 @@ A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, s
 - **You:** Nothing to fix on the node: the agent finishes or aborts what git is in the middle of.
 - **Retry:** no
 - **Raised by:** `openajar.environments.errors.RollbackRefused`
+
+## same_content
+
+A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated.
+
+- **Agent:** Do not post it again from another account or another way. Give each account its own words and its own pictures (per_account), or post from one account only.
+- **You:** Write each account's post in its own words, with its own pictures, then run it again.
+- **Retry:** no
+- **Raised by:** `openajar.runner.same_content.SameContent`
 
 ## sandbox_error
 

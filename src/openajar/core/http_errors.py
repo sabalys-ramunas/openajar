@@ -67,7 +67,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "mail_daily_limit": 403, "mail_suppressed": 403, "memory_refused": 403, "method_unavailable": 403,
     "not_a_read": 403, "out_of_scope": 403, "owner_only": 403, "owner_trust_required": 403,
     "passkey_invalid": 403, "pilot_lane_uncovered": 403, "pilot_refused": 403,
-    "plugin_person_only": 403, "privacy": 403, "proof_too_weak": 403, "publish_unbound": 403,
+    "plugin_person_only": 403, "privacy": 403, "proof_too_weak": 403, "publish_unbound": 403, "same_content": 403,
     "trust_too_low": 403, "type_not_allowed": 403, "url_outside_domain": 403,
     "use_a_list": 403, "vault_code_refused": 403, "vault_denied": 403, "vault_wrong_passphrase": 403,
     # 404: it is not there (any more)
