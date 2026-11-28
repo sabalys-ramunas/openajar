@@ -84,6 +84,17 @@ def started_by_schedule(run: Run) -> bool:
     return False
 
 
+UNATTENDED_TRIGGERS = frozenset({"watch", "webhook", "event", "workflow", "agenda"})
+
+
+def unattended(run: Run) -> bool:
+    """Did something start this run that no caller waits on to answer it: a schedule (started_by_schedule),
+    a watch, a webhook, an event route, a workflow's step or an agenda entry? Such a run takes the node's
+    rescue_scheduled mode (rescue/waiting.py), never caller: nobody would send run_rescue (review R7). Read
+    from the trigger only, as started_by_schedule is."""
+    return started_by_schedule(run) or (run.trigger or {}).get("kind") in UNATTENDED_TRIGGERS
+
+
 def bind_workflow(ctx: Any, run: Run) -> None:
     """A step of a workflow reads the workflow's own switch too, and the overlay reads what filled
     its inputs. Both can only make the call ask; neither can make it ask less. A run a schedule

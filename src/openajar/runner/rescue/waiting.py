@@ -9,7 +9,8 @@ deadline, the tries left and the error the run ends with if nobody fixes it.
 
 The switch, resolved in this order: the `flow_run` argument or the schedule's setting (both kept as
 `run.rescue["asked"]` when the run is queued), the flow's `rescue` field, the node's default
-(`rescue_default` for a run an agent or a person started, `rescue_scheduled` for one a schedule started).
+(`rescue_default` for a run an agent or a person started, `rescue_scheduled` for one nobody waits on: a
+schedule, a watch, a webhook, an event route, a workflow's step or an agenda entry, run_rules.unattended).
 
 - `off`: today's behaviour.
 - `caller`: the run waits for run_rescue from a grant that reaches its lane, until `rescue_timeout_s`.
@@ -61,7 +62,7 @@ from openajar.runner.records import Run
 from openajar.runner.rescue import brief as briefs
 from openajar.runner.rescue.patch import PatchRefused, apply, raises_effect, touches_publishing_step
 from openajar.runner.rescue.stop import MODES, patched
-from openajar.runner.run_rules import started_by_schedule
+from openajar.runner.run_rules import unattended
 from openajar.runner.steps import static_path
 from openajar.runner.util import Clock, parse_dt
 
@@ -156,7 +157,7 @@ class RescueMixin:
             field = None
         if field in MODES:
             return field
-        return self.rescue_scheduled if started_by_schedule(run) else self.rescue_default
+        return self.rescue_scheduled if unattended(run) else self.rescue_default
 
     def rescue_allowed(self, run: Run) -> bool:
         """The executor's gate: rescue is on for this run and it has stops left."""

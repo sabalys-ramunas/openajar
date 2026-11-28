@@ -344,6 +344,14 @@ class FiringMixin:
             out["finished"] += self._run_finished(run)
             return
         end, now = e.when.not_after, self.clock.now()
+        if end is not None and now > end and run.status == RunStatus.WAITING_RESCUE:
+            err = run.error or {}
+            why = f"{err.get('code', 'failed')}: {err.get('message', '')}".strip(": ")
+            # the entry first, with what the run would have ended in: its cancel then leaves the entry as is
+            out["finished"] += self._finish(e, EntryState.FAILED, clip_text(
+                f"its window closed while its run waited for a fix at a broken step ({why})", 300))
+            await self.runner.cancel(run.id, by="agenda")
+            return
         if end is not None and now > end and run.status in (RunStatus.QUEUED, RunStatus.WAITING_APPROVAL):
             why = (run.error or {}).get("message") if run.status == RunStatus.QUEUED else "nobody approved its run"
             # the entry first: the cancelled run's finish hook then leaves it as skipped

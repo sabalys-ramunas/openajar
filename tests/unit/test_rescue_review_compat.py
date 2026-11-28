@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
 from openajar.core.models import RunStatus
 from openajar.events.targets import Targets
 
@@ -24,9 +22,6 @@ def test_r7_control_a_failed_run_is_retried_by_its_event_route():
     assert _targets(run)._poll_flow("run_1").kind == "retry"
 
 
-@pytest.mark.xfail(strict=True, reason="R7: an event route's delivery reads a run waiting for a rescue as finished "
-                                       "(done), so when the rescue later expires and the run fails, the delivery is "
-                                       "never retried as it was before rescue existed")
 def test_r7_a_run_waiting_for_a_rescue_is_still_going_for_its_event_route():
     run = SimpleNamespace(status=RunStatus.WAITING_RESCUE, error={"code": "element_not_found", "message": "no Post"})
     assert _targets(run)._poll_flow("run_1") is None

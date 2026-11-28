@@ -170,3 +170,20 @@ def test_the_brief_holds_no_vault_value(tmp_path):
     scrub = Scrubber({"topic": "autumn"}, extra=lambda t: t.replace("s3cret", "(vault)"))
     out = capped(scrub({"candidates": [{"ref": "e1", "text": 'button "s3cret autumn"', "why": "x"}], "error": {}}))
     assert out["candidates"][0]["text"] == 'button "(vault) ${topic}"'
+
+
+@pytest.mark.parametrize("trigger", [{"kind": "event", "route": "rt_1"}, {"kind": "webhook", "delivery": "d"},
+                                     {"kind": "workflow", "workflow": "wf", "run": "r", "step": "0"},
+                                     {"kind": "watch", "value": 1}, {"kind": "agenda", "entry": "e"},
+                                     {"kind": "cron", "slot": "x"}])
+def test_a_run_nobody_waits_on_takes_the_scheduled_mode(tmp_path, trigger):
+    """Review R7: an event route, a webhook, a workflow's step, a watch or an agenda entry starts a run no caller
+    answers, so it takes rescue_scheduled (the pilot, or one notification), never caller's silent wait."""
+    from openajar.runner.records import Run
+
+    h = harness(tmp_path, mode="caller")
+    h.runner.rescue_scheduled = "pilot"
+    fv = owner_flow(h, read_flow())
+    run = Run(id="run_1", kind="flow", flow_id=fv.id, flow_version=fv.version, trigger=trigger)
+    assert h.runner.rescue_mode(run) == "pilot"
+    assert h.runner.rescue_mode(Run(id="run_2", kind="flow", flow_id=fv.id, flow_version=fv.version)) == "caller"
