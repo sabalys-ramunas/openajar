@@ -561,11 +561,41 @@ def summary(results: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def compare_table(before: dict[tuple[str, str], dict[str, Any]], after: dict[tuple[str, str], dict[str, Any]],
+                  models: list[str]) -> str:
+    def cell(r: dict[str, Any] | None) -> str:
+        if r is None:
+            return "| - | | | "
+        if r.get("skipped"):
+            return "| skipped | | | "
+        return (f"| {'yes' if r['done'] else 'no'} | {r.get('calls', 0)} | {r.get('chars_read', 0)} | "
+                f"{len(r.get('wrong_turns') or [])} ")
+
+    lines = [("| task | model | before: done | calls | chars read | wrong turns | after: done | calls | chars read "
+             "| wrong turns |"), "|---|---|---|---|---|---|---|---|---|---|"]
+    keys = sorted({k for k in [*before, *after] if k[1] in models and not (after.get(k) or {}).get("skipped")})
+    for task, model in keys:
+        short = model.replace("claude-", "").replace("-5-5", "")
+        lines.append(f"| {task} | {short} {cell(before.get((task, model)))}{cell(after.get((task, model)))}|")
+    for model in models:
+        b = [r for (t, m), r in before.items() if m == model and not r.get("skipped") and (t, m) in after
+             and not after[(t, m)].get("skipped")]
+        a = [after[(r["task"], model)] for r in b]
+        if b:
+            lines.append(f"| all of those | {model.replace('claude-', '').replace('-5-5', '')} | "
+                         f"{sum(r['done'] for r in b)} of {len(b)} | {sum(r.get('calls', 0) for r in b)} | "
+                         f"{sum(r.get('chars_read', 0) for r in b)} | {sum(len(r.get('wrong_turns') or []) for r in b)} | "
+                         f"{sum(r['done'] for r in a)} of {len(a)} | {sum(r.get('calls', 0) for r in a)} | "
+                         f"{sum(r.get('chars_read', 0) for r in a)} | {sum(len(r.get('wrong_turns') or []) for r in a)} |")
+    return "\n".join(lines)
+
+
 # ---- the commands ----
 
 def parse(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="run.py tasks", description="The agent task matrix (docs/AGENT-TASKS.md).")
-    p.add_argument("command", choices=("list", "check", "run", "report", "regrade"))
+    p.add_argument("command", choices=("list", "check", "run", "report", "regrade", "compare"))
+    p.add_argument("--against", type=Path, help="compare: the later run's results.json")
     p.add_argument("results", nargs="?", type=Path, help="report: a results.json")
     p.add_argument("--models", nargs="+", default=list(MODELS))
     p.add_argument("--task", nargs="*", help="task ids or prefixes")
@@ -626,6 +656,11 @@ def main(argv: list[str]) -> int:
             r["regraded"] = True
         args.results.write_text(json.dumps(data, indent=1, default=str))
         print("\n".join(summary(data["results"])))
+        return 0
+    if args.command == "compare":   # two runs side by side, per task: done, calls, characters read, wrong turns
+        before = {(r["task"], r["model"]): r for r in json.loads(args.results.read_text())["results"]}
+        after = {(r["task"], r["model"]): r for r in json.loads(args.against.read_text())["results"]}
+        print(compare_table(before, after, args.models))
         return 0
     if args.command == "report":
         data = json.loads(args.results.read_text())
