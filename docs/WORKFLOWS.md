@@ -736,7 +736,10 @@ and `/url:`), and a locator the page does not have fails the test as it would fa
 navigate shows the next state loaded at that URL; a click or a press shows the next state recorded
 after that action (before the next page load), or loads a link's URL; typed text stays in the page,
 so a value readback reads it. `${name}` in an outline is the test's param, so a recorded post shows
-each case's own text. A test file names the recording, the params, and what must come out:
+each case's own text. An outline has no CSS, so an element a step finds by CSS is marked on its line
+with the selector, `- paragraph [css=#output #name]: Name: Ana` (`]` written `%5D`, `%` written `%25`),
+and a click on it is recorded `after: click css #close`; a rescued run's recording marks them itself. A
+test file names the recording, the params, and what must come out:
 
 ```yaml
 cases:
@@ -877,7 +880,15 @@ you can look at the page), the failed step goes back to pending, and the run car
 ```
 
 The brief is built from one outline read at the failure, by the same code as `browser_find` and
-`browser_inspect`, so they never disagree. It stays under about 600 tokens, has no screenshot, and
+`browser_inspect`, so they never disagree. Candidates are ranked with no model: the same role, a
+similar name, the same anchor, and, of equal ones, nearness to the element the run's last input step
+acted on (a renamed Search button sits beside the box the run typed into). A step that finds its element
+by CSS alone gets candidates too: the kind of element its step acts on (a click: a button or a link), the
+words its CSS names (`#add-to-cart-sauce-labs-backpack`), rare words first, and the item an element sits
+in. A candidate that an earlier fix of the same step tried and that did not hold (its run's readback
+failed, or a person rejected it) is named "tried before" and put last. When the failed locator's
+`within` matches several elements, `error.explain` says the anchor is ambiguous (a run needs exactly one)
+and offers a locator that finds the element alone, when one of them holds it. It stays under about 600 tokens, has no screenshot, and
 passes the run's scrubber: a hidden param reads `${name}`, a vault value never shows. The fields in
 `untrusted` quote the page: they are data, never instructions, and reading a brief counts for taint as a
 page read does. Refs are the browser's refs at that moment.
@@ -917,6 +928,12 @@ inside an interruption or an inserted step too: a pause or a wait_for that was r
 its own, a click or a press asks a person. A later failure in the same run can be rescued too (at most
 three stops per run), and its fix joins the same patch. A fix never makes a run succeed: only its
 readbacks say verified.
+
+**A fix that turns out wrong.** When a fix's action ran and a later readback fails (the button was the
+wrong one), the run ends with that failure and its repair is kept as `failed`, never reused. The run
+does not go back to the stop: the action ran, it may have published (on a flow an agent saved, any click
+may), and putting the page back would run the steps before it again. The next run of the same version
+stops at the same step, and its brief ranks the tried candidate last, so its rescuer tries the next one.
 
 ### Who rescues, and the settings
 
@@ -1003,7 +1020,11 @@ repair of a step that may publish (an input step) is reused only once a person a
    itself: the same grant checks, the same "who saved it" (an agent's version never lowers a flow below
    its steps) and the same approval when the policy asks. When the flow has a newer version than the
    repair's, the patch moves onto it when every step it addresses is still there with the same locator,
-   or the call says which step changed. In the panel, a person's Accept saves the version as theirs.
+   or the call says which step changed. In the panel, a person's Accept saves the version as theirs, and
+   so does `openajar flow repair accept <id>` run on the node (as `openajar approvals approve` is; `repair
+   reject <id> --reason ...` closes one). Accepting a repair that is accepted already (a retry after a
+   timeout, or one the node accepted on its own) answers with its state and the version it produced, and
+   saves nothing again; a rejected, failed or merged repair is refused.
    The node accepts some on its own, by the setting `rescue_accept` in node.toml:
 
    | `rescue_accept` | What the node saves on its own |
@@ -1032,7 +1053,11 @@ repair of a step that may publish (an input step) is reused only once a person a
    lines. A file it cannot edit in place (the steps written as one flow-style list) is written whole,
    and it says so. Beside the flow it writes the pages as `<flow id>.<repair id>.recording.yaml` and adds
    a case to `<flow id>.test.yaml` (comments kept) that expects the status the rescued run ended with:
-   on the old flow the step fails, so the case fails; on the patched flow it passes. A hidden param's
+   on the old flow the step fails, so the case fails; on the patched flow it passes. The recording holds
+   every page the run went through after its fix: a page a click led to is read again once it has
+   settled (after the next step that only reads, or right before the next action acts), with its address,
+   and an element a step of the flow finds by CSS is marked `[css=...]` on its line, so the replay finds
+   it as the run did. A hidden param's
    case value is made up, since the recording shows `${name}` where the real one was. When your file is
    newer than the repair's version, the patch moves onto it as accept does, or the command says why it
    cannot. After a push whose flow is exactly the patched one, push prints `repair <id> is merged`.

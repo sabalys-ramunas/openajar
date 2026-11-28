@@ -1184,7 +1184,7 @@ Stop recording in a browser and turn the actions into a draft flow. `name` is th
 
 Toolset: `flows`. Effect: `draft`. Needs the `repairs` service.
 
-Save a proven or unproven repair as the flow's new version, through flow_save (the same grant checks and approval). When the flow has a newer version than the one the repair was made for, the repair moves onto it, or the call says why it cannot. A repair of a connector operation is exported instead (`openajar connector repair export`).
+Save a proven or unproven repair as the flow's new version, through flow_save (the same grant checks and approval). When the flow has a newer version than the one the repair was made for, the repair moves onto it, or the call says why it cannot. A repair of a connector operation is exported instead (`openajar connector repair export`). A repair accepted already answers with its accepted state and the version it produced, and saves nothing again, so a retry is safe.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
