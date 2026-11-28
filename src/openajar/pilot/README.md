@@ -183,7 +183,7 @@ rescue mode is `pilot`, the runner hands the wait to this package (`repair_port.
 | The model | a decider picks from what code offers, a rescue picks when unsure | the `rescue` job's brain answers one JSON object a turn |
 | It reads | the goal and the page, as typed options | the rescue brief and the fix table, then what its looks returned |
 | Tools | claim, snapshot, act, scroll, wait, upload, files, vault fill | snapshot, find, inspect, wait, a click, hover or key press, `run_rescue` |
-| Ceiling | commit | the run's own effect, at most commit |
+| Ceiling | commit | looking: draft at most; the fix (`run_rescue`): the run's own effect, at most commit |
 | Limits | steps, wall time, $0.25 | $0.05, 6 turns, the run's tries, the rescue's time limit |
 
 No screenshot tool exists in `repair`, and it never types: a fix never changes a typed value. Code owns
@@ -192,14 +192,16 @@ the loop as in `goal`:
 - **The run is the code's.** `run_rescue` goes with the run id the runner handed over, the lane is the
   code's on every look, and only the arguments a fix kind takes pass. The prompt names neither the run
   nor the lane, so page text can change which allowed call happens, never which run is rescued.
-- **Limits are the code's.** The turn that would cross the budget is not sent: its cost is the last
-  turn's, grown with the prompt, and each turn's own budget is what is left. Nothing the model says
-  raises a limit.
+- **Limits are the code's.** The turn that would cross the budget is not sent: its cost is estimated
+  from the last turn's, grown with the prompt, so one turn may cost a little more than the last one
+  did. Each turn's own budget is what is left, and a rescue's spend counts toward the worker's day.
+  Nothing the model says raises a limit.
 - **Page text is data.** The brief's untrusted fields and every look's result sit inside one random
-  fence, clipped, as the writer's page does. The child grant reads the page, so it is tainted, and the
-  commit gate and the egress guard decide what a press sends exactly as in `goal`. A press that would
-  publish comes back approval_pending: a rescue never publishes, so it is not waited on, and that
-  approval dies with the child grant.
+  fence, clipped, as the writer's page does. The rescue acts under two child grants of the run's
+  principal (`rescuer.py`, `modes.REPAIR_LOOK` and `REPAIR_FIX`). Its looks, clicks included, go under
+  one held at draft, so the egress guard refuses a press that would publish before it leaves and no
+  approval card appears that nobody could use. Only `run_rescue` goes under the other, at the run's own
+  ceiling.
 - **A person's yes.** A fix on a step that may publish is parked by `run_rescue` for a person. The loop
   ends there as `waiting_person`: done for now, never retried.
 - **Stops.** A person taking the lane, a captcha, a check or a signed-out page ends it at once.
