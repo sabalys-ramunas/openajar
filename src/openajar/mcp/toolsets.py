@@ -171,8 +171,12 @@ class Loaded:
 
 # ---- the meta tools ----
 
-def more_description() -> str:
-    names = ", ".join(f"{ts.name} ({ts.hint})" if ts.hint else ts.name for ts in TOOLSETS if ts.name != CORE)
+def more_description(have: Iterable[str] | None = None) -> str:
+    """tools_more's description: the toolsets by name, only those `have` names when given (the ones this caller
+    has tools in: an agent grant cannot load memory, and every model of the task suite asked for it)."""
+    keep = None if have is None else set(have)
+    names = ", ".join(f"{ts.name} ({ts.hint})" if ts.hint else ts.name for ts in TOOLSETS
+                      if ts.name != CORE and (keep is None or ts.name in keep))
     return ("More openajar tools, by toolset: "
             f"{names}. tools_more(toolset) adds its tools to your list, a line each (a tool's name: that tool in "
             "full); with none, the toolsets. tools_call runs any tool.")
@@ -183,11 +187,12 @@ CALL_DESCRIPTION = ("Call any openajar tool by name with its arguments, also one
                     "argument checks, and the tool's own result.")
 
 
-def meta_tools() -> list[Tool]:
+def meta_tools(have: Iterable[str] | None = None) -> list[Tool]:
+    """tools_more and tools_call; tools_more's description names the toolsets in `have` (None: every one)."""
     from mcp.types import Tool, ToolAnnotations
 
     return [
-        Tool(name=TOOLS_MORE, description=more_description(), annotations=ToolAnnotations(read_only_hint=True),
+        Tool(name=TOOLS_MORE, description=more_description(have), annotations=ToolAnnotations(read_only_hint=True),
              input_schema={"type": "object", "properties": {"toolset": {
                  "type": "string", "description": "A toolset name, or a tool's name to load its toolset."}}}),
         Tool(name=TOOLS_CALL, description=CALL_DESCRIPTION,

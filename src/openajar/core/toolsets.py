@@ -57,7 +57,9 @@ TOOLSETS: tuple[Toolset, ...] = (
     Toolset("browser", "a browser's files: what it downloaded (to give the person) and the inbox for uploads; "
             "scrolling a feed", (
         "browser_files", "browser_file_get", "browser_file_delete", "browser_scroll",
-    ), ("files",), "downloads, scroll"),
+    ), ("files",), "downloads, scroll",
+            "the owner's signed-in account browsers, for a job on their sites, are in tools_more(\"accounts\"): "
+            "browsers_list"),
     Toolset("devtools", "why a page broke: its console messages and page errors, its requests and which "
             "failed, one response's body, where an element is and why a click does nothing", (
         "browser_console", "browser_network", "browser_find", "browser_inspect",

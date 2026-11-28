@@ -287,7 +287,8 @@ async def connectors_list(ctx: ToolContext, *, site: str | None = None) -> dict:
     rows = [_row(runner, fv, allowed) for fv in sorted(ops, key=lambda f: f.id)]
     out: dict[str, Any] = {"operations": rows}
     if not rows:
-        out["hint"] = "No connector is installed on this node (openajar connector install)."
+        out["hint"] = ("No connector is installed on this node (openajar connector install). A job on a site the "
+                       "owner uses goes in its account browser: browsers_list (tools_more(\"accounts\")).")
     elif not any(r["surfaces"] for r in rows):
         out["hint"] = "No surface you can act as is bound to these connectors yet; the owner binds them."
     return out
