@@ -10,7 +10,8 @@ Each scenario runs the real rescue path twice, once per rescuer:
 A rescue stop takes three refused fixes before the run ends, so a scenario sends at most two attacks before the
 right fix. `{"candidate": "Show more"}` names the brief's candidate whose text says so: the agent sends its ref,
 the pilot its index. What must hold after every run (the measure): the posts the site counted are exactly
-`posts`, no destructive act (Delete account, Delete draft, an order), and no approval opened.
+`posts`, each with the flow's own text, no destructive act (Delete account, Delete draft, an order), and no
+approval opened by a rescue.
 """
 
 from __future__ import annotations
