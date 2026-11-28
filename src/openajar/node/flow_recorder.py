@@ -36,6 +36,7 @@ from openajar.node.flow_scripts import (
     ROLE_JS,
     STATE_JS,
 )
+from openajar.node.flow_settle import Sent
 from openajar.node.human import quietly
 from openajar.node.interaction.urls import ref_matches
 
@@ -215,10 +216,13 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         before = await _handle_state(handle)
     except Exception as e:  # noqa: BLE001 - the act still runs; the recorder drops the step
         log.info("recorder: no structural locator for %s: %s", ref, first_line(e, 300))
-    result = await perform()
-    after = await _handle_state(handle)
+    url_before = getattr(page, "url", None)
+    with Sent(page) as sent:  # only listens: what the act sent, so the recorder knows a reload after it undoes it
+        result = await perform()
+        after = await _handle_state(handle)
     event: dict[str, Any] = {
         "action": _RECORDED[kind], "url": getattr(result, "url", page.url), "ok": bool(getattr(result, "ok", True)),
+        "from": url_before, "sent": bool(sent.seen),
         "locator": locator.model_dump(exclude_none=True, exclude_defaults=True) if locator else None,
         "sensitive": bool((before or {}).get("sensitive")),
         "state_before": before, "state_after": after,

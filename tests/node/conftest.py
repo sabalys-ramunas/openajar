@@ -87,7 +87,8 @@ def _offline_exit_ip() -> Iterator[None]:
 
 class _SiteHandler(SimpleHTTPRequestHandler):
     """Static fixture pages, plus /status/<code> pages for rate limits and blocks. A POST to /like
-    is answered and recorded in `posts`, so a test can tell a write that reached the site."""
+    (answered) or to /settings.html (redirected back to it) is recorded in `posts`, so a test can tell a
+    write that reached the site."""
 
     posts: ClassVar[list[str]] = []
 
@@ -116,6 +117,14 @@ class _SiteHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path == "/settings.html":  # a form that posts to its own page and redirects back, as most do
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            _SiteHandler.posts.append(path)
+            self.send_response(303)
+            self.send_header("Location", "/settings.html")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path != "/like":
             self.send_error(501, "Unsupported method ('POST')")
             return
@@ -130,7 +139,7 @@ class _SiteHandler(SimpleHTTPRequestHandler):
 
 @pytest.fixture
 def site_posts(site_url: str) -> list[str]:
-    """The POSTs to /like the fixture site received during the test."""
+    """The POSTs the fixture site received during the test (to /like, /settings.html)."""
     _SiteHandler.posts.clear()
     return _SiteHandler.posts
 

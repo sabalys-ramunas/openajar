@@ -73,7 +73,8 @@ class El:
     children: list[El] = field(default_factory=list)
     key: str | None = None  # stable id for form values and click handlers
     css: tuple[str, ...] = ()
-    on_click: Callable[[FakeSite, El, FakeDriver], str | None] | None = None
+    # what a click does: None (nothing), a URL (the page it loads at once), or a Submit (a request it sends)
+    on_click: Callable[[FakeSite, El, FakeDriver], str | Submit | None] | None = None
     options: list[str] = field(default_factory=list)
     parent: El | None = field(default=None, repr=False)
 
@@ -215,6 +216,18 @@ def own_lines(el: El, role: str | None = None) -> str:
 # ---------------------------------------------------------------- site and driver
 
 
+@dataclass
+class Submit:
+    """A request a click sends that takes a moment to reach the site, as a form's POST does on a browser:
+    `apply` changes the site's state when it arrives, then the page loads `goto` (None: the address it was
+    on, as a POST that redirects back). A navigation before it arrived cancels it, and the site never sees
+    it (FakeSite.cancelled). FakeDriver.click waits for it to arrive, as every FlowDriver must."""
+
+    what: str
+    apply: Callable[[FakeSite], None] | None = None
+    goto: str | None = None
+
+
 class FakeSite:
     def __init__(self) -> None:
         self.routes: dict[str, Callable[[FakeSite, FakeDriver], El]] = {}
@@ -233,6 +246,8 @@ class FakeSite:
         self.json: dict[str, list[JsonResponse]] = {}  # page url -> what its own code fetches as it loads
         # what FlowDriver.cover reports on top (an overlay no dialog role names): (site, driver) -> facts or None
         self.cover: Callable[[FakeSite, FakeDriver], dict[str, Any] | None] | None = None
+        self.received: list[str] = []   # the Submits that reached the site, in order
+        self.cancelled: list[str] = []  # the Submits a navigation cancelled before they left
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder
@@ -285,6 +300,7 @@ class FakeDriver:
         self.big_text: str | None = None
         self.watches: list[FakeWatch] = []  # open ones
         self.refs: dict[str, El] | None = None  # the last outline's refs (FakeSite.refs)
+        self.in_flight: Submit | None = None  # what a click sent that has not reached the site yet
 
     def _hook(self, op: str, target: Any) -> None:
         for h in list(self.hooks):
@@ -297,8 +313,32 @@ class FakeDriver:
     def _render(self) -> None:
         self.root = self.site.build(self.url, self) or _link(El("document", name="Not found"))
 
+    def _cancel(self) -> None:
+        """A navigation while a request is in flight cancels it, as a browser does: the site never sees it."""
+        if self.in_flight is not None:
+            self.site.cancelled.append(self.in_flight.what)
+            self.log.append(("cancelled", self.in_flight.what))
+            self.in_flight = None
+
+    async def settle(self) -> None:
+        """What the last click sent reaches the site, and the page it leads to loads."""
+        sent, self.in_flight = self.in_flight, None
+        if sent is None:
+            return
+        if sent.apply is not None:
+            sent.apply(self.site)
+        self.site.received.append(sent.what)
+        goto = sent.goto or self.url
+        if goto != self.url:
+            self.values = {}
+        self.url = goto
+        self._render()
+        for watch in self.watches:
+            watch.saw(self.site.json.get(goto, []))
+
     async def navigate(self, url: str) -> NavigateResult:
         self._hook("navigate", url)
+        self._cancel()
         if url != self.url:
             self.values = {}
         self.url = url
@@ -322,12 +362,16 @@ class FakeDriver:
         self._post(op, el)
 
     async def click(self, element: El) -> None:
+        """Click; what the click sends (a Submit) reaches the site before the click returns (FlowDriver.click)."""
         self._hook("click", element)
         goto = element.on_click(self.site, element, self) if element.on_click else None
+        if isinstance(goto, Submit):
+            self.in_flight, goto = goto, None
         if goto and goto != self.url:
             self.values = {}
             self.url = goto
         self._render()
+        await self.settle()
         self._after(element, "click")
 
     async def type(self, element: El, text: str) -> None:

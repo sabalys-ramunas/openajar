@@ -29,6 +29,9 @@
   aria-expanded, href, data-*), live `checked` and `disabled`, the form value or selected
   option, and its own visible text without text inside nested elements of its role, so a
   readback on a post never passes because of one of its comments (the PoC lesson).
+- A click or a key press returns once what it sent has left and settled: the main frame's navigation (a
+  link, a form's submit and its redirect) and the page's own writes, answered, and the page they loaded
+  ready (openajar.node.flow_settle). A flow's next step never cancels a submit that has not left yet.
 - Take over: a human in control stops a flow at the next step boundary (navigate, find, a
   bare key press) with LaneTakenOver, a HumanInControl that the runner treats like a busy
   lane. TakeOverPause makes a stop in the middle of a run a deferral instead of a failure.
@@ -107,6 +110,7 @@ from openajar.node.flow_scripts import (
     ROLE_JS,
     STATE_JS,
 )
+from openajar.node.flow_settle import Sent
 from openajar.node.human import quietly
 from openajar.node.interaction import PlaywrightInteraction
 
@@ -723,9 +727,12 @@ class PlaywrightFlowDriver:
             raise
 
     async def click(self, element: Element) -> None:
+        """Click, then wait for what the click sent (a form's submit, a link) to leave and load (flow_settle)."""
         h = await self._live(element)
         url_before = self.page.url
-        await self._human(element, "click", human.click(self.page, h))
+        with Sent(self.page) as sent:
+            await self._human(element, "click", human.click(self.page, h))
+            await sent.settle()
         await self._settle(url_before)
 
     async def _text_field(self, element: Element, what: str) -> Handle:
@@ -766,20 +773,22 @@ class PlaywrightFlowDriver:
         if element is None:
             self._check_gate()  # a bare key press has no find() to stop at
         url_before = self.page.url
-        if element is None:
-            await human.press(self.page, key)
-        else:
-            h = await self._live(element)
-
-            async def run() -> None:
-                if not await human_fields.is_focused(h):
-                    if await human_fields.editable_kind(h) is not None:
-                        await human_fields.focus_field(self.page, h)
-                    else:
-                        await h.focus()  # like arriving with Tab: focus without a click
+        with Sent(self.page) as sent:  # Enter in a form submits it, as a click on its button does
+            if element is None:
                 await human.press(self.page, key)
+            else:
+                h = await self._live(element)
 
-            await self._human(element, "press", run())
+                async def run() -> None:
+                    if not await human_fields.is_focused(h):
+                        if await human_fields.editable_kind(h) is not None:
+                            await human_fields.focus_field(self.page, h)
+                        else:
+                            await h.focus()  # like arriving with Tab: focus without a click
+                    await human.press(self.page, key)
+
+                await self._human(element, "press", run())
+            await sent.settle()
         await self._settle(url_before)
 
     async def scroll_to(self, element: Element) -> None:

@@ -17,6 +17,17 @@ when pressing renames the control ("Like" becomes "Remove Like"), the readback l
 under its new name in the same anchor. Typing into a sensitive field (a password, a code)
 is never stored, not even while the recording runs. Typed text becomes a URL param only
 where it is a whole path segment or query value.
+
+A navigate to the page a click or a key press was on, or landed on, right after it is the agent's look at
+its own work, not a step: when that action sent something (a form's submit, a link: `sent` on its event,
+or its element gone from the page after it), the draft leaves the reload out, because on a replay it would
+cancel what the action sent before it left (docs/design/intent.md, F1). The driver waits for what an action
+sent too; the reload is still no part of what the flow is for.
+
+What the flow is for, in the recording agent's words (flow_record_stop's `purpose` and `steps`), becomes
+the draft's description and its steps' labels: short, capped, and read by a rescuer as untrusted text
+(runner/rescue/brief.py). A step's phrase goes to the step its action became, and to the wait_for the
+recorder put before it.
 """
 
 from __future__ import annotations
@@ -125,6 +136,47 @@ def _param_name(locator: dict[str, Any] | None, taken: set[str], fallback: str =
 
 INPUT_ACTIONS = ("type", "fill", "select", "upload")  # what an action that sends carries
 SEND_ACTIONS = ("click", "press")
+ACTIONS = ("click", "type", "fill", "select", "press", "scroll", "upload")
+RECORDED_DESCRIPTION = "Replays steps recorded in the browser."  # a recording given no purpose
+PURPOSE_CHARS = 200   # the flow's purpose, in the recording agent's words
+LABEL_CHARS = 60      # one step's phrase
+MAX_LABELS = 200
+
+
+def _phrase(text: Any, limit: int) -> str:
+    """One line of plain words, at most `limit` characters."""
+    words = " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
+    return words if len(words) <= limit else words[:limit - 3].rstrip() + "..."
+
+
+def _address(url: Any) -> str:
+    return str(url or "").split("#", 1)[0].rstrip("/")
+
+
+def _sent(ev: dict[str, Any]) -> bool:
+    """The action sent something the page went on to load: the event says so, or its element left the page."""
+    if ev.get("sent") is not None:
+        return bool(ev["sent"])
+    return ev.get("state_before") is not None and "state_after" in ev and ev.get("state_after") is None
+
+
+def labels_for(events: list[dict[str, Any]], phrases: list[str] | None) -> tuple[list[str | None] | None, str | None]:
+    """(one label per event or None, a note): the agent's phrases matched to the recording, in order, one per
+    browser_navigate and browser_act it made, or one per browser_act only. Any other count matches nothing."""
+    if not phrases:
+        return None, None
+    kept = [ev for ev in events if ev.get("ok") is not False]
+    calls = [i for i, ev in enumerate(kept) if ev.get("action") in ("navigate", *ACTIONS)]
+    acts = [i for i in calls if kept[i].get("action") != "navigate"]
+    clipped = [_phrase(p, LABEL_CHARS) for p in phrases[:MAX_LABELS]]
+    for where in (calls, acts):
+        if len(where) == len(clipped):
+            out: list[str | None] = [None] * len(kept)
+            for i, label in zip(where, clipped, strict=True):
+                out[i] = label or None
+            return out, None
+    return None, (f"steps: {len(phrases)} phrase(s) for {len(acts)} action(s) and {len(calls) - len(acts)} "
+                  "page load(s) recorded, so no step got one; set the steps' labels with flow_save")
 
 
 class Recorder:
@@ -175,26 +227,32 @@ class Recorder:
 
     def build(self, events: list[dict[str, Any]], *, lane: str, flow_id: str | None = None,
               effect: Effect | str | None = None, title: str | None = None,
-              started_at: datetime | None = None) -> tuple[dict[str, Any], list[str]]:
+              started_at: datetime | None = None, purpose: str | None = None,
+              steps: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
         """Return (draft definition, notes). The draft still needs review: set the effect and
         add a readback for the final action when the recorder could not derive one."""
         draft, notes, _ = self.build_checked(events, lane=lane, flow_id=flow_id, effect=effect, title=title,
-                                             started_at=started_at)
+                                             started_at=started_at, purpose=purpose, steps=steps)
         return draft, notes
 
     def build_checked(self, events: list[dict[str, Any]], *, lane: str, flow_id: str | None = None,
                       effect: Effect | str | None = None, title: str | None = None,
-                      started_at: datetime | None = None) -> tuple[dict[str, Any], list[str], str | None]:
+                      started_at: datetime | None = None, purpose: str | None = None,
+                      steps: list[str] | None = None) -> tuple[dict[str, Any], list[str], str | None]:
         """build, plus why the draft must not be saved (None when it may): every action the recording
         saw was dropped, so the flow would only navigate, or an input it saw before an action that sends
-        (a click or a key press) was dropped, so the replay would send without it (QA-2 #15)."""
+        (a click or a key press) was dropped, so the replay would send without it (QA-2 #15). `purpose`
+        and `steps` are the recording agent's words (the module's docstring)."""
         ws, name = parse_lane_id(lane)
         stamp = (started_at or self.clock.now()).strftime("%Y%m%d%H%M")
         flow_id = flow_id or f"{ws}.{name}.draft-{stamp}"
         d = _Draft()
-        for ev in events:
-            if ev.get("ok") is not False:
-                d.add(ev)
+        kept = [ev for ev in events if ev.get("ok") is not False]
+        labels, mismatch = labels_for(events, steps)
+        for i, ev in enumerate(kept):
+            d.add(ev, labels[i] if labels else None)
+        if mismatch:
+            d.notes.append(mismatch)
         if not d.steps:
             raise InvalidRequest("nothing was recorded: no actions with structural locators reached the recorder")
         eff = Effect(effect) if effect else (Effect.DRAFT if d.acted else Effect.READ)
@@ -204,7 +262,7 @@ class Recorder:
         draft = {
             "id": flow_id, "title": title or f"Recorded on {lane}", "lane": lane, "effect": str(eff),
             # what an agent reads in the typed tool; review advice for the author goes in the lint warnings
-            "description": "Replays steps recorded in the browser.",
+            "description": _phrase(purpose, PURPOSE_CHARS) or RECORDED_DESCRIPTION,
             "params": {"type": "object", "properties": d.props, "required": d.required, "additionalProperties": False},
             "steps": d.steps,
         }
@@ -224,6 +282,7 @@ class _Draft:
     dropped: list[str] = field(default_factory=list)       # actions the draft left out
     lost_inputs: list[str] = field(default_factory=list)   # inputs among them (typing, a choice, a file)
     sent_without: list[str] = field(default_factory=list)  # those lost before an action that sends was recorded
+    last_send: dict[str, Any] | None = None  # the click or key press the last step came from, if it sent something
 
     def drop(self, action: Any, note: str) -> None:
         self.notes.append(note)
@@ -231,7 +290,17 @@ class _Draft:
         if action in INPUT_ACTIONS:
             self.lost_inputs.append(str(action))
 
-    def add(self, ev: dict[str, Any]) -> None:
+    def add(self, ev: dict[str, Any], label: str | None = None) -> None:
+        start = len(self.steps)
+        self._add(ev)
+        if label:
+            for step in self.steps[start:]:
+                step["label"] = label
+            if ev.get("action") == "navigate" and len(self.steps) == start and self.steps \
+                    and self.steps[-1]["type"] == "navigate" and ev.get("url"):
+                self.steps[-1]["label"] = label  # a navigate that replaced the one before it
+
+    def _add(self, ev: dict[str, Any]) -> None:
         action = ev.get("action")
         loc_data = ev.get("locator")
         if action == "navigate":
@@ -239,7 +308,8 @@ class _Draft:
             return
         if action in ("snapshot", "screenshot", "hover", "read"):
             return
-        if action not in ("click", "type", "fill", "select", "press", "scroll", "upload"):
+        self.last_send = None
+        if action not in ACTIONS:
             self.drop(action, f"dropped an unsupported action: {action!r}")
             return
         if not loc_data and action != "press":
@@ -256,11 +326,23 @@ class _Draft:
         if action in SEND_ACTIONS and self.lost_inputs:
             self.sent_without = list(self.lost_inputs)
         self._act(ev, action, loc)
+        if action in SEND_ACTIONS and _sent(ev):
+            self.last_send = ev
+
+    def _reload(self, url: str) -> bool:
+        """A navigate right after a click or key press that sent something, to the page it was on or landed on."""
+        send = self.last_send
+        return send is not None and _address(url) in {_address(send.get("url")), _address(send.get("from"))}
 
     def _navigate(self, ev: dict[str, Any]) -> None:
         url = str(ev.get("url") or "")
         if not url:
             return
+        if self._reload(url):
+            self.notes.append(f"left out a reload of {_address(url)} right after a {self.last_send['action']} that "
+                              "sent something: on a replay it would cancel what was sent before it left")
+            return
+        self.last_send = None
         step = {"type": "navigate", "url": _url_with_params(url, self.typed)}
         if self.steps and self.steps[-1]["type"] == "navigate":
             self.steps[-1] = step

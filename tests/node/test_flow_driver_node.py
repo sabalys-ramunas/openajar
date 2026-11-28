@@ -297,6 +297,55 @@ async def test_a_form_filled_with_human_input(page, site_url, ia, tmp_path):
     assert int(keys[0]) > 20 and keys[0] == keys[1]  # typed key by key, every one a real (trusted) event
 
 
+# ---------------------------------------------------------------- a submit the next step would cancel
+
+
+def settings_flow(site_url: str) -> dict[str, Any]:
+    """The intent study's Harbor flow as recorded (docs/design/intent.md, F1): Save, then the same page again."""
+    page_url = f"{site_url}/settings.html"
+    return {"id": "fd.settings.marketing", "lane": LANE, "effect": "commit", "domain": "127.0.0.1", "steps": [
+        {"type": "navigate", "url": page_url},
+        {"type": "click", "locator": {"role": "checkbox", "name": "Marketing emails"}},
+        {"type": "click", "locator": {"role": "button", "name": "Save"}},
+        {"type": "navigate", "url": page_url},
+        {"type": "readback", "locator": {"role": "button", "name": "Save"}, "condition": {"kind": "exists"}},
+    ]}
+
+
+async def slow_posts(page: Any, delay_s: float = 0.8) -> None:
+    """The form's POST takes a moment to leave, as one the lane's guard reads first does."""
+    async def hold(route: Any) -> None:
+        if route.request.method == "POST":
+            await asyncio.sleep(delay_s)
+        await route.continue_()
+
+    await page.route("**/settings.html", hold)
+
+
+async def test_a_click_that_submits_lets_the_post_leave_before_the_reload(page, site_url, site_posts, ia, tmp_path):
+    lanes = NodeLanes(page)
+    runner, rt = make_runner(tmp_path, lanes, ia)
+    await slow_posts(page)
+    run = await run_flow(runner, rt, settings_flow(site_url))
+    assert run.status == RunStatus.SUCCEEDED_VERIFIED, (run.status, run.error)
+    assert site_posts == ["/settings.html"]
+
+
+async def test_without_the_wait_the_reload_cancels_the_post(page, site_url, site_posts, ia, tmp_path, monkeypatch):
+    from openajar.node import flow_settle
+
+    async def no_wait(self: Any, timeout_s: float = 0.0) -> None:
+        return None
+
+    monkeypatch.setattr(flow_settle.Sent, "settle", no_wait)
+    lanes = NodeLanes(page)
+    runner, rt = make_runner(tmp_path, lanes, ia)
+    await slow_posts(page)
+    await run_flow(runner, rt, settings_flow(site_url))
+    await asyncio.sleep(1.5)  # longer than the hold: a POST that had left would have arrived by now
+    assert site_posts == []  # what the study saw on Harbor: the site never got the submit
+
+
 # ---------------------------------------------------------------- uploads from the inbox
 
 
