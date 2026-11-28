@@ -28,8 +28,6 @@ EXAMPLE = ROOT / "examples" / "flows" / "acme"
 FLOW = "acme.linkedin.post"
 DIALOG = {"role": "dialog", "name": "Create post modal"}
 ALT_7 = {"op": "add_alternate", "path": "7", "locator": {"role": "button", "name": "Publish", "within": DIALOG}}
-# the primary replaced: a replay passes with it before the executor tries alternates (work package 2)
-SET_7 = {"op": "set_locator", "path": "7", "locator": {"role": "button", "name": "Publish", "within": DIALOG}}
 BANNER = {"op": "add_interruption", "interruption": {
     "name": "cookie banner", "when": {"role": "dialog", "name": "Cookies"},
     "steps": [{"type": "click", "locator": {"role": "button", "name": "Reject all",
@@ -145,7 +143,7 @@ async def test_the_new_case_fails_on_the_old_flow_and_passes_on_the_patched_one(
     path = flows / f"{FLOW}.yaml"
     before = with_comments(path)
     old = load_flow(path).definition
-    applied = write_repair(path, old, apply(old, [SET_7]), repair(flows, ops=[SET_7]))
+    applied = write_repair(path, old, apply(old, [ALT_7]), repair(flows, ops=[ALT_7]))
     assert applied.recording == flows / f"{FLOW}.rp_0123456789ab.recording.yaml"
     assert applied.notes == [f"added the case to {FLOW}.test.yaml"]
     test_file = flows / f"{FLOW}.test.yaml"

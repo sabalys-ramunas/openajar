@@ -233,3 +233,62 @@ def _owner():
     from openajar.runner.fakes import OWNER
 
     return OWNER
+
+
+# ---------------------------------------------------------------- scenarios 1 and 3 through the real repairs service
+
+
+async def settle(h) -> None:
+    for _ in range(3):  # the rescued run's end reaches the repairs service as a task
+        await asyncio.sleep(0)
+
+
+async def test_scenario_1_end_to_end_the_repair_is_kept_proven_and_reused_by_the_next_run(tmp_path):
+    from rescue_support import owner_flow
+
+    from openajar.runner.rescue.repairs import RepairService
+
+    h = harness(tmp_path)
+    assert isinstance(h.runner._service("repairs"), RepairService)  # what the stop's hooks fall back to
+    fv = owner_flow(h, read_flow(effect="commit"))  # a commit flow: the dismiss's click raises nothing
+    h.site.state["popup"] = True
+    run = await h.run(fv.id, {"topic": "autumn"})
+    assert run.status == RunStatus.WAITING_RESCUE
+    brief = h.runner.describe(run)["rescue"]
+    out = await fix(h, run.id, kind="dismiss", ref=brief["blocking"]["close"]["ref"])
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED, out
+    await settle(h)
+    repairs = h.runtime.require("repairs").list(flow=fv.id)
+    assert len(repairs) == 1 and repairs[0]["state"] in ("proven", "accepted"), repairs
+    assert [op["op"] for op in repairs[0]["ops"]] == ["add_interruption"]
+    if repairs[0]["state"] == "accepted":  # rescue_accept saved it as a new version: run the old one again
+        assert h.flows.get(fv.id).version != fv.version
+    h.site.state.update(popup=True, loaded=0)
+    again = await h.run(fv.id, {"topic": "autumn"}, version=fv.version)
+    assert again.status == RunStatus.SUCCEEDED_VERIFIED, (again.status, again.error)
+    assert again.rescue["history"][0]["fix"]["kind"] == "reuse"
+
+
+async def test_scenario_3_end_to_end_relocate_keep_old_is_one_alternate_and_both_pages_pass(tmp_path):
+    from rescue_support import owner_flow
+
+    h = harness(tmp_path)
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    run = await h.run(fv.id, {"topic": "autumn"})
+    brief = h.runner.describe(run)["rescue"]
+    await fix(h, run.id, kind="relocate", ref=next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"]))
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle(h)
+    (repair,) = h.runtime.require("repairs").list(flow=fv.id)
+    assert [op["op"] for op in repair["ops"]] == ["add_alternate"]
+    accepted = h.runtime.require("repairs").get(repair["id"])
+    head = h.flows.get(fv.id)
+    if head.version == fv.version:  # not accepted on its own: a person's yes saves it
+        from openajar.runner.rescue.patch import apply as apply_ops
+
+        head = h.flows.save(apply_ops(fv.definition, accepted["ops"]), by=_owner())[0]
+    for name in ("Show more", "Load more"):
+        h.site.state.update(button=name, loaded=0)
+        again = await h.run(fv.id, {"topic": "autumn"}, version=head.version)
+        assert again.status == RunStatus.SUCCEEDED_VERIFIED and not again.rescue, (name, again.error)

@@ -200,3 +200,17 @@ def test_it_is_a_read_in_the_flows_toolset() -> None:
     assert spec.effect is Effect.READ and toolset_of(spec) == "flows"
     description = spec.description or spec.handler.__doc__ or ""
     assert "—" not in description and "characters" in description and "screenshot" in description
+
+
+async def test_a_saved_flows_alternate_is_named_when_it_is_what_resolves(node: Any) -> None:
+    """The format's `alternates` on a saved flow (rescue.md 3.1): the probe says which one a run would use."""
+    _, policy, token, flows = node
+    definition = settings_flow(id="biz-a.social.alts")
+    definition["steps"][3]["alternates"] = [{"role": "link", "name": "Publish", "within": PROFILE},
+                                            {"role": "button", "name": "Save", "within": PROFILE}]
+    flows.save(flows.parse(definition), by={"kind": "agent", "id": "t"})
+    await open_settings(policy, token)
+    rows = by_step(await probe.flow_probe(ctx_of(policy, token), name="biz-a.social.alts",
+                                          params={"display_name": SECRET, "section": "Security"}))
+    assert rows["3"]["status"] == "resolves" and rows["3"]["matched"] == 2, rows["3"]
+    assert "Publish" in rows["3"]["primary"]

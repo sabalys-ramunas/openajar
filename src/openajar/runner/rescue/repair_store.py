@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import re
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -22,6 +21,8 @@ from typing import Any
 from openajar.core import migrate
 from openajar.core.errors import ServiceUnavailable
 from openajar.core.migrate import Migration, MigrationSet
+from openajar.runner.interruptions import run_counts
+from openajar.runner.records import StepRecord, StepStatus
 from openajar.runner.store import RunnerStore
 
 DB = "runner.db"
@@ -46,9 +47,6 @@ def _v1(conn: sqlite3.Connection) -> None:
 
 
 MIGRATIONS = MigrationSet(package="flow_repairs", db=DB, migrations=(Migration(1, "flow repairs", _v1),))
-
-# a journal row of a handled interruption's step: '<path>.int<k>.<i>' (runner.interruptions.INT_PATH)
-_INTERRUPTION_PATH = re.compile(r"^(?P<step>.+)\.int(?P<k>\d+)\.(?P<i>\d+)$")
 
 
 class RepairStore:
@@ -107,29 +105,26 @@ class RepairStore:
         return {r["flow_id"]: int(r["n"]) for r in self._rows(sql + " GROUP BY flow_id", args)}
 
     def step_counts(self, flow: str | None = None) -> dict[str, Counter[str]]:
-        """flow id -> {alternates: steps done through an alternate (result.matched > 0), interruptions:
-        handlings with a step done}, by the rule of work package 2's runner.interruptions.run_counts (one
-        handling is one '<path>.int<k>' of one run, whatever number of its steps the journal holds)."""
-        sql = ("SELECT r.flow_id AS flow, s.run_id AS run, s.path AS path, s.result AS result FROM steps s "
-               "JOIN runs r ON r.id = s.run_id WHERE r.flow_id IS NOT NULL AND s.status IN ('done', 'skipped') "
-               "AND (s.path LIKE '%.int%' OR s.result LIKE '%\"matched\"%')")
+        """flow id -> {alternates: steps done through an alternate, interruptions: handlings with a step done},
+        counted per run by work package 2's own rule (runner.interruptions.run_counts)."""
+        sql = ("SELECT r.flow_id AS flow, s.run_id AS run, s.path AS path, s.status AS status, s.result AS result "
+               "FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.flow_id IS NOT NULL "
+               "AND s.status IN ('done', 'skipped') AND (s.path LIKE '%.int%' OR s.result LIKE '%\"matched\"%')")
         args: list[Any] = []
         if flow:
             sql, args = sql + " AND r.flow_id=?", [flow]
-        out: dict[str, Counter[str]] = {}
-        handled: set[tuple[str, str, str]] = set()
+        runs: dict[tuple[str, str], list[StepRecord]] = {}
         for row in self._rows(sql, args):
-            c = out.setdefault(row["flow"], Counter())
-            m = _INTERRUPTION_PATH.match(row["path"] or "")
-            if m:
-                if (row["run"], m["step"], m["k"]) not in handled:
-                    handled.add((row["run"], m["step"], m["k"]))
-                    c["interruptions"] += 1
-                continue
             result = _json(row["result"])
-            matched = result.get("matched") if isinstance(result, dict) else None
-            if isinstance(matched, int) and not isinstance(matched, bool) and matched > 0:
-                c["alternates"] += 1
+            runs.setdefault((row["flow"], row["run"]), []).append(StepRecord(
+                run_id=row["run"], path=row["path"] or "", status=StepStatus(row["status"]),
+                result=result if isinstance(result, dict) else None))
+        out: dict[str, Counter[str]] = {}
+        for (fid, _), records in runs.items():
+            counted = run_counts(records)
+            c = out.setdefault(fid, Counter())
+            c["alternates"] += counted["alternates_matched"]
+            c["interruptions"] += counted["interruptions_handled"]
         return out
 
 
