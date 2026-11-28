@@ -51,14 +51,24 @@ class GuardFlows:
     @contextlib.asynccontextmanager
     async def flow(self, page: Any) -> AsyncIterator[None]:
         """What the flow driver enters when a flow run takes the lane (routine). During an agent's
-        drive the page is reloaded first, while the drive's route still gates (its unload's beacons
-        included), so a timer the agent's presses armed dies with its document before the flow's
-        requests go ungated. A page that does not reload within FLOW_RELOAD_S is not the flow's:
-        the drive keeps gating all it sends (a publish of the flow's is then held too, fail closed)."""
+        drive, unless a flow reloaded this very page since the agent's last act, the page is reloaded
+        first, while the drive's route still gates (its unload's beacons included), so a timer the
+        agent's presses armed dies with its document before the flow's requests go ungated. A page
+        that does not reload within FLOW_RELOAD_S is not the flow's: the drive keeps gating all it
+        sends (a publish of the flow's is then held too, fail closed).
+
+        When a flow reloaded this page since the agent's last act, and the agent only read since then
+        (a snapshot, browser_find, browser_inspect, a wait: none of them presses, types or loads a
+        page), nothing of the agent's can be armed on it: what its last act armed died with that
+        reload. Another tab, or a page whose reload failed, is not known clean and is reloaded (or
+        stays gated) as before. So the page is not reloaded, and stays where it is: a rescue's brief, its check of a fix and the
+        run going on after it see the page the failure left, with what was typed and the same refs
+        (docs/design/rescue.md 4.3 and 13)."""
         clean = page
-        if self._drive_route is not None:
+        if self._drive_route is not None and not any(p is page for p in self._clean_pages):
             try:
                 await asyncio.wait_for(page.reload(wait_until="commit"), FLOW_RELOAD_S)
+                self._clean_pages.append(page)
             except Exception as e:  # noqa: BLE001 - its old document may still run: keep gating it
                 log.warning("%s: a flow could not reload the page an agent drove (%s); the drive keeps gating it",
                             self.lane_id, first_line(e))

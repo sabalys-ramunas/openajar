@@ -115,6 +115,11 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         self._flow_checks: list[Callable[[EffectRule, Any, str, str], Awaitable[Refusal | None]]] = []
         self._flow_route: re.Pattern[str] | None = None
         self._flow_pages: list[Any] = []  # the pages those flows drive, reloaded clean (flow())
+        # the pages a flow reloaded clean since the agent's last act (anything that could arm a timer: a press,
+        # a typed key, a navigation). flow() reloads a page that is not here, so a flow that follows only
+        # reads (a rescue's brief, its check, the run going on after a fix) finds the page as it was left;
+        # an agent's act empties it
+        self._clean_pages: list[Any] = []
         # the commit request the connector run holding the lane declared (scope_flow), and the route
         # that refuses its page's other commits and writes before they leave
         self._flow_commit: FlowCommit | None = None

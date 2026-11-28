@@ -206,6 +206,8 @@ class GuardPrevention:
             self._gate = previous_gate
             if route and not effects_route:  # a visit leaves the drive's report where the agent's act left it
                 self._acted_seq = self._seq
+            if route and agent and not effects_route:
+                self._clean_pages.clear()  # every page may carry what this act armed: a flow reloads it (flow())
             await self._end_act_routes(installed, effects)
 
     async def _act_routes(self, *, route: bool, agent: bool, meter: CommitMeter | None, gate: PublishGate | None,

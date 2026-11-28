@@ -250,3 +250,26 @@ async def test_a_schedules_run_gets_the_rescuers_child_grants_only_when_an_agent
         out = await rescuer(runner.get(made["owner"]["id"]))
         assert out["untried"] is True and "could not start" in out["reason"], out
         assert runner.get(made["owner"]["id"]).status == "waiting_rescue"
+
+
+async def test_the_page_stays_where_it_is_after_the_agent_opened_it_itself(tmp_path):
+    """Live finding L1: every real agent opens the page before it runs a flow, and that act starts its drive.
+    The page must still stay where the failure left it (plan 4.3): the caption typed before the stop is
+    there when the run goes on after the fix, and the brief's refs still name the page's elements. Before
+    the fix the egress guard reloaded the page each time a flow session took the lane during the drive
+    (the check of the fix, the run going on), so the caption was lost and an empty post went out."""
+    async with node_agent_panel() as (node, agent, panel):
+        opened = await agent.call("browser_navigate", on=LANE, url="https://social.example/")
+        assert "error" not in opened, opened
+        site(node).state["names"] = {"Share": "Post now"}
+        run = await agent.run(panel, "typed before the stop")
+        assert run["status"] == "waiting_rescue", run
+        ref = candidate(run["rescue"], "Post now")
+        looked = await agent.call("browser_inspect", on=LANE, ref=ref)
+        assert "Post now" in json.dumps(looked), looked
+        out = await agent.fix(run["id"], kind="relocate", ref=ref)
+        assert out["status"] == "waiting_approval", out
+        await panel.approve(out["approval_id"])
+        done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
+        assert done["status"] == "succeeded_verified", done
+        assert posts(node) == ["typed before the stop"]
