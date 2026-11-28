@@ -136,3 +136,133 @@ descriptors 42 to 42, no waits for memory.
 | last quarter | 310 MB | 0.01 MB |
 
 The chaos suite passed on the same code, 4 of 4 in about 3 minutes.
+
+
+## Live sites: flows, rescue and the text tools
+
+The live suite (tests/live/README.md) records, runs, breaks and rescues flows on real public sites with
+a real browser, over the node's MCP tools with an agent's grant, and asks the debugging tools three
+questions per site. Practice sites and public pages only, read only or with the demo logins the
+sites print, one browser, a pause after every page load. Not in CI.
+
+```
+scripts/live-rescue.sh                 # every site: 48 minutes on 2026-11-28
+scripts/live-rescue.sh books,quotes    # some sites
+```
+
+On a Mac the script runs the suite inside the environment image on Docker (`agentos-env:latest`,
+from `uv run openajar environments setup --build`), which carries the node's pinned Camoufox; on a
+node it runs in the checkout. It writes `live-<date>.json` and prints the table below.
+
+### First table (2026-11-28, commit 3aa4172)
+
+The plan's work packages 1, 2, 3, 4 and 8 merged (rescue/9-live at 3aa4172), Camoufox 0.5.9 on
+Xvfb in the environment image on Docker Desktop (macOS), a residential connection in Lithuania.
+25 flows on 12 sites, 0 screenshots. Tokens are characters / 4.
+"brief tok" is the rescue brief, "calls" the scripted rescuer's tool calls, "read tok" everything
+the rescuer read (the brief, browser_find, browser_inspect and run_rescue answers).
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 311 | 9 | 3929 | 0 | 23 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 345 | 9 | 4000 | 0 | 22 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 417 | 9 | 4504 | 0 | 23 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 335 | 8 | 3767 | 0 | 19 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | FAIL | skip | skip | – | – | – | – | – | 0 | 68 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | FAIL | skip | skip | no | 3 | 276 | 8 | 3391 | 0 | 27 |
+| internet | login | renamed: "Sign in" | ok | ok | ok | ok | FAIL | skip | skip | – | – | – | – | – | 0 | 89 |
+| internet | entry-ad | popup | ok | ok | ok | skip | FAIL | skip | skip | no | 1 | 229 | 2 | 964 | 0 | 13 |
+| internet | dynamic | renamed: "Begin" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 192 | 10 | 3223 | 0 | 24 |
+| internet | challenging | renamed: "quux" | ok | xfail | ok | ok | FAIL | skip | skip | no | 3 | 340 | 8 | 3907 | 0 | 23 |
+| internet | add-remove | renamed: "Add" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 202 | 10 | 3323 | 0 | 26 |
+| playground | dynamic-id | renamed: "Button with Static ID" | ok | ok | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 527 |
+| playground | client-delay | renamed: "Button Triggering Server Side Logic" | skip | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 102 |
+| playground | text-input | renamed: "Button That Changes Its Name" | skip | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 98 |
+| demoqa | text-box | renamed: "Send" | ok | ok | ok | ok | FAIL | skip | skip | – | – | – | – | – | 0 | 106 |
+| demoqa | modal | renamed: "Small dialog" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 245 | 8 | 3224 | 0 | 24 |
+| sauce | login | renamed: "Log in" | ok | ok | ok | ok | FAIL | skip | skip | – | – | – | – | – | 0 | 109 |
+| sauce | cart | renamed: "Sign in" | ok | ok | ok | FAIL | FAIL | skip | skip | – | – | – | – | – | 0 | 100 |
+| pst | search | renamed: "Find" | ok | ok | ok | ok | FAIL | skip | skip | – | – | – | – | – | 0 | 74 |
+| pst | category | renamed: "Hand tools" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 431 | 8 | 4464 | 0 | 20 |
+| wiki | search | renamed: "Search" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 374 | 10 | 4529 | 0 | 42 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 355 | 10 | 4465 | 0 | 63 |
+| mdn | search | renamed: "Search" | ok | ok | ok | ok | FAIL | skip | skip | no | 3 | 352 | 10 | 4317 | 0 | 44 |
+| didomi | consent | popup | ok | ok | ok | skip | FAIL | skip | skip | no | 3 | 441 | 10 | 4856 | 0 | 26 |
+| onetrust | consent | popup | ok | FAIL | ok | skip | FAIL | skip | skip | no | 3 | 389 | 10 | 4648 | 0 | 35 |
+
+What it says:
+
+- **Authoring and plain runs hold on real pages.** 23 flows were saved (6 recorded with
+  flow_record_start and browser_act, 17 written by hand) and 20 ran `succeeded_verified` with no
+  model. One more failed only because its labels change on every load (expected), and two failed on
+  the flow's own mistakes: quotes/delayed waited 20 s for a tag that did not show, and
+  onetrust/consent read the URL back after a link that opens a new tab. 22 broken copies broke where
+  they should, at the renamed step or behind the real popup.
+- **Fixes as data work.** The stale locator with today's as an alternate, or the popup as an
+  interruption, ran verified with no model on 17 flows (package 2 on real pages). sauce/cart's failed because the
+  lane's own cart from an earlier run had turned the button into Remove.
+- **No rescue succeeded in the suite.** Every relocate was refused by run_rescue with "matches 0
+  elements on the page now" for a locator that is on the page, and the next try found the brief's
+  refs stale. Cause found: the suite (like any agent) opens the page with browser_navigate before it
+  runs the flow; without that, the same rescue on the same commit waits for a person and the run
+  ends verified (test_findings.py reproduces it). So repair and run again had nothing to work on.
+- **Forms cannot be rescued.** Six login and form flows broke after a typed field and ended
+  `partial` instead of waiting, because a typed field counts as an action that may publish
+  (docs/design/rescue.md 4.1).
+- uitestingplayground.com timed out on this run (45 s), so its rows skipped with that reason.
+
+The debugging tools alone, on the page the broken step acts on (the screenshot is an estimate for a
+1280 x 800 viewport and was never taken):
+
+| site | question | tool | answer tok | snapshot tok | screenshot tok (est.) | saving vs snapshot |
+|---|---|---|---|---|---|---|
+| books | is it there | browser_find | 231 | 6998 | 1366 | 97% |
+| books | why does my click do nothing | browser_inspect | 237 | 6998 | 1366 | 97% |
+| books | which steps still match | flow_probe | 211 | 6998 | 1366 | 97% |
+| quotes | is it there | browser_find | 288 | 2096 | 1366 | 86% |
+| quotes | why does my click do nothing | browser_inspect | 233 | 2096 | 1366 | 89% |
+| quotes | which steps still match | flow_probe | 222 | 2096 | 1366 | 89% |
+| internet | is it there | browser_find | 137 | 348 | 1366 | 61% |
+| internet | why does my click do nothing | browser_inspect | 228 | 348 | 1366 | 34% |
+| internet | which steps still match | flow_probe | 291 | 348 | 1366 | 16% |
+| playground | is it there | browser_find | 160 | 493 | 1366 | 68% |
+| playground | why does my click do nothing | browser_inspect | 249 | 493 | 1366 | 49% |
+| playground | which steps still match | flow_probe | 225 | 493 | 1366 | 54% |
+| demoqa | is it there | browser_find | 128 | 574 | 1366 | 78% |
+| demoqa | why does my click do nothing | browser_inspect | 210 | 574 | 1366 | 63% |
+| demoqa | which steps still match | flow_probe | 294 | 574 | 1366 | 49% |
+| sauce | is it there | browser_find | 137 | 166 | 1366 | 17% |
+| sauce | why does my click do nothing | browser_inspect | 266 | 166 | 1366 | -60% |
+| sauce | which steps still match | flow_probe | 281 | 166 | 1366 | -69% |
+| pst | is it there | browser_find | 290 | 3487 | 1366 | 92% |
+| pst | why does my click do nothing | browser_inspect | 225 | 3487 | 1366 | 94% |
+| pst | which steps still match | flow_probe | 325 | 3487 | 1366 | 91% |
+| wiki | is it there | browser_find | 274 | 9095 | 1366 | 97% |
+| wiki | why does my click do nothing | browser_inspect | 351 | 9095 | 1366 | 96% |
+| wiki | which steps still match | flow_probe | 239 | 9095 | 1366 | 97% |
+| hn | is it there | browser_find | 296 | 9928 | 1366 | 97% |
+| hn | why does my click do nothing | browser_inspect | 236 | 9928 | 1366 | 98% |
+| hn | which steps still match | flow_probe | 223 | 9928 | 1366 | 98% |
+| mdn | is it there | browser_find | 297 | 9358 | 1366 | 97% |
+| mdn | why does my click do nothing | browser_inspect | 272 | 9358 | 1366 | 97% |
+| mdn | which steps still match | flow_probe | 241 | 9358 | 1366 | 97% |
+
+On the long pages (a catalogue, Wikipedia, Hacker News, MDN) each answer is 211 to 351 tokens against
+9,000 to 10,000 for a full snapshot: 96 to 98% less, and also less than a screenshot. On small pages
+(a login form) a snapshot is already smaller than any of the answers, so there the tools save nothing.
+
+### What the real pages found
+
+| Where | What happened | Reproduction |
+|---|---|---|
+| every site | run_rescue refuses a fix after the agent opened the page itself with browser_navigate | test_findings.py, test_a_rescue_works_after_the_agent_opened_the_page_itself |
+| every form flow | a typed field makes a later broken step `partial`, not rescuable | the six rows above |
+| the-internet.herokuapp.com/entry_ad | the ad is a plain div with a paragraph Close: the brief names no blocking and no candidate, so the rescuer gives up | test_the_brief_names_the_entry_ad_that_covers_the_page |
+| books.toscrape.com | the recorder anchors a unique link by position (`within listitem nth 24`) | test_the_recorder_does_not_anchor_a_unique_link_by_position |
+| books.toscrape.com | `within: heading` is ambiguous with 21 headings even when one holds the target | test_within_an_anchor_that_many_match_finds_the_one_that_holds_the_target |
+| uitestingplayground.com | the first http load in a fresh profile fails with SSL_ERROR_BAD_CERT_DOMAIN | test_the_first_load_of_an_http_only_site_works |
+| en.wikipedia.org | the searchbox becomes a combobox once it holds text, so a locator by role stops finding it | the wiki flow presses Enter where the typing left the focus |
+| quotes.toscrape.com | after a login POST, once, a navigation hit Firefox's "resend" dialog and the lane refused to navigate (`dialog_pending`) | not seen again; the suite answers an open dialog as an agent would |
+| any login | the recorder drops what is typed into a password field and saves nothing (by design) | login flows are written by hand with the password as a hidden param |
+| node | a ref Playwright cannot place ("Invalid frame in aria-ref selector") came back as "failed unexpectedly" | fixed: `ref_not_found` (tests/unit/test_ref_matches.py) |
+| join of packages 2 and 3 | package 3's stand-in for alternates wrapped the driver as well, so a step reported `matched: 0` for an alternate | fixed: the stand-in is gone |

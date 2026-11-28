@@ -21,7 +21,7 @@ wrote.
 ## Run it
 
 ```
-scripts/live-rescue.sh                 # every site: about an hour
+scripts/live-rescue.sh                 # every site: 48 minutes on 2026-11-28
 scripts/live-rescue.sh books,quotes    # some sites (ids in sites.py)
 ```
 
@@ -101,11 +101,11 @@ the plan's scenarios it serves. Checked on 2026-11-27:
 | Site | Kind | robots.txt | Flows |
 |---|---|---|---|
 | books.toscrape.com | built for scraping | none (404) | poetry (recorded), next-page, product |
-| quotes.toscrape.com | built for scraping | none (404) | tag (recorded), login (recorded, takes any name), delayed |
+| quotes.toscrape.com | built for scraping | none (404) | tag (recorded), login (takes any name and password), delayed |
 | the-internet.herokuapp.com | automation practice | `User-agent: *`, nothing disallowed | login (the printed demo account), entry-ad, dynamic, challenging (recorded), add-remove |
 | uitestingplayground.com | automation practice | none | dynamic-id (recorded), client-delay, text-input |
 | demoqa.com | automation practice | no rules | text-box, modal |
-| www.saucedemo.com | automation practice | empty Disallow | login (recorded, the printed demo account), cart |
+| www.saucedemo.com | automation practice | empty Disallow | login (the printed demo account), cart |
 | practicesoftwaretesting.com | automation practice | `/auth`, `/account`, `/checkout` disallowed, so no login | search, category (recorded) |
 | en.wikipedia.org | public, read only | `/wiki/` allowed | search |
 | news.ycombinator.com | public, read only | Crawl-delay 30 | new (recorded) |
@@ -119,6 +119,13 @@ anthropic-ai, ChatGPT-User), so the two consent rows use the consent vendors' ow
 their real dialog and disallow nothing. The Guardian, Cookiebot and Usercentrics answer 403. Osano's
 banner is an animation in the page, not a dialog. uitestingplayground.com's https host does not
 answer, so the plain http host is used.
+
+## What the real pages found
+
+The findings, with the site, the page, what happened and the smallest reproduction, are in
+docs/BENCH.md ("Live sites"); each that can be reproduced is an xfail live test in `test_findings.py`.
+The recorder drops what is typed into a password field and saves nothing (logins come from the
+vault), so the login flows here are written by hand with the password as a hidden param.
 
 ## Files
 
