@@ -45,7 +45,9 @@ class Loc:
 
     async def evaluate(self, js: str, *args: Any, timeout: int = 0) -> Any:
         path, role, _ = self._what()
-        return role if "getAttribute('role')" in js else path
+        if "password" in js:  # the outline's role for a field ARIA names none for
+            return "textbox" if path == "m/in2" else ""
+        return ("" if path == "m/in2" else role) if "getAttribute('role')" in js else path
 
     async def text_content(self, timeout: int = 0) -> str:
         return self._what()[2]
@@ -59,7 +61,7 @@ class Page:
 async def test_each_selector_is_placed_on_its_outline_line_with_or_without_a_ref():
     lines = OUTLINE.splitlines()
     at = await css_lines(Page(), OUTLINE, list(ELEMENTS))
-    assert lines[at["#password"]].startswith("  - textbox [ref=e3]")  # by its ref
+    assert lines[at["#password"]].startswith("  - textbox [ref=e3]")  # by its ref (ARIA names no role for it)
     assert lines[at["#submit"]].startswith('  - button "Submit"')
     assert lines[at["#output #name"]] == "  - paragraph: Name:Live Suite"  # no ref: the one line with its text
     assert lines[at[".shopping_cart_badge"]].startswith('  - link "Cart"')  # inside a link that shows its text

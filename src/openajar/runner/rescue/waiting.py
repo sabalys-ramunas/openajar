@@ -485,14 +485,19 @@ class RescueMixin:
         private = self.store.step_states(run.id)
         stops = [h for h in state.get("history") or [] if h.get("n")]
         pages: list[dict[str, Any]] = []
-        for h in stops:  # the page at each failure, then the page when its fix was accepted (flowtest.RecordedPage)
+        from openajar.runner.trail import fixed_page, rescued_pages
+
+        met = fixed_page(private)  # the page as the run met it after its last fix: what that fix left
+        for h in stops:  # the page at each failure, then the page after its fix (flowtest.RecordedPage)
             url = (h.get("brief") or {}).get("url") or "about:blank"
             fix = h.get("fix") or {}
-            for which, after in (("failure", None), ("fix", f"the fix: {fix.get('kind', 'none')}")):
+            for which, after in (("failure", None), ("fix", fix_after(fix))):
                 outline = (private.get(page_key(h["n"], which)) or {}).get("outline")
+                page_url = url
+                if which == "fix" and h is stops[-1] and met is not None:
+                    outline, page_url = met["outline"], met.get("url") or url
                 if outline:
-                    pages.append({"url": url, "outline": outline, **({"after": after} if after else {})})
-        from openajar.runner.trail import rescued_pages
+                    pages.append({"url": page_url, "outline": outline, **({"after": after} if after else {})})
 
         pages += rescued_pages(private)  # what the run saw after its fixes, so the repair's test case can pass
         first: dict[str, Any] = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
@@ -521,3 +526,20 @@ def tried_refs(outline: str, tried: list[dict[str, Any]], scope: dict[str, Any])
             if ref:
                 out.setdefault(ref, str(t.get("id")))
     return out
+
+
+def fix_after(fix: dict[str, Any]) -> str:
+    """What the recording says led to the page after a fix. A dismiss's press is named as the replay names the
+    click its interruption makes (`click button "Reject all"`), so a replay that meets the same dialog goes on to
+    that page (a modal dialog hides the page under it from the outline); any other fix is only a note."""
+    kind = str(fix.get("kind") or "none")
+    if kind == "dismiss":
+        for op in reversed(fix.get("ops") or []):
+            steps = (op.get("interruption") or {}).get("steps") or [] if op.get("op") == "add_interruption" else []
+            loc = next((s.get("locator") for s in steps if s.get("type") == "click" and s.get("locator")), None)
+            if loc and loc.get("role"):
+                return f'click {loc["role"]} "{loc["name"]}"' if loc.get("name") else f'click {loc["role"]}'
+            if loc and loc.get("css"):
+                return f"click css {loc['css']}"
+    return f"the fix: {kind}"
+

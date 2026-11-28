@@ -213,6 +213,7 @@ class ExecState:
     trail_outline: str | None = None  # runner.trail: the page's outline after the last step, for the next delta
     rescue_page: tuple[str, dict[str, Any]] | None = None  # runner.trail: the last page a rescued run kept
     rescue_fresh: bool = False  # runner.trail: that page was read once it had settled
+    rescue_fix_read: bool = False  # runner.trail: the page right after the fix was read
     last_found: Locator | None = None  # the element the last input step acted on, as rendered (rescue.brief)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)

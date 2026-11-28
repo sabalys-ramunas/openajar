@@ -40,6 +40,7 @@ _REF = re.compile(r"\s*\[ref=[^\]]*\]")
 PATH_PREFIX = "trail."  # the private step_state rows that keep the deltas (never a step's path)
 SETTLING_TYPES = frozenset({"wait_for", "readback", "extract", "assert_identity", "scroll_to"})  # they only read
 AFTER_PREFIX = "rescue.after."  # the pages a rescued run saw after its fix (_rescued_page), for its repair
+FIX_KEY = "rescue.fixed"  # the page as the run met it right after its fix (_rescued_fix_page)
 
 
 def _lines(outline: str) -> list[str]:
@@ -107,6 +108,8 @@ class TrailMixin:
         if after is None and not loads:
             if settles and state.rescue_page:  # the same state, read again now that it has loaded
                 await self._rescued_refresh(state)
+            elif settles:
+                await self._rescued_fix_page(state)
             return
         url, outline = await _page_now(state, result)
         page: dict[str, Any] = {"url": url, "outline": outline, "at": round(time.time(), 6)}
@@ -120,6 +123,20 @@ class TrailMixin:
         step that only reads has settled it since (the executor's _action calls this)."""
         if state.rescue_page is not None and not state.rescue_fresh and _keeps_pages(state):
             await self._rescued_refresh(state)
+        elif state.rescue_page is None and _keeps_pages(state):
+            await self._rescued_fix_page(state)
+
+    async def _rescued_fix_page(self, state: ExecState) -> None:
+        """The page as the run first meets it after a fix, before anything acts on it: what the fix (a dismiss's
+        press, through the interruption) left. It stands for the recording's page after the fix, which was read
+        when the fix was checked, before that press (rescue.waiting)."""
+        if state.rescue_fix_read or state.journal is None:
+            return
+        state.rescue_fix_read = True
+        url, outline = await _page_now(state, {})
+        if outline:
+            state.journal.store.put_step_state(state.run.id, FIX_KEY, {"url": url, "outline": outline,
+                                                                        "at": round(time.time(), 6)})
 
     async def _rescued_refresh(self, state: ExecState) -> None:
         assert state.rescue_page is not None and state.journal is not None
@@ -241,6 +258,12 @@ def _after_text(step: Any, result: dict[str, Any]) -> str | None:
     if loc.role is None:
         return f"click css {loc.css}" if loc.css else None  # the replay finds it by the css its page marks
     return f'click {loc.role} "{loc.name}"' if loc.name else f"click {loc.role}"
+
+
+def fixed_page(private: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """The page as the run met it right after its last fix (_rescued_fix_page), or None."""
+    doc = private.get(FIX_KEY) or {}
+    return {k: v for k, v in doc.items() if k in ("url", "outline")} if doc.get("outline") else None
 
 
 def rescued_pages(private: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:

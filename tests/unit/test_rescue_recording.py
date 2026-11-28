@@ -231,3 +231,62 @@ def test_a_branchs_css_condition_is_marked_too():
                   {"type": "readback", "locator": {"css": ".badge"}, "condition": {"kind": "text", "equals": "1"}}]})
     state = SimpleNamespace(flow=flow, scope={"vars": {}})
     assert flow_css(state) == ["#remove-backpack", "#add-backpack", ".badge"]
+
+
+def consent_site() -> FakeSite:
+    """/: a modal consent dialog that, as an aria-modal one does in a real outline, hides the page under it; Reject
+    all closes it. Then a link to /features."""
+    site = FakeSite()
+    site.refs = True
+    site.state = {"consent": True}
+
+    def reject(s: FakeSite, el: El, d: FakeDriver) -> None:
+        s.state["consent"] = False
+
+    def home(s: FakeSite, d: FakeDriver) -> El:
+        if s.state["consent"]:
+            return El("document", "Home").add(El("dialog", "Consent to Cookies", attrs={"modal": "true"}).add(
+                El("button", "Reject all", on_click=reject), El("button", "Accept all", on_click=reject)))
+        return El("document", "Home").add(El("main", "Home").add(
+            El("link", "See all solutions", on_click=lambda s, el, d: f"{SITE}/features")))
+
+    site.route(f"{SITE}/", home)
+    site.route(f"{SITE}/features", lambda s, d: El("document", "Features").add(El("heading", "Features")))
+    return site
+
+
+async def test_a_dismiss_of_a_dialog_that_hides_the_page_replays_to_the_page_under_it(tmp_path):
+    """Live finding (consentmanager.net, rescue/round2): its aria-modal dialog hides the page from the outline, so
+    the replay's interruption pressed Reject all and stayed on the page at the failure, where the link is not.
+    The page after a dismiss is recorded after that press, as the replay names it."""
+    from rescue_support import new_approvals
+
+    site, approvals = consent_site(), new_approvals()
+    h = Harness(tmp_path, site=site, services={"approvals": approvals}, rescue_default="caller",
+                rescue_scheduled="caller")
+    h.runner.rescue_hooks.ref_locator = lambda ctx, lane, ref: _ref(h, ref)
+    flow = {"id": "biz-a.site.consent", "lane": LANE, "effect": "read", "domain": "site.example",
+            "params": {"type": "object", "properties": {}},
+            "steps": [{"type": "navigate", "url": f"{SITE}/"},
+                      {"type": "click", "locator": {"role": "link", "name": "See all solutions"}, "publishes": False},
+                      {"type": "readback", "condition": {"kind": "url", "contains": "/features"}}]}
+    fv = h.save(flow, by=OWNER)
+    run = await h.run(fv.id, {})
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    close = h.runner.describe(run)["rescue"]["blocking"]["close"]
+    assert close["text"].startswith('button "Reject all"')
+    out = await run_rescue(ctx_for(h), id=run.id, kind="dismiss", ref=close["ref"], wait_seconds=0)
+    await h.runner.run_until_idle()
+    if out.get("status") == "waiting_approval":  # a dismiss's click on a flow that reads asks a person (D2)
+        approvals.set(out["approval_id"], "approved")
+        await h.runner.poll_approvals()
+        await h.runner.run_until_idle()
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle()
+    (row,) = h.runtime.require("repairs").list(flow=fv.id)
+    assert row["recording"]["pages"][1]["after"] == 'click button "Reject all"'
+    case = Case.model_validate(case_for(row, "r.recording.yaml"))
+    recording = Recording.model_validate(row["recording"])
+    passed = await run_case(apply_ops(fv.definition, row["ops"]), case, recording, tmp_path / "new")
+    assert passed.passed, passed.problems
+    assert not (await run_case(fv.definition, case, recording, tmp_path / "old")).passed

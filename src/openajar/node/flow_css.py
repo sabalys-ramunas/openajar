@@ -18,6 +18,8 @@ from openajar.node.flow_scripts import PATH_JS, ROLE_JS
 from openajar.node.snapshot import OutlineLine, parse_line
 
 MAX_SELECTORS = 12  # selectors marked on one page
+# the role an outline gives a field ARIA names none for: a password box reads `textbox` in Playwright's outline
+_OUTLINE_ROLE_JS = "(el) => (el.localName === 'input' && (el.type || '').toLowerCase() === 'password') ? 'textbox' : ''"
 MAX_PROBES = 8      # lines with a ref whose element is read, a selector
 EVAL_MS = 3000
 
@@ -53,7 +55,8 @@ async def line_of(page: Any, lines: list[str], parsed: list[OutlineLine], css: s
     if await target.count() != 1:
         return None
     path = str(await target.evaluate(PATH_JS, timeout=EVAL_MS))
-    role = str(await target.evaluate(ROLE_JS, timeout=EVAL_MS) or "")
+    role = str(await target.evaluate(ROLE_JS, timeout=EVAL_MS) or "") or str(
+        await target.evaluate(_OUTLINE_ROLE_JS, timeout=EVAL_MS) or "")
     text = _norm(str(await target.text_content(timeout=EVAL_MS) or ""))[:200]
     for i in _probe_order(lines, parsed, role, text):
         if await _path_of(page, parsed[i].ref or "") == path:

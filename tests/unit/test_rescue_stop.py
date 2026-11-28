@@ -74,7 +74,7 @@ async def test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told(tmp_p
     assert call["run"].id == run.id and call["outcome"] == "succeeded_verified" and call["patch"] == done.patch
     assert call["brief"]["step"]["path"] == "1" and call["by"] == {"kind": "caller", "id": "claude-code"}
     assert "Cookies" in call["pages"][0]["outline"] and call["pages"][0]["url"] == f"{SITE}/feed"
-    assert call["pages"][1]["after"] == "the fix: dismiss"
+    assert call["pages"][1]["after"] == 'click button "Reject all"'  # the press, as the replay's interruption names it
     assert all(p.get("after") for p in call["pages"][2:])  # then each page a step led to after the fix (join, B)
 
 
