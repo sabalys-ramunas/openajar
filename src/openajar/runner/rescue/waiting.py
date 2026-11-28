@@ -45,6 +45,7 @@ Hooks other packages register on `runner.rescue_hooks` (RescueHooks):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
@@ -405,6 +406,8 @@ class RescueMixin:
         try:
             async with self.lane_session(run.lane or "") as driver:
                 when = Locator.model_validate(interruption["when"]).render(scope)
+                with contextlib.suppress(Exception):  # a lane an agent drove is reloaded when a flow takes it
+                    await driver.find(when, timeout_ms=5000)  # (LaneGuard.flow): let it load; read_state decides
                 if (await driver.read_state(when)).count == 0:
                     return False
                 for step in interruption.get("steps") or []:

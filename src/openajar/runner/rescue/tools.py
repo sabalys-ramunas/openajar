@@ -23,6 +23,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from openajar.core.driver import AmbiguousLocator, ElementNotFound
 from openajar.core.errors import InvalidRequest, NotFound, RefNotFound, ServiceUnavailable
 from openajar.core.locator import Locator
 from openajar.core.models import Effect, RunStatus
@@ -36,6 +37,7 @@ from openajar.runner.tools import DEFAULT_WAIT_S, MAX_WAIT_S, grant_of, seen_run
 from openajar.runner.util import Scrubber, clip_text
 
 TEXT_CHARS = 120
+CHECK_WAIT_MS = 5000  # how long the check of a fix's locator waits for the page, as a step would
 
 
 def label_brief(ctx: Any, out: dict[str, Any]) -> dict[str, Any]:
@@ -91,7 +93,13 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator]) -> tuple[str, st
     text = None
     async with runner.lane_session(run.lane or "") as driver:
         for i, loc in enumerate(check):
-            st = await driver.read_state(loc.render(scope))
+            rendered = loc.render(scope)
+            try:  # as a step finds it: a lane an agent drove is reloaded when a flow takes it (LaneGuard.flow),
+                # so the page may still be loading when this session starts
+                await driver.find(rendered, timeout_ms=CHECK_WAIT_MS)
+            except (ElementNotFound, AmbiguousLocator):
+                pass  # read_state says how many match
+            st = await driver.read_state(rendered)
             if not st.found:
                 raise FixRefused(f"{loc.describe()} matches {st.count} elements on the page now, not exactly one")
             if i == 0:
