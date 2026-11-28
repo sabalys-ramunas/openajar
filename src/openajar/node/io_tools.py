@@ -310,8 +310,8 @@ def _tracker(page: Any) -> Any:
 
 async def browser_tabs(ctx: ToolContext, *, on: str, select: int | None = None) -> dict:
     """The browser's open tabs and popups: which one is active (every browser tool acts on it) and
-    which opened which. A popup or new tab becomes active when it opens; when it closes (a sign-in
-    window finishing) the tab that opened it is active again.
+    which opened which. A popup or new tab becomes active when it opens; when it closes, the tab that
+    opened it is active again.
 
     Args:
         select: A tab's index: it becomes active (the live view's too); snapshot after.

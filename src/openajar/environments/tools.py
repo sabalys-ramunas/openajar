@@ -573,7 +573,7 @@ async def _wait_ready(mgr: EnvironmentManager, env: Environment) -> Environment:
 async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     """Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch,
     ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and
-    the last 10 calls. Cheap: call it to see if it is ready or what is left to push. It always lists
+    the last 10 calls. Cheap: call it to see if it is ready or what to push. It always lists
     your agent's open and saved ones (`open`, `saved`).
 
     Args:

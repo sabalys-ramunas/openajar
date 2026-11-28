@@ -733,7 +733,8 @@ class ToolServer(MCPServer):
             return error_result(with_catalog_lines(error))
         if changed:
             await tools_changed(context)
-        return to_result(result, self.redactor)
+        data = _jsonable(result, self.redactor)  # one line a tool (ts.render), the same structured content
+        return CallToolResult(content=[TextContent(type="text", text=ts.render(data))], structured_content=data)
 
 
 def advertise_tools_changed(server: MCPServer) -> None:
