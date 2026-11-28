@@ -80,6 +80,19 @@ class Node:
     flags: tuple[str, ...] = ()
     text: str = ""
     level: int | None = None
+    box: tuple[float, float, float, float] | None = None  # x, y, width, height, when the outline gives it
+
+
+FRAME_ROLES = frozenset({"iframe", "frame"})
+
+
+def unseen(n: Node) -> bool:
+    """A box that shows nothing: zero size, or wholly above or left of the page (off screen). A line with no
+    box says nothing either way."""
+    if n.box is None:
+        return False
+    x, y, w, h = n.box
+    return w <= 0 or h <= 0 or x + w <= 0 or y + h <= 0
 
 
 class Outline:
@@ -127,6 +140,11 @@ class Outline:
             yield self.nodes[p]
             p = self.nodes[p].parent
 
+    def frame_of(self, i: int) -> Node | None:
+        """The frame (an iframe) this node sits in, nearest first, or None on the page itself. A frame may be
+        another site's page inside this one: what it says is not this page's."""
+        return next((a for a in self.ancestors(i) if a.role in FRAME_ROLES), None)
+
     def by_ref(self, ref: str) -> Node | None:
         return next((n for n in self.nodes if n.ref == ref), None)
 
@@ -157,6 +175,11 @@ class Outline:
         a = self.anchor_of(i) if anchor else None
         if a is not None:
             out += f' within {a.role} "{clip(a.name, NAME_CHARS)}"'
+        frame = self.frame_of(i) if n.role not in FRAME_ROLES else None
+        if frame is not None:  # never mistaken for the page's own: it may be another site's
+            out += f' (inside a frame{f" {clip(frame.name, NAME_CHARS)!r}" if frame.name else ""})'
+        if unseen(n):
+            out += " (not visible: no size, or off screen)"
         return out
 
 
@@ -175,7 +198,7 @@ def _node(raw: str, index: int) -> Node | None:
     tail = raw[line.attrs_span[1]:] if line.attrs_span is not None else ""
     text = tail[1:].strip() if tail.startswith(":") and line.role not in INPUT_ROLES else ""
     return Node(index=index, depth=line.depth, parent=None, role=line.role, name=_norm(line.name or ""),
-                ref=line.ref, flags=flags, text=text, level=level)
+                ref=line.ref, flags=flags, text=text, level=level, box=line.box)
 
 
 # ---------------------------------------------------------------- matching over the outline
@@ -515,16 +538,21 @@ def _score(loc: Locator, page: Outline, n: Node, anchor: int | None, want: str) 
     return score, why
 
 
-def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CANDIDATES) -> list[Candidate]:
+def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CANDIDATES,
+               publishing: bool = False) -> list[Candidate]:
     """Elements with a ref that the locator may have meant, best first: same role, name
     similarity, same anchor, nearness in the outline to the anchor. Pure and stable: the same
-    outline gives the same list."""
+    outline gives the same list. An element inside a frame says so in its text. For a step that may
+    publish (`publishing`), an element inside a frame (it may be another site's page) or one that shows
+    nothing (no size, off screen) is never offered: a page could put a Post button there to be picked."""
     page = Outline.parse(outline) if isinstance(outline, str) else outline
     anchor = one_in_quiet(page, locator.within)
     want = _plain_name(locator)
     scored: list[tuple[float, int, list[str]]] = []
     for n in page.nodes:
         if n.ref is None or n.role is None:
+            continue
+        if publishing and (unseen(n) or page.frame_of(n.index) is not None):
             continue
         score, why = _score(locator, page, n, anchor, want)
         if score >= 2.0 and why:

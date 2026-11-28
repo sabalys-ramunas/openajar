@@ -104,7 +104,8 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
             error["explain"] = _clip(explain(target, page).text, 200)
         except Exception:  # a locator the outline cannot parse explains nothing
             log.debug("no explanation for %s", target.describe(), exc_info=True)
-        found_candidates = [c.as_dict() for c in candidates(target, page)]
+        publishing = step.type in ACTION_TYPES and state.publishes(step)  # nothing framed or unseen offered
+        found_candidates = [c.as_dict() for c in candidates(target, page, publishing=publishing)]
     stood = blocking(page, skip=_own_dialogs(state)) if page else None
     if stood is None and cover:
         stood = cover_blocker(page, cover)
