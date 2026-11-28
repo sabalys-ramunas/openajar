@@ -156,6 +156,10 @@ FREEZE_REACH = {
     "environment_app_restart": "id",
     "terminals_list": "filter", "events_list": "filter", "triggers_list": "filter", "trigger_propose": "check",
     "flow_get": "id", "flow_run": "id", "flow_save": "check", "flows_list": "filter",
+    # openajar.runner.rescue.repair_tools: a repair id -> its flow's lane and its run's lane (flow_seen, then
+    # ctx.authorize(lane_id=...)); accept is flow_save's own check; the list and the numbers filter by flow_seen
+    "flow_repair_get": "id", "flow_repair_accept": "id", "flow_repair_reject": "id", "flow_repairs": "filter",
+    "flow_stats": "filter",
     "grant_info": "filter", "howto": "none", "human_ask": "none", "image_build": "none", "images_list": "none",
     "browser_check": "filter", "terminal_job_cancel": "id", "terminal_job_read": "id", "terminal_jobs": "filter",
     "browsers_list": "filter", "leads_propose": "check", "mail_mailboxes": "filter",
