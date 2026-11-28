@@ -40,6 +40,12 @@ MOUNTS: dict[str, dict[tuple[str, str], tuple[str, str]]] = {
         ("/api/flows", "POST"): ("/api/flows", "flow.save"),
         ("/api/schedules/{id}/{action:str}", "POST"): ("/api/schedules/{id}/{action:str}", "schedule.toggle"),
     },
+    "openajar.runner.rescue.api": {  # repairs rescued runs left (docs/design/rescue.md 5.3): the list, Accept, Reject
+        ("/api/repairs", "GET"): ("/api/repairs", "repair.list"),
+        ("/api/repairs/{id}", "GET"): ("/api/repairs/{id}", "repair.get"),
+        ("/api/repairs/{id}/accept", "POST"): ("/api/repairs/{id}/accept", "repair.accept"),
+        ("/api/repairs/{id}/reject", "POST"): ("/api/repairs/{id}/reject", "repair.reject"),
+    },
     "openajar.runner.connectors.api": {  # AUD-01 surfaces and connector operations (docs/design/connectors.md)
         ("/api/surfaces", "GET"): ("/api/surfaces", "surface.list"),
         ("/api/surfaces", "POST"): ("/api/surfaces", "surface.put"),
@@ -106,8 +112,9 @@ MOUNTS: dict[str, dict[tuple[str, str], tuple[str, str]]] = {
 }
 SAFE = frozenset({"GET", "HEAD"})
 # mounted actions that are a decision, so they need a person (Presence.PERSON; docs/THREAT-MODEL.md): retrying
-# or skipping a partial run lets its next step run, as approving does
-PERSON_DECISIONS = frozenset({"run.decide"})
+# or skipping a partial run lets its next step run, as approving does; accepting a repair saves a flow version a
+# person vouches for (a repair of a step that may publish is reused once a person accepted it)
+PERSON_DECISIONS = frozenset({"run.decide", "repair.accept", "repair.reject"})
 
 # A path between the owner's computer and a lane (openajar.node.expose): the owner's own computer (the device
 # credential) or a person, never a grant (an admin grant included) or the node token, which an agent may hold.

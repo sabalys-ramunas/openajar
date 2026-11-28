@@ -92,7 +92,6 @@ from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.rescue import stop as rescue_stop
-from openajar.runner.rescue.standin import with_alternates
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -157,7 +156,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         outcome: Outcome | None = None
         try:
             async with factory(run.lane or "") as driver:
-                state.driver = with_alternates(driver, state)  # STAND-IN until rescue/2-runtime merges
+                state.driver = driver
                 await self._scope_commit(state)
                 outcome = await self._run_all(state, journal, control)
         except Exception as e:  # noqa: BLE001 - every session failure becomes an outcome

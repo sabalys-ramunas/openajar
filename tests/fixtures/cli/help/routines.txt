@@ -9,7 +9,8 @@
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
 │ runs       Runs: list, show, cancel, decide.                                 │
 │ flows      Saved flows: list, show, save, run, remove; and flows as files in │
-│            git: pull, diff, push, validate, test.                            │
+│            git: pull, diff, push, validate, test; repairs rescued runs left, │
+│            and the numbers.                                                  │
 │ schedules  Cron schedules and webhook triggers.                              │
 │ watches    Page watches that start a flow when a page changes.               │
 │ workflows  Workflows: a trigger, then steps. Apply, run, retry, see what     │
