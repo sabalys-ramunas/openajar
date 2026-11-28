@@ -412,6 +412,8 @@ class FlowRun:
             self.row.tries += 1
             self.row.notes.append(f"rescue try {self.row.tries}: {fix.kind} ({fix.why})")
             res = await self.call("run_rescue", fix.call_args(run["id"]), role="rescuer")
+            answer = res.text[:200] if res.error else f"{res.get('status')} {res.get('refused') or ''}".strip()
+            self.row.notes.append(f"run_rescue answered: {answer}")
             if fix.kind == "give_up":
                 break
             got = await self.call("run_status", {"id": run["id"]}, role="runner") if res.error else res
@@ -666,11 +668,13 @@ async def session(target: Target):
         yield meter, features
 
 
-async def run_flow(target: Target, site: Site, flow: LiveFlow) -> tuple[FlowRow, dict[str, Any] | None]:
+async def run_flow(target: Target, site: Site, flow: LiveFlow) -> tuple[FlowRow, dict[str, Any] | None,
+                                                                         dict[str, Any]]:
+    """One flow's row, its saved definition (for the site's questions) and what the node has (features.py)."""
     async with session(target) as (meter, features):
         fr = FlowRun(target, meter, features, site, flow)
         row = await fr.all()
-        return row, fr.definition
+        return row, fr.definition, features.public()
 
 
 async def ask(target: Target, site: Site, flow: LiveFlow, definition: dict[str, Any]) -> list[QuestionRow]:
