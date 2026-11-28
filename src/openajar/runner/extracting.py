@@ -54,6 +54,7 @@ class ListRead:
     problems: list[str] = field(default_factory=list)
     pages: int = 1
     url: str = ""
+    missing: StepFailure | None = None  # the list's anchor was not on the page: the failure the read met
 
     @property
     def ok(self) -> bool:
@@ -109,6 +110,8 @@ class ExtractingMixin:
             got = await lists.learn(self, step, path, state, first, start)
             if got is not None:
                 return self._extracted(step, got, state, matched=len(shapes))
+        if first.missing is not None and step.min_items is None:
+            raise first.missing  # no checks to say what is wrong: the anchor that is not there, as before
         raise self._check_failure(step, first, state)
 
     def _check_failure(self, step: ExtractStep, got: ListRead, state: ExecState) -> StepFailure:
@@ -175,9 +178,10 @@ class ExtractingMixin:
         try:
             rows, total = await guarded(d.extract_items(loc, fields, room, **pick), "find", loc)
         except StepFailure as f:
-            if f.code not in FIND_CODES:
-                raise
+            if f.code not in FIND_CODES or state.flow.connector is not None:
+                raise  # a connector's contract: its health decides what a missing anchor means
             rows, total = [], 0  # the list's anchor is not on the page: no records, and the checks say so
+            got.missing = got.missing or f
         got.url = await d.current_url()
         got.total += total
         got.clipped = got.clipped or total > room or len(rows) > room

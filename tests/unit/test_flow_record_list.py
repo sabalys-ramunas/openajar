@@ -68,7 +68,7 @@ async def open_page(policy: Any, token: str, url: str) -> str:
 
 
 async def test_marking_a_list_finds_its_items_and_fields(node: Any) -> None:
-    lanes, policy, token, flows = node
+    _lanes, policy, token, flows = node
     flows.recorder.start(LANE)
     shot = await open_page(policy, token, f"{NEWS}/")
     out = await record_tools.flow_record_list(ctx(policy, token, "flow_record_list"), on=LANE,
@@ -81,7 +81,7 @@ async def test_marking_a_list_finds_its_items_and_fields(node: Any) -> None:
 
 
 async def test_each_item_becomes_a_for_each_and_params_come_from_literals(node: Any) -> None:
-    lanes, policy, token, flows = node
+    _lanes, policy, token, flows = node
     flows.recorder.start(LANE)
     shot = await open_page(policy, token, f"{NEWS}/")
     rl = ctx(policy, token, "flow_record_list")
@@ -92,7 +92,7 @@ async def test_each_item_becomes_a_for_each_and_params_come_from_literals(node: 
     out = await record_tools.flow_record_list(rl, on=LANE, ref=ref_of(item, '"Writer 1"'), each=True)
     assert out["list"] == "article" and "title" in out["fields"]
     rec = flows.recorder.stop(LANE)
-    draft, notes, problem = flows.recorder.build_checked(rec["events"], lane=LANE, flow_id="biz-a.news.read",
+    draft, _notes, problem = flows.recorder.build_checked(rec["events"], lane=LANE, flow_id="biz-a.news.read",
                                                          params={"count": 3})
     assert problem is None, problem
     defn = parse_definition(draft)
@@ -103,7 +103,7 @@ async def test_each_item_becomes_a_for_each_and_params_come_from_literals(node: 
 
 
 async def test_a_field_is_added_by_pointing_and_renamed_or_dropped(node: Any) -> None:
-    lanes, policy, token, flows = node
+    _lanes, policy, token, flows = node
     flows.recorder.start(LANE)
     shot = await open_page(policy, token, f"{NEWS}/")
     rl = ctx(policy, token, "flow_record_list")
@@ -134,7 +134,7 @@ def test_a_link_that_only_went_somewhere_is_recorded_as_a_visit(tmp_path: Any) -
                "locator": {"role": "link", "name": "World"}},
               {"action": "click", "url": f"{NEWS}/c/world", "from": f"{NEWS}/c/world", "ok": True, "wrote": True,
                "locator": {"role": "button", "name": "Follow"}}]
-    draft, notes, _ = rec.build_checked(events, lane=LANE, params={"category": "world"})
+    draft, _notes, _ = rec.build_checked(events, lane=LANE, params={"category": "world"})
     assert draft["steps"][0] == {"type": "navigate", "url": f"{NEWS}/c/${{category}}"}  # the home page's load merged
     assert draft["steps"][-1]["type"] == "click"  # a button that sent a write stays a click
     assert draft["params"]["properties"]["category"]["examples"] == ["world"]
