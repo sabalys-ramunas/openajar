@@ -75,6 +75,8 @@ class SubmitMixin:
         if kind == RunKind.FLOW:
             fv, lane, params, surface = self._flow_target(flow_id, version, params, lane, surface, trigger, target)
             version, effect = fv.version, fv.effect
+            if source not in (TRY_SOURCE, LEARNED_SOURCE):  # a profile sync sets fields, it posts nothing
+                self._same_content(fv, surface or lane, lane, params)
         elif lane is not None and not LANE_ID_RE.match(lane):
             raise InvalidRequest(f"invalid lane id {lane!r}")
         self.check_grant(grant_id, principal, effect=effect, lane=surface or lane)
@@ -101,6 +103,14 @@ class SubmitMixin:
             self._emit(run)
             self._wake.set()
         return run, created
+
+    def _same_content(self, fv: Any, on: str | None, lane: str | None, params: dict[str, Any] | None) -> None:
+        """A publish another account made on the same site within a day refuses this one, whoever queues
+        it (a tool, a schedule, a workflow, the panel): openajar.runner.same_content."""
+        from openajar.runner.same_content import check_posts, content_of, publishes
+
+        if on and publishes(fv.effect):
+            check_posts(self, fv, [content_of(self.runtime, fv, on, lane, params or {})])
 
     def _flow_target(self, flow_id: str | None, version: str | None, params: dict[str, Any] | None,
                      lane: str | None, surface: str | None, trigger: dict[str, Any] | None,

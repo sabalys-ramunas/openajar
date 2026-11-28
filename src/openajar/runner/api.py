@@ -198,12 +198,20 @@ def _schedule_routes(runtime: Any) -> list[Route]:
     async def add_schedule(request: Request) -> Response:
         b = await _body(request)
         allowed = {"flow", "params", "on", "version", "cron", "timezone", "missed", "jitter_s", "watch", "webhook",
-                   "deadman_minutes", "max_failures", "enabled"}
+                   "deadman_minutes", "max_failures", "enabled", "accounts", "per_account"}
         unknown = set(b) - allowed
         if unknown:
             raise InvalidRequest(f"unknown fields: {', '.join(sorted(unknown))}")
         if not b.get("flow"):
             raise InvalidRequest("flow is required")
+        if "accounts" in b:  # one schedule per account, made together (openajar.runner.schedule_accounts)
+            from openajar.runner.schedule_accounts import add_for_accounts
+
+            made = add_for_accounts(scheduler(), **b, principal=_principal(request))
+            return JSONResponse({"schedules": [{**scheduler().describe(s), **({"webhook_setup": x} if x else {})}
+                                               for s, x in made]}, status_code=201)
+        if "per_account" in b:
+            raise InvalidRequest("per_account goes with accounts")
         s, extras = scheduler().add(**b, principal=_principal(request))
         return JSONResponse({**scheduler().describe(s), **({"webhook_setup": extras} if extras else {})},
                             status_code=201)
