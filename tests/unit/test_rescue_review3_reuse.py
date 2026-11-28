@@ -216,3 +216,59 @@ async def test_t11_a_removed_wait_for_an_upload_never_makes_later_runs_post_with
     later = await h.run(fv.id, params)  # the flow as the node saved it: no wait, nobody asked
     assert h.site.state["sent"][-1] == "with the photo", (later.flow_version != fv.version, later.status,
                                                           h.site.state["sent"])
+
+
+@pytest.mark.xfail(strict=True, reason="T13: one run whose readback failed for a cause that has nothing to do with the "
+                                       "repair (the posts page was down) withdraws the accepted repair, and the next "
+                                       "stop ranks its element, the right one, last: the pilot's candidate 0 is now "
+                                       "the other button")
+async def test_t13_a_readback_that_failed_because_the_site_was_down_never_ranks_the_right_element_last(tmp_path):
+    from test_rescue_withdraw_and_pay import rescued_and_accepted
+
+    h, _notifier, fv, repair = await rescued_and_accepted(tmp_path)
+    compose = h.site.routes[f"{SITE}/compose"]
+
+    def with_schedule(s, d):  # a Schedule beside Publish in the composer: same role, same anchor, no word
+        doc = compose(s, d)
+        doc.children[0].children.insert(1, El("button", "Schedule"))
+        return doc
+
+    h.site.route(f"{SITE}/compose", with_schedule)
+    posts = h.site.routes[f"{SITE}/posts"]
+    h.site.route(f"{SITE}/posts", lambda s, d: El("document", "Service unavailable"))  # down for a moment
+    h.site.state["posts"] = []
+    down = await h.run(fv.id, TEXT)
+    assert down.status == RunStatus.PARTIAL and h.site.state["posts"] == ["hello"], (down.status, down.error)
+    await settle()
+    h.site.route(f"{SITE}/posts", posts)  # back up
+    h.site.state["posts"] = []
+    later = await h.run(fv.id, TEXT)
+    assert later.status == RunStatus.WAITING_RESCUE, (later.status, later.error)
+    first = h.runner.describe(later)["rescue"]["candidates"][0]
+    assert 'button "Publish"' in first["text"], h.runner.describe(later)["rescue"]["candidates"]
+
+
+@pytest.mark.xfail(strict=True, reason="T14: a readback that loads another page (url) is never read before the relocated "
+                                       "step acts (S6 skips it), so one that held already (the posts page shows an "
+                                       "earlier post) proves a relocate onto Archive, which is saved and pressed on "
+                                       "every run")
+async def test_t14_a_readback_on_another_page_that_held_already_proves_nothing(tmp_path):
+    from test_rescue_review2_reuse import archive_site, share_flow
+
+    h = node(tmp_path)
+    archive_site(h)
+    h.site.state["posts"] = ["an earlier post"]  # the posts page shows one already
+    flow = share_flow()
+    flow["steps"][2].pop("readback")
+    flow["steps"].append({"type": "readback", "url": f"{SITE}/posts",
+                          "locator": {"role": "article", "within": {"role": "main"}}, "condition": {"kind": "exists"}})
+    fv = h.save(flow)
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    archive = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Archive" in c["text"])
+    await fix(h, run.id, kind="relocate", ref=archive, keep_old=False)
+    await settle()
+    later = await h.run(fv.id, TEXT)  # the next run, nobody asked
+    await settle()
+    assert h.site.state.get("archived", 0) <= 1 and later.status != RunStatus.SUCCEEDED_VERIFIED, (
+        h.runner.get(run.id).status, later.status, h.site.state.get("archived"))

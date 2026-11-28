@@ -44,3 +44,18 @@ async def test_t9_a_text_the_page_formats_is_still_read_back_after_the_wait(tmp_
     ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Publish" in c["text"])
     await fix(h, run.id, kind="relocate", ref=ref)
     assert SPAM not in h.site.state["posts"], (h.runner.get(run.id).status, h.site.state["posts"])
+
+
+@pytest.mark.xfail(strict=True, reason="T9: a fill whose text holds a line break ends what is read back (S16), so a "
+                                       "multi-line caption in a text area, where Enter only breaks the line, is never "
+                                       "read back: a composer rewritten while the run waits posts the other text")
+async def test_t9_a_multi_line_caption_is_still_read_back_after_the_wait(tmp_path):
+    h = harness(tmp_path, approvals=new_approvals())
+    fv = owner_flow(h, post_flow())
+    h.site.state["commit"] = "Publish"
+    run = await h.run(fv.id, {"text": "Harbour at dawn.\nPhotos by the crew."})
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    h.driver.values["text"] = SPAM  # while the run waits: the page (or another agent on the lane) rewrites it
+    ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Publish" in c["text"])
+    await fix(h, run.id, kind="relocate", ref=ref)
+    assert SPAM not in h.site.state["posts"], (h.runner.get(run.id).status, h.site.state["posts"])
