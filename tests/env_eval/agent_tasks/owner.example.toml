@@ -1,0 +1,19 @@
+# Copy to owner.toml (gitignored) to run the owner tasks (README.md, "What the owner sets up").
+# No secret goes in this file: the agent grant's token is read from the variable token_env names.
+
+[node]
+url = "http://127.0.0.1:7400/mcp"           # the owner's node, as `openajar connect` reaches it
+token_env = "OPENAJAR_OWNER_AGENT_TOKEN"     # an agent grant on the test workspace, exported in the shell
+
+[reddit]
+subreddit = "acme_openajar_test"   # made by the owner for testing, and moderated by the owner
+owner_moderates = true             # required: the tasks never work in a subreddit the owner does not moderate
+visibility = "private"             # required: private or restricted, never a public community
+lane = "acme/reddit"               # the lane bound to the throwaway account
+vault_entry = "reddit test"        # its login in the vault, bound to that lane
+username = "acme_test_account"     # the throwaway account's name, for the readbacks
+
+[portal]
+url = "https://portal.example.com/" # the owner's own supplier portal
+lane = "acme/supplier"
+vault_entry = "supplier portal"

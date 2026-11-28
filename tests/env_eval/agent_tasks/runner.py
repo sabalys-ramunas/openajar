@@ -93,8 +93,8 @@ def skip_reason(task: AgentTask, args: argparse.Namespace, cfg: dict[str, Any]) 
     if task.node == "public":
         from live.sites import site
 
-        reason = reachable(site(task.public).url)
-        return f"{site(task.public).url} is down: {reason}" if reason else None
+        reason = reachable(site(task.public).base)
+        return f"{site(task.public).base} is down: {reason}" if reason else None
     if task.node == "env":
         from env_eval.tasks import all_tasks
 
@@ -528,7 +528,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--host-shell", action="store_true")
     p.add_argument("--env-port", type=int, default=7487)
     p.add_argument("--out", type=Path)
-    p.add_argument("--yes", action="store_true", help="run without the estimate's pause")
+    p.add_argument("--failures", type=Path, help="report: write each failure's transcript moments here")
     return p.parse_args(argv)
 
 
@@ -561,6 +561,12 @@ def main(argv: list[str]) -> int:
         data = json.loads(args.results.read_text())
         print(table(data["results"]))
         print("\n".join(summary(data["results"])))
+        if args.failures:
+            from env_eval.agent_tasks import failures
+
+            entries = failures.draft(data["results"], args.results.parent)
+            args.failures.write_text(json.dumps(entries, indent=1))
+            print(f"{len(entries)} failures or runs with wrong turns: {args.failures}")
         return 0
     est, lines = plan_budget([t for t in tasks if t.node != "owner"], args.models, args.budget_usd)
     cheap = sum(v for m, v in est.items() if m != "claude-opus-5-5")

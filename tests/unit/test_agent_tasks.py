@@ -37,6 +37,26 @@ def test_every_task_is_valid_and_the_suite_is_big_enough():
     assert {t.use_case.split("-")[0] for t in catalog.TASKS} >= {"env", "browser", "flow", "debug", "reddit", "owner"}
 
 
+def test_public_tasks_name_a_site_the_live_suite_vetted():
+    from live.sites import site
+
+    for t in catalog.TASKS:
+        if t.node == "public":
+            assert site(t.public).domains, t.id
+
+
+def test_a_public_site_that_is_down_skips_with_its_reason(monkeypatch):
+    import argparse
+
+    monkeypatch.setattr(runner, "reachable", lambda url: "TimeoutError: timed out")
+    reason = runner.skip_reason(catalog.by_id("p01_public_download"), argparse.Namespace(host_shell=False), {})
+    assert reason == "https://the-internet.herokuapp.com/ is down: TimeoutError: timed out"
+    monkeypatch.setattr(runner, "reachable", lambda url: None)
+    assert runner.skip_reason(catalog.by_id("p01_public_download"), argparse.Namespace(host_shell=False), {}) is None
+    assert runner.skip_reason(catalog.by_id("r02_reddit_post"), argparse.Namespace(host_shell=False), {}) \
+        == owner.NOT_CONFIGURED
+
+
 def test_the_doc_names_every_task_range():
     doc = (Path(__file__).resolve().parents[2] / "docs" / "AGENT-TASKS.md").read_text()
     for prefix in ("e01", "l01", "f01", "d01", "p01", "r01", "o01"):
