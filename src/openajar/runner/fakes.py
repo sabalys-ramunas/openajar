@@ -231,6 +231,8 @@ class FakeSite:
         # and FakeDriver.ref_locator turns a ref back into a locator (node.flow_recorder.structural_locator_for)
         self.refs = False
         self.json: dict[str, list[JsonResponse]] = {}  # page url -> what its own code fetches as it loads
+        # what FlowDriver.cover reports on top (an overlay no dialog role names): (site, driver) -> facts or None
+        self.cover: Callable[[FakeSite, FakeDriver], dict[str, Any] | None] | None = None
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder
@@ -386,6 +388,10 @@ class FakeDriver:
     async def account(self, site: str | None = None, domain: str | None = None) -> dict[str, str] | None:
         self._hook("account", site)
         return dict(self.site.identity) if self.site.identity else None
+
+    async def cover(self, locator: Locator | None = None) -> dict[str, Any] | None:
+        self._hook("cover", locator)
+        return self.site.cover(self.site, self) if self.site.cover is not None else None
 
     async def outline(self) -> str:
         self._hook("outline", None)

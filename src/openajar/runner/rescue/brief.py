@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from openajar.core.locator import Locator
 from openajar.core.template import TemplateError, render
-from openajar.node.locate import BLOCKING_ROLES, blocking, candidates, explain
+from openajar.node.locate import BLOCKING_ROLES, blocking, candidates, cover_blocker, explain
 from openajar.runner.execution import ExecState, StepFailure
 from openajar.runner.rescue.patch import REMOVABLE_TYPES, feeds_proof
 from openajar.runner.steps import ACTION_TYPES, LOCATOR_STEP_TYPES, iter_steps, locators_of
@@ -88,8 +88,10 @@ def _target(f: StepFailure, step: Any, state: ExecState) -> Locator | None:
         return None
 
 
-def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str | None) -> dict[str, Any]:
-    """The brief, without what only the runner knows (tries left, the deadline: `finish`), scrubbed."""
+def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str | None,
+          cover: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The brief, without what only the runner knows (tries left, the deadline: `finish`), scrubbed. `cover`:
+    what the page reported on top at the failure (FlowDriver.cover), for an overlay no dialog role names."""
     target = _target(f, step, state)
     page = outline or ""
     error: dict[str, Any] = {"code": f.code, "found": _clip(f.found, 60)}
@@ -101,6 +103,8 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
             log.debug("no explanation for %s", target.describe(), exc_info=True)
         found_candidates = [c.as_dict() for c in candidates(target, page)]
     stood = blocking(page, skip=_own_dialogs(state)) if page else None
+    if stood is None and cover:
+        stood = cover_blocker(page, cover)
     template = getattr(step, "locator", None)
     out: dict[str, Any] = {
         "run": state.run.id, "flow": state.flow.id, "version": state.run.flow_version,
@@ -111,15 +115,29 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
                  "locator_text": _clip(template.describe(), 200) if template is not None else None},
         "error": {k: v for k, v in error.items() if v is not None},
         "url": _page_url(url),
-        "blocking": ({"ref": stood.ref, "text": _clip(stood.text)} if stood is not None else None),
+        "blocking": _shown_blocker(stood),
         "candidates": [{"ref": c["ref"], "text": _clip(c["text"]), "why": _clip(c["why"], 60)} for c in found_candidates],
         "fixes": fixes_for(step, f.path),
         "asks_person": bool(step.type in ACTION_TYPES and state.publishes(step)),
         "untrusted": list(UNTRUSTED),
     }
-    if stood is not None and stood.close is not None and out["blocking"] is not None:
-        out["blocking"]["close"] = {"ref": stood.close.ref, "text": _clip(stood.close.text)}
     return capped(state.scrub(out))
+
+
+def _shown_blocker(stood: Any) -> dict[str, Any] | None:
+    """{ref, text, locator?, close: {ref, text} or {text, locator}}: refs when the outline has them, else the
+    page's CSS (an overlay with no role), so a dismiss can name what to press and what stands in the way."""
+    if stood is None:
+        return None
+    out = stood.as_dict()
+    shown: dict[str, Any] = {"ref": out.get("ref"), "text": _clip(out["text"])}
+    if out.get("locator"):
+        shown["locator"] = out["locator"]
+    close = out.get("close")
+    if close:
+        shown["close"] = {**({"ref": close["ref"]} if close.get("ref") else {"locator": close.get("locator")}),
+                          "text": _clip(close.get("text"))}
+    return shown
 
 
 def finish(brief: dict[str, Any], *, tries_left: int, expires_at: str, mode: str) -> dict[str, Any]:

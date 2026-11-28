@@ -120,13 +120,17 @@ def _steps(raw: Any) -> list[dict[str, Any]]:
 async def _build(ctx: Any, runner: Any, run: Run, fv: Any, fx: Fixing, kind: str, args: dict[str, Any]
                  ) -> tuple[list[dict[str, Any]], list[Locator], dict[str, Any] | None]:
     """(operations, locators to check on the page, the interruption a dismiss runs now)."""
+    blocking = ((run.rescue or {}).get("needed") or {}).get("blocking") or {}
+    if kind == "dismiss" and args.get("ref") is None and args.get("locator") is None:
+        close = blocking.get("close") or {}  # with nothing named: what the brief says closes it
+        args = {**args, "ref": close.get("ref"), "locator": close.get("locator")}
     loc = await _locator(ctx, runner, run, fv, args.get("ref"), args.get("locator"), "the element")
     if kind == "dismiss":
         when_raw = args.get("when")
-        blocking = ((run.rescue or {}).get("needed") or {}).get("blocking") or {}
         when_ref = when_raw if isinstance(when_raw, str) else (blocking.get("ref") if when_raw is None else None)
-        when = await _locator(ctx, runner, run, fv, when_ref, when_raw if isinstance(when_raw, dict) else None,
-                              "when (what stands in the way)")
+        when_loc = when_raw if isinstance(when_raw, dict) else (
+            blocking.get("locator") if when_raw is None and when_ref is None else None)  # an overlay with no role
+        when = await _locator(ctx, runner, run, fv, when_ref, when_loc, "when (what stands in the way)")
         if when is None and when_raw is None and loc is not None and loc.within is not None \
                 and loc.within.role in BLOCKING_ROLES:  # a dialog with no ref of its own: the one the button is in
             when = loc.within
@@ -206,7 +210,8 @@ async def run_rescue(ctx: ToolContext, *, id: str, kind: str, ref: str | None = 
     """Fix a run that waits at a broken step (status waiting_rescue; its `rescue` brief names the step, why
     it failed, and refs of what could be the answer), and the run goes on from that step. Kinds:
     relocate (ref or locator; keep_old, default true, keeps the old locator first), dismiss (ref or
-    locator of what to press, when: what stands in the way, default the brief's blocking), insert
+    locator of what to press, default the brief's blocking.close; when: what stands in the way, default
+    the brief's blocking), insert
     (steps of click, press, wait_for, pause, each with a ref or locator, or recorded: true for what you
     did with browser_act on the browser since the stop), remove (a wait_for, scroll_to or pause), give_up
     (reason: the run ends with its original error). Pass refs, never CSS. A refused fix says why and

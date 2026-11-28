@@ -100,7 +100,14 @@ async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
     except Exception:  # noqa: BLE001
         url = state.last_url
     step = step_at(state.flow.steps, f.path)
-    needed = briefs.build(state, f, step, outline=outline or "", url=url)
+    cover = None
+    read_cover = getattr(driver, "cover", None)
+    if callable(read_cover):  # what is on top at the target, or at the page's centre (an overlay with no role)
+        try:
+            cover = await read_cover(f.locator)
+        except Exception:
+            log.info("run %s: no cover for the rescue brief", state.run.id, exc_info=True)
+    needed = briefs.build(state, f, step, outline=outline or "", url=url, cover=cover)
     fallback.error, fallback.proof = state.scrub(fallback.error), state.scrub(fallback.proof)
     fallback.reason = state.scrub(fallback.reason)
     return Outcome("rescue", fallback.status, proof=fallback.proof, error=fallback.error, fallback=fallback,

@@ -349,3 +349,86 @@ async def test_scenario_16_a_rescued_connector_run_is_not_marked_broken_and_its_
 
 async def _ref(h, ref):
     return h.driver.ref_locator(ref)
+
+
+# ---------------------------------------------------------------- L3: an overlay with no dialog role
+
+
+def entry_ad_site():
+    """A feed covered by a plain div (no dialog role, as the-internet.herokuapp.com's entry ad) whose Close is
+    a paragraph. While it shows, the page behind it is not reachable."""
+    from openajar.runner.fakes import El, FakeSite
+
+    site = FakeSite()
+    site.refs = True
+    site.state = {"ad": True, "loaded": 0}
+
+    def close(s, el, d):
+        s.state["ad"] = False
+
+    def more(s, el, d):
+        s.state["loaded"] += 1
+
+    def feed(s, d):
+        doc = El("document", "Feed")
+        if s.state["ad"]:
+            ad = El("generic", text="This is a modal window", css=("#modal",)).add(
+                El("paragraph", "Close", css=("#modal .modal-footer > p",), on_click=close))
+            return doc.add(ad)
+        main = El("main", "Feed")
+        for i in range(s.state["loaded"] + 1):
+            main.add(El("article", f"Story {i}"))
+        return doc.add(main.add(El("button", "Load more", on_click=more)))
+
+    site.route("https://site.example/feed", feed)
+    site.cover = lambda s, d: ({"role": "generic", "name": "", "tag": "div", "text": "This is a modal window Close",
+                                "css": "#modal", "close": [{"text": "Close", "css": "#modal .modal-footer > p"}]}
+                               if s.state["ad"] else None)
+    return site
+
+
+async def test_l3_an_overlay_with_no_dialog_role_is_named_and_a_bare_dismiss_presses_its_close(tmp_path):
+    from rescue_support import owner_flow
+
+    h = harness(tmp_path, site=entry_ad_site())
+    fv = owner_flow(h, read_flow(effect="commit"))
+    run = await h.run(fv.id, {"topic": "autumn"})
+    assert run.status == RunStatus.WAITING_RESCUE, run.error
+    blocking = h.runner.describe(run)["rescue"]["blocking"]
+    assert blocking["locator"] == {"css": "#modal"} and "modal window" in blocking["text"]
+    assert blocking["close"]["ref"] and 'paragraph "Close"' in blocking["close"]["text"]
+    out = await fix(h, run.id, kind="dismiss")  # nothing named: the brief's own close, the overlay as `when`
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED, out
+    interruption = h.runner.get(run.id).patch["ops"][0]["interruption"]
+    assert interruption["when"] == {"css": "#modal"}
+    assert interruption["steps"][0]["locator"]["role"] == "paragraph"
+
+
+async def test_a_repairs_recording_holds_the_pages_after_the_fix_so_its_case_passes_offline(tmp_path):
+    """Live finding: a repair's test case failed offline because its recording held only the page at the
+    failure and at the fix, so the readback after the fixed click had no page to read. The rescued run now
+    keeps each page a step led to after the fix; on the patched flow the case passes, on the old one it fails."""
+    from rescue_support import owner_flow
+
+    from openajar.runner.flowtest import Case, Recording, run_case
+    from openajar.runner.rescue.patch import apply as apply_ops
+    from openajar.runner.rescue.repair_files import case_for
+
+    h = harness(tmp_path)
+    fv = owner_flow(h, read_flow(effect="commit"))  # not saved as a version on its own: the repair stays open
+    h.site.state["button"] = "Show more"
+    run = await h.run(fv.id, {"topic": "autumn"})
+    brief = h.runner.describe(run)["rescue"]
+    await fix(h, run.id, kind="relocate", ref=next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"]))
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle(h)
+    (row,) = h.runtime.require("repairs").list(flow=fv.id)
+    pages = row["recording"]["pages"]
+    assert any(p.get("after") == 'click button "Show more"' for p in pages), [p.get("after") for p in pages]
+    recording = Recording.model_validate(row["recording"])
+    case = Case.model_validate({**case_for(row, "r.recording.yaml"), "params": {"topic": "autumn"}})
+    patched = apply_ops(fv.definition, row["ops"])
+    passed = await run_case(patched, case, recording, tmp_path / "new")
+    assert passed.passed, passed.problems
+    failed = await run_case(fv.definition, case, recording, tmp_path / "old")
+    assert not failed.passed

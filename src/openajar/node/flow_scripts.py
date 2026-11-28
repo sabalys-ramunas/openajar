@@ -199,3 +199,66 @@ _STABLE_ATTRS_JS = """
 (el) => ({id: el.id || '', testid: el.getAttribute('data-testid') || '', name: el.getAttribute('name') || '',
           tag: el.localName})
 """
+
+
+# What is on top at the failed target's centre (or at the page's centre when the target is not there): the
+# outermost positioned layer above that point which does not hold the target, at least 5% of the view, with
+# the close-like elements inside it (own text, aria-label or title matching `words`, any tag: a page's
+# "Close" is often a paragraph). Each as a CSS path the page itself checked unique. None when nothing
+# positioned covers the point. Read only; for the rescue brief (openajar.node.locate.cover_blocker).
+COVER_JS = """
+([target, words]) => {
+  const re = new RegExp(words, 'i');
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
+  const holds = (o, i) => { for (let n = i; n; n = up(n)) if (n === o) return true; return false; };
+  const clean = (t) => (t || '').replace(/\\s+/g, ' ').trim();
+  const roleOf = """ + ROLE_JS.strip() + """;
+  let x = vw / 2, y = vh / 2;
+  if (target) {
+    const r = target.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      x = Math.min(Math.max(r.left + r.width / 2, 0), vw - 1);
+      y = Math.min(Math.max(r.top + r.height / 2, 0), vh - 1);
+    }
+  }
+  let hit = document.elementFromPoint(x, y);
+  while (hit && hit.shadowRoot) { const d = hit.shadowRoot.elementFromPoint(x, y); if (!d || d === hit) break; hit = d; }
+  if (!hit || (target && holds(target, hit))) return null;
+  let layer = null;
+  for (let n = hit; n && n !== document.body && n !== document.documentElement; n = up(n)) {
+    if (target && holds(n, target)) break;
+    const s = getComputedStyle(n);
+    if (['fixed', 'absolute', 'sticky'].includes(s.position)) {
+      const r = n.getBoundingClientRect();
+      if (r.width * r.height >= 0.05 * vw * vh) layer = n;
+    }
+  }
+  if (!layer) return null;
+  const unique = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } };
+  const cssOf = (el) => {
+    const parts = [];
+    for (let n = el; n && n.nodeType === 1 && n !== document.documentElement; n = n.parentElement) {
+      if (n.id && unique('#' + CSS.escape(n.id))) { parts.unshift('#' + CSS.escape(n.id)); break; }
+      const same = n.parentElement ? Array.from(n.parentElement.children).filter((c) => c.localName === n.localName) : [];
+      parts.unshift(same.length > 1 ? n.localName + ':nth-of-type(' + (same.indexOf(n) + 1) + ')' : n.localName);
+    }
+    const sel = parts.join(' > ');
+    return unique(sel) ? sel : null;
+  };
+  const close = [];
+  for (const el of layer.querySelectorAll('*')) {
+    if (close.length >= 4) break;
+    const own = clean(Array.from(el.childNodes).filter((c) => c.nodeType === 3).map((c) => c.textContent).join(' '));
+    const text = clean(el.getAttribute('aria-label') || el.getAttribute('title') || own).slice(0, 40);
+    if (!text || !re.test(text)) continue;
+    const r = el.getBoundingClientRect();
+    const css = cssOf(el);
+    if (r.width > 0 && r.height > 0 && css) close.push({text, css});
+  }
+  const css = cssOf(layer);
+  if (!css) return null;
+  return {role: roleOf(layer), name: clean(layer.getAttribute('aria-label') || '').slice(0, 80), tag: layer.localName,
+          text: clean(layer.innerText || layer.textContent).slice(0, 80), css, close};
+}
+"""

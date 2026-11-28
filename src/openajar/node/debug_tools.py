@@ -29,7 +29,6 @@ from openajar.core.models import Effect
 from openajar.core.tools import ToolContext, ToolSpec
 from openajar.node.claims import READ
 from openajar.node.locate import (
-    BLOCKING_ROLES,
     INPUT_ROLES,
     Outline,
     candidates,
@@ -239,7 +238,7 @@ async def _covering(ctx: Any, page: Any, outline: Outline, top: dict[str, Any]) 
     text = outline.line(node.index, ref=False) if node is not None else (
         (f'{role} "{name}"' if name else role or "element") + (f" ({tag})" if tag and tag != role else ""))
     out: dict[str, Any] = {"ref": ref, "text": text} if ref else {"text": text}
-    close = closer(outline, node) if node is not None and node.role in BLOCKING_ROLES else None
+    close = closer(outline, node) if node is not None else None  # any cover: a dialog or a plain overlay
     if close is not None:
         out["close"] = close.as_dict()
     return out

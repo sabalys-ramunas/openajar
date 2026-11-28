@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections import Counter
 from typing import Any
 
@@ -37,6 +38,7 @@ LINE_CHARS = 160
 MAX_STEPS = 80  # steps one call returns; `from_step` and `to_step` page through a longer run
 _REF = re.compile(r"\s*\[ref=[^\]]*\]")
 PATH_PREFIX = "trail."  # the private step_state rows that keep the deltas (never a step's path)
+AFTER_PREFIX = "rescue.after."  # the pages a rescued run saw after its fix (_rescued_page), for its repair
 
 
 def _lines(outline: str) -> list[str]:
@@ -86,6 +88,26 @@ class TrailMixin:
         change = state.unread_text(state.scrub(delta(before, after)))
         state.journal.store.put_step_state(state.run.id, PATH_PREFIX + path, change)
 
+    async def _rescued_page(self, state: ExecState, step: Any, path: str, result: dict[str, Any]) -> None:
+        """A run going on after a fix keeps each page a step led to (a navigation, a click or a press, a
+        readback that loads its own address), so its repair's recording holds the pages after the fix too
+        and the test case written from it can pass offline (runner.rescue.repair_files). Only a rescued run
+        reads these outlines: a run without a patch never does."""
+        if not (state.run.patch or {}).get("ops") or state.journal is None or state.driver is None:
+            return
+        after = _after_text(step, result)
+        loads = step.type == "navigate" or (step.type == "readback" and getattr(step, "url", None))
+        if after is None and not loads:
+            return
+        outline = await self._trail_read(state)
+        if not outline:
+            return
+        page: dict[str, Any] = {"url": result.get("url") or state.last_url or "", "outline": outline,
+                                "at": round(time.time(), 6)}
+        if after is not None:
+            page["after"] = after
+        state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)
+
     @staticmethod
     async def _trail_read(state: ExecState) -> str:
         try:
@@ -93,6 +115,29 @@ class TrailMixin:
         except Exception:
             log.debug("run %s: no outline for the trail", state.run.id, exc_info=True)
             return ""
+
+
+def _after_text(step: Any, result: dict[str, Any]) -> str | None:
+    """The action as a recording names it (flowtest.ReplayDriver: `click button "Post"`), from the locator
+    that matched; None for a step that is not a click or a press."""
+    if step.type == "press":
+        return f"press {step.key}"
+    if step.type != "click" or getattr(step, "locator", None) is None:
+        return None
+    from openajar.runner.steps import locators_of
+
+    locs = locators_of(step)
+    loc = locs[min(int(result.get("matched") or 0), len(locs) - 1)]
+    if loc.role is None:
+        return None
+    return f'click {loc.role} "{loc.name}"' if loc.name else f"click {loc.role}"
+
+
+def rescued_pages(private: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The pages a rescued run kept after its fixes (_rescued_page), oldest first, as a recording holds them."""
+    rows = [doc for path, doc in private.items() if path.startswith(AFTER_PREFIX) and doc.get("outline")]
+    rows.sort(key=lambda d: d.get("at") or 0)
+    return [{k: v for k, v in d.items() if k in ("url", "outline", "after")} for d in rows]
 
 
 def _ms(rec: Any) -> int | None:

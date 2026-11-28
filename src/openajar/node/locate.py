@@ -47,6 +47,9 @@ _FAMILIES = (
 )
 _CLOSE_RE = re.compile(r"^(close|dismiss|accept( all)?|agree|i agree|got it|ok|okay|no,? thanks|not now|reject( all)?|"
                        r"decline|cancel|later|maybe later|allow( all)?|continue|skip|x|×|✕)\b", re.IGNORECASE)
+# the same words as a JavaScript pattern, for what the page reads itself (flow_scripts.COVER_JS)
+CLOSE_WORDS = (r"^(close|dismiss|accept( all)?|agree|i agree|got it|ok|okay|no,? thanks|not now|reject( all)?|"
+               r"decline|cancel|later|maybe later|allow( all)?|continue|skip|x|×|✕)(\s|$|[.!,])")
 # attributes that tell two matches apart, most durable first
 _APART_ATTRS = ("data-testid", "data-test", "data-qa", "name", "id", "aria-label", "href", "type", "value")
 
@@ -533,13 +536,22 @@ class Blocker:
     text: str                       # dialog "Cookies"
     ref: str | None = None          # the dialog's own ref, when the outline has one
     close: Candidate | None = None  # the control inside it that most likely closes it
+    # an overlay with no dialog role (cover_blocker): how to find it, and what closes it when the outline
+    # gives that no ref, as locators ({"css": ...}) the page itself reported
+    locator: dict[str, Any] | None = None
+    close_locator: dict[str, Any] | None = None
+    close_text: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"text": self.text}
         if self.ref:
             out["ref"] = self.ref
+        if self.locator:
+            out["locator"] = self.locator
         if self.close is not None:
             out["close"] = self.close.as_dict()
+        elif self.close_locator:
+            out["close"] = {"text": self.close_text or "", "locator": self.close_locator}
         return out
 
 
@@ -561,17 +573,56 @@ def blocking(outline: Outline | str, *, skip: Iterable[str] = ()) -> Blocker | N
     return Blocker(text=page.line(top.index, anchor=False, ref=False), ref=top.ref, close=closer(page, top))
 
 
+def closes(name: str) -> bool:
+    """Does this name or text say it closes what it sits in (Close, ×, No thanks, Reject all, Got it...)?"""
+    return bool(_CLOSE_RE.match((name or "").strip()))
+
+
 def closer(page: Outline, dialog: Node) -> Candidate | None:
-    """The button or link inside `dialog` whose name says it closes it (Close, Accept, Not now...)."""
+    """The element inside `dialog` whose name says it closes it (Close, Accept, Not now...): a button or a
+    link first, then anything else with a ref (a page's "Close" is often a paragraph or a span)."""
     best: tuple[int, Node] | None = None
     for i in page.descendants(dialog.index):
         n = page.nodes[i]
-        if n.ref is None or n.role not in ("button", "link") or not _CLOSE_RE.match(n.name.strip()):
+        if n.ref is None or not closes(n.name):
             continue
-        rank = 0 if re.match(r"(close|dismiss|x|×|✕)\b", n.name.strip(), re.IGNORECASE) else 1
+        rank = (0 if re.match(r"(close|dismiss|x|×|✕)\b", n.name.strip(), re.IGNORECASE) else 1) + \
+            (0 if n.role in ("button", "link") else 2)
         if best is None or rank < best[0]:
             best = (rank, n)
     if best is None:
         return None
     n = best[1]
     return Candidate(ref=n.ref or "", text=page.line(n.index, ref=False), why="closes it, by its name")
+
+
+def cover_blocker(outline: Outline | str, cover: dict[str, Any] | None) -> Blocker | None:
+    """What stands in the way when no dialog role says so: the overlay the page reported on top (at the
+    failed target, or at the page's centre: FlowDriver.cover), as {role, name, tag, text, css, close:
+    [{text, css}]}. Its own ref and its closer's come from the outline when one node there matches,
+    else the brief carries the page's CSS for them, so a dismiss can still name both."""
+    if not cover or not cover.get("css"):
+        return None
+    page = Outline.parse(outline) if isinstance(outline, str) else outline
+    role, name = cover.get("role") or "", clip(_norm(str(cover.get("name") or "")), NAME_CHARS)
+    label = f'{role or cover.get("tag") or "element"}' + (f' "{name}"' if name else "")
+    text = clip(_norm(str(cover.get("text") or "")), 60)
+    shown = label if name or not text else f'{label} with "{text}"'
+    own = [n for n in page.nodes if n.ref and role and n.role == role and name and n.name == name]
+    node = own[0] if len(own) == 1 else None
+    close = closer(page, node) if node is not None else None
+    close_locator = close_text = None
+    if close is None:
+        for c in cover.get("close") or []:
+            words = _norm(str(c.get("text") or ""))
+            if not closes(words):
+                continue
+            named = [n for n in page.nodes if n.ref and _norm(n.name) == words]
+            if len(named) == 1:  # the one element on the page with that name: the outline's ref for it
+                n = named[0]
+                close = Candidate(ref=n.ref or "", text=page.line(n.index, ref=False), why="closes it, by its name")
+            elif c.get("css"):
+                close_locator, close_text = {"css": str(c["css"])}, clip(words, 40)
+            break
+    return Blocker(text=shown, ref=node.ref if node is not None else None, close=close,
+                   locator={"css": str(cover["css"])}, close_locator=close_locator, close_text=close_text)

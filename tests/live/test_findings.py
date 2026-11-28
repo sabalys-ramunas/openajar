@@ -40,9 +40,6 @@ def test_the_first_load_of_an_http_only_site_works(live_node):
     assert not res.error, res.text[:300]
 
 
-@pytest.mark.xfail(reason="books.toscrape.com: the recorder anchors link \"Poetry\" to its list item by position "
-                   "(within listitem nth 24, own), although the name alone is unique on the page; the flow breaks "
-                   "the day a category is added above it.", strict=False)
 def test_the_recorder_does_not_anchor_a_unique_link_by_position(live_node):
     async def body(meter, features):
         lane = "live/books"
@@ -73,9 +70,6 @@ def test_within_an_anchor_that_many_match_finds_the_one_that_holds_the_target(li
 
 
 
-@pytest.mark.xfail(reason="the-internet.herokuapp.com/entry_ad: the entry ad is a plain div, not a dialog, and its "
-                   "Close is a paragraph, so the brief's `blocking` (dialog, alertdialog, modal region) is empty "
-                   "and browser_inspect is the only way to see it covers the page.", strict=False)
 def test_the_brief_names_the_entry_ad_that_covers_the_page(live_node):
     async def body(meter, features):
         if features.missing("rescue"):
@@ -111,12 +105,6 @@ def test_the_brief_names_the_entry_ad_that_covers_the_page(live_node):
 
 
 
-@pytest.mark.xfail(reason="books.toscrape.com, renamed link \"next\": when the agent opened the page itself with "
-                   "browser_navigate before running the flow (as every agent does), run_rescue refuses a relocate to "
-                   "the brief's top candidate: `link \"next\" within listitem #74 matches 0 elements on the page now`, "
-                   "and the next try finds the brief's refs stale. Without that browser_navigate first, the same fix "
-                   "waits for a person (a click step), the owner says yes and the run ends verified. Seen on every "
-                   "site of the live suite.", strict=False)
 def test_a_rescue_works_after_the_agent_opened_the_page_itself(live_node):
     from live import sites
 

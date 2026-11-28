@@ -320,6 +320,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             shown = {k: v for k, v in shown.items() if k != "vars"}
         journal.done(path, shown, private=private)
         await self._trail_end(state, path, trail)
+        await self._rescued_page(state, step, path, result)
         result = {**shown, **{k: result[k] for k in ("url", "vars") if k in result}}
         self._apply(step, path, result, state)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.DONE, result=result)

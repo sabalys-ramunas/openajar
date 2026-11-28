@@ -833,7 +833,9 @@ interruptions:                      # what may stand in the way at any step (up 
 ```
 
 The step's time limit is spent once on the whole set of locators, and an ambiguous locator never falls
-to an alternate. The step's result says `matched: 0` (its locator) or `n` (alternate n). Interruptions
+to an alternate. An element whose role changes with its state is a case for alternates too: Wikipedia's
+search box is a `searchbox` until it holds text and a `combobox` after, so a step that finds it again
+after typing carries the same name with the other role as an alternate. The step's result says `matched: 0` (its locator) or `n` (alternate n). Interruptions
 are looked at only when a step is about to fail because its element is not there or could not be
 reached, never on a connector's commit step, at most 3 per step and 10 per run. Their steps are
 journaled under the step that met them (`7.int0.0`). An interruption's click is a click like any: it

@@ -234,7 +234,7 @@ async def test_a_page_a_flow_reloaded_is_not_reloaded_again_until_the_agent_acts
     are each a flow taking the lane. Reloading the page for each lost what was typed and every ref the brief
     named. A page a flow reloaded since the agent's last act stays as it is; a read (route off) does not
     count as an act; a press does, and the next flow reloads again."""
-    guard, ctx, _, _ = make_guard(tmp_path, sites=(), driver=COMMITTER)
+    guard, _, _, _ = make_guard(tmp_path, sites=(), driver=COMMITTER)
     page = FakePage()
     async with guard.acting(gate=Gate()):
         pass  # the agent opened the page: its drive is on

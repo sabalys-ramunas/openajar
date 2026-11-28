@@ -48,6 +48,15 @@ Handle = Any   # playwright.async_api.ElementHandle
 # ---------------------------------------------------------------- the recorder's locator
 
 
+def _by_position(anchor: Locator | None) -> bool:
+    """Does this anchor, or one it sits in, find its element by its place (nth)?"""
+    while anchor is not None:
+        if anchor.nth is not None:
+            return True
+        anchor = anchor.within
+    return False
+
+
 class _Builder:
     """Builds and verifies structural locators on one page (uses the driver's resolver)."""
 
@@ -92,11 +101,14 @@ class _Builder:
         """A verified locator for the element at `path`. The target is tried within its nearest
         named anchor first (a post's Like, never a comment's), then unnamed ones (a landmark, a
         list item); an anchor itself is tried on the whole page first and nested in its own
-        anchors only when it repeats. nth only as a last resort."""
+        anchors only when it repeats. nth only as a last resort: an anchor that needs a position of its
+        own (`within listitem #24`) loses to the target alone on the whole page when that is unique, so a
+        unique link does not break the day a list item is added above it."""
         chains = [ancestors[i:] for i in range(len(ancestors))] if depth < MAX_ANCHOR_DEPTH else []
         chains.sort(key=lambda c: not c[0]["name"])  # named anchors first, each group nearest first
         scopes = [[], *chains] if depth > 0 else [*chains, []]
         fallback: Locator | None = None
+        positional: Locator | None = None
         for chain in scopes:
             anchor: Locator | None = None
             if chain:
@@ -105,11 +117,14 @@ class _Builder:
                 if anchor is None:
                     continue
             loc, unique = await self.best_in(anchor, path, role, name)
+            if loc is not None and unique and _by_position(anchor):
+                positional = positional or loc  # unique, but only by an anchor's place: the page may do better
+                continue
             if loc is not None and unique:
                 return loc
             if loc is not None and fallback is None:
                 fallback = loc
-        return fallback
+        return positional or fallback
 
     async def css_fallback(self, target: PwLocator, path: str) -> Locator | None:
         """For an element without a usable role: a stable test id, id or form field name."""

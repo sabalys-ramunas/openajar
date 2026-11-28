@@ -93,6 +93,7 @@ from openajar.node.flow_scripts import (
     _IS_CONNECTED_JS,
     _UPLOAD_KIND_JS,
     ATTR_ROWS_JS,
+    COVER_JS,
     LIMITED_ROWS_JS,
     PATH_JS,
     PATHS_JS,
@@ -352,6 +353,23 @@ class PlaywrightFlowDriver:
     async def outline(self) -> str:
         self._check_gate()
         return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+
+    async def cover(self, locator: Locator | None = None) -> dict[str, Any] | None:
+        """What is on top at `locator`'s element (when it resolves to one) or at the page's centre: an overlay
+        no dialog role names, with what closes it (flow_scripts.COVER_JS). Read only; the rescue brief's."""
+        from openajar.node.locate import CLOSE_WORDS
+
+        target = None
+        if locator is not None:
+            with suppress(Exception):
+                found = await self._resolve_all(locator)
+                if len(found) == 1:
+                    target = await found[0].loc.element_handle(timeout=CALL_TIMEOUT_S * 1000)
+        try:
+            return await asyncio.wait_for(self.page.evaluate(COVER_JS, [target, CLOSE_WORDS]), CALL_TIMEOUT_S)
+        except Exception as e:  # noqa: BLE001 - a page that cannot say has no cover to name
+            log.debug("no cover read: %s", first_line(e))
+            return None
 
     async def screenshot(self) -> bytes:
         return await self.interaction.screenshot(self.page)
