@@ -132,6 +132,7 @@ EVAL_TIMEOUT_MS = 2_000
 CHOOSER_TIMEOUT_MS = 8_000
 SNAPSHOT_TIMEOUT_MS = 15_000
 LOAD_TIMEOUT_MS = 10_000
+NAV_START_S = 0.3            # a click or key that submits a form sends its navigation within this
 MAX_TEXT = 20_000
 MAX_ATTRS = 80
 DWELL_MS = (600, 1500)       # a look at a freshly loaded page before acting on it
@@ -706,9 +707,49 @@ class PlaywrightFlowDriver:
             raise ElementNotFound(f"{element.describe()} left the page before the action")
         return element.handle
 
-    async def _settle(self, url_before: str) -> None:
-        if self.page.url.split("#", 1)[0] != url_before.split("#", 1)[0]:
+    async def _settle(self, url_before: str, *, landed: bool = False) -> None:
+        if landed or self.page.url.split("#", 1)[0] != url_before.split("#", 1)[0]:
             await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+
+    async def _navigating(self, url_before: str, act: Awaitable[Any]) -> None:
+        """Run an act (a click or a key press), then wait for the navigation it started, if any, before the
+        next step. A form's submit sends its request when the press lands, but the page's address changes
+        only when the answer comes, so the address alone says nothing yet; a next step that navigates
+        (a readback's `url`) would cancel the submit in flight and the post would be lost. So the main
+        frame's navigation requests and arrivals are watched while it acts: one sent within NAV_START_S is
+        waited for until its document arrives (at most LOAD_TIMEOUT_MS)."""
+        started, landed = asyncio.Event(), asyncio.Event()
+
+        def main_frame(frame: Any) -> bool:
+            try:
+                return bool(frame == self.page.main_frame)
+            except Exception:  # noqa: BLE001 - a page closing under us
+                return False
+
+        def on_request(request: Any) -> None:
+            with suppress(Exception):  # a service worker's request has no frame
+                if request.is_navigation_request() and main_frame(request.frame):
+                    started.set()
+
+        def on_frame(frame: Any) -> None:
+            if main_frame(frame):
+                landed.set()
+
+        self.page.on("request", on_request)
+        self.page.on("framenavigated", on_frame)
+        try:
+            await act
+            if not landed.is_set() and self.page.url.split("#", 1)[0] == url_before.split("#", 1)[0]:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(started.wait(), NAV_START_S)
+                if started.is_set():
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(landed.wait(), LOAD_TIMEOUT_MS / 1000)
+        finally:
+            for event, fn in (("request", on_request), ("framenavigated", on_frame)):
+                with suppress(Exception):
+                    self.page.remove_listener(event, fn)
+        await self._settle(url_before, landed=landed.is_set())
 
     async def _human(self, element: Element, what: str, coro: Awaitable[Any]) -> Any:
         try:
@@ -724,9 +765,7 @@ class PlaywrightFlowDriver:
 
     async def click(self, element: Element) -> None:
         h = await self._live(element)
-        url_before = self.page.url
-        await self._human(element, "click", human.click(self.page, h))
-        await self._settle(url_before)
+        await self._navigating(self.page.url, self._human(element, "click", human.click(self.page, h)))
 
     async def _text_field(self, element: Element, what: str) -> Handle:
         h = await self._live(element)
@@ -767,20 +806,19 @@ class PlaywrightFlowDriver:
             self._check_gate()  # a bare key press has no find() to stop at
         url_before = self.page.url
         if element is None:
+            await self._navigating(url_before, human.press(self.page, key))
+            return
+        h = await self._live(element)
+
+        async def run() -> None:
+            if not await human_fields.is_focused(h):
+                if await human_fields.editable_kind(h) is not None:
+                    await human_fields.focus_field(self.page, h)
+                else:
+                    await h.focus()  # like arriving with Tab: focus without a click
             await human.press(self.page, key)
-        else:
-            h = await self._live(element)
 
-            async def run() -> None:
-                if not await human_fields.is_focused(h):
-                    if await human_fields.editable_kind(h) is not None:
-                        await human_fields.focus_field(self.page, h)
-                    else:
-                        await h.focus()  # like arriving with Tab: focus without a click
-                await human.press(self.page, key)
-
-            await self._human(element, "press", run())
-        await self._settle(url_before)
+        await self._navigating(url_before, self._human(element, "press", run()))
 
     async def scroll_to(self, element: Element) -> None:
         h = await self._live(element)
