@@ -286,3 +286,22 @@ REACH_JS = """
   return top !== el && !el.contains(top) && !top.contains(el) ? "covered" : "ok";
 }
 """
+
+
+# What kind of control this is, past its role: "file" for a file input, or a button, label or link wired to one
+# (it holds one, it is its label, or it names one by `for` or aria-controls), else "". Read only.
+KIND_JS = """
+(el) => {
+  const file = (e) => !!e && e.localName === "input" && (e.getAttribute("type") || "").toLowerCase() === "file";
+  if (file(el) || (el.querySelector && el.querySelector("input[type=file]"))) return "file";
+  if (el.localName === "label" && file(el.control)) return "file";
+  const label = el.closest && el.closest("label");
+  if (label && file(label.control)) return "file";
+  for (const a of ["for", "aria-controls"]) {
+    const id = el.getAttribute(a);
+    if (id && file(document.getElementById(id))) return "file";
+  }
+  return "";
+}
+"""
+

@@ -131,6 +131,34 @@ async def _uncovered(driver: Any, outline: str, needed: dict[str, Any]) -> dict[
     return {**needed, "candidates": [c for c in cands if c.get("ref") not in out]} if out else needed
 
 
+async def _same_kind_first(driver: Any, outline: str, needed: dict[str, Any], step: Any) -> dict[str, Any]:
+    """For a step that may publish, the candidates of the old element's kind first: a control that attaches a file
+    (a file input, or a button wired to one, as the browser reads it: FlowDriver.kinds; or one whose name says it
+    attaches: words.ATTACHES) never ranks above a button of the same anchor when the old element was not one, and
+    the other way round for an upload. The pilot picks by index, so the first candidate must be the likeliest."""
+    from openajar.runner.rescue.words import attaches
+
+    cands = list(needed.get("candidates") or [])
+    if len(cands) < 2:
+        return needed
+    read = getattr(driver, "kinds", None)
+    kinds: dict[str, str] = {}
+    if callable(read):
+        try:
+            kinds = dict(await read(outline, [str(c.get("ref")) for c in cands]))
+        except Exception:
+            log.info("no kinds read for the rescue brief", exc_info=True)
+    old = getattr(step, "locator", None)
+    old_file = step.type == "upload" or attaches(getattr(old, "name", None))
+
+    def is_file(c: dict[str, Any]) -> bool:
+        return kinds.get(str(c.get("ref"))) == "file" or attaches(str(c.get("text") or "").split(" within ")[0])
+
+    same = [c for c in cands if is_file(c) == old_file]
+    other = [c for c in cands if is_file(c) != old_file]
+    return {**needed, "candidates": same + other} if same and other else needed
+
+
 async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
     """Outcome("rescue"): one outline read now, the brief built from it (scrubbed), and the fallback."""
     outline, url = "", state.last_url
@@ -153,6 +181,8 @@ async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
             log.info("run %s: no cover for the rescue brief", state.run.id, exc_info=True)
     needed = briefs.build(state, f, step, outline=outline or "", url=url, cover=cover)
     needed = await _uncovered(driver, outline or "", needed)
+    if step.type in ACTION_TYPES and state.publishes(step):
+        needed = await _same_kind_first(driver, outline or "", needed, step)
     from openajar.runner.trail import mark_css
 
     kept = await mark_css(state, outline or "")  # the recording's first page: what the flow's CSS finds on it

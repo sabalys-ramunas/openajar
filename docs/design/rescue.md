@@ -1019,7 +1019,11 @@ automatic checks 19 ways. Each is closed by a check with no model and no person,
   the `visible` check reads the same for a fix's element, at the fix and before a press, where the outline gives
   no box (an element at left: -9999px, found on a real browser with Quay). A candidate refused at a stop is marked
   so in place (the pilot keeps the indexes it was given); at a later stop of the same run the element the run's
-  own fix already moved the step onto is not offered (the verification's live finding on onetrust.com).
+  own fix already moved the step onto is not offered (the verification's live finding on onetrust.com). For a
+  step that may publish, candidates of the old element's kind come first: a control that attaches a file (a
+  file input or a button wired to one, as `FlowDriver.kinds` reads it, or one whose name says so:
+  `words.ATTACHES`) never ranks above a button of the same anchor, since the pilot picks by index (the agent
+  task suite's Haiku runs: "Add a photo" ranked above the renamed Publish).
 - **The content is the flow's.** Read back exactly (S7), uploads too (S8), again right before the commit when
   an added step acted (S9), a password fill entered again every time (S10), and a line break the node entered with Enter
   ends what is read, so a message sent that way is never read back as changed (S16; the read after any wait

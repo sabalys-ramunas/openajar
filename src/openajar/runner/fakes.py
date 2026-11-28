@@ -405,6 +405,11 @@ class FakeDriver:
                     out[r] = kind
         return out
 
+    async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """{ref: "file"} for the elements a test made file inputs (attrs type=file), as FlowDriver.kinds reads them."""
+        return {r: "file" for r in refs if (el := (self.refs or {}).get(r)) is not None
+                and str(el.attrs.get("type", "")).lower() == "file"}
+
     async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
         """The outline's line of the one element each locator finds, by its ref (FlowDriver.locator_lines)."""
         lines = outline.splitlines()

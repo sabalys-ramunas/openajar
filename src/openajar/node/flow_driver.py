@@ -416,6 +416,20 @@ class PlaywrightFlowDriver:
                         out[ref] = str(got)
         return out
 
+    async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """For a rescue brief (runner.rescue.stop): {ref: "file"} for those of these outline refs that are a file
+        input or a control wired to one (flow_scripts.KIND_JS), which a role alone does not tell. Read only, at
+        most 12."""
+        from openajar.node.flow_scripts import KIND_JS
+
+        out: dict[str, str] = {}
+        for ref in refs[:12]:
+            with suppress(Exception):
+                target = self.page.locator(f"aria-ref={ref}")
+                if await target.count() == 1 and (kind := await target.evaluate(KIND_JS, timeout=3000)):
+                    out[ref] = str(kind)
+        return out
+
     async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
         """For a rescue's element checks (runner.rescue.fix_checks): the outline's line of the one element each
         locator resolves to by the run's rules, or None. Read only."""

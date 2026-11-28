@@ -5,6 +5,8 @@
   whose name, text or labelling attributes hold one is never what a fix presses (`destructive`).
 - MONEY: a word that says a flow buys or pays. A flow whose action steps up to its commit, or whose commit
   itself, name one is a flow that pays, whatever effect it declares, and is not fixed on its own (A7).
+- ATTACHES: a word that says an element attaches a file (a photo, a document) rather than submits: for a step
+  that may publish, such a candidate never ranks above one of the old element's kind (rescue.stop).
 - CLOSES: a name a click a fix adds may have on a flow that publishes nothing (`raise`): only words that
   close something without agreeing to anything. Continue, OK, Accept, Agree and Allow are left out: they
   are the names of many submit buttons.
@@ -58,6 +60,22 @@ MONEY: dict[str, tuple[str, ...]] = {
     "ru": ("купить", "оплатить", "заказать", "оформить заказ", "подписаться", "оплата", "заказ"),
 }
 
+# what names an element that attaches a file (a photo, a document) rather than submits: a candidate of that kind
+# never ranks above a button of the old element's kind for a step that may publish (rescue.stop)
+ATTACHES: dict[str, tuple[str, ...]] = {
+    "en": ("photo", "photos", "image", "images", "picture", "file", "files", "attach", "attachment", "upload",
+           "media", "video", "gif", "camera", "document"),
+    "lt": ("nuotrauka", "nuotrauką", "nuotraukos", "failas", "failą", "prisegti", "įkelti", "vaizdo įrašas"),
+    "de": ("foto", "bild", "datei", "anhang", "anhängen", "hochladen"),
+    "fr": ("photo", "image", "fichier", "joindre", "pièce jointe", "téléverser"),
+    "es": ("foto", "imagen", "archivo", "adjuntar", "subir"),
+    "it": ("foto", "immagine", "file", "allega", "carica"),
+    "pl": ("zdjęcie", "obraz", "plik", "załącz", "prześlij"),
+    "pt": ("foto", "imagem", "arquivo", "anexar", "carregar"),
+    "nl": ("foto", "afbeelding", "bestand", "bijvoegen", "uploaden"),
+    "ru": ("фото", "изображение", "файл", "прикрепить", "загрузить"),
+}
+
 CLOSES: dict[str, tuple[str, ...]] = {
     "en": ("close", "dismiss", "not now", "no thanks", "no, thanks", "no thank you", "reject", "reject all",
            "decline", "decline all", "skip", "x", "×", "✕", "maybe later", "later"),
@@ -109,6 +127,7 @@ def _pattern(words: dict[str, tuple[str, ...]]) -> re.Pattern[str]:
 
 _DESTRUCTIVE_RE = _pattern(DESTRUCTIVE)
 _MONEY_RE = _pattern(MONEY)
+_ATTACHES_RE = _pattern(ATTACHES)
 _CLOSES = frozenset(normal(w) for ws in CLOSES.values() for w in ws)
 
 
@@ -132,6 +151,11 @@ def destructive_words(*texts: str | None) -> list[str]:
 def money_words(*texts: str | None) -> list[str]:
     """The MONEY words in these texts, whole words only."""
     return _whole(_MONEY_RE, texts)
+
+
+def attaches(*texts: str | None) -> bool:
+    """Does this name say its element attaches a file (ATTACHES: Add a photo, Attach file), whole words only?"""
+    return bool(_whole(_ATTACHES_RE, texts))
 
 
 def closes_only(name: str | None) -> bool:

@@ -461,3 +461,36 @@ async def test_a_relocate_onto_an_element_the_browser_says_nobody_sees_is_refuse
     out = await fix(h, run.id, kind="relocate", locator={"css": "#share-hidden"})
     assert "refused by the visible check" in out.get("refused", ""), out
     assert h.site.state["posts"] == []
+
+
+@pytest.mark.parametrize("told_by", ["browser", "name"])
+async def test_for_a_step_that_may_publish_a_file_button_never_ranks_above_the_renamed_button(tmp_path, told_by):
+    """The agent task suite's Haiku runs: the brief ranked "Add a photo" (a button that opens the file chooser, next
+    to the text box the run just filled) above the renamed Publish, so a pilot picking candidate 0 posted nothing,
+    every time. For a step that may publish, candidates of the old element's kind come first: a file control (as
+    the browser reads it, FlowDriver.kinds, or as its name says: words.ATTACHES) never above a button of the same
+    anchor when the old element was a button. The pilot's candidate 0 then posts the flow's text once."""
+    from rescue_support import rescue_site
+
+    site = rescue_site()
+
+    def compose(s, d):
+        def post(s, el, d):
+            s.state["posts"].append(d.values.get("text", ""))
+            return f"{SITE}/posts"
+
+        photo = El("button", "Add a photo" if told_by == "name" else "Add", key="photo",
+                   attrs={"type": "file"} if told_by == "browser" else {})
+        return El("document", "Compose").add(El("dialog", "Create post").add(
+            El("textbox", "Text", key="text"), photo, El("button", "Publish", on_click=post)))
+
+    site.route(f"{SITE}/compose", compose)
+    h = harness(tmp_path, site=site, approvals=new_approvals())
+    fv = owner_flow(h, post_flow())
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    brief = h.runner.describe(run)["rescue"]
+    assert 'button "Publish"' in brief["candidates"][0]["text"], brief["candidates"]
+    await fix(h, run.id, kind="relocate", candidate=0)  # what the pilot sends: the brief's first candidate
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    assert h.site.state["posts"] == ["hello"]
