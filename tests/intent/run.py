@@ -745,7 +745,17 @@ def authored(definition: dict[str, Any], task: T.Task) -> dict[str, Any]:
     return d
 
 
-async def flow_lifecycle(node: Node, task: T.Task, args: argparse.Namespace) -> None:
+async def flow_lifecycle(node: Node, task: T.Task, args: argparse.Namespace,
+                         recorded: dict[str, Any] | None = None, label: str = "flow-authored") -> None:
+    """Record (or re-save `recorded`, a definition an earlier pass recorded), then run it with no model, then on
+    each drift with rescue. `label` names the drift rows' way, so a pass with another node setting compares."""
+    if recorded is not None:
+        saved = await node.call("flow_save", {"definition": recorded})
+        if saved.error:
+            print(f"  {task.id}: the recorded flow was refused: {saved.text[:200]}")
+            return
+        await _drift_runs(node, task, args, recorded, label, base=False)
+        return
     t0 = time.monotonic()
     rec = await record_flow(node, task, args.record_model, cap_usd=1.5)
     record({"t": time.time(), "way": "record", "model": args.record_model, "task": task.id, "variant": "base",
@@ -757,22 +767,29 @@ async def flow_lifecycle(node: Node, task: T.Task, args: argparse.Namespace) -> 
             "claimed": rec.get("claimed"), "answer": rec.get("answer")})
     if not rec.get("saved"):
         return
-    good = authored(rec["definition"], task)
+    await _drift_runs(node, task, args, rec["definition"], label, base=True)
+
+
+async def _drift_runs(node: Node, task: T.Task, args: argparse.Namespace, definition: dict[str, Any], label: str,
+                      *, base: bool) -> None:
+    good = authored(definition, task)
     saved = await node.call("flow_save", {"definition": good})
     if saved.error:
         print(f"  authored copy refused: {saved.text[:300]}")
         return
-    plan: list[tuple[str, str, str]] = [("flow", flow_name(task), "base")] * args.base_runs
-    plan += [("flow-authored", good["id"], "base")] * args.base_runs
+    plan: list[tuple[str, str, str]] = []
+    if base:
+        plan += [("flow", flow_name(task), "base")] * args.base_runs
+        plan += [("flow-authored", good["id"], "base")] * args.base_runs
     if task.practice:
         stale = await save_stale_copy(node, task, good)
         if stale:
-            plan += [("flow-authored", stale, "stale"), ("flow-authored", stale, "stale")]
+            plan += [(label, stale, "stale"), (label, stale, "stale")]
     else:
         for d in DRIFTS:  # the first meets the drift, the second shows what the repair left
-            plan += [("flow-authored", good["id"], d), ("flow-authored", good["id"], d)]
+            plan += [(label, good["id"], d), (label, good["id"], d)]
         if task.challenges:
-            plan += [("flow-authored", good["id"], "challenge_mid"), ("flow-authored", good["id"], "unknown_check")]
+            plan += [(label, good["id"], "challenge_mid"), (label, good["id"], "unknown_check")]
     for way, name, variant in plan:
         run_task = on_fresh_lane(task, variant)
         try:
@@ -834,6 +851,10 @@ def main() -> None:
     one.add_argument("task")
     one.add_argument("--model", default="haiku", choices=list(MODELS))
     one.add_argument("--variant", default="base")
+    again = sub.add_parser("flows-again", help="the recorded flows of an earlier pass, on this node, drifts only")
+    again.add_argument("--label", default="flow-intent")
+    again.add_argument("--tasks", nargs="*")
+    again.add_argument("--cap", type=float, default=15.0)
     sub.add_parser("estimate")
     sub.add_parser("report")
     args = ap.parse_args()
@@ -844,8 +865,23 @@ def main() -> None:
         print(f"estimated spend of the whole plan: ${estimate(plan_rows(tasks), tasks):.2f}")
     elif args.cmd == "plan":
         asyncio.run(plan(args))
+    elif args.cmd == "flows-again":
+        asyncio.run(flows_again(args))
     else:
         asyncio.run(one_run(args))
+
+
+async def flows_again(args: argparse.Namespace) -> None:
+    rows = [json.loads(line) for line in RESULTS.read_text().splitlines() if line.strip()]
+    recorded = {r["task"]: r["definition"] for r in rows if r["way"] == "record" and r.get("definition")}
+    async with node_session() as node:
+        for task in truth_tasks():
+            if task.id not in recorded or (args.tasks and task.id not in args.tasks):
+                continue
+            if spent() + 0.5 > args.cap:
+                print(f"stopping: the cap is near (${spent():.2f} spent)")
+                return
+            await flow_lifecycle(node, task, args, recorded=recorded[task.id], label=args.label)
 
 
 async def one_run(args: argparse.Namespace) -> None:

@@ -5,6 +5,7 @@
 #
 #   scripts/intent-study.sh up      # start it; prints the info file's path
 #   scripts/intent-study.sh down    # stop and remove it
+#   STUDY_RESCUE_INTENT=1 scripts/intent-study.sh up   # the node with the rescue_intent prototype on
 #
 # The study itself (tests/intent/run.py) runs on this computer, where `claude` is signed in.
 set -euo pipefail
@@ -38,7 +39,7 @@ docker exec -w /work/openajar -e XDG_CACHE_HOME="$CACHE" -e UV_LINK_MODE=copy "$
 docker exec -w /work/openajar -e XDG_CACHE_HOME="$CACHE" "$NAME" \
   .venv/bin/python -c "from camoufox.fpgen_model import ensure_fpgen_model; ensure_fpgen_model()"
 docker exec -d -w /work/openajar -e XDG_CACHE_HOME="$CACHE" -e PYTHONPATH=src:tests -e OPENAJAR_HOME=/work/home \
-  -e STUDY_MCP_PORT="$MCP_PORT" -e STUDY_SITE_PORT="$SITE_PORT" -e STUDY_CHECKER_PORT="$CHECKER_PORT" "$NAME" \
+  -e STUDY_RESCUE_INTENT="${STUDY_RESCUE_INTENT:-0}" -e STUDY_MCP_PORT="$MCP_PORT" -e STUDY_SITE_PORT="$SITE_PORT" -e STUDY_CHECKER_PORT="$CHECKER_PORT" "$NAME" \
   sh -c 'mkdir -p /work/home && chmod 700 /work/home && exec .venv/bin/python -m intent.node_main > /work/node_main.out 2>&1'
 for _ in $(seq 1 180); do
   if docker exec "$NAME" test -f /work/home/info.json; then

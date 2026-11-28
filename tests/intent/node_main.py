@@ -83,7 +83,8 @@ def main() -> None:
     prepare_home(home)
     cfg = NodeConfig(name="intent-node", home=home, mcp_host="0.0.0.0", mcp_bind_any=True, mcp_port=mcp_port,
                      mcp_token=secrets.token_urlsafe(24), display_base=180, vnc_base=5180, viewer_base=6180,
-                     max_slots=2, max_warm_lanes=1, idle_seconds=3600, self_check=False)
+                     max_slots=2, max_warm_lanes=1, idle_seconds=3600, self_check=False,
+                     rescue_intent=os.environ.get("STUDY_RESCUE_INTENT") == "1")
     save_config(cfg)
 
     async def create() -> None:
