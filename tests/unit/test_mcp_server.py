@@ -111,7 +111,8 @@ async def test_lanes_list(connect):
         lanes = data_of(await client.call_tool("browsers_list", {}))["browsers"]
         assert [lane["id"] for lane in lanes] == ["biz-a/instagram", "personal/reddit"]
         reddit = lanes[1]
-        assert reddit == {"id": "personal/reddit", "kind": "browser", "engine": "camoufox", "state": "cold",
+        assert reddit == {"id": "personal/reddit", "for": "no site list (its name and page say what it is for)",
+                          "kind": "browser", "engine": "camoufox", "state": "cold",
                           "proxy": "lt1", "device": None, "last_used": None}
 
 
