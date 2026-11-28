@@ -286,6 +286,10 @@ class DispatchMixin:
         run.cost = {**run.cost, "ms": int(run.cost.get("ms", 0) + (self.clock.monotonic() - t0) * 1000)}
         run.updated_at = now
         a = outcome.action
+        if a not in ("defer", "requeue"):  # what the run learned of a list: its patch, then a repair (rescue.lists)
+            from openajar.runner.rescue.lists import merge_lessons
+
+            merge_lessons(run, outcome.lessons or (outcome.fallback.lessons if outcome.fallback is not None else None))
         if a == "rescue":  # it waits at the step for a fix, or gets the outcome it had before rescue existed
             outcome = self.rescue_outcome(run, outcome, now)
             a = outcome.action

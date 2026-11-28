@@ -1,0 +1,426 @@
+"""List fixes: when an extract's records stop passing its checks, the node finds the list again on its own.
+
+A locator rescue answers "where is the element now?" with a brief and a rescuer. A list has its own proof: the
+step's checks (runner.extracting): at least `min_items` records, every `required` field there, every value
+fitting its field's `pattern` and `format`. So the node answers it itself, with no model and nobody asked
+(docs/design/rescue.md 13, D6), in this order:
+
+1. **A slower page.** No shape read any record (the list is not there yet): the shapes are read again for
+   longer, up to LONGER_WAIT_MS more and never past MAX_EXTRACT_WAIT_MS in all. When they pass, the lesson is
+   `set_extract_wait`: the step's `timeout_ms` raised to what the page took, rounded up, bounded.
+2. **A list that changed.** The page's outline is read once, the shapes it repeats are found in pure Python
+   (runner.siteapis.discover, the same reading site_api_discover does) and each of the step's fields is matched
+   to one of a shape's (by name, role, kind and its values fitting the field's checks), or kept where it was. Up
+   to MAX_TRIES shapes are read through the flow driver, as the step reads; the first whose records pass the
+   checks is the lesson `add_list_alternate`. A single record (an article's page) is found again inside the
+   element that holds it, field by field. A step that reads further pages also tries the page's own "next" link.
+
+What holds it to the rules (docs/design/rescue.md 2), each with a test in tests/unit/test_flow_lists.py:
+
+- **Only a read.** A list is fixed only in a flow that publishes nothing (its effective effect is read: no
+  input step anywhere, an interruption's included), so a fix cannot make anything happen twice or post
+  anything. It never clicks, types or leaves the flow's site: it reads the page and the outline.
+- **The checks are the proof, and a fix cannot touch them.** A lesson says where the records are (a shape:
+  runner.listshape) or how long to wait, never what a record must be. `patch.check_fix_scope` refuses any other
+  change to an extract step. A step without checks (`ExtractStep.checked`: at least one record, a field that must
+  be there) is never fixed, because nothing would prove the fix. A repair is `proven` only when its run ends
+  `succeeded_verified`, which for a read flow means every list it returns passed its checks.
+- **Added next to the old.** A shape is an alternate after the step's own and the ones it has, so a page that
+  shows the old markup again still reads (rescue.md 1, item 6), and at most MAX_LIST_ALTERNATES.
+- **Bounded.** One lesson per step per run, LESSONS_PER_RUN per run, MAX_TRIES shapes each, the wait bounded.
+- **Page text is data.** Shapes come from discover, which names fields and anchors only through plain labels.
+  What a run shows names records and fields, never a value.
+- **The run's own switch.** A run with rescue `off`, a try, a run on a challenge page (any signal) or a
+  connector run learns nothing: it fails as before.
+
+Every lesson reaches the run's patch and becomes a repair (`flow_repairs`, the flow's git file), accepted as a
+new version on its own when proven, like any rescue's (rescue_accept).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import urlsplit, urlunsplit
+
+from pydantic import AfterValidator, Field
+
+from openajar.core.locator import Locator, StrictModel
+from openajar.core.models import Effect, Signal
+from openajar.runner.listshape import (
+    MAX_EXTRACT_WAIT_MS,
+    MAX_LIST_ALTERNATES,
+    ListShape,
+    ShapeField,
+    shape_of,
+)
+from openajar.runner.owner import TRY_SOURCE
+from openajar.runner.steps import ExtractField, ExtractStep, static_path, steps_effect
+
+if TYPE_CHECKING:
+    from openajar.runner.execution import ExecState
+    from openajar.runner.extracting import ListRead
+
+log = logging.getLogger("openajar.runner")
+
+LONGER_WAIT_MS = 12_000
+LESSONS_PER_RUN = 3
+MAX_TRIES = 6
+CODE = "extract_check_failed"
+_PATH_RE = re.compile(r"^\d{1,3}(?:\.(?:then|else|steps|before)\.\d{1,3})*$")
+NEXT_WORDS = re.compile(r"^\W*(next|older|more|next page|older (posts|stories|entries)|load more|show more|"
+                        r"kitas|toliau|weiter|suivant|siguiente)\b|^\W*[›»→>]+\W*$", re.IGNORECASE)
+TEXT_ROLES = ("heading", "paragraph", "time", "strong", "emphasis", "blockquote", "cell", "gridcell", "status",
+              "note", "caption", "term", "definition", "text")
+
+
+# ---------------------------------------------------------------- the operations (patch.py applies them)
+
+
+def _step_path(value: str) -> str:
+    path = static_path(value.strip())
+    if not _PATH_RE.fullmatch(path):
+        raise ValueError(f"{value!r} is not a step path like '3' or '4.steps.1'")
+    return path
+
+
+ListPath = Annotated[str, AfterValidator(_step_path)]
+
+
+class AddListAlternate(StrictModel):
+    """`shape` joins the extract's alternates, after its own shape and the ones there."""
+
+    op: Literal["add_list_alternate"]
+    path: ListPath
+    shape: ListShape
+
+
+class SetExtractWait(StrictModel):
+    """The extract at `path` reads again for up to `timeout_ms` until its records pass (only ever longer)."""
+
+    op: Literal["set_extract_wait"]
+    path: ListPath
+    timeout_ms: int = Field(ge=1, le=MAX_EXTRACT_WAIT_MS)
+
+
+LIST_OPS = ("add_list_alternate", "set_extract_wait")
+
+
+class ListOpRefused(Exception):
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason, self.message = reason, message
+
+
+def apply_list_op(step: dict[str, Any], op: AddListAlternate | SetExtractWait, where: str) -> None:
+    """Change the extract step `step` (a canonical dict) in place, or raise ListOpRefused."""
+    if step.get("type") != "extract":
+        raise ListOpRefused("wrong_step", f"{where}: step {op.path} is a {step.get('type')}, and a list fix changes "
+                                          "only an extract")
+    if isinstance(op, SetExtractWait):
+        if op.timeout_ms <= int(step.get("timeout_ms") or 0):
+            raise ListOpRefused("duplicate", f"{where}: step {op.path} waits that long already")
+        step["timeout_ms"] = op.timeout_ms
+        return
+    shape = op.shape.model_dump(mode="json", by_alias=True, exclude_none=True)
+    names = set(step.get("fields") or {})
+    if set(shape["fields"]) != names:
+        raise ListOpRefused("invalid", f"{where}: the shape names other fields than step {op.path} declares")
+    alts = list(step.get("alternates") or [])
+    if shape in alts or shape == _primary(step):
+        raise ListOpRefused("duplicate", f"{where}: step {op.path} already reads its list this way")
+    if len(alts) >= MAX_LIST_ALTERNATES:
+        raise ListOpRefused("limit", f"{where}: step {op.path} already has {MAX_LIST_ALTERNATES} other shapes")
+    step["alternates"] = [*alts, shape]
+
+
+def _primary(step: dict[str, Any]) -> dict[str, Any]:
+    return shape_of(ExtractStep.model_validate(step)).model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def same_extract(a: dict[str, Any], b: dict[str, Any], path: str) -> str | None:
+    """Why `b` is more than a list fix of extract `a` (check_fix_scope), or None: only alternates added at the end
+    and a longer timeout_ms, bounded. Every check (fields, min_items, max_items, save_as, more) stays."""
+    rest_a = {k: v for k, v in a.items() if k not in ("alternates", "timeout_ms", "before")}
+    rest_b = {k: v for k, v in b.items() if k not in ("alternates", "timeout_ms", "before")}
+    if rest_a != rest_b:
+        changed = sorted(k for k in set(rest_a) | set(rest_b) if rest_a.get(k) != rest_b.get(k))
+        return f"a fix cannot change {', '.join(changed)} of step {path} (extract): its checks are its proof"
+    had, has = a.get("alternates") or [], b.get("alternates") or []
+    if has[:len(had)] != had:
+        return f"a fix adds shapes after those of step {path} and never changes or removes one"
+    if int(b.get("timeout_ms") or 0) < int(a.get("timeout_ms") or 0):
+        return f"a fix never shortens the wait of step {path}"
+    return None
+
+
+def describe(op: Any) -> str:
+    if getattr(op, "op", None) == "set_extract_wait":
+        return f"step {op.path} waits up to {op.timeout_ms // 1000} s for its records"
+    return f"step {op.path} also reads its list as {op.shape.items.describe()}"
+
+
+# ---------------------------------------------------------------- the run's lessons, into its patch
+
+
+def merge_lessons(run: Any, lessons: list[dict[str, Any]] | None) -> None:
+    """A run's lessons go into its patch (so a resume and a retry run the fixed list) and its rescue history (so
+    the repairs service keeps each as a repair when the run ends, rescue.waiting._rescued_run_ended)."""
+    if not lessons:
+        return
+    patch = dict(run.patch or {"flow": run.flow_id, "base": run.flow_version, "ops": []})
+    have = list(patch.get("ops") or [])
+    new = [entry["op"] for entry in lessons if entry["op"] not in have]
+    if not new:
+        return
+    patch["ops"] = [*have, *new]
+    state = dict(run.rescue or {})
+    history = list(state.get("history") or [])
+    for entry in lessons:
+        if entry["op"] in new:
+            history.append({"n": f"L{len(history) + 1}", "path": entry["op"]["path"], "brief": entry["brief"],
+                            "fix": {"kind": "learned", "by": "node", "ops": [entry["op"]]}})
+    state["history"] = history
+    state.setdefault("by", {"kind": "node", "id": "lists"})
+    run.patch, run.rescue = patch, state
+
+
+# ---------------------------------------------------------------- learning
+
+
+def may_learn(ex: Any, step: ExtractStep, path: str, state: ExecState) -> bool:
+    if state.flow.connector is not None or not step.checked or state.driver is None or state.journal is None:
+        return False
+    if state.run.source == TRY_SOURCE or len(state.lessons) >= LESSONS_PER_RUN:
+        return False
+    if static_path(path) in state.learned or any(e["op"]["path"] == static_path(path) for e in state.lessons):
+        return False
+    effect, _ = steps_effect(state.flow.steps, owner_saved=state.owner_saved, interruptions=state.flow.interruptions)
+    if effect != Effect.READ:
+        return False
+    gate = getattr(ex, "rescue_gate", None)
+    return gate is not None and bool(gate(state.run))
+
+
+async def learn(ex: Any, step: ExtractStep, path: str, state: ExecState, failed: ListRead,
+                start: str) -> ListRead | None:
+    """A passing read with a lesson kept in `state`, or None (the step fails as it did)."""
+    if not may_learn(ex, step, path, state):
+        return None
+    d = state.driver
+    try:
+        if await d.signal() != Signal.OK:
+            return None  # a challenge stops the work: nothing is learned past it
+    except Exception:
+        log.debug("no signal read before a list fix", exc_info=True)
+    shapes = [shape_of(step), *(step.alternates or [])]
+    if failed.total == 0 and not failed.items:  # nothing there yet: a page that is slower than it was
+        got = await _wait_longer(ex, step, path, state, shapes, start)
+        if got is not None:
+            return got
+    return await _new_shape(ex, step, path, state, failed, start)
+
+
+async def _wait_longer(ex: Any, step: ExtractStep, path: str, state: ExecState, shapes: list[ListShape],
+                       start: str) -> ListRead | None:
+    had = step.timeout_ms or 0
+    budget = min(MAX_EXTRACT_WAIT_MS - had, LONGER_WAIT_MS)
+    if budget <= 0:
+        return None
+    t0 = ex.clock.monotonic()
+    deadline = t0 + budget / 1000
+    while ex.clock.monotonic() < deadline:
+        await ex.clock.sleep(ex.poll_s)
+        for shape in shapes:
+            got = await ex._read_list(step, shape, state, start)
+            if got.ok:
+                took_ms = had + (ex.clock.monotonic() - t0) * 1000
+                wait = min(MAX_EXTRACT_WAIT_MS, max(had + 1000, math.ceil(took_ms * 1.5 / 1000) * 1000))
+                _keep(state, step, path, SetExtractWait(op="set_extract_wait", path=path, timeout_ms=wait),
+                      f"the records came after {int(took_ms) // 1000} s", got.url)
+                return got
+    return None
+
+
+async def _new_shape(ex: Any, step: ExtractStep, path: str, state: ExecState, failed: ListRead,
+                     start: str) -> ListRead | None:
+    d = state.driver
+    try:
+        outline = await d.outline()
+        url = await d.current_url()
+    except Exception:
+        log.info("run %s: no outline for a list fix", state.run.id, exc_info=True)
+        return None
+    known = [shape_of(step), *(step.alternates or [])]
+    for shape in proposals(step, outline, url)[:MAX_TRIES]:
+        if shape in known:
+            continue
+        got = await ex._read_list(step, shape, state, start)
+        if got.ok:
+            state.learned[static_path(path)] = shape
+            _keep(state, step, path, AddListAlternate(op="add_list_alternate", path=path, shape=shape),
+                  "; ".join(failed.problems[:3]), got.url)
+            return got
+    return None
+
+
+def _keep(state: ExecState, step: ExtractStep, path: str, op: Any, found: str, url: str) -> None:
+    dumped = op.model_dump(mode="json", by_alias=True, exclude_none=True)
+    brief = {"step": {"path": static_path(path), "type": "extract", "locator_text": step.items.describe()},
+             "error": {"code": CODE, "found": found[:200]}, "url": state.scrub(url)}
+    state.lessons.append({"op": state.scrub(dumped), "brief": state.scrub(brief)})
+
+
+# ---------------------------------------------------------------- shapes from the page, in pure Python
+
+
+def proposals(step: ExtractStep, outline: str, url: str) -> list[ListShape]:
+    """Shapes worth reading through the driver, best first: lists the page repeats with the step's fields matched
+    to theirs, the record found again inside its element (one record), and the step's own shape with another
+    "next" link."""
+    from openajar.runner.siteapis.discover import discover
+
+    out: list[ListShape] = []
+    page = _https(url)
+    found = discover(_https_links(outline), page).get("candidates") or []
+    for cand in found:
+        shape = _mapped(step, cand)
+        if shape is not None and shape not in out:
+            out.append(shape)
+    if step.max_items == 1 or not out:
+        out += [s for s in _one_record(step, outline) if s not in out]
+    if step.more is not None and step.more.next is not None:
+        base = shape_of(step)
+        out += [base.model_copy(update={"next": nxt}) for nxt in next_links(outline)
+                if base.model_copy(update={"next": nxt}) not in out]
+    return out
+
+
+def _https(url: str) -> str:
+    """discover reads https links only (a site API's rule); a list fix reads the flow's own site, http too."""
+    parts = urlsplit(url)
+    return urlunsplit(("https", *parts[1:])) if parts.scheme == "http" else url
+
+
+def _https_links(outline: str) -> str:
+    return re.sub(r"(/url: ['\"]?)http://", r"\1https://", outline)
+
+
+def _kind(f: ExtractField) -> str:
+    if f.attr == "href" or f.format == "uri":
+        return "link"
+    if f.attr is not None:
+        return "attr"
+    return "text"
+
+
+def _fits(f: ExtractField, values: list[Any]) -> bool:
+    """Do the sample values fit the field's own checks (pattern, format, capture)? Unknown samples fit."""
+    from openajar.runner.readvalues import typed_value
+
+    seen = [v for v in values if v]
+    if not seen:
+        return not f.required
+    return all(typed_value(v, f.model_copy(update={"host": None}), "https://x.invalid/")[2] is None for v in seen)
+
+
+def _mapped(step: ExtractStep, cand: dict[str, Any]) -> ListShape | None:
+    """The step's fields matched one to one to a candidate's, or None when a required field finds no match."""
+    rows = (cand.get("sample") or {}).get("rows") or []
+    specs: dict[str, dict[str, Any]] = cand.get("fields") or {}
+    taken: set[str] = set()
+    fields: dict[str, ShapeField] = {}
+    for name, f in sorted(step.fields.items(), key=lambda kv: not kv[1].required):
+        best, score = None, 0.0
+        for cname, spec in specs.items():
+            if cname in taken:
+                continue
+            s = _score(name, f, cname, spec, [r.get(cname) for r in rows])
+            if s > score:
+                best, score = cname, s
+        if best is None:
+            if f.required:
+                return None
+            fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read)  # kept where it was
+            continue
+        taken.add(best)
+        spec = specs[best]
+        loc = Locator.model_validate(spec["locator"]) if spec.get("locator") else None
+        fields[name] = ShapeField(locator=loc, attr=spec.get("attr"), read=None if spec.get("attr") else
+                                  (f.read if f.read in ("text", "own_text") else "text"))
+    items = Locator.model_validate(cand["items"])
+    return ListShape(items=items, pick=cand.get("pick"), fields=fields)
+
+
+def _score(name: str, f: ExtractField, cname: str, spec: dict[str, Any], values: list[Any]) -> float:
+    ckind = "link" if spec.get("attr") == "href" else ("attr" if spec.get("attr") else "text")
+    if ckind != _kind(f):
+        return 0.0
+    if not _fits(f, values):
+        return 0.0
+    s = 1.0
+    if cname == name or cname.rstrip("_0123456789") == name.rstrip("_0123456789"):
+        s += 3.0
+    old_role = f.locator.role if f.locator is not None else None
+    new_role = (spec.get("locator") or {}).get("role")
+    if old_role and old_role == new_role:
+        s += 2.0
+    if f.pattern or f.format or f.capture:
+        s += 1.0  # its values fit what the field says a value is
+    return s
+
+
+def _one_record(step: ExtractStep, outline: str) -> list[ListShape]:
+    """One record (an article's page): the step's item where it still is (else the page's main or article), each
+    required field found again inside it by role, its values checked against the field."""
+    from openajar.node.locate import AnchorProblem, Outline, OutlineCannotTell, matches_in
+
+    page = Outline.parse(outline)
+    holders: list[Locator] = []
+    for loc in (step.items, Locator(role="article"), Locator(role="main")):
+        try:
+            if len(matches_in(page, loc)) == 1 and loc not in holders:
+                holders.append(loc)
+        except (AnchorProblem, OutlineCannotTell):
+            continue
+    out: list[ListShape] = []
+    for holder in holders:
+        idx = matches_in(page, holder)[0]
+        inside = [page.nodes[i] for i in page.descendants(idx)]
+        fields: dict[str, ShapeField] = {}
+        for name, f in step.fields.items():
+            fields[name] = _find_field(f, inside) or ShapeField(locator=f.locator, attr=f.attr, read=f.read)
+        out.append(ListShape(items=holder, fields=fields))
+    return out
+
+
+def _find_field(f: ExtractField, inside: list[Any]) -> ShapeField | None:
+    """The first element inside the record whose text fits the field: its own role first, then text roles."""
+    if _kind(f) != "text":
+        return None
+    old = f.locator.role if f.locator is not None else None
+    roles = [r for r in ([old] if old else []) + list(TEXT_ROLES) if r]
+    for role in dict.fromkeys(roles):
+        same = [n for n in inside if n.role == role]
+        for nth, node in enumerate(same):
+            words = node.name or node.text
+            if words and _fits(f, [words]):
+                loc = Locator(role=role) if len(same) == 1 else Locator(role=role, nth=nth)
+                return ShapeField(locator=loc, read="text")
+    return None
+
+
+def next_links(outline: str) -> list[Locator]:
+    """Links whose name reads as "the next page", in the page's order, by name (and place when it repeats)."""
+    from openajar.node.locate import Outline
+
+    page = Outline.parse(outline)
+    links = [n for n in page.nodes if n.role == "link" and n.name and NEXT_WORDS.search(n.name)]
+    out: list[Locator] = []
+    for n in links[:3]:
+        same = [m for m in page.nodes if m.role == "link" and m.name == n.name]
+        loc = Locator(role="link", name=n.name)
+        out.append(loc if len(same) == 1 else loc.model_copy(update={"nth": same.index(n)}))
+    return out
