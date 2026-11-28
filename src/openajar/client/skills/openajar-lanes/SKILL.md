@@ -19,10 +19,12 @@ files, the browser loop, `login`, `approval_wait`), plus `tools_more` and `tools
 `browser_upload`, `approval_confirm`, `human_ask`, `memory_context`,
 `run_status`, `whoami` and `howto` to your list. Everything else is one call away:
 
-- `tools_more(toolset)` returns a toolset's tools with their arguments and adds them to
-  your list: `browser` (downloads, `browser_scroll`), `control`
-  (`browser_control`, `browser_request_control`, the queue), `vault`, `flows`, `workflows`
-  (routines on a schedule or a trigger), `connectors`, `site_apis`, `mail`, `worker`
+- `tools_more(toolset)` lists a toolset's tools, a line each, and adds them to your list
+  (`tools_more("<tool>")` gives one in full): `browser` (downloads: `browser_files`, and
+  `browser_file_get` gives the person one with its `fetch` command), `control`
+  (`browser_control`, `browser_request_control`, the queue), `vault`, `flows` (saved
+  routines: "run our posting routine" is `flows_list`, then `flow_run`), `workflows`
+  (automations on a schedule or a trigger), `connectors`, `site_apis`, `mail`, `worker`
   (`browser_task`), `devtools` (`browser_console`, `browser_network`: why a page broke;
   `browser_find`, `browser_inspect`: where an element is, why a click does nothing), and
   more. `tools_more()` lists them all; a tool's name works in place of its toolset.
@@ -33,7 +35,8 @@ files, the browser loop, `login`, `approval_wait`), plus `tools_more` and `tools
 
 1. Use the browser the user names, or call `browsers_list` once to see what exists
    (`whoami` lists none; neither answer changes during a session). Pick the one whose
-   workspace and account fit the task. If none fits, ask. Never borrow another workspace's.
+   `for` (its sites and account) and workspace fit the task, and go to its site if its
+   `page` is blank. If none fits, ask. Never borrow another workspace's.
 2. `browser_navigate(on, url)`. When you may act without a person and the page links to
    exactly that address, it clicks the link instead, as a person would.
 3. `browser_snapshot(on)`: the page as an outline; everything you can act on carries a
