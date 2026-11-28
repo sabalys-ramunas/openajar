@@ -679,8 +679,8 @@ recording, plain runs and breaks working, and no rescue succeeding):
   own (`rescue_accept`), and package 4 refuses that ("accepted already") on purpose, with a test. The two
   builders disagreed; the refusal was kept, as the honest answer, and the harness should read the state.
 
-**The measure after the join** (the live suite on commit 0e09297, docs/BENCH.md "After the join"): of 25
-rows, 18 rescued (from 0), 12 of them with a repair whose test case passes offline, 2 run again with no
-rescue. The rest, row by row, are in BENCH.md: "run again" is D4 working as decided for flows an agent
+**The measure after the join** (the live suite on commit 0e09297, docs/BENCH.md "After the join"): of the
+table's 24 rows, 17 rescued (from 0), 11 of them with a repair whose test case passes offline, 1 run again
+with no rescue (the entry-ad popup; didomi.io, the second popup, did not load and is skipped). The rest, row by row, are in BENCH.md: "run again" is D4 working as decided for flows an agent
 saved; the open causes are a repair recording that misses a page no later reading step settled, a CSS
 locator with no candidate to name, and a wrong top candidate the readback caught.

@@ -255,9 +255,10 @@ On the long pages (a catalogue, Wikipedia, Hacker News, MDN) each answer is 211 
 
 The same suite on `rescue/join`, once the live findings were fixed (docs/design/rescue.md, section 13):
 the page stays where the failure left it for a lane the agent used, form flows wait for a fix, a plain
-overlay is named in the brief, and a repair's recording holds the pages after its fix. Of 25 rows, 18 are
-rescued, 12 of those repair with a test case that passes offline, and 2 (the two popups) run again with no
-rescue. Four rows skipped because the site did not load (uitestingplayground.com three times, didomi.io).
+overlay is named in the brief, and a repair's recording holds the pages after its fix. The table holds 24
+rows: 17 are rescued, 11 of those repair with a test case that passes offline, and 1 (the entry-ad popup)
+runs again with no rescue. didomi.io did not load, so its row (the second popup) is skipped, and
+uitestingplayground.com did not load either: its three rows are not in the table.
 
 | site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | s |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
