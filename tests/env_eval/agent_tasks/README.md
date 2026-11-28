@@ -11,6 +11,8 @@ uv run python tests/env_eval/run.py tasks check                      # free: the
 uv run python tests/env_eval/run.py tasks run --models claude-haiku-5-5 --task l02 f03
 uv run python tests/env_eval/run.py tasks run --budget-usd 15        # the matrix
 uv run python tests/env_eval/run.py tasks report <out>/results.json
+uv run python tests/env_eval/run.py tasks regrade <out>/results.json     # the checks again over saved evidence
+uv run python tests/env_eval/run.py tasks run --no-env --remote openajar-<id>   # the node on a VM, no Docker here
 ```
 
 | File | What |
@@ -20,6 +22,7 @@ uv run python tests/env_eval/run.py tasks report <out>/results.json
 | `checks.py` | grading from evidence |
 | `turns.py` | wrong turns, recoveries and the measures |
 | `runner.py` | the matrix: the estimate and the budget, the lane nodes, the faults, the owner's approvals, transcripts |
+| `../sshrelay.py` | a tunnel to a VM's port over ssh's stdio, for a host that forwards nothing |
 | `failures.py` | each failure's moment in its transcript, for the list in docs/EVALS.md |
 | `owner.py`, `owner.example.toml` | the owner's own accounts, and the skips without them |
 
