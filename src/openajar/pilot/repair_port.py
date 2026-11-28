@@ -26,12 +26,11 @@ log = logging.getLogger("openajar.pilot")
 Rescuer = Callable[[Any, dict[str, Any] | None], Any]  # (run, brief) -> awaitable
 ENDED_CODES = frozenset({"not_found", "run_not_found", "cancelled"})
 ENDED_WORDS = ("not waiting for a fix", "waited too long", "pinned is gone")
-PARKED_WORDS = "waits for a person's yes"  # a fix sent before is already with a person
 
 
 @dataclass(frozen=True)
 class FixResult:
-    status: str                    # accepted, waiting, refused or ended
+    status: str                    # accepted, refused or ended
     reason: str = ""
     tries_left: int | None = None
 
@@ -42,8 +41,6 @@ def read_fix(got: Any) -> FixResult:
     code = getattr(got, "code", None)
     if isinstance(code, str):
         message = str(getattr(got, "message", "") or code)
-        if PARKED_WORDS in message:
-            return FixResult("waiting", message)
         ended = code in ENDED_CODES or (code == "invalid" and any(w in message for w in ENDED_WORDS))
         return FixResult("ended" if ended else "refused", f"{code}: {message}")
     if not isinstance(got, dict):
@@ -52,8 +49,6 @@ def read_fix(got: Any) -> FixResult:
     if got.get("refused") or got.get("accepted") is False:
         return FixResult("refused", str(got.get("refused") if isinstance(got.get("refused"), str)
                                         else got.get("reason") or "refused"), tries)
-    if got.get("status") in ("approval_pending", "waiting_approval"):
-        return FixResult("waiting", str(got.get("message") or got.get("summary") or ""), tries)
     return FixResult("accepted", str(got.get("message") or ""), tries)
 
 

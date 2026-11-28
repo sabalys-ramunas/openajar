@@ -200,14 +200,16 @@ the loop as in `goal`:
   fence, clipped, as the writer's page does. The rescue acts under two child grants of the run's
   principal (`rescuer.py`, `modes.REPAIR_LOOK` and `REPAIR_FIX`). Its looks, clicks included, go under
   one held at draft, so the egress guard refuses a press that would publish before it leaves and no
-  approval card appears that nobody could use. Only `run_rescue` goes under the other, at the run's own
-  ceiling.
-- **A person's yes.** A fix on a step that may publish is parked by `run_rescue` for a person. The loop
-  ends there as `waiting_person`: done for now, never retried.
+  approval card appears that nobody could use. Only `run_rescue` goes under the other, at the run's
+  principal's own ceiling.
+- **Nobody is asked.** No fix waits for a person (docs/design/rescue.md 13, D6). Page text can steer a
+  model, so the pilot names less than a calling agent: on a step that may publish only one of the
+  brief's own candidates, by its index (`candidate`); a click it adds only the brief's own close; never
+  a recorded insert. The node holds the pick to the element checks every rescuer's fix meets
+  (`runner/rescue/element_checks.py`), and a refusal names the check that failed.
 - **Stops.** A person taking the lane, a captcha, a check or a signed-out page ends it at once.
 
-It ends `fixed` (the run goes on and its readbacks judge the fix), `waiting_person`, or `gave_up` with
-a plain reason: the model said the page is not what the flow expects, a limit ran out, every fix was
+It ends `fixed` (the run goes on and its readbacks judge the fix) or `gave_up` with a plain reason: the model said the page is not what the flow expects, a limit ran out, every fix was
 refused. Then the run ends with its original error and that reason, as `run_rescue` give_up ends it,
 and the owner gets one notification per flow per breakage (`openajar.runner.rescue.notice`). When
 nothing could be tried (no brain is assigned, the worker is off on that lane, the lane was not free),

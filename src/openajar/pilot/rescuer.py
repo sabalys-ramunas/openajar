@@ -2,7 +2,8 @@
 
 The runner awaits `PilotRescuer(run_id)` for a run whose rescue mode is `pilot` (repair_port.py).
 This checks the mode again (no model is ever called for a run in mode `off` or `caller`), reads the
-brief, mints a child grant in `repair` mode at most at the run's own effect, claims the lane, runs
+brief, mints its two child grants in `repair` mode (looking at draft at most, the fix under the run's
+principal's own ceiling), claims the lane, runs
 `Repairer`, and hands the lane and the grant back. The model is the brain a person assigned to the
 worker's `rescue` job. With none, nothing is asked and nothing is minted: the run waits for a caller's
 fix until its time runs out, as with no rescuer at all, and the owner gets the one notification per
@@ -149,7 +150,8 @@ class PilotRescuer:
                         log.exception("the rescuer's child grant %s could not be revoked", grant_id)
 
     def _open(self, run: Any, brain: str, limits: RepairLimits) -> tuple[RescueGrants, RescueTools, BrainRepair]:
-        """The two child grants (looking at draft, the fix at the run's own effect), their tools, and the model."""
+        """The two child grants (looking at draft at most, the fix at the principal's ceiling), their tools, and the
+        model."""
         service = self.service
         principal = Principal(**run.principal)
         workspace, _ = parse_lane_id(run.lane)
@@ -159,7 +161,9 @@ class PilotRescuer:
         minted: list[str] = []
         try:
             made: dict[str, tuple[grants.ChildGrant, NodeTools]] = {}
-            for mode in (REPAIR_LOOK.narrowed(effect), REPAIR_FIX.narrowed(effect)):
+            # looking at draft at most; the fix under the run's principal's own ceiling, never above it: a fix may
+            # make the run commit (a dismiss's click on a flow that read), as the run's grant allows (D6)
+            for mode in (REPAIR_LOOK.narrowed(effect), REPAIR_FIX):
                 child = grants.mint(policy, principal, run_id=run.id, lane=run.lane, mode=mode, specs=specs,
                                     ttl_s=limits.wall_s + 60, max_usd=limits.max_usd)
                 minted.append(child.grant_id)

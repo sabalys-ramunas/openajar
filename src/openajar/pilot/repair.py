@@ -17,12 +17,17 @@ fix. Code owns the loop, as in `goal` mode:
 - A press that would publish comes back approval_pending from the commit gate. A rescue never
   publishes, so it is not waited on: the model hears that nothing was sent, and the approval dies
   with the child grant when the rescue ends.
-- A fix the node parks for a person (any fix on a step that may publish) is done for now, not a
-  failure: the loop ends and the person decides. A refused fix may be tried again within the limits.
+- Nobody is asked about a fix (docs/design/rescue.md 13, D6), and page text can steer a model, so the
+  pilot has fewer ways to name an element than a calling agent (A6): on a step that may publish it only
+  picks one of the brief's own ranked candidates, by its index (`candidate`), never a ref or a locator
+  it writes; a click it adds (a dismiss, an inserted click) is only the brief's own close
+  (`blocking.close`); it never inserts what it did on the page (`recorded`). The node then holds the
+  pick to the same element checks as any rescuer's (runner/rescue/element_checks.py). A refused fix
+  says which check failed and may be tried again within the limits.
 - A person taking the lane, a captcha or a sign-in page ends it at once: those are never rescued.
 
-The loop ends `fixed` (the run goes on and its readbacks judge the fix), `waiting_person`, or
-`gave_up` with a plain reason. Giving up is the caller's to act on: the run ends with its original
+The loop ends `fixed` (the run goes on and its readbacks judge the fix) or `gave_up` with a plain
+reason. Giving up is the caller's to act on: the run ends with its original
 error, and the owner gets one notification per flow per breakage (openajar.runner.rescue.notice).
 """
 
@@ -48,14 +53,19 @@ RESULT_CHARS = 2500            # one look's result, as the model reads it
 REPLY_CHARS = 4000             # more than any one JSON answer needs
 REASON_CHARS = 200
 WAIT_S = 10.0                  # one browser_wait, at most
-BRIEF_KEYS = ("flow", "step", "error", "url", "blocking", "candidates", "asks_person", "untrusted")
+BRIEF_KEYS = ("flow", "step", "error", "url", "blocking", "candidates", "checks", "untrusted")
 FIX_ARGS: dict[str, frozenset[str]] = {
-    "relocate": frozenset({"ref", "locator", "keep_old"}),
-    "dismiss": frozenset({"ref", "locator", "when", "name"}),
-    "insert": frozenset({"steps", "recorded"}),
+    "relocate": frozenset({"candidate", "ref", "locator", "keep_old"}),
+    "dismiss": frozenset({"name"}),  # what it presses and what stands in the way: the brief's own (A6)
+    "insert": frozenset({"steps"}),
     "remove": frozenset(),
     "give_up": frozenset({"reason"}),
 }
+# what an inserted step of the pilot's may hold: a click only on the brief's close ({"type": "click", "close":
+# true}), a press of a key that submits nothing, a wait or a pause
+INSERT_TYPES = frozenset({"click", "press", "wait_for", "pause"})
+INSERT_KEYS = frozenset({"Escape", "Tab", "Shift+Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+                         "PageUp", "PageDown", "Home", "End"})
 LOOK_ARGS: dict[str, frozenset[str]] = {
     "browser_snapshot": frozenset({"main_only"}),
     "browser_find": frozenset({"role", "name", "text", "locator", "within"}),
@@ -74,7 +84,6 @@ STOPS = {  # a look that fails like this ends the rescue: a person has the lane,
 
 class Outcome(StrEnum):
     FIXED = "fixed"                    # run_rescue took the fix: the run goes on, its readbacks judge it
-    WAITING_PERSON = "waiting_person"  # the fix waits for a person's yes: done for now
     GAVE_UP = "gave_up"                # no fix: `reason` says why, in plain words
 
 
@@ -125,8 +134,16 @@ class GiveUp(Exception):
 
 def shown_brief(brief: dict[str, Any]) -> dict[str, Any]:
     """The brief less what is the code's: the run id, the lane, the version, the tries and the time
-    limit. Only the keys of rescue.md 4.3 pass, so nothing else a brief may carry (an outline) does."""
-    return {key: brief[key] for key in BRIEF_KEYS if key in brief}
+    limit. Only the keys of rescue.md 4.3 pass, so nothing else a brief may carry (an outline) does. Each
+    candidate carries its index, the one way the pilot names it on a step that may publish."""
+    out = {key: brief[key] for key in BRIEF_KEYS if key in brief}
+    if isinstance(out.get("candidates"), list):
+        out["candidates"] = [{"candidate": i, **c} for i, c in enumerate(out["candidates"]) if isinstance(c, dict)]
+    return out
+
+
+def publishing(brief: dict[str, Any]) -> bool:
+    return bool((brief.get("step") or {}).get("may_publish"))
 
 
 INSTRUCTIONS = """\
@@ -136,12 +153,16 @@ Look: {"look": "<tool>", "args": {...}}. browser_find (role, name, text, locator
 browser_inspect (ref), browser_snapshot (main_only), browser_wait (for_text, gone_text, wait_s), \
 browser_act (ref, action: click, hover, scroll or press).
 Fix: {"fix": "<kind>", ...}. The kinds:
-relocate (ref or locator, keep_old: true): the step finds its element there.
-dismiss (ref or locator of what to press, when: the brief's blocking): clears what stands in the way, whenever it shows.
-insert (steps of click, press, wait_for, pause, or recorded: true): steps before this one, for a new screen.
+relocate (candidate: the index of one of the brief's candidates, keep_old: true): the step finds its element there. \
+On a step that does not publish, a ref or a locator works too.
+dismiss: presses the brief's blocking.close whenever what stands in the way shows.
+insert (steps of wait_for, pause, press of a key like Escape, or {"type": "click", "close": true} for the \
+brief's close): steps before this one, for a new screen.
 remove: the step is not needed any more (never an input step).
 give_up (reason): the page is not what the flow expects, like a login wall or an error page.
-A fix on a step that may publish waits for a person."""
+Nobody checks your fix but the node: it refuses an element that is hidden, disabled, in another site's frame, \
+of another kind, outside the step's own area, or that says delete, discard, log out, pay or the like, and it \
+says which check failed."""
 
 
 def prompt_of(brief: dict[str, Any], history: Sequence[tuple[str, str]], *, turns_left: int, tries_left: int,
@@ -210,12 +231,48 @@ def parse_reply(text: str) -> Look | Fix | str:
     return "the reply was neither a look nor a fix"
 
 
-def fix_problem(fix: Fix) -> str | None:
-    if fix.kind in ("relocate", "dismiss") and not (fix.args.get("ref") or fix.args.get("locator")):
-        return f"{fix.kind} needs a ref or a locator"
-    if fix.kind == "insert" and not (fix.args.get("steps") or fix.args.get("recorded") is True):
-        return "insert needs steps, or recorded: true"
+def fix_problem(fix: Fix, brief: dict[str, Any] | None = None) -> str | None:
+    brief = brief or {}
+    if fix.kind == "relocate":
+        if publishing(brief) and fix.args.get("candidate") is None:
+            return "this step may publish, so relocate takes only candidate: the index of one of the brief's candidates"
+        if not (fix.args.get("candidate") is not None or fix.args.get("ref") or fix.args.get("locator")):
+            return "relocate needs a candidate, a ref or a locator"
+    if fix.kind == "dismiss" and not ((brief.get("blocking") or {}).get("close")):
+        return "the brief names no close for what stands in the way, and a dismiss only presses that"
+    if fix.kind == "insert":
+        return _insert_problem(fix.args.get("steps"), brief)
     return None
+
+
+def _insert_problem(steps: Any, brief: dict[str, Any]) -> str | None:
+    if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
+        return "insert needs steps"
+    for s in steps:
+        kind = s.get("type")
+        if kind not in INSERT_TYPES:
+            return f"an inserted step is a wait_for, a pause, a press or a click on the brief's close, not a {kind}"
+        if kind == "click" and not (s.get("close") is True and (brief.get("blocking") or {}).get("close")):
+            return 'an inserted click is only {"type": "click", "close": true}, the brief\'s own close'
+        if kind == "press" and (s.get("key") not in INSERT_KEYS or s.get("ref") or s.get("locator")):
+            return f"an inserted press sends one of {', '.join(sorted(INSERT_KEYS))}, on no element"
+    return None
+
+
+def fix_call(fix: Fix, brief: dict[str, Any]) -> dict[str, Any]:
+    """The arguments the code sends to run_rescue for a fix fix_problem let through (A6): on a step that may
+    publish only the candidate's index; an inserted click is the brief's own close, by its ref or locator."""
+    args = dict(fix.args)
+    if fix.kind == "relocate" and publishing(brief):
+        args = {k: v for k, v in args.items() if k in ("candidate", "keep_old")}
+    if fix.kind == "insert":
+        close = (brief.get("blocking") or {}).get("close") or {}
+        target = {"ref": close["ref"]} if close.get("ref") else {"locator": close.get("locator")}
+        args["steps"] = [{"type": "click", **target} if s.get("type") == "click" else
+                         {k: v for k, v in s.items() if k in ("type", "key", "state", "timeout_ms", "min_ms", "max_ms",
+                                                              "locator")}
+                         for s in args.get("steps") or []]
+    return args
 
 
 def look_problem(look: Look) -> str | None:
@@ -278,11 +335,11 @@ class Repairer:
             elif reply.kind == "give_up":
                 reason = clip(" ".join(str(reply.args.get("reason") or "").split()), REASON_CHARS).rstrip(".")
                 raise GiveUp(f"The pilot gave up: {reason or 'it gave no reason'}.")
-            elif fix_problem(reply):  # said back, and no try of the run's is spent: nothing was sent
+            elif fix_problem(reply, brief):  # said back, and no try of the run's is spent: nothing was sent
                 history.append((json.dumps({"fix": reply.kind, **reply.args}, ensure_ascii=False),
-                                f"not sent: {fix_problem(reply)}"))
+                                f"not sent: {fix_problem(reply, brief)}"))
             else:
-                said = await self._fix(out, run_id, reply)
+                said = await self._fix(out, run_id, reply, brief)
                 if said is None:
                     return
                 tries = said.tries_left if said.tries_left is not None else tries - 1
@@ -336,21 +393,18 @@ class Repairer:
                     "Answer with a fix instead.")
         return shown(got)
 
-    async def _fix(self, out: RepairResult, run_id: str, fix: Fix) -> FixResult | None:
-        """None when the fix holds or waits for a person; the refusal when it may be tried again."""
+    async def _fix(self, out: RepairResult, run_id: str, fix: Fix, brief: dict[str, Any]) -> FixResult | None:
+        """None when the fix holds; the refusal when it may be tried again."""
         await self._release()
         try:
-            got: Any = await self.tools.call("run_rescue", id=run_id, kind=fix.kind, wait_seconds=0, **fix.args)
+            got: Any = await self.tools.call("run_rescue", id=run_id, kind=fix.kind, wait_seconds=0,
+                                             **fix_call(fix, brief))
         except ToolFailed as e:
             got = e
         said = read_fix(got)
         out.fixes.append({"kind": fix.kind, "result": said.status, "reason": clip(said.reason, REASON_CHARS)})
         if said.status == "accepted":
             out.outcome, out.reason = Outcome.FIXED, "run_rescue took the fix, and the run goes on from the step."
-            return None
-        if said.status == "waiting":
-            out.outcome = Outcome.WAITING_PERSON
-            out.reason = "The fix waits for a person's yes, because the step may publish."
             return None
         if said.status == "ended":
             raise GiveUp(f"The run stopped waiting for a rescue: {clip(said.reason, REASON_CHARS)}")
