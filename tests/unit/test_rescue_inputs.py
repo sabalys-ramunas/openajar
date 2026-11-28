@@ -99,3 +99,33 @@ async def test_a_run_that_waited_for_an_approval_at_its_commit_enters_the_text_a
     done = h.runner.get(run.id)
     assert done.status == RunStatus.SUCCEEDED_VERIFIED, done.error
     assert h.site.state["posts"] == ["hello"]
+
+
+async def test_a_password_field_is_compared_by_its_length_since_its_value_is_never_read(tmp_path):
+    """Live (quotes.toscrape.com, sauce, the-internet, round 4): the driver never reads a password box's value, only
+    its length, so the check read every typed password as changed and stopped each rescued login with
+    inputs_changed. The length the box reports is compared instead."""
+    from openajar.core.driver import ElementState
+    from openajar.runner.fakes import FakeDriver
+
+    class Masked(FakeDriver):
+        async def read_state(self, loc):
+            st = await super().read_state(loc)
+            if st.found and loc.name == "Text":
+                return ElementState(**{**st.model_dump(), "value": None,
+                                       "attributes": {"value_length": str(len(st.value or ""))}})
+            return st
+
+    from rescue_support import rescue_site
+
+    site = rescue_site()
+    h = harness(tmp_path, site=site, approvals=new_approvals(), driver=Masked(site))
+    flow = post_flow()
+    flow["steps"][1] = {**flow["steps"][1], "type": "type"}
+    done = await _stopped_then_changed(h, flow, lambda d: None)
+    assert done.status == RunStatus.SUCCEEDED_VERIFIED, done.error
+    assert h.site.state["posts"] == ["hello"]
+    site2 = rescue_site()
+    h2 = harness(tmp_path / "second", site=site2, approvals=new_approvals(), driver=Masked(site2))
+    changed = await _stopped_then_changed(h2, flow, lambda d: d.values.update(text="other words"))
+    assert changed.error["code"] == "inputs_changed" and h2.site.state["posts"] == []

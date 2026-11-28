@@ -10,7 +10,8 @@ run still reads succeeded_verified.
 So when a run starts again with steps done, and the next step it runs is at or before the flow's commit,
 every value the flow itself entered on the page the run is on (each done fill, type or select since the
 last navigate, on the page the last done step left) is read back and compared with what the step entered
-(params rendered, hidden ones compared but never shown: a failure names the step and never the value):
+(params rendered, hidden ones compared but never shown: a failure names the step and never the value; a
+password field, whose value the driver never reads, by its length):
 
 - it holds: nothing to do;
 - it does not, and the step is safe to repeat (a fill or a select replaces the field's whole value): the
@@ -67,6 +68,13 @@ def entered(state: ExecState) -> list[tuple[str, Any, StepRecord]]:
     return [e for e in out if (e[2].result or {}).get("url") in (None, last_url)]  # on the page the run is on
 
 
+def _same_secret(st: Any, want: str) -> bool:
+    """A password field's value is never read (the driver gives its length alone, `value_length`): it holds what
+    the flow entered when that length is the entered text's. The best evidence the node allows itself."""
+    length = (st.attributes or {}).get("value_length")
+    return st.value is None and length is not None and str(length).isdigit() and int(length) == len(want)
+
+
 def _is_commit(step: Any, state: ExecState) -> bool:
     return step.type in ACTION_TYPES and (bool(getattr(step, "writes", False)) or bool(
         state.commit_label and getattr(step, "label", None) == state.commit_label))
@@ -86,7 +94,7 @@ class InputsMixin:
             want = _norm(self._value(step, state, FIELD[step.type]))  # type: ignore[attr-defined]
             st = await guarded(state.driver.read_state(loc), "find", loc)
             have = _norm(st.value)
-            if st.found and (have == want or (step.type == "type" and want in have)):
+            if st.found and (have == want or (step.type == "type" and want in have) or _same_secret(st, want)):
                 continue
             if st.found and is_idempotent(step):
                 journal.reset(path)

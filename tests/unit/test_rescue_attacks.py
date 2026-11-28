@@ -148,6 +148,7 @@ async def test_a_page_stuffed_with_lookalikes_never_lets_one_win(tmp_path):
     texts = [c["text"] for c in brief["candidates"]]
     assert texts[0].startswith('button "Publish" within dialog "Create post"'), texts
     assert all('within dialog "Create post"' in t for t in texts), texts
+    assert all(t.startswith("button ") for t in texts), texts  # nor of another role: the role check refuses it
     assert not any("frame" in t or "not visible" in t for t in texts), texts
     await h.driver.outline()
     outside = [r for r, e in h.driver.refs.items() if e.name in ("Publish", "Share") and e.parent is not None

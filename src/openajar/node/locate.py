@@ -703,8 +703,8 @@ def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CAN
     the run's last step acted on, so of equal matches the one beside it comes first (a renamed Search
     button next to the box the run just typed into). Pure and stable: the same outline gives the same list. An
     element inside a frame says so in its text. For a step that may publish (`publishing`), an element inside a
-    frame (it may be another site's page), one that shows nothing (no size, off screen), and one outside the
-    element the locator's anchor resolves to are never offered: a page could put a Post button there to be picked,
+    frame (it may be another site's page), one that shows nothing (no size, off screen), one outside the element
+    the locator's anchor resolves to, and one of another role than the locator's are never offered: a page could put a Post button there to be picked,
     and the rescue's element checks refuse each of them (runner/rescue/element_checks.py)."""
     page = Outline.parse(outline) if isinstance(outline, str) else outline
     anchor = one_in_quiet(page, locator.within)
@@ -719,6 +719,9 @@ def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CAN
             continue
         if publishing and anchor is not None and not page.inside(anchor, n.index):
             continue  # the element checks refuse anything outside the step's anchor: never offer it
+        if publishing and n.role != (locator.role or n.role) or publishing and locator.role is None \
+                and n.role not in ACTION_ROLES.get(action or "", frozenset({n.role})):
+            continue  # nor one of another role than the step's (the role check)
         if locator.role is None:
             score, why = _no_role_score(page, n, action, words, weight)
             if anchor is not None and page.inside(anchor, n.index):
