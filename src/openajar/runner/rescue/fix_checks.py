@@ -19,6 +19,7 @@ from openajar.runner.rescue.element_checks import (
     Page,
     check_added_click,
     check_relocate,
+    css_only,
     locators_hit,
     quiet_hits,
 )
@@ -87,6 +88,25 @@ def acted_added(definition: Any, records: list[Any], scope: dict[str, Any]) -> l
     return out
 
 
+async def css_refs(driver: Any, outline: str, locs: list[Locator]) -> dict[str, str]:
+    """{selector: ref} for the CSS-only locators among `locs`, as the browser places them on `outline`."""
+    selectors = sorted({str(loc.css) for loc in locs if css_only(loc)})
+    lines_of = getattr(driver, "css_lines", None)
+    if not selectors or not callable(lines_of):
+        return {}
+    try:
+        lines = await lines_of(outline, selectors)
+    except Exception:  # noqa: BLE001 - a selector the browser cannot place is not placed
+        return {}
+    text = outline.splitlines()
+    out: dict[str, str] = {}
+    for css, at in (lines or {}).items():
+        line = text[at] if 0 <= at < len(text) else ""
+        if "[ref=" in line:
+            out[css] = line.split("[ref=", 1)[1].split("]", 1)[0]
+    return out
+
+
 def page_for(outline: str, definition: Any, path: str, *, scope: dict[str, Any], records: list[Any],
              publishes: bool = True) -> Page:
     """`publishes`: the flow, as the run was authorized for it (its version's effect), may publish; a fix added to
@@ -112,6 +132,8 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
             new = _rendered(op.locator, scope)
             if new is None:
                 raise CheckFailed("one_element", f"{op.locator.describe()} cannot be placed on the page now")
+            if css_only(new) and page.css_refs is None:
+                continue  # no browser to place a CSS locator: the fix's own check placed it (a reuse at the stop)
             check_relocate(page, _rendered(step.locator, scope), new, step_type=step.type, attributes=attributes(new))
         elif op.op == "add_interruption":
             when = _rendered(op.interruption.when, scope)
@@ -136,6 +158,8 @@ def _added(page: Page, step: Any, scope: dict[str, Any], attributes: Callable[[L
             raise CheckFailed("flow_element", "an Enter with no element acts on whatever has focus, which may be "
                                               "the flow's own form: name the element it presses")
         return  # Escape, Tab, an arrow: a key that submits nothing
-    if later_ok and not quiet_hits(page, loc):
+    if css_only(loc) and page.css_refs is None:
+        return  # no browser to place a CSS locator here: the check right before it presses does (rescue.goes_on)
+    if later_ok and not css_only(loc) and not quiet_hits(page, loc):
         return
     check_added_click(page, loc, attributes=attributes(loc), when=when, close_ref=close_ref, dismiss=dismiss)

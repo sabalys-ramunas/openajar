@@ -482,3 +482,20 @@ async def test_a_page_a_click_led_to_is_read_again_once_it_loaded(tmp_path):
     passed = await run_case(apply_ops(fv.definition, row["ops"]), case, Recording.model_validate(row["recording"]),
                             tmp_path / "new")
     assert passed.passed, passed.problems
+
+
+async def test_a_dismiss_whose_close_is_known_only_by_css_is_placed_by_the_browser_and_checked(tmp_path):
+    """Live (the-internet.herokuapp.com, round 4): the entry ad's close came in the brief as CSS only, and the outline
+    cannot place a CSS locator, so the check refused it as matching 0 elements. The browser places it
+    (FlowDriver.css_lines) on the outline's line, and the element checks then read that element."""
+    from rescue_support import owner_flow
+
+    approvals = new_approvals()
+    h = harness(tmp_path, site=entry_ad_site(), approvals=approvals)
+    fv = owner_flow(h, read_flow(effect="commit"))
+    run = await h.run(fv.id, {"topic": "autumn"})
+    assert run.status == RunStatus.WAITING_RESCUE, run.error
+    out = await fix(h, run.id, kind="dismiss", locator={"css": "#modal .modal-footer > p"},
+                    when={"css": "#modal"})
+    assert "refused" not in out, out
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED and not approvals.items

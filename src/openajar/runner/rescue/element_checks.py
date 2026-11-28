@@ -109,6 +109,9 @@ class Page:
     own_dialogs: Sequence[str] = ()
     flow_elements: frozenset[int] = field(default_factory=frozenset)
     publishes: bool = True  # the flow, as the run was authorized for it, may publish (commit or above)
+    # {selector: ref}: the outline's line of the one element a CSS selector finds, as the browser said
+    # (FlowDriver.css_lines); None when no browser was asked (a reuse at the stop: checked again when it presses)
+    css_refs: dict[str, str] | None = None
 
     @classmethod
     def of(cls, outline: Outline | str, **kw: Any) -> Page:
@@ -128,8 +131,21 @@ def destructive_words(*texts: str | None) -> list[str]:
     return found
 
 
+def css_only(loc: Locator) -> bool:
+    """A locator found by CSS alone (an overlay's close the page names no role for): the outline cannot place it, the
+    browser can (Page.css_refs)."""
+    return bool(loc.css) and loc.role is None and loc.within is None
+
+
 def place(page: Page, loc: Locator, what: str = "the element") -> int:
     """The outline index of the one element `loc` finds (rendered), else CheckFailed(one_element)."""
+    if css_only(loc):
+        ref = (page.css_refs or {}).get(str(loc.css))
+        node = page.outline.by_ref(ref) if ref else None
+        if node is None:
+            raise CheckFailed("one_element", f"{what} ({loc.describe()}) is not exactly one element the browser can "
+                                             "show on the page's outline now")
+        return node.index
     try:
         hits = matches_in(page.outline, loc)
     except (AnchorProblem, OutlineCannotTell, ValueError):
