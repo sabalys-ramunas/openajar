@@ -1,7 +1,10 @@
 """Rescue on `openajar dev up`, over real MCP calls with the printed agent grant, as an outside agent would
 (docs/design/rescue.md 9, scenarios 1, 3, 4, 7 and 8): the dev site's switches break the seeded caption
 flow (openajar.dev.breaks), and the agent fixes it with only the brief, browser_find and browser_inspect.
-No screenshot is taken. A person's part (an approval, accepting a repair) goes through the panel's API."""
+No screenshot is taken, and no approval step comes from a rescue anywhere (D6): the node checks each fix's
+element itself, reuses a proven repair and saves it as a new version on its own. The panel's API is used only
+for what is not a rescue's: a run's own start, when the node's policy asks for it, and the owner's optional
+Accept."""
 
 from __future__ import annotations
 
@@ -121,6 +124,11 @@ def candidate(brief: dict[str, Any], word: str) -> str:
     return next(c["ref"] for c in brief["candidates"] if word in c["text"])
 
 
+async def no_rescue_card(panel: Any) -> None:
+    pending = await panel.pending()
+    assert not [a for a in pending if "run_rescue" in json.dumps(a)], pending
+
+
 async def test_scenario_1_a_popup_is_dismissed_proven_and_reused(tmp_path):
     async with node_agent_panel() as (node, agent, panel):
         site(node).state["popup"] = True
@@ -128,31 +136,29 @@ async def test_scenario_1_a_popup_is_dismissed_proven_and_reused(tmp_path):
         assert run["status"] == "waiting_rescue", run
         brief = run["rescue"]
         assert brief["blocking"]["text"] == 'dialog "Cookies"' and brief["step"]["path"] == "3"
+        assert "cover" in brief["checks"]["dismiss"] and "asks_person" not in brief
         close = brief["blocking"]["close"]["ref"]
         looked = await agent.call("browser_inspect", on=LANE, ref=close)
         assert "Reject all" in json.dumps(looked), looked
+        assert site(node).state["popup"] and posts(node) == []  # nothing pressed at the stop
         out = await agent.fix(run["id"], kind="dismiss", ref=close)
-        # review R1: the click a dismiss adds may publish, so a person says yes first, then the run presses it
-        assert out["status"] == "waiting_approval", out
-        assert site(node).state["popup"] and posts(node) == []
-        await panel.approve(out["approval_id"])
-        done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
+        await no_rescue_card(panel)  # nobody is asked: the press runs inside the run, held to the checks
+        done = await agent.wait(out["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
         assert done["status"] == "succeeded_verified", done
         assert posts(node) == ["one"]
         (row,) = (await agent.call("flow_repairs", flow=FLOW))["repairs"]
         repair = await agent.call("flow_repair_get", id=row["id"])
-        assert repair["state"] == "proven" and [op["op"] for op in repair["ops"]] == ["add_interruption"]
-        assert repair["approved"]["key"]  # what the person said yes to, kept with the repair
-        site(node).state["popup"] = True  # the next run of the same version: by default it asks again
-        again = await agent.run(panel, "two")
-        assert again["status"] == "waiting_rescue", again
-        await agent.fix(again["id"], kind="give_up", reason="checked the default")
-        node.runtime.require("config").rescue_reuse_approved = True  # the owner lets that yes cover reuse
-        site(node).state["popup"] = True
-        again = await agent.run(panel, "three")
+        assert [op["op"] for op in repair["ops"]] == ["add_interruption"] and "approved" not in repair
+        assert repair["state"] in ("proven", "accepted"), repair  # proven, and saved by the node (rescue_accept)
+        site(node).state["popup"] = True  # the next run: the popup again, and nobody is asked again
+        again = await agent.run(panel, "two", version=repair["base"])
         assert again["status"] == "succeeded_verified", again
         assert again["rescue"] == {"fixes": ["reuse"], "ops": 1}  # the proven repair, applied with no wait
-        assert posts(node) == ["one", "three"]
+        site(node).state["popup"] = True
+        head = await agent.run(panel, "three")  # the flow's head: the repair saved as a version, no rescue at all
+        assert head["status"] == "succeeded_verified" and not head.get("rescue"), head
+        assert posts(node) == ["one", "two", "three"]
+        await no_rescue_card(panel)
         no_screenshot(agent)
 
 
@@ -168,7 +174,8 @@ async def test_scenario_3_a_renamed_button_is_relocated_and_both_pages_pass(tmp_
         (row,) = (await agent.call("flow_repairs", flow=FLOW))["repairs"]
         repair = await agent.call("flow_repair_get", id=row["id"])
         assert [op["op"] for op in repair["ops"]] == ["add_alternate"]
-        await panel.accept_repair(repair["id"])  # a person saves it as the flow's new version
+        accepted = await panel.accept_repair(repair["id"])  # the owner's optional Accept: nothing waits for it
+        assert accepted["state"] == "accepted"
         for names, caption in (({}, "old page"), ({"New post": "Create"}, "new page")):
             site(node).state["names"] = names
             out = await agent.run(panel, caption)
@@ -177,16 +184,19 @@ async def test_scenario_3_a_renamed_button_is_relocated_and_both_pages_pass(tmp_
         no_screenshot(agent)
 
 
-async def test_scenario_4_a_renamed_commit_button_waits_for_a_person(tmp_path):
+async def test_scenario_4_a_renamed_commit_button_is_rescued_with_no_person_and_posts_once(tmp_path):
     async with node_agent_panel() as (node, agent, panel):
         site(node).state["names"] = {"Share": "Post now"}
         run = await agent.run(panel, "one")
-        assert run["status"] == "waiting_rescue" and run["rescue"]["asks_person"] is True, run
+        assert run["status"] == "waiting_rescue" and run["rescue"]["step"]["may_publish"] is True, run
         assert run["rescue"]["step"]["path"] == "5"  # after the caption was typed: D1, inputs before the commit
+        assert "anchor" in run["rescue"]["checks"]["relocate"]
+        assert posts(node) == []
         out = await agent.fix(run["id"], kind="relocate", ref=candidate(run["rescue"], "Post now"))
-        assert out["status"] == "waiting_approval", out
-        assert any("Post now" in json.dumps(a) for a in await panel.pending())
-        assert posts(node) == []  # nothing posted before the person's yes
+        await no_rescue_card(panel)
+        done = await agent.wait(out["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
+        assert done["status"] == "succeeded_verified", done  # the flow's own readback proves it
+        assert posts(node) == ["one"]  # posted once
         no_screenshot(agent)
 
 
@@ -278,9 +288,8 @@ async def test_the_page_stays_where_it_is_after_the_agent_opened_it_itself(tmp_p
         ref = candidate(run["rescue"], "Post now")
         looked = await agent.call("browser_inspect", on=LANE, ref=ref)
         assert "Post now" in json.dumps(looked), looked
-        out = await agent.fix(run["id"], kind="relocate", ref=ref)
-        assert out["status"] == "waiting_approval", out
-        await panel.approve(out["approval_id"])
+        await agent.fix(run["id"], kind="relocate", ref=ref)
+        await no_rescue_card(panel)
         done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
         assert done["status"] == "succeeded_verified", done
         assert posts(node) == ["typed before the stop"]
@@ -289,9 +298,8 @@ async def test_the_page_stays_where_it_is_after_the_agent_opened_it_itself(tmp_p
 async def test_the_flows_caption_is_what_posts_after_a_rescue_in_which_the_agent_acted_on_the_page(tmp_path):
     """Review R4, the lane's half: during the rescue the agent acts on the page itself (it types its own words
     into the composer with browser_act). Its act makes the next flow session reload the page (the egress guard's
-    rule), which empties the composer. The run goes on after the person's yes, reads back what the flow
-    entered, enters the caption again (a fill is safe to repeat) and posts the flow's caption, never the
-    agent's words or an empty post."""
+    rule), which empties the composer. The agent acted, so the run goes back to its last navigate and does the
+    steps since then itself (A2), and posts the flow's caption, never the agent's words or an empty post."""
     async with node_agent_panel() as (node, agent, panel):
         opened = await agent.call("browser_navigate", on=LANE, url="https://social.example/")
         assert "error" not in opened, opened
@@ -308,8 +316,8 @@ async def test_the_flows_caption_is_what_posts_after_a_rescue_in_which_the_agent
             found = await agent.call("browser_find", on=LANE, role="button", name="Post now")
             ref = json.dumps(found).split("ref=")[1].split("]")[0].strip('"\\ ')
             out = await agent.fix(run["id"], kind="relocate", ref=ref)
-        assert out["status"] == "waiting_approval", out
-        await panel.approve(out["approval_id"])
+        assert not out.get("refused"), out
+        await no_rescue_card(panel)
         done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
         assert done["status"] == "succeeded_verified", done
         assert posts(node) == ["the flow's caption"]

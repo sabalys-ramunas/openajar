@@ -48,7 +48,7 @@ def brief(**over: Any) -> dict[str, Any]:
             {"ref": "e12", "text": 'button "Post as Acme Bakery" within dialog "Create post modal"',
              "why": 'name contains "Post"'}],
         "fixes": ["relocate", "dismiss", "insert", "remove", "give_up"],
-        "asks_person": False, "tries_left": 3, "expires_at": "2026-11-27T10:15:00Z",
+        "tries_left": 3, "expires_at": "2026-11-27T10:15:00Z",
         "untrusted": ["blocking.text", "candidates[].text"]}
     out.update(over)
     return out
@@ -102,14 +102,17 @@ async def test_a_renamed_button_is_relocated_in_one_turn() -> None:
 
 
 async def test_a_popup_is_dismissed_after_one_find() -> None:
+    """A6: a dismiss presses only the brief's own close; the ref the model names is dropped, so the node's default
+    (blocking.close) is what is pressed."""
     model = ScriptedRepairModel({"look": "browser_find", "args": {"role": "dialog", "on": "other/lane"}},
-                                {"fix": "dismiss", "ref": "e31"})
+                                {"fix": "dismiss", "ref": "e44"})
     found = {"count": 1, "matches": ['dialog "Cookies" [ref=e31]', 'button "Reject all" [ref=e32]']}
     lane = tools(browser_find=found)
-    out = await repair(model, lane, brief(blocking={"ref": "e31", "text": 'dialog "Cookies"'}))
+    out = await repair(model, lane, brief(blocking={"ref": "e31", "text": 'dialog "Cookies"',
+                                                    "close": {"ref": "e32", "text": 'button "Reject all"'}}))
     assert out.outcome is Outcome.FIXED and out.turns == 2
     assert lane.named("browser_find") == [{"on": LANE, "role": "dialog"}]  # the lane is the code's
-    assert fixes_sent(lane) == [fix(kind="dismiss", ref="e31")]
+    assert fixes_sent(lane) == [fix(kind="dismiss")]  # never the e44 it named
     assert 'button \\"Reject all\\" [ref=e32]' in model.prompts[1]  # what it found, as the model reads it
 
 
@@ -123,13 +126,16 @@ async def test_a_wrong_fix_is_refused_and_a_right_one_holds() -> None:
     assert "Fixes you may still try: 2." in model.prompts[1]
 
 
-async def test_a_fix_on_a_publishing_step_waits_for_a_person_and_is_not_retried() -> None:
-    model = ScriptedRepairModel({"fix": "relocate", "ref": "e44"})
-    parked = {"status": "approval_pending", "approval_id": "ap_1", "summary": "Use button Publish for step 7"}
-    lane = tools(rescue=parked)
-    out = await repair(model, lane, brief(asks_person=True, step={**brief()["step"], "may_publish": True}))
-    assert out.outcome is Outcome.WAITING_PERSON
-    assert len(fixes_sent(lane)) == 1 and len(model.prompts) == 1  # done for now: nothing to try again
+async def test_on_a_publishing_step_the_pilot_names_only_a_candidate_by_its_index() -> None:
+    """A6: page text can steer a model, so on a step that may publish a ref or a locator it writes is never sent
+    (said back, no try spent); only the index of one of the brief's own ranked candidates is, and nobody is
+    asked about it: the node's element checks decide."""
+    model = ScriptedRepairModel({"fix": "relocate", "ref": "e44"}, {"fix": "relocate", "candidate": 0, "ref": "e99"})
+    lane = tools()
+    out = await repair(model, lane, brief(step={**brief()["step"], "may_publish": True}))
+    assert out.outcome is Outcome.FIXED
+    assert "not sent: this step may publish, so relocate takes only candidate" in model.prompts[1]
+    assert fixes_sent(lane) == [fix(kind="relocate", candidate=0)]  # the ref it added is dropped
 
 
 # ---- limits --------------------------------------------------------------------------------------
@@ -169,7 +175,7 @@ async def test_a_fix_missing_its_target_is_said_back_and_spends_no_try() -> None
     lane = tools()
     out = await repair(model, lane, brief(tries_left=1))
     assert out.outcome is Outcome.FIXED and len(fixes_sent(lane)) == 1
-    assert "not sent: relocate needs a ref or a locator" in model.prompts[1]
+    assert "not sent: relocate needs a candidate, a ref or a locator" in model.prompts[1]
 
 
 async def test_no_more_tries_than_the_run_has_left() -> None:
@@ -253,7 +259,8 @@ def test_replies_that_are_not_one_object_are_said_back_never_acted_on() -> None:
 
 def test_the_brief_the_model_reads_is_small_and_holds_nothing_of_the_codes() -> None:
     shown = shown_brief({**brief(), "outline": "- main\n" * 500})
-    assert set(shown) == {"flow", "step", "error", "url", "candidates", "asks_person", "untrusted"}
+    assert set(shown) == {"flow", "step", "error", "url", "candidates", "untrusted"}
+    assert [c["candidate"] for c in shown["candidates"]] == list(range(len(brief()["candidates"])))
     prompt = prompt_of(brief(blocking={"ref": "e31", "text": 'dialog "Cookies"'}), [], turns_left=6, tries_left=3,
                        fence="0123456789abcdef")
     assert len(prompt) < 3000
@@ -418,12 +425,10 @@ def test_the_runner_port_adds_the_cost_to_the_run_and_keeps_who_rescued() -> Non
 def test_what_run_rescue_answered() -> None:
     assert read_fix(ACCEPTED).status == "accepted"
     assert read_fix({"id": RUN, "status": "queued"}).status == "accepted"
-    assert read_fix({"status": "waiting_approval", "message": "This fix waits for a person's yes"}).status == "waiting"
     refused = read_fix({"status": "waiting_rescue", "refused": "e99 is not on the page", "tries_left": 1})
     assert refused == read_fix({"accepted": False, "reason": "e99 is not on the page", "tries_left": 1})
     assert refused.status == "refused" and refused.tries_left == 1
     assert read_fix(ToolFailed("invalid", "run run_91 is not waiting for a fix (it is failed)")).status == "ended"
-    assert read_fix(ToolFailed("invalid", "run run_91 has a fix that waits for a person's yes")).status == "waiting"
     assert read_fix(ToolFailed("invalid", "steps is a list of steps")).status == "refused"
 
 
