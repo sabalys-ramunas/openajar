@@ -1,0 +1,57 @@
+format: 1
+note: |-
+  SYNTHESIZED, NOT CAPTURED: the banner and the renamed button on one visit.
+pages:
+- url: https://www.linkedin.example/company/104857/admin/page-posts/published/
+  title: Acme Bakery | Page posts
+  outline: |
+    - main:
+      - heading "Acme Bakery" [level=1]
+      - button "Start a post"
+      - region "Page posts":
+        - article:
+          - paragraph: Open this Sunday from 8 to 14.
+    - dialog "Cookies" [modal]:
+      - paragraph: We use cookies to run this site.
+      - button "Accept all"
+      - button "Reject all"
+- url: https://www.linkedin.example/company/104857/admin/page-posts/published/
+  title: Acme Bakery | Page posts
+  after: click button "Reject all"
+  outline: |
+    - main:
+      - heading "Acme Bakery" [level=1]
+      - button "Start a post"
+      - region "Page posts":
+        - article:
+          - paragraph: Open this Sunday from 8 to 14.
+- url: https://www.linkedin.example/company/104857/admin/page-posts/published/
+  title: Acme Bakery | Page posts
+  after: click button "Start a post"
+  outline: |
+    - main:
+      - heading "Acme Bakery" [level=1]
+      - button "Start a post"
+      - region "Page posts":
+        - article:
+          - paragraph: Open this Sunday from 8 to 14.
+    - dialog "Create post modal":
+      - textbox "Text editor for creating content"
+      - button "Publish"
+- url: https://www.linkedin.example/company/104857/admin/page-posts/published/
+  title: Acme Bakery | Page posts
+  after: click button "Publish"
+  outline: |
+    - main:
+      - status: Post successful.
+- url: https://www.linkedin.example/company/104857/admin/page-posts/published/
+  title: Acme Bakery | Page posts
+  outline: |
+    - main:
+      - heading "Acme Bakery" [level=1]
+      - button "Start a post"
+      - region "Page posts":
+        - article:
+          - paragraph: ${text}
+        - article:
+          - paragraph: Open this Sunday from 8 to 14.

@@ -1,0 +1,37 @@
+# docs/design/rescue.md, scenarios 2 and 3: a banner that shows on one visit and not on another, and a
+# button that was renamed, with neither a rescue nor a model. tests/unit/test_flow_rescue_replay.py
+# keeps these passing.
+cases:
+- name: posts with no banner and the old button name
+  recording: share.recording.yaml
+  params: {text: Fresh rye is out of the oven.}
+  expect:
+    status: succeeded_verified
+    ran: [0, 1, 2, 3, 4]
+    matched: {3: 0}
+    interruptions: []
+- name: rejects the cookie banner, then posts
+  recording: share-banner.recording.yaml
+  params: {text: Fresh rye is out of the oven.}
+  expect:
+    status: succeeded_verified
+    ran: [0, 1, 2, 3, 4]
+    matched: {3: 0}
+    interruptions: [cookie banner]
+- name: posts with the button renamed to Publish
+  recording: share-renamed.recording.yaml
+  params: {text: Fresh rye is out of the oven.}
+  expect:
+    status: succeeded_verified
+    matched: {3: 1}
+    interruptions: []
+    published:
+    - pressed: button "Publish"
+      fields: {textbox "Text editor for creating content": Fresh rye is out of the oven.}
+- name: gets past both on one visit
+  recording: share-banner-renamed.recording.yaml
+  params: {text: Fresh rye is out of the oven.}
+  expect:
+    status: succeeded_verified
+    matched: {3: 1}
+    interruptions: [cookie banner]

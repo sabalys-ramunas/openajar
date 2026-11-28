@@ -64,6 +64,7 @@ from openajar.core.locator import Locator
 from openajar.core.models import RunStatus, Signal
 from openajar.core.template import TemplateError, render
 from openajar.runner import signed_out
+from openajar.runner.alternates import AlternatesMixin
 from openajar.runner.connector_steps import ConnectorStepsMixin
 from openajar.runner.execution import (
     CONTRACT_CAUSES,
@@ -86,6 +87,7 @@ from openajar.runner.execution import (
     public_readback,
 )
 from openajar.runner.flows import FlowService
+from openajar.runner.interruptions import InterruptionsMixin
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
@@ -102,6 +104,7 @@ from openajar.runner.steps import (
     ReadJsonStep,
     is_idempotent,
     iter_steps,
+    locators_of,
     static_path,
     step_at,
     watchers,
@@ -111,7 +114,7 @@ from openajar.runner.util import Clock, clip, url_problem
 log = logging.getLogger("openajar.runner")
 
 
-class FlowExecutor(ConnectorStepsMixin):
+class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -435,7 +438,12 @@ class FlowExecutor(ConnectorStepsMixin):
                               expected=f"a URL inside {state.flow.domain or 'the flow domain'}", found=url)
         return url
 
-    async def _run_step(self, step: Any, path: str, state: ExecState, control: RunControl) -> dict[str, Any]:
+    async def _run_step(self, step: Any, path: str, state: ExecState, control: RunControl, *,
+                        plain: bool = False) -> dict[str, Any]:
+        """One step. In a flow with interruptions, a step about to fail because something stands in the
+        way gets past it first (runner.interruptions); `plain` is that one attempt."""
+        if getattr(state.flow, "interruptions", None) and not plain:
+            return await self._interruptible(step, path, state, control)
         d = state.driver
         t = step.type
         if t == "navigate":
@@ -463,10 +471,10 @@ class FlowExecutor(ConnectorStepsMixin):
             items = self._loop_items(step, state)
             return {"iterations": len(items)}
         if t == "scroll_to":
-            loc = self._loc(step.locator, state)
-            el = await guarded(d.find(loc, timeout_ms=step.timeout_ms), "find", loc)
-            await guarded(d.scroll_to(el), "act", loc)
-            return {"url": await d.current_url()}
+            locs = self._locs(step, state)
+            el, matched = await self._find(locs, step.timeout_ms, state)
+            await guarded(d.scroll_to(el), "act", locs[matched])
+            return {"url": await d.current_url(), **self._matched(locs, matched)}
         return await self._action(step, path, state)
 
     async def _pause(self, step: Any, control: RunControl) -> dict[str, Any]:
@@ -482,12 +490,18 @@ class FlowExecutor(ConnectorStepsMixin):
 
     async def _wait_for(self, step: Any, state: ExecState) -> dict[str, Any]:
         d = state.driver
-        loc = self._loc(step.locator, state)
+        locs = self._locs(step, state)
+        matched = 0
         if step.state == "visible":
-            await guarded(d.find(loc, timeout_ms=step.timeout_ms), "find", loc)
+            _, matched = await self._find(locs, step.timeout_ms, state)
+        elif step.state == "gone" and len(locs) > 1:
+            await self._wait_all_gone(locs, step.timeout_ms, state)
         elif step.state == "gone":
-            await self._wait_gone(d, loc, step.timeout_ms)
-        out: dict[str, Any] = {"url": await d.current_url()}
+            await self._wait_gone(d, locs[0], step.timeout_ms)
+        elif len(locs) > 1:  # any: read the one that is there
+            matched = await self._present(locs, state)
+        loc = locs[matched]
+        out: dict[str, Any] = {"url": await d.current_url(), **self._matched(locs, matched, step.state != "gone")}
         if step.save_as:
             st = await guarded(d.read_state(loc), "find", loc)
             out["vars"] = {step.save_as: clip(st.model_dump(), max_str=300)}
@@ -496,12 +510,17 @@ class FlowExecutor(ConnectorStepsMixin):
     async def _readback_step(self, step: Any, path: str, state: ExecState) -> dict[str, Any]:
         """A readback step on its own: it fails when what it reads is not so."""
         d = state.driver
+        locs = self._locs(step, state) if getattr(step, "alternates", None) else []
+        matched = await self._present(locs, state) if locs else 0
+        if matched:  # the readback reads the element that is there
+            step = step.model_copy(update={"locator": locators_of(step)[matched]})
         rb = await self._readback(step, None, path, state)
         if rb["passed"] is False:
             raise StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
                               locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
                               readback=public_readback(rb))
-        out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"]}
+        out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
+               **self._matched(locs, matched)}
         if step.save_as and step.locator is not None:
             st = await guarded(d.read_state(self._loc(step.locator, state)), "find", step.locator)
             out["vars"] = {step.save_as: clip(st.model_dump(), max_str=300)}
@@ -517,9 +536,14 @@ class FlowExecutor(ConnectorStepsMixin):
         acts, and run after: the action ran either way, so a failed readback fails with acted=True."""
         d = state.driver
         t = step.type
-        loc = self._loc(step.locator, state) if step.locator is not None else None
+        locs = self._locs(step, state) if step.locator is not None else []
+        loc = locs[0] if locs else None
         check = self._resolve(step.readback, loc, path, state) if step.readback is not None else None
-        el = await guarded(d.find(loc, timeout_ms=step.timeout_ms), "find", loc) if loc is not None else None
+        el, matched = await self._find(locs, step.timeout_ms, state) if locs else (None, 0)
+        if matched:
+            loc = locs[matched]
+            if check is not None and step.readback.locator is None:  # it reads the element that matched
+                check = self._resolve(step.readback, loc, path, state)
         if t == "click":
             await guarded(d.click(el), "act", loc)
         elif t == "type":
@@ -534,7 +558,7 @@ class FlowExecutor(ConnectorStepsMixin):
             await guarded(d.press(step.key, el), "act", loc)
         else:  # pragma: no cover - the model validates step types
             raise StepFailure("invalid", f"unknown step type {t}")
-        out = {"acted": True, "url": await guarded(d.current_url(), "act", loc)}
+        out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
         if check is not None:
             try:
                 rb = await self._run_resolved(check, state)
@@ -548,6 +572,11 @@ class FlowExecutor(ConnectorStepsMixin):
             out["readback"] = public_readback(rb)
             out["_check"] = rb["_check"]
         return out
+
+    @staticmethod
+    def _matched(locs: list[Locator], matched: int, found: bool = True) -> dict[str, int]:
+        """`matched` for the journal: only a step with alternates has it (runner.alternates)."""
+        return {"matched": matched} if len(locs) > 1 and found else {}
 
     def _check_signal(self, signal: Signal, *, expected: str) -> None:
         if signal == Signal.RATE_LIMITED:

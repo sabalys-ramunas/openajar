@@ -18,7 +18,10 @@ tool, a schedule, a page watch, a webhook, the panel API, the CLI).
 - `fakes.py` is the reference driver that `openajar flows test` runs flows against.
 - Rescue (docs/design/rescue.md): `rescue/patch.py` holds the operations a fix becomes, `apply` (pure),
   `rebase` and what a fix may change. A step's `alternates`, a step's `before` (steps a fix inserted, so
-  no path moves) and the flow's `interruptions` and `rescue` are in `steps.py` and `flowdoc.py`.
+  no path moves) and the flow's `interruptions` and `rescue` are in `steps.py` and `flowdoc.py`. At run
+  time `alternates.py` finds a step's element through its alternates (the timeout spent once on the
+  set, `matched` in the step's result) and `interruptions.py` gets past what stands in the way (journaled
+  as `<path>.int<k>.<i>`, the limits, resume, `run_counts`), both mixed into FlowExecutor.
 
 ## Rescue
 
