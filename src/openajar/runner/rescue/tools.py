@@ -106,7 +106,7 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
                 pass  # read_state says how many match
             st = await driver.read_state(rendered)
             if not st.found:
-                raise FixRefused(await _not_one(runner, run, driver, loc, rendered, st.count))
+                raise CheckFailed("one_element", await _not_one(runner, run, driver, loc, rendered, st.count))
             attrs[_key(rendered)] = dict(st.attributes or {})
         for loc in look or []:
             try:

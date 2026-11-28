@@ -134,6 +134,8 @@ def place(page: Page, loc: Locator, what: str = "the element") -> int:
         hits = matches_in(page.outline, loc)
     except (AnchorProblem, OutlineCannotTell, ValueError):
         hits = []
+    if loc.nth is not None:  # the nth of what the rest finds, as a run resolves it
+        hits = [hits[loc.nth]] if loc.nth < len(hits) else []
     if len(hits) != 1:
         raise CheckFailed("one_element", f"{what} ({loc.describe()}) matches {len(hits)} elements on the page "
                                          "now, not exactly one")
