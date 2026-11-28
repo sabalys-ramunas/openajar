@@ -1,7 +1,8 @@
 # Design: rescue, and repairs that go back to the source
 
-Status: plan, Nov 2026. Not built. Where this document and the code differ after it is built, the
-code and docs/WORKFLOWS.md win.
+Status: built, Nov 2026 (work packages 1 to 6, 8 and 9, joined in package 5 on `rescue/join`). Where
+this document and the code differ, the code and docs/WORKFLOWS.md ("Rescue and repairs") win. Section 13
+holds the decisions taken when the packages were joined, with the evidence for each.
 
 Words: a "playbook" in talk is a **flow** in the code (`openajar.runner`). Nothing is renamed.
 
@@ -34,8 +35,11 @@ What we want:
 These come from docs/PRINCIPLES.md and `runner/README.md`. Every part below keeps them.
 
 - No model in a normal run. Alternates and interruptions (section 3) are data and run with no model.
-- A rescue never happens after a step that may publish has acted. That stays `partial` with a
-  person's decision, as today.
+- A rescue never happens after the flow's **commit** may have acted: a step with `writes: true`, a
+  connector's commit step, or any step after one of those (section 13, D1). Nor when the failed step
+  itself acted or may have acted. Inputs before the commit (opening a composer, typing the text) do not
+  block a rescue. Waiting changes nothing about the status: a run nobody fixes ends `partial` or
+  `failed` exactly as it would have without rescue.
 - A signal (captcha, checkpoint, logged out, blocked), a wrong account, `preflight_mismatch` and
   `commit_mismatch` are never rescued. They mean what they mean today.
 - A fix cannot change a param, a typed value, a URL host, the lane, the vault entry, the declared
@@ -109,10 +113,16 @@ twice in a row.
 Limits: up to 8 per flow, up to 4 steps each. Step types allowed inside: click, press, wait_for,
 pause. Never type, fill, select, upload or navigate, so an interruption cannot enter text or leave
 the page. An interruption's clicks count toward the flow's effective effect as any click does
-(`steps_effect`), unless the owner marked them `publishes: false`.
+(`steps_effect`), and toward what a run may have done (`state.acted`), unless the owner marked them
+`publishes: false`. A click a fix adds to a connector flow is marked `publishes: false` (only the
+connector's commit step publishes, and its run is scoped to that one commit request). Section 13, D2,
+says why a plain flow's interruption click is not treated as a harmless "guarded" click.
 
 The journal keeps each handled interruption under the step that met it
-(`<path>.int<k>.<i>`), so a resume never runs one twice and the run page shows what happened.
+(`<path>.int<k>.<i>`), so a resume never runs one twice and the run page shows what happened. A crash
+inside one resumes by the journal's normal rule (`interruptions.journal_step` finds the step at its
+`.int` path, as `step_at` finds a `.before.` one): a pause or a wait_for runs again on its own, a click
+or a press asks a person (section 13, D3).
 
 Built (package 1): `FlowDefinition.interruptions` (name, `when`, steps). Names are unique, of plain
 words on one line. A step inside saves nothing, writes nothing and has no readback, like a step a
@@ -130,7 +140,10 @@ A step failure is rescuable when all of these hold:
 
 - the code is `element_not_found`, `ambiguous_locator`, or a timeout of `wait_for` (state
   `visible`) or of an action that did not act;
-- `acted` is false and nothing that may publish has acted in this run (`state.acted == 0`);
+- `acted` is false for the failed step, and the flow's commit has not acted (`ExecState.committed`:
+  a step with `writes: true`, a connector's commit step, or any step after one of those in the run's
+  order, `ExecState.commit_side`). An input before the commit that acted makes the fallback `partial`,
+  as it always did, but the run may still wait (section 13, D1);
 - no signal, no hold, not transient with retries left (a transient failure retries first, as today);
 - alternates and interruptions were tried;
 - the run allows rescue (4.2) and has rescues left (default 3 per run).
@@ -147,7 +160,10 @@ before.
 ### 4.2 Who may rescue, and the switch
 
 `rescue` is a mode per run, resolved in this order: the `flow_run` argument, the schedule's setting,
-the flow's `rescue` field, the node's default.
+the flow's `rescue` field, the node's default. The node's settings are flat names in node.toml (section
+13, D5): `rescue_default` (`caller`, a run an agent or a person started), `rescue_scheduled` (`pilot`, a
+schedule's run), `rescue_minutes` (15) and `rescue_accept` (`proven_reads`, 5.3). docs/WORKFLOWS.md has
+the one table of them.
 
 - `off`: today's behaviour.
 - `caller` (default for a run an agent or a person started): the run waits for `run_rescue` from a
@@ -299,7 +315,7 @@ Two identical patches to one version are one repair with a count, not two.
 
 1. **A new version on the node.** `flow_repair_accept(id)` saves the patched definition through the
    same path as `flow_save` (same grant checks, same "who saved it" rules, same approval when the
-   policy asks). Whether it happens on its own is the node's `rescue.accept` setting: `never`,
+   policy asks). Whether it happens on its own is the node's `rescue_accept` setting: `never`,
    `proven_reads` (default: a proven repair of a flow whose effective effect is read or draft, with
    no change to an input step), or `proven`. A repair that touched a step that may publish is never
    accepted on its own.
@@ -323,7 +339,10 @@ never changed in place.
 Until a repair is accepted, merged or rejected, the next run of the same version **reuses it**: when
 the same step fails the same way and a `proven` repair for this version exists, the node applies it
 without asking anyone, and counts it. So one rescue serves every later run even before the source
-catches up. An `unproven` or `failed` repair is never reused.
+catches up. An `unproven` or `failed` repair is never reused, and neither is one that touches a step
+that may publish or raises the flow's effect (those wait for a person, section 13, D4). The rescue stop
+reaches the repairs through its hooks (`runner.rescue_hooks`), which fall back to the runtime's
+`repairs` service (`RepairService.on_rescued`, `reuse_for`), so a node always tells and asks its own.
 
 ### 5.4 Numbers
 
@@ -334,12 +353,25 @@ be able to say: "40 flows, 1,200 runs, 97% with no model, 11 rescues at 4 cents 
 
 ## 6. The unattended rescuer (pilot `repair` mode)
 
-For a scheduled run nobody is watching. `pilot/modes.py` gets a `REPAIR` mode: tools
-`browser_snapshot`, `browser_act` (the egress guard still decides what a press may send),
-`browser_wait` and `run_rescue`; ceiling as the run's own; a budget per rescue (default $0.05, hard
-stop) and at most 6 model turns. Its brief is section 4.3 plus the fix table, nothing else. When it
-gives up or runs out, the run ends with its original error and the owner gets one notification with
-the brief (one per flow per breakage, as connector health already does).
+For a scheduled run nobody is watching. `pilot/modes.py` has a `REPAIR` mode: tools
+`browser_snapshot`, `browser_find`, `browser_inspect`, `browser_wait`, `browser_act` and `run_rescue`;
+a budget per rescue (default $0.05) and at most 6 model turns. Its brief is section 4.3 plus the fix
+table, nothing else. When it gives up or runs out, the run ends with its original error and the owner
+gets one notification with the brief (one per flow per breakage, as connector health already does). A
+run in `pilot` mode with no rescuer registered (the browser worker off) gets the same one notification
+and waits for a caller.
+
+As built (section 13, package 6's questions): the rescuer works under **two** child grants of the run's
+principal. Its looking tools (`REPAIR_LOOK`) are held at `draft` at most, so a click it makes while it
+looks at the page, outside the flow, is refused by the egress guard if it would publish, and opens no
+approval card the owner would see and nobody could use (the grant is revoked when the rescue ends).
+Only `run_rescue` goes under the run's own ceiling (`REPAIR_FIX`), where a fix on a step that may
+publish waits for a person. The rescue's spend goes on the run's cost, on the repair (`by.cost_usd`)
+and toward the worker's day (`usd_per_day`). The budget's stop is an estimate from the last turn's
+cost: the turn that the estimate says would cross `repair_usd` is not sent, so one turn may cost a
+little more than the last one did. A schedule the owner made runs under the owner's grant, which the
+policy does not narrow into a child: its rescuer asks no model, leaves the run waiting for a caller
+and notifies once. A schedule an agent made gets both child grants.
 
 ## 7. What changes where
 
@@ -351,7 +383,10 @@ the brief (one per flow per breakage, as connector health already does).
 | `runner/dispatch.py`, `approvals.py`, `records.py`, `store.py`, `core/models.py` | `waiting_rescue`, `run.rescue`, `run.patch`, expiry, the repair at run end |
 | `runner/fakes.py`, `node/flow_driver.py`, `dev/` | nothing new in the driver protocol if possible: alternates and interruptions use `find` and `outline`. The dev site gets a popup and a renamed button switch for tests and the first-run demo |
 | `runner/flowtest.py`, `flowcli.py`, `flowsync.py` | rescue cases in tests, `flow repairs`, `flow repair apply`, `flow stats`, merged detection on push |
-| `runner/tools.py`, MCP registry | `run_rescue`, `flow_repairs`, `flow_repair_get`, `flow_repair_accept`, `flow_repair_reject`; `rescue` argument on `flow_run`; the brief in `run_status` |
+| `runner/tools.py`, MCP registry | `run_rescue`, `flow_repairs`, `flow_repair_get`, `flow_repair_accept`, `flow_repair_reject`, `flow_stats`, `run_trail`; `rescue` and `trail` arguments on `flow_run`; the brief in `run_status` |
+| `runner/alternates.py`, `runner/interruptions.py`, `runner/trail.py` | alternates and interruptions at run time, `run_counts`, `journal_step`; the per-step trail |
+| `node/locate.py`, `runner/probe.py` | `browser_find`, `browser_inspect`, `flow_probe`, and the matching the brief reuses |
+| `dev/breaks.py` | the dev site's switches (a cookie popup, renamed buttons) and the caption flow they break |
 | `pilot/` | `REPAIR` mode (work package 6) |
 | `web/`, panel API | a waiting run shows its brief and the fix; a repair shows its diff with Accept and Reject. Kept small: the list and the two buttons |
 | docs | `docs/WORKFLOWS.md` ("Rescue and repairs"), `docs/TOOLS.md`, `docs/ERRORS.md`, `docs/PROTOCOL.md` regenerated; the agent skill `openajar-lanes` gets ten lines on rescue |
@@ -387,7 +422,34 @@ them; 6 and 7 follow.
 
 ## 9. Scenarios the tests must hold
 
-Each is a recording plus a test, offline, and the first eight also run on the dev node.
+Each is a recording plus a test, offline, and 1, 3, 4, 7 and 8 also run on the dev node over real MCP
+calls (`tests/unit/test_dev_rescue.py`). The tests that hold each, on `rescue/join`:
+
+| # | Offline tests | On the dev node |
+|---|---|---|
+| 1 | `test_rescue_stop::test_popup_waits_dismiss_goes_on_verified_and_the_repair_is_told`, `test_next_run_reuses_a_proven_repair_with_no_wait`; `test_rescue_join::test_scenario_1_end_to_end_the_repair_is_kept_proven_and_reused_by_the_next_run` | `test_scenario_1_a_popup_is_dismissed_proven_and_reused` |
+| 2 | `test_flow_rescue_runtime::test_an_interruption_is_handled_and_the_step_passes`; `test_flow_rescue_replay::test_the_banner_and_the_renamed_button_pass_with_no_rescue` | |
+| 3 | `test_rescue_stop::test_renamed_button_relocate_keeps_old_and_both_pages_pass_later`; `test_rescue_join::test_scenario_3_end_to_end_relocate_keep_old_is_one_alternate_and_both_pages_pass` | `test_scenario_3_a_renamed_button_is_relocated_and_both_pages_pass` |
+| 4 | `test_rescue_stop::test_commit_step_relocate_waits_for_a_person_and_posts_once`, `test_commit_step_fix_refused_by_the_person_posts_nothing_and_fails`; on an agent-saved flow `test_rescue_join::test_on_an_agent_saved_flow_a_renamed_commit_after_the_fill_waits_and_a_yes_posts_once` | `test_scenario_4_a_renamed_commit_button_waits_for_a_person` (to the approval) |
+| 5 | `test_rescue_stop::test_new_screen_insert_recorded_after_two_acts` | |
+| 6 | `test_rescue_stop::test_ambiguous_relocate_gives_a_locator_that_resolves_to_one` | |
+| 7 | `test_rescue_stop::test_wrong_fixes_spend_tries_and_three_end_the_run_with_its_error`, `test_a_locator_that_matches_nothing_or_holds_a_vault_value_is_refused`; a param change refused: `test_rescue_patch` (check_fix_scope) | `test_scenario_7_wrong_fixes_spend_tries_and_three_end_the_run` |
+| 8 | `test_rescue_stop::test_nobody_answers_the_run_ends_exactly_as_without_rescue` | `test_scenario_8_nobody_answers_and_the_run_ends_as_it_does_without_rescue` |
+| 9 | `test_rescue_stop::test_a_captcha_is_never_rescued` | |
+| 10 | `test_rescue_stop::test_a_step_after_the_commit_is_partial_and_asks_for_a_decision`; `test_rescue_join::test_a_step_after_a_writes_step_is_never_rescued_on_an_agent_saved_flow` | |
+| 11 | `test_rescue_stop::test_a_hidden_param_reads_as_its_name_in_the_brief_and_the_fix`; `test_rescue_repairs::test_nothing_kept_holds_a_hidden_param_or_a_vault_value` | |
+| 12 | `test_rescue_stop::test_page_text_in_the_brief_is_untrusted_and_taints_the_reader`; `test_rescue_join::test_scenario_12_a_fix_that_picks_the_injected_element_on_a_step_that_may_publish_asks_a_person` | |
+| 13 | `test_rescue_stop::test_a_new_version_while_waiting_does_not_change_the_run`; `test_rescue_repairs::test_accept_rebases_onto_a_newer_version_or_refuses_with_the_reason` | |
+| 14 | `test_rescue_stop::test_a_restart_keeps_a_waiting_run_waiting_with_its_deadline`, `test_a_restart_in_the_middle_of_an_inserted_step_resumes_by_the_journal`, `test_a_restart_in_an_idempotent_inserted_step_runs_it_again`; inside an interruption `test_rescue_join::test_a_crash_in_an_interruptions_wait_resumes_on_its_own` | |
+| 15 | `test_rescue_repair_files::test_the_new_case_fails_on_the_old_flow_and_passes_on_the_patched_one` (an `add_alternate`); `test_rescue_repair_cli::test_list_apply_push_marks_merged_and_pull_changes_nothing` | |
+| 16 | `test_rescue_join::test_scenario_16_a_rescued_connector_run_is_not_marked_broken_and_its_repair_exports`; `test_rescue_rules::test_a_connector_run_is_broken_only_when_the_rescue_ends`; `test_rescue_repair_files::test_a_connector_repair_exports_to_the_operations_own_steps` | |
+| 17 | `test_flow_canonical_stable` (every recorded flow's hash and bytes) and the whole unit suite | |
+
+Scenario 12 as built: what the page says decides nothing. Whether a fix asks a person is the step's
+own `may_publish`, so on a flow an agent saved (every click may publish) picking the injected button
+waits for a person; on an owner's flow whose step the owner marked `publishes: false` it does not.
+Scenario 16 as built: a dismiss's repair cannot be exported, because `connector.json` takes no
+interruptions yet (5.1); a relocate's can.
 
 1. A popup covers the page at step 4. No interruption is declared. The run waits, `dismiss` is
    sent, the run ends verified, the repair holds one `add_interruption`, and the next run of the old
@@ -433,7 +495,15 @@ a few lines, each is `read`, and each says its size limit in its description.
 | `browser_find(on, role?, name?, text?, locator?, within?)` | "Is it there, and what is it called now?" | The count and up to 10 matches, one line each with a ref. With `locator` and no match it also explains where the locator stopped: the anchor was not found, 3 elements have the role but none the name (and their names), 2 matched so it is ambiguous (and what tells them apart). The same pure matching the flow driver uses, so "found here" means "found in a run". |
 | `browser_inspect(on, ref)` | "Why does my click do nothing?" | One element: visible or not and why (zero size, off screen, hidden by a parent), enabled, focused, **what covers it** (the element on top at its centre, with a ref), its box, value, a clip of its text, its attributes, and a durable locator for it. |
 | `flow_probe(name or definition, on, from?)` | "Which steps of this flow still match this page?" | Per step from the current page onward: resolves (primary or which alternate), not found, ambiguous, or cannot tell yet (the step is behind an action). It never clicks or types. Authoring and "is my flow broken before tonight's run" both use it. |
-| `run_trail(id, from?, to?)` | "What happened in that run?" | Per step: the action, the URL, how long, what matched, and what the page changed (the outline's added and removed lines, capped at 12 a step). The executor keeps this small delta per step as it runs, so no video or screenshot is needed after the fact. |
+| `run_trail(id, from_step?, to_step?)` | "What happened in that run?" | Per step: the action, the URL (no query), how long, what matched, how it ended, and, for a run started with `flow_run(trail=true)`, what the page changed (the outline's added and removed lines, without refs, at most 12 a step). The executor keeps that delta as it runs (`runner/trail.py`). |
+
+The delta needs one outline read after each step, which no step otherwise makes. Measured on
+`rescue/join` (a loaded Mac, so noisy): on the fake driver a three-step run took 4.30 ms without it and
+4.55 ms with it; on the replay driver the example flows' 16 cases took 42.98 ms a case without and
+46.35 ms with (160 extra reads). Cheap offline, but on a lane each read is the browser's full
+accessibility snapshot, so it is a per-run switch, off by default: a run without it reads nothing extra
+and journals exactly what it did before. What is shown is scrubbed as the brief is, and the page lines
+are labelled untrusted and count for taint.
 
 The rescue brief (4.3) is built from the same code as `browser_find` (candidates) and
 `browser_inspect` (blocking), so the two never disagree.
@@ -481,3 +551,75 @@ automated.
 Starting a machine with an account's identity when a run is due, video and replay from step N,
 loading flows from a git URL at run time, signed catalog updates, and moving the social connectors
 out of this repository. Each is its own piece of work and none blocks this one.
+
+## 13. Decisions taken at the join (work package 5)
+
+The builders of packages 1 to 9 found places where this plan was wrong or silent. These were settled
+when the branches were joined on `rescue/join`, each with tests.
+
+**D1. What blocks a rescue.** The plan refused a rescue once any input step that may publish had acted
+(`state.acted > 0`). On a flow an agent saved, every fill and click counts, so the main case (the Post
+button was renamed after the text was filled) could never be rescued. Now a rescue is refused only when
+the failed step acted or may have acted, or when the flow's commit has acted: a step with `writes:
+true`, a connector's commit step, or any step after the first of those in the run's order
+(`ExecState.committed`, `commit_side`). Inputs before the commit do not block it. This changes only
+whether the run may wait: its fallback is computed as before, so a rescue that expires, gives up or is
+refused ends `partial` exactly when the run would have ended `partial` without rescue. Scenario 10
+holds, and scenario 4 holds on an agent-saved flow (`test_rescue_join`).
+
+**D2. Interruption clicks stay clicks that may publish.** The question was whether a click inside an
+interruption (and the press a `dismiss` makes) could run as a "guarded" click that does not count
+toward `state.acted` or the flow's effect, because the egress guard would refuse a publish it sent. The
+fact that would make that safe does not hold for flow runs:
+
+- `LaneGuard.routine()` and `flow()` (node/egress/guard_flows.py): while a flow run holds the lane, its
+  page's requests "go to the listener (never gated, held or charged as the agent's publish)";
+- `judge` and `_effect_refusal` (node/egress/verdicts.py): the effect rules refuse a commit or a write
+  only for an agent (`if not agent or driver is None ...: return None`); a flow's request is judged by
+  the lane's site list alone (`flow=True`);
+- `FlowExecutor._scope_commit` returns at once for a flow that is not a connector, so only a connector
+  run is held to its one declared commit request (`FlowCommit`, a read's run to none);
+- docs/design/egress-guard.md, "Outside a drive": "a flow run on its own | goes under the flow's own
+  approval", and the commit gate (node/commitgate.py) lets a flow's page go while it holds the lane;
+- the fake driver and the dev lanes run flows with no request-level scope at all.
+
+So on a plain flow, nothing would stop a "guarded" click that publishes. Today's rule is kept: an
+interruption's click counts toward the effect and `acted`, a `dismiss` on a flow that reads or drafts
+asks a person, and a refused yes presses nothing
+(`test_rescue_join::test_a_dismiss_whose_press_would_publish_waits_for_a_person_and_a_no_presses_nothing`).
+What it would take: a flow run scoped by its
+authorized effect at the request level on every lane (as `FlowCommit` scopes a connector run), and the
+dev and fake lanes enforcing the same, so a test can prove it. For connector flows that scope exists,
+so a click a fix adds to a connector flow is marked `publishes: false` (D2 holds there, and the
+connector lint asked for it).
+
+**D3. A crash inside an interruption.** `recover` and `execute` find a journal path's step at a `.int`
+path (`interruptions.journal_step`) as at a `.before.` path, and apply the normal rule: a pause or a
+wait_for runs again on its own, a click asks a person. Before, every `.int` path asked a person.
+
+**D4. Reuse** stays as package 3 built it: a proven repair is reused with no wait only when it touches
+no step that may publish and raises no effect (with D2 kept, a dismiss on a read or draft flow still
+raises it, so its repair waits for a person).
+
+**D5. Settings** are flat names in node.toml: `rescue_default`, `rescue_scheduled`, `rescue_minutes`,
+`rescue_accept`, in one table in docs/WORKFLOWS.md and one group in `openajar config`.
+
+**Package 6's questions.** (a) The rescuer's looking clicks are capped at `draft` by a second child
+grant; only `run_rescue` goes at the run's ceiling (section 6), and a test on the dev node's real policy
+shows the stray card the old single grant made and that none appears now. (b) The rescuer's spend counts
+toward the worker's day. (c) The budget stop is an estimate from the last turn's cost, and the docs say
+so. A schedule the owner made cannot give the rescuer a child grant (section 6); one an agent made can.
+
+**Where two builders' intentions met.**
+
+- Package 3's stand-in for alternates (`rescue/standin.py`) is gone; package 2's executor resolves them.
+- Package 4's scenario 15 test writes an `add_alternate`, and its numbers count with package 2's
+  `run_counts`.
+- Package 3 reaches the repairs through the runtime's `repairs` service when no hook is set, and a test
+  pins that a service registered later wins; the join keeps that instead of setting the hooks at build.
+- Package 3's rule tests named the old D1 rule; they were changed to the new rule (not dropped): a
+  partial fallback before the commit is rescuable, a committed run is not.
+- On the dev node the brief was empty (package 9 kept it as an expected failure): a dev tab's run now
+  reads the outline its snapshot reads, with the same refs, so that test passes as a plain test. The dev
+  node's `run_rescue` turns a ref into a locator through the rescue stop's `ref_locator` hook, and a
+  `dismiss` on a dialog with no ref of its own stands on the dialog the pressed button is in.
