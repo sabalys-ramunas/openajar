@@ -137,3 +137,34 @@ async def test_with_no_brain_the_run_waits_for_a_caller_and_the_owner_hears_once
     assert h.runner.get(run.id).status == RunStatus.WAITING_RESCUE
     await asyncio.sleep(0)  # the notifier runs as a task
     assert [n["data"]["kind"] for n in notifier.sent] == ["rescue_gave_up"]
+
+
+async def test_a_pilot_rescues_repair_record_carries_what_the_model_cost(tmp_path: Any) -> None:
+    h = harness(tmp_path, mode="pilot")
+    quiet_hook(h)
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    run, brief = await waiting(h, fv)
+    ref = next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"])
+    pilot, _ = rescuer(h, ScriptedRepairModel({"fix": "relocate", "ref": ref}, usd=0.004, tokens=900))
+    assert (await pilot(h.runner.get(run.id), brief))["outcome"] == "fixed"
+    await h.runner.run_until_idle()
+    for _ in range(3):
+        await asyncio.sleep(0)  # on_rescued runs as a task
+    repairs = h.runtime.require("repairs").list(flow=fv.id)
+    assert len(repairs) == 1 and repairs[0]["cost_usd"] == 0.004, repairs
+    assert repairs[0]["by"]["kind"] == "pilot" and repairs[0]["by"]["id"] == "haiku"
+
+
+async def test_with_no_rescuer_registered_the_owner_hears_once_per_breakage(tmp_path: Any) -> None:
+    h = harness(tmp_path, mode="pilot")
+    notifier = FakeNotifier()
+    h.runtime.register("notifier", notifier)
+    h.runner.rescue_hooks.pilot = None
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    for params in (TOPIC, {"topic": "winter"}):
+        await waiting(h, fv, params)
+        await asyncio.sleep(0)
+    sent = [n for n in notifier.sent if (n.get("data") or {}).get("kind") == "rescue_gave_up"]
+    assert len(sent) == 1 and "waits for a fix with run_rescue" in sent[0]["body"]

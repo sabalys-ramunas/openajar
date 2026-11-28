@@ -232,13 +232,10 @@ class RescueMixin:
         if state.get("mode") == "pilot" and self.rescue_hooks.pilot is not None:
             self._background_call(self.rescue_hooks.pilot, run, brief)
             return
-        if state.get("mode") == "pilot":
-            step = brief.get("step") or {}
-            self._notify("A run waits for a fix",
-                         f"Run {run.id} ({run.flow_id} on {run.target}) stopped at step {step.get('path')} "
-                         f"({(brief.get('error') or {}).get('code')}): {step.get('locator_text')}. Fix it with "
-                         f"run_rescue before {state.get('expires_at')}, or it ends as it would have.",
-                         data={"run_id": run.id, "rescue": brief})
+        if state.get("mode") == "pilot":  # one notification per flow per breakage, as the pilot's own fallback
+            from openajar.runner.rescue.notice import notify_once
+
+            notify_once(self.store, self._notify, brief, "no rescuer is registered", ended=False)
 
     def _background_call(self, fn: Callable[..., Any], *args: Any) -> None:
         async def call() -> None:
@@ -470,5 +467,6 @@ class RescueMixin:
         first: dict[str, Any] = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
         last_fix: dict[str, Any] = next((h["fix"] for h in reversed(stops) if h.get("fix")), {})
         by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
-              "id": last_fix.get("by")}
+              "id": last_fix.get("by"),
+              **(state.get("by") or {})}  # the pilot's own (its model, cost_usd, tokens, turns: RunnerPort.spent)
         self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))
