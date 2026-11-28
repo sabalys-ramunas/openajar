@@ -47,8 +47,6 @@ def save_flow():
     }
 
 
-@pytest.mark.xfail(strict=True, reason="R5: a click whose inline readback reads its own target can be relocated, "
-                                       "and the readback then reads the new element: a wrong element verifies")
 async def test_r5_a_step_whose_own_readback_proves_the_run_is_never_relocated(tmp_path):
     h = harness(tmp_path, site=toggles_site())
     fv = h.save(save_flow(), by=OWNER)

@@ -283,10 +283,20 @@ def _find(steps: list[Any], path: str, where: str) -> tuple[list[Any], int]:
 
 
 def feeds_proof(step: Any) -> bool:
-    """A readback step, or a step that saves a value (a baseline a readback compares with): what it
-    finds decides whether the run is proven, so a fix never moves it."""
+    """A readback step, a step that saves a value (a baseline a readback compares with), or a step whose
+    own readback has no locator and so reads the step's own target (review R5): what it finds decides
+    whether the run is proven, so a fix never moves it, nor gives it an alternate (a wrong element would
+    then prove the run)."""
     get = step.get if isinstance(step, dict) else lambda k: getattr(step, k, None)
-    return get("type") == "readback" or bool(get("save_as"))
+    if get("type") == "readback" or bool(get("save_as")):
+        return True
+    rb = get("readback")
+    if rb is None:
+        return False
+    rb_get = rb.get if isinstance(rb, dict) else lambda k: getattr(rb, k, None)
+    cond = rb_get("condition")
+    kind = cond.get("kind") if isinstance(cond, dict) else getattr(cond, "kind", None)
+    return rb_get("locator") is None and kind != "url"
 
 
 def _relocate(step: dict[str, Any], op: SetLocator | AddAlternate, where: str) -> None:

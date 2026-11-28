@@ -449,6 +449,17 @@ def test_what_a_fix_may_change_passes():
 # ---------------------------------------------------------------- who has to say yes
 
 
+def test_a_step_whose_own_readback_reads_its_target_is_never_relocated():
+    """Review R5: the fill at step 5 proves itself with a readback that has no locator, so it reads the step's
+    own target; relocating it, or giving it an alternate, would let a wrong element prove the run."""
+    for op in ("set_locator", "add_alternate"):
+        refused("wrong_step", post(), [{"op": op, "path": "5", "locator": {"role": "textbox", "name": "Caption"}}],
+                "proves the run")
+    from openajar.runner.rescue.brief import fixes_for
+
+    assert "relocate" not in fixes_for(post().steps[5], "5")
+
+
 def test_a_fix_on_a_step_that_may_publish_asks_a_person():
     defn = post()
     assert touches_publishing_step(defn, [{"op": "add_alternate", "path": "7", "locator": PUBLISH}], False)
@@ -530,7 +541,8 @@ def test_a_patch_document_parses_or_is_refused():
 OPS = [
     {"op": "set_locator", "path": "3", "locator": PUBLISH},
     {"op": "add_alternate", "path": "7", "locator": {"role": "button", "name": "Post"}},
-    {"op": "add_alternate", "path": "5", "locator": {"role": "textbox", "name": "Caption"}},
+    # step 4 (upload), not step 5: the fill's own readback reads its target, so it feeds the proof (review R5)
+    {"op": "add_alternate", "path": "4", "locator": {"role": "button", "name": "Upload a photo"}},
     {"op": "insert_steps", "path": "7", "steps": [NOT_NOW]},
     {"op": "insert_steps", "path": "3", "steps": [{"type": "press", "key": "Escape"}]},
     {"op": "remove_step", "path": "6"},
