@@ -132,6 +132,7 @@ class RescueMixin:
         self._rescue_locks: dict[str, tuple[asyncio.Lock, int]] = {}  # run id -> (its lock, who holds or waits)
         self.on_finished.append(self._rescued_run_ended)
         self.executors[RunKind.FLOW].rescue_gate = self.rescue_allowed
+        self.executors[RunKind.FLOW].repaired_from = self._repaired_from
 
     # ------------------------------------------------------------ the switch
 
@@ -146,6 +147,11 @@ class RescueMixin:
         if field in MODES:
             return field
         return self.rescue_scheduled if unattended(run) else self.rescue_default
+
+    def _repaired_from(self, flow: str, version: str) -> Any:
+        """The definition a repair the node accepted as this version was made on (RepairService.origin_of)."""
+        origin = getattr(self._service("repairs"), "origin_of", None)
+        return origin(flow, version) if callable(origin) else None
 
     def rescue_allowed(self, run: Run) -> bool:
         """The executor's gate: rescue is on for this run, it has stops left, and its flow is not one whose
@@ -486,6 +492,9 @@ class RescueMixin:
 
     def _rescued_run_ended(self, run: Run) -> None:
         """on_finished: a run with at least one fix applied tells the repairs service (package 4) once."""
+        head = getattr(self._service("repairs"), "on_run_ended", None)
+        if callable(head):  # a run of a version a repair's accept produced counts as a reuse of it (S5)
+            self._background_call(head, run)
         hook = self.rescue_hooks.on_rescued_run_end or getattr(self._service("repairs"), "on_rescued", None)
         state = run.rescue or {}
         if hook is None or not (run.patch or {}).get("ops"):

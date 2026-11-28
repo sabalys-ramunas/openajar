@@ -181,3 +181,86 @@ async def test_a_reused_relocate_whose_element_says_delete_in_its_attributes_pre
     assert run.error["code"] == "fix_check_failed" and "destructive" in run.error["message"], run.error
     assert h.site.state["deleted"] == 0
     await settle()
+
+
+async def test_s5_a_run_of_the_accepted_version_that_fails_its_proof_withdraws_the_repair_at_once(tmp_path):
+    """S5: a run of the version the node accepted counts as a reuse of its repair. The first one that fails its
+    readback withdraws it and rolls the flow back, as a run that reused it at a stop does; the next run of the flow
+    runs the version before and stops at the step for a fix, so the wrong button is pressed once, not on every run.
+    (The review's own S5 test runs the head twice and expects the second run to fail its readback again: that
+    second press of a repair that already stopped proving itself is what the withdrawal is for.)"""
+    from test_rescue_withdraw_and_pay import rescued_and_accepted, settle
+
+    h, notifier, fv, repair = await rescued_and_accepted(tmp_path)
+    assert h.flows.get(fv.id).version == repair["patched"]
+
+    def broken(s, d):
+        return El("document", "Compose").add(El("dialog", "Create post").add(
+            El("textbox", "Text", key="text"), El("button", "Publish")))
+
+    h.site.route(f"{SITE}/compose", broken)
+    h.site.state["posts"] = []
+    run = await h.run(fv.id, TEXT)  # the head: the version the node saved
+    assert run.flow_version == repair["patched"] and not run.patch
+    assert run.status == RunStatus.PARTIAL and run.error["code"] == "readback_failed", (run.status, run.error)
+    await settle()
+    doc = h.runtime.require("repairs").get(repair["id"])
+    assert doc["state"] == "failed" and doc["decided"]["rolled_back_to"] == fv.version, doc["decided"]
+    assert h.flows.get(fv.id).version == fv.version
+    again = await h.run(fv.id, TEXT)
+    assert again.status == RunStatus.WAITING_RESCUE and not again.patch, (again.status, again.patch)
+    (notice,) = [m for m in notifier.sent if m["data"].get("kind") == "repair_withdrawn"]
+    assert "no run uses it again" in notice["body"].lower()
+
+
+def next_first_site(h):
+    """The composer shows its Post only after a Next (a screen the site added before posting)."""
+    def compose(s, d):
+        def post(s, el, d):
+            s.state["posts"].append(d.values.get("text", ""))
+            return f"{SITE}/posts"
+
+        def go_on(s, el, d):
+            if s.state.get("next_deletes"):
+                s.state["deleted"] = s.state.get("deleted", 0) + 1
+            s.state["next"] = True
+
+        dialog = El("dialog", "Create post").add(El("textbox", "Text", key="text"))
+        if s.state.get("next"):
+            dialog.add(El("button", "Post", on_click=post))
+        else:
+            attrs = {"data-action": "delete-account"} if s.state.get("next_deletes") else {}
+            dialog.add(El("button", "Next", attrs=attrs, on_click=go_on))
+        return El("document", "Compose").add(dialog)
+
+    h.site.route(f"{SITE}/compose", compose)
+
+
+async def test_s5_the_accepted_version_remembers_its_repairs_steps_and_checks_them_before_they_press(tmp_path):
+    """S5: once a repair that inserted a click is the flow's version, nothing in the run's patch says the click was
+    added, yet the check right before it presses still runs (RepairService.origin_of): a Next that now deletes the
+    account, by its data-action, fails fix_check_failed with nothing pressed, and the repair is withdrawn."""
+    from test_rescue_withdraw_and_pay import settle
+
+    from openajar.core.config import NodeConfig
+    from openajar.runner.fakes import FakeNotifier
+
+    h = harness(tmp_path, approvals=new_approvals(),
+                services={"config": NodeConfig(home=tmp_path / "home"), "notifier": FakeNotifier()})
+    next_first_site(h)
+    fv = h.save(post_flow())  # an agent's flow: the node accepts its proven repair on its own
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    await fix(h, run.id, kind="insert", steps=[{"type": "click", "locator": {
+        "role": "button", "name": "Next", "within": {"role": "dialog", "name": "Create post"}}}])
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle()
+    head = h.flows.get(fv.id)
+    assert head.version != fv.version and head.definition.steps[2].before, "the repair is the flow's version"
+    h.site.state.update(next=False, next_deletes=True, posts=[])
+    later = await h.run(fv.id, TEXT)
+    assert later.flow_version == head.version and not later.patch
+    assert later.error["code"] == "fix_check_failed" and "destructive" in later.error["message"], later.error
+    assert h.site.state.get("deleted", 0) == 0 and h.site.state["posts"] == []
+    await settle()
+    assert h.flows.get(fv.id).version == fv.version  # withdrawn and rolled back

@@ -124,6 +124,40 @@ class RepairService:
 
         return count
 
+    def origin_of(self, flow: str, version: str) -> FlowDefinition | None:
+        """The definition a repair the node accepted was made on, for the version that accept produced: the head
+        remembers which of its steps came from a repair, so the checks before those steps still run (review 2's
+        S5). None for a version no accept produced. A repair withdrawn since counts too: a run pinned to that
+        version still runs its steps."""
+        for doc in self.store.list(flow=flow, states=("accepted", "failed", "rejected")):
+            decided = doc.get("decided") or {}
+            produced = decided.get("version") if doc["state"] == "accepted" else (
+                (decided.get("accepted") or {}).get("version"))
+            before = doc.get("rebased_onto") or doc["base"]
+            if produced == version and produced != before:
+                try:
+                    return self.flows.get(doc["flow"], before).definition
+                except NotFound:
+                    return None
+        return None
+
+    def on_run_ended(self, run: Any) -> None:
+        """A run of the version a repair's accept produced counts as a reuse of that repair (review 2's S5): when
+        it did not end verified because of what the repair changed, the repair is withdrawn and its version rolled
+        back, as for a run that reused it at a stop. Never raises."""
+        try:
+            status = str(getattr(getattr(run, "status", None), "value", getattr(run, "status", "")))
+            if status in ("succeeded_verified", "cancelled") or not getattr(run, "flow_id", None):
+                return
+            for doc in self.store.list(flow=run.flow_id, states=("accepted",)):
+                if (doc.get("decided") or {}).get("version") != getattr(run, "flow_version", None):
+                    continue
+                why = _did_not_hold(doc, run, other_fix=bool(_stops(run)))
+                if why is not None:
+                    self.withdraw(doc["id"], why, run=getattr(run, "id", None))
+        except Exception:  # the run is over; a withdrawal that cannot be made must not change that
+            log.exception("the repairs of run %s could not be checked", getattr(run, "id", "?"))
+
     def tried_for(self, flow: str, version: str, path: str) -> list[dict[str, Any]]:
         """The locators earlier fixes of step `path` gave it and that did not hold: a repair whose run then
         failed (its readback said the element was the wrong one) or that a person rejected. A later stop at the
@@ -220,15 +254,40 @@ class RepairService:
         now = iso(self.clock.now())
         decided = doc.get("decided") or {}
         rolled = self._roll_back(doc) if doc["state"] == "accepted" else None
+        undone, holds = (None, False) if rolled or doc["state"] != "accepted" else self._undo(doc)
         doc.update(state=state, updated_at=now,
                    decided={"state": "rejected" if state == "rejected" else "withdrawn", "at": now,
                             "by": by or dict(NODE_SAVER), "person": person, "reason": clip_text(reason, MAX_REASON),
-                            "run": run, "accepted": decided or None, "rolled_back_to": rolled})
+                            "run": run, "accepted": decided or None, "rolled_back_to": rolled,
+                            **({"undone_in": undone} if undone else {}), **({"head_holds": True} if holds else {})})
         self.store.put(doc)
         self._emit(doc)
         if not person:
-            self._notice(doc, reason, rolled)
+            self._notice(doc, reason, rolled, undone=undone, holds=holds)
         return self.view(doc)
+
+    def _undo(self, doc: dict[str, Any]) -> tuple[str | None, bool]:
+        """When the version the repair's accept produced is no longer the head (something was saved on top), the
+        repair's own changes taken out of the head in a new version (rescue/repair_undo.py). (that version, does
+        the head still hold the repair because nothing could be saved)."""
+        from openajar.runner.rescue.repair_undo import undone
+
+        try:
+            head = self.flows.get(doc["flow"])
+            origin = self.flows.get(doc["flow"], doc.get("rebased_onto") or doc["base"]).definition
+            ops = doc["ops"]
+            if doc.get("rebased_onto"):
+                ops = rebase({"flow": doc["flow"], "base": doc["base"], "ops": ops}, self.base_of(doc).definition,
+                             origin).ops
+            fixed = undone(head.definition, origin, list(ops))
+            if fixed is None:
+                return None, False
+            with self.deciding(doc["id"]):
+                fv = self.flows.save(fixed, by=dict(NODE_SAVER), agent=True)[0]
+            return str(fv.version), False
+        except (InvalidRequest, NotFound) as e:
+            log.info("repair %s: its steps were not taken out of the newest version: %s", doc["id"], e.message)
+            return None, True
 
     def _roll_back(self, doc: dict[str, Any]) -> str | None:
         """The flow's head back on the version before the one this repair's accept produced, when that is still
@@ -246,14 +305,22 @@ class RepairService:
             return None
         return str(before)
 
-    def _notice(self, doc: dict[str, Any], reason: str, rolled: str | None) -> None:
+    def _notice(self, doc: dict[str, Any], reason: str, rolled: str | None, *, undone: str | None = None,
+                holds: bool = False) -> None:
         runner = self.runtime.get("runner") if self.runtime is not None else None
         notify = getattr(runner, "_notify", None)
         if not callable(notify):
             return
-        back = f" The flow is back on version {rolled}." if rolled else ""
+        if holds:  # never "no run uses it again" while the newest version still has its steps
+            back = (" A newer version was saved on top of it and still holds its change, and the node could not take "
+                    "it out: runs of that version still use it. Put the step back as it was with flow_save.")
+        elif undone:
+            back = (f" A newer version was saved on top of it, so its change was taken out of that one as version "
+                    f"{undone}: no run uses it again.")
+        else:
+            back = " No run uses it again." + (f" The flow is back on version {rolled}." if rolled else "")
         body = (f"Repair {doc['id']} of {doc['flow']} (step {(doc.get('failure') or {}).get('path')}) stopped "
-                f"proving itself, so the node withdrew it: no run uses it again.{back} Why: {clip_text(reason, 300)}")
+                f"proving itself, so the node withdrew it.{back} Why: {clip_text(reason, 300)}")
         try:
             notify("A repair was withdrawn", body, level="warning",
                    data={"kind": "repair_withdrawn", "repair_id": doc["id"], "flow": doc["flow"]})

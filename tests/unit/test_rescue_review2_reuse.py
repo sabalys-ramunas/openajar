@@ -88,9 +88,6 @@ async def test_s6_a_proof_that_held_before_the_fixed_step_acted_proves_nothing(t
         h.site.state.get("archived"), later.status, h.flows.get(fv.id).version != fv.version)
 
 
-@pytest.mark.xfail(strict=True, reason="S17: a withdrawn repair whose version is not rolled back (something was saved "
-                                       "on top of it) stays in the flow's head, yet the owner's one notice says no "
-                                       "run uses it again")
 async def test_s17_the_withdraw_notice_never_says_no_run_uses_a_repair_the_head_still_holds(tmp_path):
     h, notifier, fv, repair = await rescued_and_accepted(tmp_path)
     head = h.flows.get(fv.id)
