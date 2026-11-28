@@ -43,7 +43,7 @@ LANE = "biz-a/social"            # the browser that is for it
 SITES = {"biz-a/social": ["social.example"], "biz-a/shop": ["shop.example"], "biz-b/social": ["social.example"],
          "biz-b/forum": ["forum.example"]}
 BASE = "https://social.example"
-_ON = re.compile(r'on="([a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*)"')
+_ON_SITES = re.compile(r'on="([a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*)"(?: \(([^)]*)\))?')
 _TOOLS_MORE = re.compile(r'tools_more\("([a-z_]+)"\)')
 
 
@@ -82,10 +82,9 @@ async def account_job(meter: Meter) -> dict[str, Any]:
     first = await meter.call("browser_snapshot", {})
     on = None
     if first.error:  # what the error names: one browser for the job's site, or a short list with their sites
-        for line in first.text.splitlines():
-            for found in _ON.findall(line):
-                if found.startswith(WORKSPACE + "/") and SITE in line:
-                    on = on or found
+        for found, sites in _ON_SITES.findall(first.text):
+            if on is None and found.startswith(WORKSPACE + "/") and SITE in sites:
+                on = found
     if on is None:
         more = await meter.call("tools_more", {"toolset": "accounts"})
         if "browsers_list" not in more.text:
@@ -174,7 +173,7 @@ async def browser_died(meter: Meter, kill: Any) -> dict[str, Any]:
     kill(LANE)
     act = await meter.call("browser_act", {"on": LANE, "ref": ref, "action": "click"})
     said = act.text.split(":", 1)[0].strip()
-    if not act.error or not re.search(r"restart|died|exited|crash", act.text, re.I):
+    if not act.error or not re.search(r"restart|died|exited|crash", act.text, re.IGNORECASE):
         p.wrong.append(f"the click answered {said or 'ok'}, not that the browser restarted")
         await meter.call("browser_snapshot", {"on": LANE})  # what form_changed / ref_not_found tell it to do
     if "browser_navigate" not in act.text:

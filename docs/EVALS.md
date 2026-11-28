@@ -31,7 +31,9 @@ uv run python tests/env_eval/run.py compare --against 5693c8e # ... or against a
 uv run python tests/env_eval/run.py list                      # the tasks
 uv run python tests/env_eval/run.py clean                     # what a killed run left in Docker
 uv run python tests/env_eval/run.py smoke                     # the budgets: no node, no Docker, no model
-make eval-smoke                                               # the same
+uv run python tests/env_eval/run.py paths                     # Haiku's paths on the dev node (free, below)
+uv run python tests/env_eval/run.py compare --agent paths     # ... against the run before
+make eval-smoke                                               # smoke, the rescue measure and the paths
 ```
 
 A run prints each task as it goes, then a table, then what changed against the previous run of the
@@ -221,6 +223,45 @@ The numbers are held to `[rescue]` in `tests/env_eval/budgets.toml` and run in C
 screenshot back, is a failing test, as a longer tool description is. On 2026-11-28: authoring read 104
 tokens, the brief was 195, the whole rescue read 868 in 2 calls, no screenshot. A dev tab has no recorder, so
 a recorded flow is measured by the live suite on real pages (docs/BENCH.md, the `read tok` column).
+
+## Haiku's paths
+
+`run.py paths` (and `make eval-smoke`, after the rescue measure) replays the wrong turns the agent task suite saw
+Claude Haiku 5.5 take on 2026-11-28 (`docs/agent-tasks/failures-2026-11-28.json` on `agents/tasks`), and measures
+what each costs: the characters of tool output read, the calls, and the wrong turns. Free, as the rescue measure is:
+the dev node in this process, its fake web, no Docker, no model. `tests/env_eval/paths.py` is a script, not a
+model, but every decision it makes is a plain rule over what a result says (the toolset whose summary names the
+person's word, the `on` an error names, the tool an error points to), so a description, a result or an error that
+misleads moves its numbers the way it moved Haiku:
+
+| path | the failure | what the script does |
+|---|---|---|
+| `account_job` | l09, l01, l20: the first call is `browser_snapshot` with no `on` | follows the error; else `tools_more("accounts")`, `browsers_list`, the browser whose row names the job's site |
+| `routine` | f03: "run our posting routine" went to workflows first | the toolset whose summary says "routine", then where its answer points |
+| `routine_guess` | the same | guesses `tools_more("routines")` first |
+| `file_to_person` | l02: "into a folder" on a grant without exec | `file_read`, then where its error points, to the download and what gives it to the person |
+| `browser_died` | l20: the browser process killed between a snapshot and a click | clicks a ref of that snapshot, and reads what the answer says happened |
+
+It also measures every toolset's `tools_more` answer. Each run is a line of agent `paths` in `bench/evals.jsonl`,
+so `run.py compare --agent paths` shows a change against the run before (`--no-history` leaves the history alone,
+`--json FILE` keeps the numbers). The limits are `[paths]` in `tests/env_eval/budgets.toml`, checked in CI by
+`tests/unit/test_haiku_paths.py`: no wrong turn on any path, and each path and listing within its characters.
+
+On 2026-11-29, before the fixes (rescue/round4) and after (tools/haiku):
+
+| path | before: characters, calls, wrong turns | after |
+|---|---|---|
+| `account_job` | 15,848, 4, 1 (`browsers_list` did not say which browser is for the site) | 828, 2, 0 |
+| `routine` | 34,093, 4, 1 (workflows has no `flow_run`) | 10,333, 3, 0 |
+| `routine_guess` | 34,414, 5, 2 (the guess named no toolset; workflows) | 3,817, 3, 0 |
+| `file_to_person` | 10,148, 4, 2 (`--special exec`; no `browser_files`) | 2,281, 3, 0 |
+| `browser_died` | 604, 3, 2 (`ref_not_found`, on the real node `form_changed`) | 585, 2, 0 |
+| `tools_more("accounts")` | 14,245 | 2,727 |
+| every toolset's listing together | 148,384 | 31,174 |
+
+The dev node has more tools than a lane node, so its `accounts` listing was 14,245 characters where the suite's
+node gave 10,216. Item 8 of the list (a grant's domains matched two ways) is a policy rule, with its own unit tests
+in the same file. The model runs on the real tasks stay the agent task suite's (`run.py tasks`).
 
 ## Gate a release with it
 

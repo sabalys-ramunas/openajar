@@ -54,8 +54,30 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
 - `run.py rescue` in the evals (and `make eval-smoke`): the tokens of tool output an agent reads per authored
   flow and per rescue, and the screenshots it takes (0), held to budgets in CI.
 
+### Changed
+
+- A grant's domains are matched one way: a `login` or `vault_fill` is now judged by the host the login is typed
+  on, as a navigation is, not by the vault entry's registrable domain. `portal.example.net` covers that host
+  alone and `*.example.net` the hosts under it, so an owner no longer needs both `example.net` and
+  `*.example.net` for one site; a grant that listed only `example.net` no longer covers a login on
+  `www.example.net` (a navigation there was already refused). `denied: domain` names the value that covers it.
+- `tools_more(toolset)` answers a line a tool (its name, what it does, its arguments, `?` for an optional one);
+  `tools_more("<a tool's name>")` gives one tool whole. `tools_more("accounts")` went from about 10,000
+  characters to under 3,000.
+- The toolset summaries say what each holds in a person's words: a saved routine or playbook is a flow, a
+  workflow is an automation on a schedule or a trigger. `tools_more("routines")` (or "playbook", "downloads",
+  "passwords") answers which toolset to ask for, and the workflows listing points to `flow_run`.
+- `browsers_list` gives each account browser's `for` (its sites and account, in one line) and the `page` a warm
+  one is on. A browser call with no `on` and no environment names the account browsers to pass, with their sites.
+
 ### Fixed
 
+- A click after the browser's process died answered `form_changed` or `ref_not_found`; it now answers
+  `browser_restarted` (the page and its refs are gone: navigate again), and the first snapshot after a restart
+  says the tab is new.
+- `file_read` and the other machine tools, on a grant without exec, told the agent to ask for the exec special.
+  They now say that a browser's download is in `browser_files`, and `browser_file_get` gives every file with
+  `fetch`, the command the person runs to copy it to their computer.
 - A repair's test case now passes offline when its run followed a link: the page the click led to is kept
   once it has loaded, with its address, and an element a step finds by CSS is marked in the recording.
 - A step found by CSS alone gets candidates in its rescue brief, and of equal candidates the one beside the
