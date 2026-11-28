@@ -436,6 +436,11 @@ meaning = "A step was running when the node stopped. It may or may not have happ
 agent = "Do not retry. Tell the user, who checks the browser and decides."
 fix = "Look at the browser, then decide with `openajar runs decide <run> retry`, `skip` (it did happen) or `fail`."
 
+[inputs_changed]
+meaning = "After the run waited (for a fix, a person's yes, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted."
+agent = "Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited."
+fix = "Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself."
+
 [internal]
 meaning = "The node hit an unexpected error while answering the request."
 agent = "Not an agent error. Agents call the MCP endpoint, not the panel API."

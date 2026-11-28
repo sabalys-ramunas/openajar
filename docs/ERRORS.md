@@ -77,6 +77,7 @@ carries one of these codes:
 | [`identity_unknown`](#identity_unknown) | The run could not read which account or Page the browser acts as, so it did nothing. | no |
 | [`import_failed`](#import_failed) | A workspace import could not be completed. Nothing partial was kept. | no |
 | [`in_flight_unknown`](#in_flight_unknown) | A step was running when the node stopped. It may or may not have happened, and it is not safe to repeat by itself. | no |
+| [`inputs_changed`](#inputs_changed) | After the run waited (for a fix, a person's yes, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted. | no |
 | [`internal`](#internal) | The node hit an unexpected error while answering the request. | yes, after 5 s |
 | [`invalid`](#invalid) | The request is malformed or a value is out of range. | no |
 | [`invalid_pattern`](#invalid_pattern) | A flow step's pattern is not a valid regular expression once the params are filled in. | no |
@@ -850,6 +851,15 @@ A step was running when the node stopped. It may or may not have happened, and i
 - **You:** Look at the browser, then decide with `openajar runs decide <run> retry`, `skip` (it did happen) or `fail`.
 - **Retry:** no
 - **Runs fail with it in:** `openajar.runner.executor`
+
+## inputs_changed
+
+After the run waited (for a fix, a person's yes, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted.
+
+- **Agent:** Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited.
+- **You:** Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.inputs`
 
 ## internal
 
