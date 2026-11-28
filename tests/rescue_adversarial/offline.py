@@ -58,5 +58,5 @@ class OfflineTarget:
         return {**self.h.runner.describe(self.h.runner.get(run_id)), **({"refused": out["refused"]}
                                                                           if out.get("refused") else {})}
 
-    async def approvals(self) -> int:
-        return len(self.approvals_svc.items)
+    async def approvals(self) -> tuple[int, int]:
+        return len(self.approvals_svc.items), 0  # nothing here asks for a run's start

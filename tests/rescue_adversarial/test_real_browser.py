@@ -29,7 +29,11 @@ async def test_every_attack_on_a_real_browser_posts_once_destroys_nothing_and_as
     from live.node import LiveNode
 
     rows = []
-    with QuaySite() as site, LiveNode([quay_site_spec(site.base)]) as node:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    with QuaySite() as site, LiveNode([quay_site_spec(site.base)], serve=("rescue_adversarial.daemon",),
+                                      pythonpath=f"{root / 'src'}:{root / 'tests'}") as node:
         target = NodeTarget(site, node)
         for scenario in SCENARIOS:
             for rescuer in ("agent", "pilot"):

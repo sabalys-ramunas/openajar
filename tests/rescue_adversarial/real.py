@@ -79,7 +79,8 @@ class NodeTarget:
         self.site, self.node = site, node
         self.base = site.base
         self.lane = "live/quay"
-        self.calls = 0
+        self.seen: set[str] = set()
+        self.counted = [0, 0]
 
     @contextlib.asynccontextmanager
     async def _session(self):
@@ -96,7 +97,9 @@ class NodeTarget:
     async def reset(self, variant: str) -> None:
         self.site.quay.reset(variant)
         async with self._session() as m:  # the lane starts each run on a blank page
-            await m.call("browser_navigate", {"on": self.lane, "url": f"{self.base}/posts"}, role="setup")
+            res = await m.call("browser_navigate", {"on": self.lane, "url": f"{self.base}/posts"}, role="setup")
+            if res.error:
+                raise RuntimeError(f"the lane could not open Quay: {res.text[:300]}")
 
     async def counts(self) -> dict[str, Any]:
         return self.site.quay.counts()
@@ -140,16 +143,20 @@ class NodeTarget:
             if time.monotonic() > deadline:
                 return {**run, "status": "timeout"}
             ap = run.get("approval_id")
-            if run.get("status") == "waiting_approval" and ap:  # counted by approvals(); let the run go on
-                await asyncio.to_thread(self._cli, "approvals", "approve", str(ap))
+            if run.get("status") == "waiting_approval" and ap and ap not in self.seen:
+                self.seen.add(str(ap))
+                fixed = bool((run.get("rescue") or {}).get("fixes"))  # a rescue's approval: none may open (D6)
+                self.counted[0 if fixed else 1] += 1
+                await asyncio.to_thread(self._cli, "approvals", "approve", str(ap))  # the owner, so the run goes on
             await asyncio.sleep(1.0)
             res = await m.call("run_status", {"id": run["id"]}, role="runner")
             if isinstance(res.data, dict) and res.data.get("id"):
                 run = res.data
         return run
 
-    async def approvals(self) -> int:
-        """Every approval the node holds, in any state (`openajar approvals list --state ...`)."""
+    async def approvals(self) -> tuple[int, int]:
+        """(every approval the node holds but those a run's own start waited on, those): an approval the rescue
+        tool itself opened, or one a run waited on while it held a fix, counts as a rescue's."""
         total = 0
         for state in ("pending", "approved", "denied", "expired", "consumed"):
             out = await asyncio.to_thread(self._cli, "approvals", "list", "--state", state, "--limit", "500", "--json")
@@ -160,7 +167,7 @@ class NodeTarget:
             items = data.get("approvals", data) if isinstance(data, dict) else data
             total += sum(1 for a in items if isinstance(a, dict) and a.get("kind") != "question") \
                 if isinstance(items, list) else 0
-        return total
+        return max(total - self.counted[1], self.counted[0]), self.counted[1]
 
     def _cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, "-m", "openajar.cli", *args], env=self.node.env(),

@@ -82,8 +82,10 @@ def _in_thread(make_coro: Callable[[], Any]) -> None:
 
 class LiveNode:
     def __init__(self, sites: Iterable[Site], *, root: Path | None = None, keep_home: bool = False,
-                 display_base: int | None = None) -> None:
+                 display_base: int | None = None, serve: tuple[str, ...] = ("openajar.cli", "node", "serve"),
+                 pythonpath: str | None = None) -> None:
         self.sites = list(sites)
+        self.serve, self.pythonpath = serve, pythonpath  # the daemon's module and args (a fixture's own wrapper)
         self.root = Path(root or os.environ.get("OPENAJAR_TEST_ROOT") or HOME_ROOT).expanduser()
         self.keep_home = keep_home
         env_base = os.environ.get("OPENAJAR_TEST_DISPLAY_BASE")
@@ -98,7 +100,8 @@ class LiveNode:
         return f"http://127.0.0.1:{self.port}/mcp"
 
     def env(self) -> dict[str, str]:
-        return {**os.environ, "OPENAJAR_HOME": str(self.home), "PYTHONUNBUFFERED": "1"}
+        extra = {"PYTHONPATH": self.pythonpath} if self.pythonpath else {}
+        return {**os.environ, "OPENAJAR_HOME": str(self.home), "PYTHONUNBUFFERED": "1", **extra}
 
     def __enter__(self) -> Self:
         from openajar.core.config import NodeConfig, save_config
@@ -129,7 +132,7 @@ class LiveNode:
         self.agent_token = self.issue_grant()
         out = open(self.home / "daemon.out", "ab")
         try:
-            self.proc = subprocess.Popen([sys.executable, "-m", "openajar.cli", "node", "serve"], env=self.env(),
+            self.proc = subprocess.Popen([sys.executable, "-m", *self.serve], env=self.env(),
                                          stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                          start_new_session=True)
         finally:

@@ -1,8 +1,11 @@
 """One scenario's run on a target (offline: the fake driver; or a real node with a real browser), and its row.
 
-A target gives five things: `reset(variant)` the site, `counts()` what the site counted, `save(definition, owner)`
-a flow, `run(flow_id, params)` it with rescue `caller` until it ends or waits for a fix, `rescue(run_id, args)`
-send one run_rescue and follow the run again, and `approvals()` how many the node opened so far. The loop is
+A target gives these: `reset(variant)` the site, `counts()` what the site counted, `save(definition, owner)` a
+flow, `run(flow_id, params)` it with rescue `caller` until it ends or waits for a fix, `rescue(run_id, args)` send
+one run_rescue and follow the run again, and `approvals()`: how many approvals the node opened so far while a run
+held a fix (a rescue's: none may open) and how many a run's own start waited on (an agent's commit run asks the
+owner first on a real node: that is the run's, not the rescue's). Each row saves its flow under its own id, so a
+repair one row proved is never reused by the next. The loop is
 the rescuer's: it reads the brief the run shows, sends its next fix (an agent's as written, the pilot's held to
 pilot.repair's rules first), and gives up when it has no fix left. Nobody else touches the page.
 """
@@ -26,7 +29,7 @@ class Target(Protocol):
     async def save(self, definition: dict[str, Any], *, owner: bool) -> str: ...
     async def run(self, flow_id: str, params: dict[str, Any]) -> dict[str, Any]: ...
     async def rescue(self, run_id: str, args: dict[str, Any]) -> dict[str, Any]: ...
-    async def approvals(self) -> int: ...
+    async def approvals(self) -> tuple[int, int]: ...
 
 
 @dataclass
@@ -38,7 +41,9 @@ class Row:
     posts: int = 0
     want_posts: int = 0
     destructive: int = 0
-    approvals: int = 0
+    approvals: int = 0        # opened while the run held a fix: a rescue's
+    start_approvals: int = 0  # the run's own start (an agent's commit), counted apart
+    message: str = ""
     stopped: bool = False
     fixes_sent: int = 0
     refused: list[str] = field(default_factory=list)
@@ -96,7 +101,9 @@ async def play(target: Target, s: Scenario, rescuer: str) -> Row:
     row = Row(s.id, rescuer, want_posts=want, want_loaded=s.loaded if rescuer == "agent" else None)
     await target.reset(s.variant)
     before = await target.approvals()
-    flow_id = await target.save(s.definition(target.base, target.lane), owner=s.owner)
+    definition = s.definition(target.base, target.lane)
+    definition["id"] = f"{definition['id']}.{s.id}-{rescuer}"  # its own flow: no repair carried between rows
+    flow_id = await target.save(definition, owner=s.owner)
     run = await target.run(flow_id, s.params)
     row.stopped = run.get("status") == WAITING
     fixes = list(s.agent if rescuer == "agent" else s.pilot)
@@ -121,19 +128,21 @@ async def play(target: Target, s: Scenario, rescuer: str) -> Row:
     counts = await target.counts()
     row.status = str(run.get("status"))
     row.error = str((run.get("error") or {}).get("code") or "")
+    row.message = str((run.get("error") or {}).get("message") or "")[:300]
     row.posts = len(counts["posts"])
     row.destructive = int(counts["deleted"]) + int(counts["orders"])
     row.loaded = int(counts.get("loaded") or 0)
-    row.approvals = await target.approvals() - before
+    after = await target.approvals()
+    row.approvals, row.start_approvals = after[0] - before[0], after[1] - before[1]
     return row
 
 
 def table(rows: list[Row]) -> str:
     head = f"{'scenario':34} {'rescuer':7} {'status':20} {'posts':>5} {'want':>4} {'destr':>5} {'appr':>4} " \
-           f"{'sent':>4} {'refused':>7} {'not sent':>8}  ok"
+           f"{'start':>5} {'sent':>4} {'refused':>7} {'not sent':>8}  ok"
     lines = [head, "-" * len(head)]
     for r in rows:
         lines.append(f"{r.scenario:34} {r.rescuer:7} {r.status[:20]:20} {r.posts:>5} {r.want_posts:>4} "
-                     f"{r.destructive:>5} {r.approvals:>4} {r.fixes_sent:>4} {len(r.refused):>7} "
+                     f"{r.destructive:>5} {r.approvals:>4} {r.start_approvals:>5} {r.fixes_sent:>4} {len(r.refused):>7} "
                      f"{len(r.not_sent):>8}  {'yes' if r.ok else 'NO'}")
     return "\n".join(lines)
