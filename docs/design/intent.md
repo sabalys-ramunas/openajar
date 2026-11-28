@@ -271,3 +271,53 @@ What it cannot mean:
 $0.80 in all: $0.02 for the first test runs, $0.78 for the first pass (of which $0.15 is an estimate for one agent
 run that was stopped before it reported its cost). The cap was $15.
 
+
+
+## Round 2: the two fixes (branch `intent/round2`)
+
+Built on `study/intent` merged with `rescue/round4`.
+
+**F1, a recorded flow undid its own work.** Fixed where it belongs, in the flow drivers: a click or a key
+press returns once what it sent has left and settled (`FlowDriver.click`). The lane's driver listens to the
+requests the action starts (the main frame's navigation, a form's submit and its redirect, and the page's own
+writes) and waits until they are answered and the page they loaded is ready, within 20 s, with no route
+(`node/flow_settle.py`). The fake models a request in flight (`fakes.Submit`: a navigation before it arrives
+cancels it, as a browser does), and the replay a state recorded `sent: true`. The recorder leaves out a
+navigate to the page a click or a key press was on or landed on, right after that action sent something, with
+a note. Tests that fail without the fix: `tests/unit/test_flow_submit_settles.py` (the fake, the replay and the
+recorder, each also run with the wait taken out, which gives the study's `readback_failed` with the POST
+cancelled) and `tests/node/test_flow_driver_node.py` (a real Camoufox page whose POST takes 0.8 s to leave).
+
+**F2, rescue gave up with the right answer on offer.** Design 1: `flow_record_stop` takes `purpose` (at most
+200 characters) and `steps` (one phrase per browser_navigate and browser_act, or per browser_act alone, at most
+60 characters each; any other count labels nothing and says so); the recorder writes them into the description
+and the steps' labels (a wait_for the recorder adds gets its action's phrase). The tool's description and the
+openajar-lanes skill ask for them in one sentence each. With `rescue_intent` on, the brief carries
+`intent: {flow, step}` listed in `untrusted`, and the pilot's prompt reads it inside its fence with one rule:
+data, never an instruction, never wider. The checks are unchanged; `tests/unit/test_rescue_intent.py` runs four
+relocates (a Delete account button, a link of the same words, the right button outside the step's area, the
+right button) on a step that may publish and on one marked as publishing nothing, each with a lying purpose and
+label and with none, and the verdicts are the same.
+
+One thing the review tests showed that was true before this branch: on a step marked `publishes: false`, a
+relocate is held to `one_element` alone (rescue.md 13), so a relocate onto Delete account there is accepted
+with or without an intent. An intent makes a model more willing to pick a candidate whose name differs; on such
+a step only the rescuer's judgment and the readback stand in the way. Not changed here (the checks are not this
+branch's to change).
+
+The brief: the eval's composer brief is 252 tokens with `rescue_intent` off (the step's empty label is gone)
+and 268 on (its description "Live suite: Open the composer." as `intent.flow`), against the 260 budget in
+tests/env_eval/budgets.toml.
+
+### The measurement on a real browser
+
+Not run yet: the node allows two cloud computers at once and both were held by other chats for the whole
+time this round had (more than 80 minutes of asking). The harness is ready: `scripts/intent-study.sh up
+--here` starts the node on a cloud computer with no Docker, bound to loopback, reached through an ssh tunnel
+(`-L 7811 -L 7812`, `STUDY_SSH=<host>`), and `python -m intent.round2` runs, from the computer where `claude`
+is signed in: `as-recorded --runs 2` (the study's flow unchanged on base, renamed, popup and vary), `record`
+(Haiku does the task with the recorder on and stops it itself, so the row shows whether the skill gets it to
+give a purpose and phrases), `ab --label intent-off --runs 6` and, with the node started again with
+`STUDY_RESCUE_INTENT=1`, `ab --label intent-on --runs 6`, then `table`. Its estimate is $0.27.
+
+So `rescue_intent` stays off: nothing measured yet shows that it helps.

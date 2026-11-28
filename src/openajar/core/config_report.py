@@ -101,10 +101,12 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
         "rescue_pay": "Off (the default): a flow that declares it pays or does what cannot be undone is not "
                       "rescued at or before its commit, and fails as it did before rescue existed. On: it is "
                       "rescued like any flow, held to the same checks.",
-        "rescue_intent": "A prototype, off by default (docs/design/intent.md): a waiting run's brief also carries "
-                         "the flow's title and description, in its author's words and labelled untrusted, so a "
-                         "rescuer can tell which of the brief's candidates does what the broken step did. It "
-                         "changes what a rescuer reads, never what a fix may do or what the checks hold.",
+        "rescue_intent": "Off by default until it is measured on a real browser (docs/design/intent.md): a "
+                         "waiting run's brief also carries `intent`, the flow's purpose and the failing step's "
+                         "label in the words of whoever saved it (a recording agent gives them to "
+                         "flow_record_stop), labelled untrusted, so a rescuer can tell which candidate does what "
+                         "the step did. It changes what a rescuer reads, never what a fix may do or what the "
+                         "checks hold. Off, the brief shows neither.",
     }),
     ("Agenda (planned actions, docs/AGENDA.md)", {
         "agenda_approval_max_days": "The longest a request for an agenda entry waits in Needs you (1 to 90 days). "
