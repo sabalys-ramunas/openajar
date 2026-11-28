@@ -120,12 +120,13 @@ class TrailMixin:
         state.rescue_page, state.rescue_fresh = (AFTER_PREFIX + path, page), bool(loads and outline)
         state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)  # type: ignore[union-attr]
 
-    async def _rescued_before_act(self, state: ExecState) -> None:
+    async def _rescued_before_act(self, state: ExecState, path: str = "") -> None:
         """Right before an action acts, once it has found its element: the page the last action led to, if no
-        step that only reads has settled it since (the executor's _action calls this)."""
+        step that only reads has settled it since (the executor's _action calls this). Never the page right
+        after the fix on an interruption's own press: that press is what changes it (a dismiss the run makes)."""
         if state.rescue_page is not None and not state.rescue_fresh and _keeps_pages(state):
             await self._rescued_refresh(state)
-        elif state.rescue_page is None and _keeps_pages(state):
+        elif state.rescue_page is None and _keeps_pages(state) and ".int" not in path:
             await self._rescued_fix_page(state)
 
     async def _rescued_fix_page(self, state: ExecState) -> None:

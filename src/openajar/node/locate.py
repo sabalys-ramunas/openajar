@@ -375,8 +375,10 @@ def _ambiguous_anchor(loc: Locator, page: Outline, inner: Explanation) -> Explan
     offer = anchor_offer(loc, page)
     text = (f"the anchor {loc.within.describe()} matches {inner.count} elements, so it is ambiguous: a run needs "
             "exactly one anchor and never picks the first")
-    if offer is not None:
+    if offer is not None and offer.within is not None:
         text += f"; one of them holds it, so use {offer.describe()}"
+    elif offer is not None:
+        text += f"; use {offer.describe()}, which finds one element with no anchor"
     return Explanation("anchor_ambiguous", 0, text, anchor=inner, apart=inner.apart, offer=offer)
 
 
@@ -394,8 +396,10 @@ def anchor_offer(loc: Locator, page: Outline) -> Locator | None:
     except (OutlineCannotTell, AnchorProblem):
         return None
     holders = [(a, hits) for a in anchors if (hits := _matches_at(page, loc, a))]
-    if len(anchors) < 2 or len(holders) != 1:
+    if len(anchors) < 2:
         return None
+    if len(holders) != 1:  # no single anchor holds it here: the target with no anchor, alone or by its place
+        return _unanchored(loc, page)
     anchor, hits = holders[0]
     if loc.nth is None and len(hits) != 1:
         return None
@@ -412,6 +416,17 @@ def anchor_offer(loc: Locator, page: Outline) -> Locator | None:
         except (OutlineCannotTell, AnchorProblem):
             continue
     return None
+
+
+def _unanchored(loc: Locator, page: Outline) -> Locator | None:
+    bare = loc.model_copy(update={"within": None, "nth": None})
+    try:
+        hits = matches_in(page, bare)
+    except (OutlineCannotTell, AnchorProblem):
+        return None
+    if len(hits) == 1:
+        return bare
+    return bare.model_copy(update={"nth": 0}) if hits else None
 
 
 def _matched(loc: Locator, page: Outline, facts: Facts) -> Explanation:

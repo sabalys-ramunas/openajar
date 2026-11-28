@@ -58,9 +58,10 @@ def test_the_recorder_does_not_anchor_a_unique_link_by_position(live_node):
 
 
 def test_an_anchor_many_match_is_said_to_be_ambiguous_and_a_unique_locator_is_offered(live_node):
-    """books.toscrape.com: `link "A Light in the Attic" within heading` has 21 headings for its anchor, of which
-    one holds the link. The scope is the single element `within` resolves to (core/locator.py), in a run as in
-    browser_find, so it stays ambiguous; the answer says so plainly and offers a locator that finds it."""
+    """books.toscrape.com: `link "A Light in the Attic" within heading` has 21 headings for its anchor. The scope is
+    the single element `within` resolves to (core/locator.py), in a run as in browser_find, so it stays ambiguous;
+    the answer says so plainly and offers a locator that finds one element. (On the real page no heading holds a
+    link of exactly that name: the heading's link reads "A Light in the ...", the image's link has the full name.)"""
     async def body(meter, features):
         lane = "live/books"
         await meter.call("browser_navigate", {"on": lane, "url": "https://books.toscrape.com/"})
@@ -74,7 +75,7 @@ def test_an_anchor_many_match_is_said_to_be_ambiguous_and_a_unique_locator_is_of
     explain = (stale.data or {}).get("explain") or {}
     assert stale.get("count") == 0 and explain.get("status") == "anchor_ambiguous", stale.text[:400]
     assert "ambiguous" in explain.get("text", "") and explain.get("offer"), stale.text[:400]
-    assert again is not None and again.get("count") == 1, (again.text[:400] if again else None)
+    assert again is not None and again.get("found") is True, (again.text[:400] if again else None)
 
 
 def test_the_brief_names_the_entry_ad_that_covers_the_page(live_node):

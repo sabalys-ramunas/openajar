@@ -102,9 +102,16 @@ def test_the_offer_names_the_holding_anchor_when_the_target_alone_repeats() -> N
     assert explain(by_place, unnamed).status == "found"  # the place is the last resort, and it resolves
 
 
-def test_no_offer_when_several_anchors_hold_the_target() -> None:
-    expl = explain(L(role="button", name="Like", within={"role": "article"}), PAGE)
-    assert expl.status == "anchor_ambiguous" and expl.offer is None and "use " not in expl.text
+def test_when_no_single_anchor_holds_it_the_offer_is_the_target_alone_or_by_its_place() -> None:
+    """books.toscrape.com, live: no heading holds a link of exactly that name (the image's link outside it does),
+    so the offer is the target with no anchor, by its place when it repeats."""
+    expl = explain(L(role="button", name="Like", within={"role": "article"}), PAGE)  # three articles hold one each
+    assert expl.status == "anchor_ambiguous" and expl.offer == L(role="button", name="Like", nth=0)
+    assert "use button \"Like\" #0, which finds one element with no anchor" in expl.text
+    page = ("- main [ref=m]:\n" + "".join(f'  - heading "Book {i}" [ref=h{i}]:\n    - link "Book {i}..." [ref=l{i}]\n'
+                                          for i in range(3)) + '  - link "Book 1" [ref=img]\n')
+    alone = explain(L(role="link", name="Book 1", within={"role": "heading"}), page)
+    assert alone.offer == L(role="link", name="Book 1") and explain(alone.offer, page).status == "found"
 
 
 def test_own_leaves_out_matches_in_a_nested_element_of_the_anchors_kind() -> None:

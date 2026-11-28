@@ -233,15 +233,16 @@ def test_a_branchs_css_condition_is_marked_too():
     assert flow_css(state) == ["#remove-backpack", "#add-backpack", ".badge"]
 
 
-def consent_site() -> FakeSite:
+def consent_site(presses: int = 1) -> FakeSite:
     """/: a modal consent dialog that, as an aria-modal one does in a real outline, hides the page under it; Reject
     all closes it. Then a link to /features."""
     site = FakeSite()
     site.refs = True
-    site.state = {"consent": True}
+    site.state = {"consent": True, "presses": presses}
 
     def reject(s: FakeSite, el: El, d: FakeDriver) -> None:
-        s.state["consent"] = False
+        s.state["presses"] -= 1  # a dialog that comes back once (`presses` 2): the run's interruption presses it
+        s.state["consent"] = s.state["presses"] > 0
 
     def home(s: FakeSite, d: FakeDriver) -> El:
         if s.state["consent"]:
@@ -284,13 +285,19 @@ async def test_the_page_after_a_dismiss_is_read_again_while_the_dialog_is_still_
     await _dismiss_case(tmp_path, lambda site: Closing(site, reads=2))
 
 
-async def _dismiss_case(tmp_path, make_driver):
+async def test_the_page_after_a_dismiss_is_the_one_the_runs_own_interruption_press_left(tmp_path):
+    """consentmanager.net on rescue/round2: the press the run's interruption made came after the page right after
+    the fix was read (on that press's own action), so the page kept still had the dialog."""
+    await _dismiss_case(tmp_path, FakeDriver, presses=2)
+
+
+async def _dismiss_case(tmp_path, make_driver, presses: int = 1):
     """Live finding (consentmanager.net, rescue/round2): its aria-modal dialog hides the page from the outline, so
     the replay's interruption pressed Reject all and stayed on the page at the failure, where the link is not.
     The page after a dismiss is recorded after that press, as the replay names it."""
     from rescue_support import new_approvals
 
-    site, approvals = consent_site(), new_approvals()
+    site, approvals = consent_site(presses), new_approvals()
     h = Harness(tmp_path, site=site, driver=make_driver(site), services={"approvals": approvals},
                 rescue_default="caller", rescue_scheduled="caller")
     h.runner.rescue_hooks.ref_locator = lambda ctx, lane, ref: _ref(h, ref)

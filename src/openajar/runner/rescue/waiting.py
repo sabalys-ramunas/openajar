@@ -499,7 +499,10 @@ class RescueMixin:
                 if outline:
                     pages.append({"url": page_url, "outline": outline, **({"after": after} if after else {})})
 
-        pages += rescued_pages(private)  # what the run saw after its fixes, so the repair's test case can pass
+        later = rescued_pages(private)  # what the run saw after its fixes, so the repair's test case can pass
+        if pages and later and pages[-1].get("after") and pages[-1].get("after") == later[0].get("after"):
+            pages.pop()  # the run's own interruption made the dismiss's press: its page is the one after it
+        pages += later
         first: dict[str, Any] = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
         last_fix: dict[str, Any] = next((h["fix"] for h in reversed(stops) if h.get("fix")), {})
         by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
