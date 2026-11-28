@@ -205,6 +205,18 @@ class RepairService:
 
     # ------------------------------------------------------------ accept and reject
 
+    def accepted_already(self, repair_id: str) -> dict[str, Any] | None:
+        """A repair accepted before (by a person, an agent or the node on its own): its view with the
+        version that accept produced, so a second accept (an agent retrying after a timeout) gets the
+        same answer and nothing is saved again. None for any other state."""
+        doc = self.get(repair_id)
+        if doc["state"] != "accepted":
+            return None
+        out = self.view(doc)
+        version = (doc.get("decided") or {}).get("version") or doc["patched"]
+        return {**out, "version": version,
+                "message": f"Repair {doc['id']} was accepted already as version {version}; nothing was saved again."}
+
     def plan_accept(self, repair_id: str) -> tuple[dict[str, Any], FlowDefinition | None]:
         """(the repair, the definition to save), or (the repair, None) when the flow already is the
         patched version. The flow moved on since `base`: the patch is rebased onto the head, or refused

@@ -90,9 +90,14 @@ async def flow_repair_accept(ctx: ToolContext, *, id: str) -> dict:
     """Save a proven or unproven repair as the flow's new version, through flow_save (the same grant
     checks and approval). When the flow has a newer version than the one the repair was made for, the
     repair moves onto it, or the call says why it cannot. A repair of a connector operation is
-    exported instead (`openajar connector repair export`)."""
+    exported instead (`openajar connector repair export`). A repair accepted already answers with its
+    accepted state and the version it produced, and saves nothing again, so a retry is safe."""
     svc = _svc(ctx)
-    doc, _ = seen_repair(ctx, id)
+    doc, lane = seen_repair(ctx, id)
+    again = svc.accepted_already(doc["id"])
+    if again is not None:
+        await ctx.authorize(Effect.READ, lane_id=doc.get("lane") or (None if any(c in lane for c in "*?[") else lane))
+        return again
     plan, defn = svc.plan_accept(doc["id"])
     saved: dict[str, Any] = {}
     if defn is not None:

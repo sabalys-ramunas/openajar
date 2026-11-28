@@ -98,8 +98,51 @@ async def test_accept_saves_through_flow_save_as_an_agent(tmp_path):
     assert head.version == patched.content_hash() and head.saved_by["id"] == "claude-code"
     assert head.saved_by["via"] == "mcp" and not head.owner_saved  # an agent's save lowers nothing
     assert ctx.traces[-1]["kind"] == "flow_repair_accept"
-    with pytest.raises(InvalidRequest, match="accepted already"):
+
+
+async def test_a_second_accept_answers_with_the_accepted_version_and_saves_nothing(tmp_path):
+    """Live finding (quotes/delayed): the node accepted the repair on its own and the agent's accept was
+    refused. An agent retrying after a timeout needs the same answer, not an error, and no second save."""
+    h, fv, rp = setup(tmp_path)
+    ctx = FakeCtx(h.runtime)
+    first = await tool(h, "flow_repair_accept").handler(ctx, id=rp["id"])
+    saves = len(h.flows.versions(fv.id))
+    again = await tool(h, "flow_repair_accept").handler(ctx, id=rp["id"])
+    assert again["state"] == "accepted" and again["version"] == first["decided"]["version"] == first["saved"]["version"]
+    assert again["decided"] == first["decided"] and "saved" not in again and "accepted already" in again["message"]
+    assert len(h.flows.versions(fv.id)) == saves and ctx.authorized[-1]["effect"] == Effect.READ
+    other = outsider(h)
+    with pytest.raises(NotFound):  # a grant that does not see the flow learns nothing from a second accept
+        await tool(h, "flow_repair_accept").handler(other, id=rp["id"])
+
+
+async def test_an_accept_of_a_repair_the_node_accepted_on_its_own_answers_its_version(tmp_path):
+    h = Harness(tmp_path, services={"config": NodeConfig(home=tmp_path, rescue_accept="proven")})
+    fv = h.flows.save(load_flow(EXAMPLE).definition, by=OWNER)[0]
+    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin")
+    svc = h.runtime.require("repairs")
+    wait = {"op": "set_locator", "path": "5", "locator": {"role": "button", "name": "Post as the page", "within": DIALOG}}
+    rp = svc.on_rescued(run, {"flow": fv.id, "base": fv.version, "ops": [wait]}, RunStatus.SUCCEEDED_VERIFIED,
+                        BRIEF, [PAGE])
+    assert rp["state"] == "accepted"  # the node saved it on its own (rescue_accept = proven)
+    head = h.flows.get(fv.id).version
+    out = await tool(h, "flow_repair_accept").handler(FakeCtx(h.runtime), id=rp["id"])
+    assert out["state"] == "accepted" and out["version"] == head == h.flows.get(fv.id).version
+    assert out["decided"]["person"] is False and out["decided"] == svc.get(rp["id"])["decided"]
+
+
+async def test_an_accept_of_a_rejected_or_failed_repair_is_still_refused(tmp_path):
+    h, fv, rp = setup(tmp_path)
+    ctx = FakeCtx(h.runtime)
+    await tool(h, "flow_repair_reject").handler(ctx, id=rp["id"], reason="wrong button")
+    with pytest.raises(InvalidRequest, match="it was rejected"):
         await tool(h, "flow_repair_accept").handler(ctx, id=rp["id"])
+    run = Run(id="run_2", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin")
+    alt = {**ALT_7, "locator": {**ALT_7["locator"], "name": "Share"}}
+    failed = h.runtime.require("repairs").on_rescued(run, {"flow": fv.id, "base": fv.version, "ops": [alt]},
+                                                     RunStatus.FAILED, BRIEF, [PAGE])
+    with pytest.raises(InvalidRequest, match="did not succeed"):
+        await tool(h, "flow_repair_accept").handler(ctx, id=failed["id"])
 
 
 async def test_accept_waits_for_the_approval_the_policy_asks_for(tmp_path):
@@ -149,6 +192,8 @@ def test_the_panel_lists_repairs_with_their_diff_in_words_and_a_person_accepts_o
     assert out["state"] == "accepted" and out["decided"]["person"] is True
     assert h.flows.get(fv.id).owner_saved  # a person in the panel vouches for it
     assert h.runtime.require("repairs").reuse_for(fv.id, fv.version, "7", "element_not_found") is not None
+    again = c.post(f"/api/repairs/{rp['id']}/accept").json()  # a second click: the same answer, nothing saved
+    assert again["state"] == "accepted" and again["version"] == out["decided"]["version"] == h.flows.get(fv.id).version
     assert c.post(f"/api/repairs/{rp['id']}/reject", json={"reason": "x"}).status_code == 400
     assert c.get("/api/repairs/rp_000000000000").status_code == 404
 
