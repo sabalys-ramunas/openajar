@@ -859,7 +859,7 @@ The node hit an unexpected error while answering the request.
 - **You:** Check `openajar logs --level error --since 10m`; report it if it keeps happening.
 - **Retry:** yes, after 5 s
 - **Raised by:** `openajar.api.errors.ApiError`
-- **Runs fail with it in:** `openajar.runner.dispatch`
+- **Runs fail with it in:** `openajar.runner.dispatch`, `openajar.runner.rescue.waiting`
 
 ## invalid
 

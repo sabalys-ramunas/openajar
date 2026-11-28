@@ -166,6 +166,7 @@ FREEZE_REACH = {
     "profile_update": "check", "profile_use": "check", "profile_propose": "check",
     "profile_learn_brand": "check",
     "run_cancel": "id", "run_status": "id",
+    "run_rescue": "id",  # seen_run, as run_status: a frozen lane reads as not found
     # openajar.environments.screen: `on` (filled by routing) names the environment, desktop_of calls refuse_frozen
     # on its lanes and every call authorizes lane_id=on
     "screen_act": "id", "screen_open": "id", "screen_snapshot": "id",

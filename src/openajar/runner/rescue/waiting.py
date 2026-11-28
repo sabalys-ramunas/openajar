@@ -296,7 +296,7 @@ class RescueMixin:
         gave_up, refused or denied."""
         state = dict(run.rescue or {})
         self._stop_recording(run, state)
-        error = {**(state.get("error") or {"code": "failed", "message": "the run stopped at a broken step"}),
+        error = {**(state.get("error") or {"code": "internal", "message": "the run stopped at a broken step"}),
                  ENDS[why]: True}
         if reason:
             error["rescue_reason"] = reason[:300]
