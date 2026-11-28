@@ -1057,7 +1057,9 @@ repair of a step that may publish (an input step) is reused only once a person a
    every page the run went through after its fix: a page a click led to is read again once it has
    settled (after the next step that only reads, or right before the next action acts), with its address,
    and an element a step of the flow finds by CSS is marked `[css=...]` on its line, so the replay finds
-   it as the run did. A hidden param's
+   it as the run did. The page after a dismiss is the one its press left, recorded after that press
+   (`after: click button "Reject all"`), so a replay whose interruption makes the same press goes on to it
+   even when the dialog hid the page under it. A hidden param's
    case value is made up, since the recording shows `${name}` where the real one was. When your file is
    newer than the repair's version, the patch moves onto it as accept does, or the command says why it
    cannot. After a push whose flow is exactly the patched one, push prints `repair <id> is merged`.
