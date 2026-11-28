@@ -87,6 +87,7 @@ from openajar.runner.execution import (
     public_readback,
 )
 from openajar.runner.flows import FlowService
+from openajar.runner.inputs import InputsMixin
 from openajar.runner.interruptions import InterruptionsMixin, journal_step
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
@@ -114,7 +115,7 @@ from openajar.runner.util import Clock, clip, url_problem
 log = logging.getLogger("openajar.runner")
 
 
-class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin):
+class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -226,6 +227,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
     async def _run_all(self, state: ExecState, journal: Journal, control: RunControl) -> Outcome:
         try:
             await self._reposition(state)
+            await self._inputs_hold(state, journal)  # after any wait: what the flow entered is still there
             await self._run_list(state.flow.steps, "", state, journal, control)
         except StopRun as s:
             if s.why == "drain":

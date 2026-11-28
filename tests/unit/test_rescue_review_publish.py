@@ -170,9 +170,6 @@ async def test_r1_the_brief_says_an_earlier_input_acted(tmp_path):
     assert "acted" in text or "published" in text or "partial" in text, brief
 
 
-@pytest.mark.xfail(strict=True, reason="R4: a run that goes on after a fix (here after a person's yes) does not "
-                                       "reposition or check that its inputs still hold, so the commit posts what the "
-                                       "composer holds by then and the run still reads succeeded_verified")
 async def test_r4_the_commit_after_an_approved_fix_posts_the_flows_text_not_what_the_page_holds_now(tmp_path):
     from rescue_support import post_flow
 

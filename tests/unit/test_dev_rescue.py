@@ -284,3 +284,33 @@ async def test_the_page_stays_where_it_is_after_the_agent_opened_it_itself(tmp_p
         done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
         assert done["status"] == "succeeded_verified", done
         assert posts(node) == ["typed before the stop"]
+
+
+async def test_the_flows_caption_is_what_posts_after_a_rescue_in_which_the_agent_acted_on_the_page(tmp_path):
+    """Review R4, the lane's half: during the rescue the agent acts on the page itself (it types its own words
+    into the composer with browser_act). Its act makes the next flow session reload the page (the egress guard's
+    rule), which empties the composer. The run goes on after the person's yes, reads back what the flow
+    entered, enters the caption again (a fill is safe to repeat) and posts the flow's caption, never the
+    agent's words or an empty post."""
+    async with node_agent_panel() as (node, agent, panel):
+        opened = await agent.call("browser_navigate", on=LANE, url="https://social.example/")
+        assert "error" not in opened, opened
+        site(node).state["names"] = {"Share": "Post now"}
+        run = await agent.run(panel, "the flow's caption")
+        assert run["status"] == "waiting_rescue", run
+        snap = await agent.call("browser_snapshot", on=LANE)
+        box = next(line.split("[ref=")[1].split("]")[0] for line in json.dumps(snap).split("\\n")
+                   if "textbox" in line and "[ref=" in line)
+        acted = await agent.call("browser_act", on=LANE, ref=box, action="fill", text="the agent's own words")
+        assert "error" not in acted, acted
+        out = await agent.fix(run["id"], kind="relocate", ref=candidate(run["rescue"], "Post now"))
+        if out.get("refused"):  # the agent's act moved the page: the brief's refs are stale, find it again
+            found = await agent.call("browser_find", on=LANE, role="button", name="Post now")
+            ref = json.dumps(found).split("ref=")[1].split("]")[0].strip('"\\ ')
+            out = await agent.fix(run["id"], kind="relocate", ref=ref)
+        assert out["status"] == "waiting_approval", out
+        await panel.approve(out["approval_id"])
+        done = await agent.wait(run["id"], until=("succeeded_verified", "succeeded_unverified", "failed", "partial"))
+        assert done["status"] == "succeeded_verified", done
+        assert posts(node) == ["the flow's caption"]
+        no_screenshot(agent)
