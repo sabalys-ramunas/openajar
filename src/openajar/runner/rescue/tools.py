@@ -200,11 +200,11 @@ def _card(run: Run, kind: str, fx: Fixing, checks: list[Locator], text: str | No
                             "kind": kind, "old_locator": old, "acted": needed.get("acted") or []}
     head = f"Fix run {run.id} ({run.flow_id} on {run.target}) at step {fx.path}: "
     if kind == "insert":
-        steps = [{"step": _step_words(st), "element_text": looked[i] if i < len(looked) else None}
-                 for i, st in enumerate(ops[0]["steps"])]
-        card["steps"] = steps
+        words = [_step_words(st) for st in ops[0]["steps"]]
+        reads = [looked[i] if i < len(looked) else None for i in range(len(words))]
+        card["steps"] = [{"step": w, "element_text": t} for w, t in zip(words, reads, strict=True)]
         summary = head + "before it, the run will " + ", then ".join(
-            s["step"] + (f' (the element reads "{s["element_text"]}")' if s["element_text"] else "") for s in steps)
+            w + (f' (the element reads "{t}")' if t else "") for w, t in zip(words, reads, strict=True))
     elif kind == "dismiss":
         interruption = ops[0]["interruption"]
         when = Locator.model_validate(interruption["when"]).describe()

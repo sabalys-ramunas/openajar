@@ -110,14 +110,20 @@ class RepairService:
             failure = doc.get("failure") or {}
             if failure.get("path") != want or failure.get("code") != code or not reusable(doc, approved_ok):
                 continue
-            stamp = iso(self.clock.now())
-            self.store.change(lambda d, at=stamp: {**d, "reused": int(d.get("reused", 0)) + 1, "updated_at": at}
-                              if d is not None else None, repair_id=doc["id"])
+            self.store.change(self._reused_now(), repair_id=doc["id"])
             out = {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}
             if covered_by_approval(doc, approved_ok):
                 out["approved"] = doc["approved"]
             return out
         return None
+
+    def _reused_now(self) -> Callable[[dict[str, Any] | None], dict[str, Any] | None]:
+        stamp = iso(self.clock.now())
+
+        def count(d: dict[str, Any] | None) -> dict[str, Any] | None:
+            return {**d, "reused": int(d.get("reused", 0)) + 1, "updated_at": stamp} if d is not None else None
+
+        return count
 
     def reuse_approved(self) -> bool:
         """The node's rescue_reuse_approved switch (off by default): may a person's yes to a fix at rescue
