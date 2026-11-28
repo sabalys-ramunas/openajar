@@ -19,6 +19,15 @@ from openajar.node.egress.sites import host_of, norm_path
 from openajar.node.egress.verdicts import FlowCommit, Refusal
 
 log = logging.getLogger("openajar.node.egress")
+MAX_CLEAN_PAGES = 8  # pages a flow reloaded since the agent's last act (a lane has a handful of tabs)
+
+
+def _closed(page: Any) -> bool:
+    is_closed = getattr(page, "is_closed", None)
+    try:
+        return bool(is_closed()) if callable(is_closed) else False
+    except Exception:  # noqa: BLE001 - a page that cannot say is kept: the list is bounded anyway
+        return False
 
 
 class GuardFlows:
@@ -68,7 +77,7 @@ class GuardFlows:
         if self._drive_route is not None and not any(p is page for p in self._clean_pages):
             try:
                 await asyncio.wait_for(page.reload(wait_until="commit"), FLOW_RELOAD_S)
-                self._clean_pages.append(page)
+                self._keep_clean(page)
             except Exception as e:  # noqa: BLE001 - its old document may still run: keep gating it
                 log.warning("%s: a flow could not reload the page an agent drove (%s); the drive keeps gating it",
                             self.lane_id, first_line(e))
@@ -78,6 +87,12 @@ class GuardFlows:
                 yield
         finally:
             await self._end_flow_scope()
+
+    def _keep_clean(self, page: Any) -> None:
+        """`page` is clean now. The list holds only pages still open, at most MAX_CLEAN_PAGES (the newest), so
+        a lane whose tabs come and go between two acts keeps no closed page alive (review R12)."""
+        kept = [p for p in self._clean_pages if not _closed(p)]
+        self._clean_pages[:] = [*kept[-(MAX_CLEAN_PAGES - 1):], page]
 
     async def scope_flow(self, commit: FlowCommit) -> None:
         """A connector run holding the lane (flow()) declared its commit request: from now until it

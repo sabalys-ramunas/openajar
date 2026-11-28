@@ -160,6 +160,9 @@ def recorded_steps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         action = ev.get("action")
         if action == "scroll":
             continue
+        if ev.get("ok") is False:
+            raise FixRefused(f"one of your acts on the browser since the stop (a {action}) did not work, so it is not "
+                             "a step the page took: act again until it works, then insert, or pass the steps by hand")
         if action not in RECORDED_TYPES:
             raise FixRefused(f"you did a {action} on the browser since the stop: an inserted step only clicks, "
                              "presses, waits or pauses, so a fix never types, uploads or leaves the page")

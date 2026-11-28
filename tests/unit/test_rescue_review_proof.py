@@ -3,7 +3,6 @@ verified"; 5.1: a step whose finding decides whether the run is proven is never 
 
 from __future__ import annotations
 
-import pytest
 from rescue_support import LANE, SITE, ctx_for, harness
 
 from openajar.core.models import RunStatus
@@ -71,8 +70,6 @@ def test_r5_the_brief_offers_relocate_on_that_step():
     assert "relocate" in fixes_for(step, "1")  # holds today: pins what R5 is about
 
 
-@pytest.mark.xfail(strict=True, reason="R6: a recorded act that failed (record_act keeps ok: false) still becomes an "
-                                       "inserted step, and accept_fix journals it skipped as done by the rescuer")
 def test_r6_a_recorded_act_that_failed_is_not_taken_as_done():
     events = [{"action": "click", "ok": False, "url": f"{SITE}/feed",
                "locator": {"role": "button", "name": "Continue", "within": {"role": "main", "name": "What's new"}}}]
@@ -83,8 +80,6 @@ def test_r6_a_recorded_act_that_failed_is_not_taken_as_done():
     assert steps == [], steps  # or left out
 
 
-@pytest.mark.xfail(strict=True, reason="R12: the runner keeps one asyncio.Lock per rescued run for ever "
-                                       "(RescueMixin._rescue_locks is never pruned)")
 async def test_r12_a_finished_runs_rescue_lock_is_let_go(tmp_path):
     from rescue_support import read_flow
 

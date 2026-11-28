@@ -45,8 +45,9 @@ Hooks other packages register on `runner.rescue_hooks` (RescueHooks):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -139,7 +140,7 @@ class RescueMixin:
                 raise ValueError(f"rescue mode is one of {', '.join(MODES)}, not {mode!r}")
         self.rescue_default, self.rescue_scheduled, self.rescue_timeout_s = default, scheduled, timeout_s
         self.rescue_hooks = RescueHooks()
-        self._rescue_locks: dict[str, asyncio.Lock] = {}
+        self._rescue_locks: dict[str, tuple[asyncio.Lock, int]] = {}  # run id -> (its lock, who holds or waits)
         self.on_finished.append(self._rescued_run_ended)
         self.executors[RunKind.FLOW].rescue_gate = self.rescue_allowed
 
@@ -162,8 +163,21 @@ class RescueMixin:
         return (run.kind == RunKind.FLOW and self.rescue_mode(run) != "off"
                 and int((run.rescue or {}).get("count") or 0) < MAX_RESCUES)
 
-    def rescue_lock(self, run_id: str) -> asyncio.Lock:
-        return self._rescue_locks.setdefault(run_id, asyncio.Lock())
+    @contextlib.asynccontextmanager
+    async def rescue_lock(self, run_id: str) -> AsyncIterator[None]:
+        """One fix at a time per run. A run's lock is kept only while someone holds it or waits on it, so
+        the runner keeps none for a run nobody is fixing (review R12)."""
+        lock, users = self._rescue_locks.get(run_id, (asyncio.Lock(), 0))
+        self._rescue_locks[run_id] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._rescue_locks.get(run_id, (lock, 1))
+            if users <= 1:
+                self._rescue_locks.pop(run_id, None)
+            else:
+                self._rescue_locks[run_id] = (lock, users - 1)
 
     # ------------------------------------------------------------ the stop
 

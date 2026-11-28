@@ -122,3 +122,27 @@ def test_every_tool_that_can_change_the_page_takes_a_session_that_touches_it():
         if not any(not read for _, read in sessions):
             problems.append(f"{spec.name} takes no session that is not a read: {sessions}")
     assert problems == []
+
+
+async def test_the_clean_pages_are_bounded_and_closed_ones_let_go(tmp_path, monkeypatch):
+    """Review R12: the list of pages a flow reloaded grew until the agent's next act."""
+    from openajar.node.egress.guard_flows import MAX_CLEAN_PAGES
+
+    guard, first = await _clean(tmp_path, monkeypatch)
+    first.is_closed = lambda: True  # its tab closed
+    pages = [FakePage() for _ in range(MAX_CLEAN_PAGES * 2)]
+    for page in pages:
+        async with guard.flow(page):
+            pass
+    assert len(guard._clean_pages) == MAX_CLEAN_PAGES
+    assert first not in guard._clean_pages and guard._clean_pages[-1] is pages[-1]
+
+
+def test_a_recorded_act_that_failed_is_refused_with_the_reason():
+    """Review R6, the reason the rescuer reads."""
+    from openajar.runner.rescue.fixes import FixRefused, recorded_steps
+
+    with pytest.raises(FixRefused, match="did not work"):
+        recorded_steps([{"action": "click", "ok": False, "locator": {"role": "button", "name": "Continue"}},
+                        {"action": "click", "ok": True, "locator": {"role": "button", "name": "Got it"}}])
+    assert recorded_steps([{"action": "click", "ok": True, "locator": {"role": "button", "name": "Got it"}}])
