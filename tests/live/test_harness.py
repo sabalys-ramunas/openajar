@@ -388,10 +388,9 @@ async def test_the_harness_runs_end_to_end_on_the_dev_node(tmp_path):
                 assert 0 < q.answer_tokens and q.snapshot_tokens > 0
 
 
-@pytest.mark.xfail(strict=True, reason="finding: on the dev node a run's driver (runner.fakes.FakeDriver on a site "
-                   "with refs off) reads no outline, so the rescue brief names no candidate, while browser_find on "
-                   "the same page ranks button \"New post\" first")
 async def test_the_dev_node_brief_names_what_browser_find_names(tmp_path):
+    """Once a finding (a dev tab's run read no outline, so the brief named no candidate): the dev tab's
+    outline is now the one its snapshot reads (openajar.dev.web.DevDriver.outline)."""
     async with dev_node(tmp_path / "home") as node:
         target = dev_target(node)
         async with stages.session(target) as (meter, features):

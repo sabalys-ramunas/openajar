@@ -27,6 +27,7 @@ from openajar.core.errors import InvalidRequest, NotFound, RefNotFound, ServiceU
 from openajar.core.locator import Locator
 from openajar.core.models import Effect, RunStatus
 from openajar.core.tools import ToolContext, ToolSpec
+from openajar.node.locate import BLOCKING_ROLES
 from openajar.runner.records import Run
 from openajar.runner.rescue import fixes
 from openajar.runner.rescue.fixes import Fixing, FixRefused
@@ -118,6 +119,9 @@ async def _build(ctx: Any, runner: Any, run: Run, fv: Any, fx: Fixing, kind: str
         when_ref = when_raw if isinstance(when_raw, str) else (blocking.get("ref") if when_raw is None else None)
         when = await _locator(ctx, runner, run, fv, when_ref, when_raw if isinstance(when_raw, dict) else None,
                               "when (what stands in the way)")
+        if when is None and when_raw is None and loc is not None and loc.within is not None \
+                and loc.within.role in BLOCKING_ROLES:  # a dialog with no ref of its own: the one the button is in
+            when = loc.within
         ops = fixes.ops_for(kind, fx, locator=loc, when=when, name=args.get("name"))
         return ops, [x for x in (loc, when) if x is not None], ops[0]["interruption"]
     steps = None

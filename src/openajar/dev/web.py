@@ -23,6 +23,8 @@ from typing import Any
 from openajar.core.driver import ElementNotFound
 from openajar.core.errors import InvalidRequest, RefNotFound
 from openajar.core.models import ActionKind, ActionResult, NavigateResult, Signal, SnapshotResult
+from openajar.dev import breaks
+from openajar.dev.breaks import name_of
 from openajar.dev.debugpage import SETTINGS_URL, element_facts, settings_page
 from openajar.dev.image import Color, Raster
 from openajar.dev.lanes import FakePage
@@ -85,7 +87,7 @@ def _compose(site: FakeSite, driver: FakeDriver) -> El:
         dialog.add(El("status", "Photo", text=f"{driver.values[FILE_KEY]} attached"))
     dialog.add(
         El("textbox", "Write a caption...", key="caption"),
-        El("button", "Share", key=PUBLISH_KEY, on_click=share),
+        El("button", name_of(site, "Share"), key=PUBLISH_KEY, on_click=share),
     )
     if site.state.get("share_failed"):
         dialog.add(El("status", "Not shared", text="Couldn't share your post. Try again."))
@@ -95,6 +97,7 @@ def _compose(site: FakeSite, driver: FakeDriver) -> El:
 def dev_site() -> FakeSite:
     """The site one lane's tab sees: each lane has its own profile, so its own state."""
     site = social_site()
+    breaks.install(site)  # the feed's cookie popup and renamed buttons, off until switched on
     site.route(f"{BASE}/compose", _compose)
     site.route(CHALLENGE_URL, _challenge)
     site.route(SETTINGS_URL, settings_page)
@@ -109,6 +112,7 @@ class DevDriver(FakeDriver):
     def __init__(self, site: FakeSite, *, url: str = "about:blank"):
         super().__init__(site, url=url)
         self.net: Any = None  # openajar.dev.net.DevContext, set by new_tab
+        self.page: Any = None  # the tab (FakePage), set by new_tab
         self.version = 0
         self._loaded: str | None = None  # the page whose traffic the network last played
         self.after_hooks.append(self._changed)
@@ -119,6 +123,15 @@ class DevDriver(FakeDriver):
         if self.net is not None and (op == "navigate" or self.url != self._loaded):
             self._loaded = self.url
             self.net.load(self.url, found=self.root.name != "Not found")
+
+    async def outline(self) -> str:
+        """What a flow run reads of the page (the rescue brief, run_trail): the outline an agent's
+        snapshot reads, with the same refs, which become the tab's refs as a snapshot's do."""
+        self._hook("outline", None)
+        text, refs = outline(self)
+        if self.page is not None:
+            self.page.refs, self.page.refs_root = refs, self.root
+        return text
 
     async def navigate(self, url: str) -> NavigateResult:
         fetch = getattr(self, "fetch", None)  # an environment's browser lane (openajar.dev.proxied)
@@ -161,6 +174,7 @@ def new_tab(lane_id: str) -> FakePage:
 
     driver = DevDriver(dev_site())
     page = FakePage(lane_id, driver=driver)
+    driver.page = page  # a flow run's outline (the rescue brief) gives the same refs as a snapshot
     attach(page, driver)
     return page
 
