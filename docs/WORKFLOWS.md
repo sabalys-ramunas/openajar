@@ -943,19 +943,24 @@ and you may send another. The checks (the brief's `checks`):
 | check | what it holds |
 |---|---|
 | `one_element` | the locator finds exactly one element now |
-| `visible`, `enabled` | it shows (a box of some size, a ref in the outline) and is not disabled |
+| `visible`, `enabled` | it shows (a box of some size, not far right of or below the rest of the page, a ref in the outline) and is not disabled |
 | `frame` | it is not inside another site's frame |
-| `role` | for a relocate of a step that may publish: the old locator's role (for a CSS locator, a kind of element the step acts on) |
+| `role` | for a relocate (of any step: an owner's `publishes: false` vouches for the old element, not a new one): the old locator's role (for a CSS locator, a kind of element the step acts on) |
 | `anchor` | for that relocate: inside the step's `within` element, or that anchor's best match when it is gone; an anchor that now matches several is refused |
-| `destructive` | its name, text and labels hold none of these words, as whole words: delete, remove, discard, cancel, log out, logout, log off, sign out, deactivate, close account, erase, wipe, pay, buy, purchase, checkout, check out, place order, order now, subscribe, unsubscribe, leave, trash, destroy, revoke, reset (and the same in Lithuanian, German, French and Spanish); no `type=reset`; no link to another site. A relocate whose old name was of that kind may keep it |
-| `once` | no step a fix added already pressed it in this run |
-| `flow_element` | a click a fix adds is not what the flow's commit or a later step finds; an added Enter names its element |
-| `raise` | on a flow that publishes nothing, a click a fix adds says it closes something (Close, Reject all, Not now, Got it) |
+| `destructive` | its name, text and labels hold none of these words, as whole words: delete, remove, discard, cancel, log out, logout, log off, sign out, deactivate, close account, erase, wipe, pay, buy, purchase, checkout, check out, place order, order now, subscribe, unsubscribe, leave, trash, destroy, revoke, reset (and the same in Lithuanian, German, French, Spanish, Italian, Polish, Portuguese, Dutch and Russian, read through look-alike letters, invisible characters and full-width forms: `runner/rescue/words.py`); no `type=reset`; no link to another site. A relocate whose old name was of that kind may keep it |
+| `once` | no step a fix added already pressed it in this run, and a relocate never moves a step onto what a later step that may publish finds (the commit's button) |
+| `flow_element` | a click a fix adds is not what any of the flow's own steps finds (placed by the browser, so a commit found by CSS counts); before a step that may publish it is no Enter in a text field and no other element named as that step (a twin of Post); an added Enter names its element |
+| `raise` | on a flow that publishes nothing, a click a fix adds says it closes something without agreeing to it (Close, Reject all, Not now, No thanks, Skip; never Continue, OK, Accept, Agree or Allow) |
 | `cover` | a dismiss presses inside what stands in the way, or the brief's own close, and what stands in the way is not one of the flow's own dialogs |
 
 They run when you send the fix, again on the page at the stop before a proven repair is reused, and again
-right before any click a fix added presses (a step on a later screen is checked on the page it presses;
-one that fails ends the run with `fix_check_failed` and presses nothing). A fix that raises what the run
+right before any click a fix added presses and before a step presses through a locator a fix gave it, with
+the element's attributes read (a step on a later screen is checked on the page it presses; one that fails
+ends the run with `fix_check_failed` and presses nothing). A version the node accepted from a repair remembers
+which of its steps the repair added or moved, so those checks run on it too. A relocated step's proof is read
+before it acts: a readback that already held proves nothing, the run ends unverified and its repair is never
+reused or accepted. A flow whose steps up to its commit say they buy or pay (Buy now, Checkout, Place order)
+is not fixed on its own, whatever effect it declares, unless the node's `rescue_pay` is on. A fix that raises what the run
 may do (an interruption's click on a flow that only read makes it commit) is held to your grant and the
 run's for the new effect, and when the owner turned "Ask me first" on for that flow or account, the run
 asks as any commit does: that is the switch's own question, not the rescue's.
@@ -978,14 +983,18 @@ readbacks say verified.
 
 **What the run entered, after any wait.** A run that waited (for a fix, an approval of its own, a retry,
 a restart) left the browser to others meanwhile: you may have typed into the composer, or acted on the
-page so that the run's next session reloads it and empties it. So before a run goes on to a step at or
-before its commit, every value the flow itself entered since the last navigate, on the page it is on,
-is read back and compared (a hidden param is compared, never shown; a password box, whose value the
-node never reads, by its length). A `fill` or `select` that no
-longer holds is entered again in its place; a `type` that no longer holds (it adds to what is there), or
-a field that is gone, stops the run with `inputs_changed` and nothing more is posted. A connector's
-preflight still checks the composer again right before the commit. So the commit posts the flow's text,
-never what the page happens to hold.
+page so that the run's next session reloads it and empties it. So on a run that may be rescued (rescue is
+on for it, or a fix is in its patch: with rescue off a run behaves as it did before rescue existed), before
+it goes on to a step at or before its commit, every value the flow itself entered on the page it is on
+(since the last navigate, or since a line break the node entered with Enter) is read back and compared: a
+hidden param is compared, never shown; a typed text must be exactly what the flow typed; an upload must still
+be in its file input. A `fill` or `select` that no longer holds is entered again in its place, and so is an
+upload into a file input; a `fill` into a password box, whose value the node never reads, is always entered
+again (a `type` into one is compared by its length); a `type` that no longer holds (it adds to what is there),
+an upload through a button, or a field that is gone, stops the run with `inputs_changed` and nothing more is
+posted. The same read runs again right before the commit whenever a step a fix added acted (a click that
+rewrote the composer). A connector's preflight still checks the composer again right before the commit. So
+the commit posts the flow's text, never what the page happens to hold.
 
 **A fix that turns out wrong.** When a fix's action ran and a later readback fails (the button was the
 wrong one), the run ends with that failure and its repair is kept as `failed`, never reused. The run
@@ -1085,11 +1094,12 @@ the node applies it without asking anyone, once its elements pass the checks on 
 counts it, whatever step it touches. An `unproven`, `failed` or rejected repair is never reused, nor a proven
 one whose last run failed.
 
-**Withdrawn on its own.** A repair that stops proving itself (a run that reused it ended unverified at a step
-it changed or added, its proof failed, or the run had to be rescued again at the same step) is withdrawn:
-marked `failed`, never reused again, the version its accept produced rolled back to the one before when
-nothing was saved since, and the owner gets one notification ("A repair was withdrawn"), a notice, not a
-question.
+**Withdrawn on its own.** A repair that stops proving itself (a run that reused it, or a run of the version its
+accept produced, ended unverified at a step it changed or added, its proof failed, or the run had to be
+rescued again at the same step) is withdrawn: marked `failed`, never reused again, the version its accept
+produced rolled back to the one before when nothing was saved since, and when something was saved on top, its
+own change taken out of the newest version in a new one. The owner gets one notification ("A repair was
+withdrawn"), a notice, not a question; it says so when the newest version still holds the change.
 
 **Three ways back to the source.**
 
