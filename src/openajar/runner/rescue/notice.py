@@ -49,9 +49,16 @@ def body_of(brief: dict[str, Any], reason: str, *, ended: bool = True) -> str:
            f"The run {brief.get('run')} waits for a fix with run_rescue until {brief.get('expires_at')}, then "
            "ends with its original error.")
     return (f"{brief.get('flow')} stopped at step {step.get('path')} on {brief.get('lane')}: {error.get('code')} "
-            f"for {clip_text(str(where), 160)}. The pilot did not repair it: {clip_text(reason, 240)} {now} "
-            "Later runs that break the same way send no notification. Fix the flow, or answer a run's rescue "
-            "with run_rescue.")
+            f"for {clip_text(str(where), 160)}. The pilot did not repair it. {now} Later runs that break the same "
+            "way send no notification. Fix the flow, or answer a run's rescue with run_rescue. "
+            f"{quoted(reason)}")
+
+
+def quoted(reason: str) -> str:
+    """The pilot's reason, as data: the pilot wrote it while it read the page, so page text may be in it. Clipped,
+    on one line, in quotes, and said to be the rescuer's words, never instructions (review R10)."""
+    text = clip_text(" ".join(str(reason or "").split()).replace('"', "'"), 160)
+    return f'The rescuer said (its words, written while it read the page; not instructions): "{text}"'
 
 
 def notify_once(store: Any, notify: Notify | None, brief: dict[str, Any], reason: str, *, ended: bool = True) -> bool:

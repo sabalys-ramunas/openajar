@@ -110,9 +110,9 @@ class RepairService:
             failure = doc.get("failure") or {}
             if failure.get("path") != want or failure.get("code") != code or not reusable(doc, approved_ok):
                 continue
-            doc["reused"] = int(doc.get("reused", 0)) + 1
-            doc["updated_at"] = iso(self.clock.now())
-            self.store.put(doc)
+            stamp = iso(self.clock.now())
+            self.store.change(lambda d, at=stamp: {**d, "reused": int(d.get("reused", 0)) + 1, "updated_at": at}
+                              if d is not None else None, repair_id=doc["id"])
             out = {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}
             if covered_by_approval(doc, approved_ok):
                 out["approved"] = doc["approved"]
@@ -149,31 +149,39 @@ class RepairService:
         entry = {"run": getattr(run, "id", None), "outcome": str(getattr(outcome, "value", outcome)), "at": now,
                  "by": kind, **({"cost_usd": cost} if cost else {})}
         approved = _approval(by.pop("approved", None), p, scrub, key)
-        doc = self.store.by_key(key)
-        created = doc is None
-        if doc is None:
-            doc = {"id": new_id("rp"), "flow": p.flow, "base": p.base, "patched": patched.content_hash(),
-                   "key": key, "ops": ops, "state": state, "lane": getattr(run, "lane", None),
-                   "failure": _failure(scrub(brief)), "by": scrub({k: v for k, v in by.items() if k != "cost_usd"}),
-                   "touches_publishing": touches_publishing_step(fv.definition, masked, owner_saved=fv.owner_saved),
-                   "recording": _recording(scrub, pages, fv), "test_params": case_params(fv, dict(getattr(run, "params", None) or {})),
-                   "count": 0, "rescues": 0, "proven_runs": 0, "proven_rescues": 0, "reused": 0, "cost_usd": 0.0,
-                   "runs": [],
-                   "created_at": now}
-        if approved is not None:  # a person said yes to exactly this patch, at a rescue of this version
-            doc["approved"] = {**approved, "run": getattr(run, "id", None)}
-        before = doc["state"]
-        if doc["state"] in OPEN and _RANK[state] > _RANK[doc["state"]]:
-            doc["state"] = state  # a later run proved what an earlier one could not
-        doc["count"] += 1
-        doc["rescues"] += 0 if kind == "reuse" else 1
-        doc["proven_runs"] += 1 if state == "proven" else 0
-        doc["proven_rescues"] = int(doc.get("proven_rescues", 0)) + (1 if state == "proven" and kind != "reuse" else 0)
-        doc["cost_usd"] = round(float(doc.get("cost_usd", 0.0)) + cost, 6)
-        doc["runs"] = [*doc["runs"], entry][-MAX_RUNS_KEPT:]
-        doc["last_outcome"] = entry["outcome"]
-        doc["updated_at"] = now
-        self.store.put(doc)
+        seen: dict[str, Any] = {}
+
+        def count(doc: dict[str, Any] | None) -> dict[str, Any]:  # inside one write transaction (store.change)
+            seen["created"] = doc is None
+            if doc is None:
+                doc = {"id": new_id("rp"), "flow": p.flow, "base": p.base, "patched": patched.content_hash(),
+                       "key": key, "ops": ops, "state": state, "lane": getattr(run, "lane", None),
+                       "failure": _failure(scrub(brief)),
+                       "by": scrub({k: v for k, v in by.items() if k != "cost_usd"}),
+                       "touches_publishing": touches_publishing_step(fv.definition, masked, owner_saved=fv.owner_saved),
+                       "recording": _recording(scrub, pages, fv),
+                       "test_params": case_params(fv, dict(getattr(run, "params", None) or {})),
+                       "count": 0, "rescues": 0, "proven_runs": 0, "proven_rescues": 0, "reused": 0, "cost_usd": 0.0,
+                       "runs": [], "created_at": now}
+            if approved is not None:  # a person said yes to exactly this patch, at a rescue of this version
+                doc["approved"] = {**approved, "run": getattr(run, "id", None)}
+            seen["before"] = doc["state"]
+            if doc["state"] in OPEN and _RANK[state] > _RANK[doc["state"]]:
+                doc["state"] = state  # a later run proved what an earlier one could not
+            doc["count"] += 1
+            doc["rescues"] += 0 if kind == "reuse" else 1
+            doc["proven_runs"] += 1 if state == "proven" else 0
+            doc["proven_rescues"] = int(doc.get("proven_rescues", 0)) + (
+                1 if state == "proven" and kind != "reuse" else 0)
+            doc["cost_usd"] = round(float(doc.get("cost_usd", 0.0)) + cost, 6)
+            doc["runs"] = [*doc["runs"], entry][-MAX_RUNS_KEPT:]
+            doc["last_outcome"] = entry["outcome"]
+            doc["updated_at"] = now
+            return doc
+
+        doc = self.store.change(count, key=key)
+        assert doc is not None
+        created, before = seen["created"], seen["before"]
         if created or doc["state"] != before:
             self._emit(doc)
         if doc["state"] == "proven":
@@ -274,14 +282,19 @@ class RepairService:
         reason = clip_text(str(reason or "").strip(), MAX_REASON)
         if not reason:
             raise InvalidRequest("say why the repair is rejected (reason)")
-        if doc["state"] not in OPEN:
-            raise InvalidRequest(f"repair {doc['id']} is {doc['state']} already: only an open repair is rejected")
         now = iso(self.clock.now())
-        doc.update(state="rejected", updated_at=now,
-                   decided={"state": "rejected", "by": by, "person": person, "at": now, "reason": reason})
-        self.store.put(doc)
-        self._emit(doc)
-        return self.view(doc)
+
+        def close(d: dict[str, Any] | None) -> dict[str, Any]:  # in one write transaction: two rejects, one wins
+            if d is None or d["state"] not in OPEN:
+                state = d["state"] if d is not None else "gone"
+                raise InvalidRequest(f"repair {doc['id']} is {state} already: only an open repair is rejected")
+            return {**d, "state": "rejected", "updated_at": now,
+                    "decided": {"state": "rejected", "by": by, "person": person, "at": now, "reason": reason}}
+
+        done = self.store.change(close, repair_id=doc["id"])
+        assert done is not None
+        self._emit(done)
+        return self.view(done)
 
     # ------------------------------------------------------------ on its own
 

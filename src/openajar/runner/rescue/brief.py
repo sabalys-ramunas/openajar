@@ -30,7 +30,9 @@ log = logging.getLogger("openajar.runner")
 MAX_BRIEF_CHARS = 2400  # about 600 tokens
 TEXT_CHARS = 120
 MAX_ACTED = 8  # the acted input steps the brief lists (the last ones)
-UNTRUSTED = ["error.explain", "blocking.text", "candidates[].text"]
+# every field quoted from the page (an overlay's CSS as the page reported it included)
+UNTRUSTED = ["error.explain", "blocking.text", "blocking.locator", "blocking.close.text", "blocking.close.locator",
+             "candidates[].text"]
 
 
 def _clip(text: Any, limit: int = TEXT_CHARS) -> str | None:

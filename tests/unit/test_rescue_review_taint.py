@@ -4,7 +4,6 @@ as a snapshot does"). Strict xfails."""
 
 from __future__ import annotations
 
-import pytest
 from rescue_support import TaintCtx
 from test_rescue_repair_tools import BRIEF, DIALOG, PAGE, setup, tool
 
@@ -24,8 +23,6 @@ def _repair_named_by_the_page(tmp_path):
     return h, rp
 
 
-@pytest.mark.xfail(strict=True, reason="R10: a relocate's locator names the element as the page names it, and "
-                                       "flow_repairs returns it under `changes` with no untrusted label or taint")
 async def test_r10_flow_repairs_labels_the_page_names_it_returns(tmp_path):
     h, _rp = _repair_named_by_the_page(tmp_path)
     ctx = TaintCtx(h.runtime)
@@ -34,8 +31,6 @@ async def test_r10_flow_repairs_labels_the_page_names_it_returns(tmp_path):
     assert ctx.labels, "page text was returned with no taint label"
 
 
-@pytest.mark.xfail(strict=True, reason="R10: flow_repair_get returns the ops and changes (page names) labelled "
-                                       "only when recording=true")
 async def test_r10_flow_repair_get_labels_the_page_names_it_returns(tmp_path):
     h, rp = _repair_named_by_the_page(tmp_path)
     ctx = TaintCtx(h.runtime)
@@ -43,7 +38,5 @@ async def test_r10_flow_repair_get_labels_the_page_names_it_returns(tmp_path):
     assert ctx.labels
 
 
-@pytest.mark.xfail(strict=True, reason="R10: the brief quotes the page in blocking.close.text and blocking.locator "
-                                       "(the overlay's CSS, as the page reported it) but `untrusted` names neither")
 def test_r10_every_page_field_of_the_brief_is_listed_untrusted():
     assert {"blocking.close.text", "blocking.locator", "blocking.close.locator"} <= set(UNTRUSTED)

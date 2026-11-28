@@ -27,7 +27,33 @@ def _svc(ctx: Any) -> RepairService:
 
 
 def _flow_lane(svc: RepairService, doc: dict[str, Any]) -> str:
-    return svc.base_of(doc).definition.lane
+    """The browser a repair's flow runs on: its base version's, else (that version was deleted) the flow's
+    newest, else the browser its run used, so a repair whose base is gone can still be listed, read and
+    rejected."""
+    try:
+        return svc.base_of(doc).definition.lane
+    except NotFound:
+        pass
+    try:
+        return svc.flows.get(doc["flow"]).definition.lane
+    except NotFound:
+        if doc.get("lane"):
+            return str(doc["lane"])
+        raise
+
+
+# what a repair holds that the page named: a locator's name or text, a dialog's, quoted as the page said it
+UNTRUSTED = ["changes", "ops", "failure.locator_text", "failure.found"]
+
+
+def _label(ctx: Any, tool: str, docs: list[dict[str, Any]]) -> None:
+    """Locators in a repair name elements as the page names them, so what these tools return is labelled
+    as a snapshot's text is (node.tools.session.label_page_text), naming the page's host (review R10)."""
+    if not docs:
+        return
+    from openajar.node.tools.session import label_page_text
+
+    label_page_text(ctx, tool, (docs[0].get("failure") or {}).get("url"))
 
 
 def seen_repair(ctx: Any, repair_id: str) -> tuple[dict[str, Any], str]:
@@ -47,6 +73,7 @@ def _row(svc: RepairService, doc: dict[str, Any]) -> dict[str, Any]:
     failure = doc.get("failure") or {}
     return {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "patched": doc["patched"], "state": doc["state"],
             "step": failure.get("path"), "code": failure.get("code"), "changes": svc.view(doc)["changes"],
+            "url": failure.get("url"),
             "count": doc.get("count", 0), "touches_publishing": bool(doc.get("touches_publishing")),
             "updated_at": doc.get("updated_at")}
 
@@ -66,7 +93,9 @@ async def flow_repairs(ctx: ToolContext, *, flow: str | None = None, state: str 
         rows.append(_row(svc, doc))
         if len(rows) >= MAX_LIST:
             break
+    _label(ctx, "flow_repairs", rows)
     return {"repairs": rows, "states": list(STATES),
+            **({"untrusted": [f"repairs[].{f}" for f in ("changes",)]} if rows else {}),
             **({"hint": "Read one with flow_repair_get; accept it with flow_repair_accept."} if rows else {})}
 
 
@@ -79,11 +108,16 @@ async def flow_repair_get(ctx: ToolContext, *, id: str, definition: bool = False
     svc = _svc(ctx)
     doc, lane = seen_repair(ctx, id)
     await ctx.authorize(Effect.READ, lane_id=doc.get("lane") or (None if any(c in lane for c in "*?[") else lane))
+    _label(ctx, "flow_repair_get", [doc])
     if recording:
         from openajar.runner.connectors.taint import label_context
 
         label_context(ctx, {"untrusted_fields": ["recording"]}, source=f"flow_repair_get:{doc['id']}", kind="web_page")
-    return svc.view(doc, definition=definition, recording=recording)
+    try:
+        out = svc.view(doc, definition=definition, recording=recording)
+    except NotFound:  # its base version is gone: what it changed can still be read, and it can be rejected
+        out = {**svc.view(doc, recording=recording), "base_gone": True}
+    return {**out, "untrusted": [*UNTRUSTED, *(["recording"] if recording else [])]}
 
 
 async def flow_repair_accept(ctx: ToolContext, *, id: str) -> dict:

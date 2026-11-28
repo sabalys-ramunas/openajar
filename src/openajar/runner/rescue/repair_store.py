@@ -15,6 +15,7 @@ import dataclasses
 import json
 import sqlite3
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ MIGRATIONS = MigrationSet(package="flow_repairs", db=DB, migrations=(Migration(1
 
 class RepairStore:
     def __init__(self, store: RunnerStore):
+        self._store = store
         self._exec, self._rows = store._exec, store._rows
         if str(store.path) in (":memory:", "memory"):
             _create(self._exec)
@@ -72,11 +74,27 @@ class RepairStore:
         return json.loads(rows[0]["doc"]) if rows else None
 
     def put(self, doc: dict[str, Any]) -> None:
-        self._exec("INSERT INTO repairs (id, flow, base, key, state, created_at, updated_at, doc) "
-                   "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state, "
-                   "updated_at=excluded.updated_at, doc=excluded.doc",
-                   (doc["id"], doc["flow"], doc["base"], doc["key"], doc["state"], doc["created_at"],
-                    doc["updated_at"], json.dumps(doc, sort_keys=True, default=str)))
+        self._exec(PUT, _put_args(doc))
+
+    def change(self, fn: Callable[[dict[str, Any] | None], dict[str, Any] | None], *, key: str | None = None,
+               repair_id: str | None = None) -> dict[str, Any] | None:
+        """Read the repair with this key (or id), let `fn` turn it into what to write (None: nothing), and write
+        it, in one write transaction (BEGIN IMMEDIATE), so two processes that keep the same patch at once make
+        one row and count both, with no lost update and no clash on the unique key. What was written."""
+        where, arg = ("key=?", key) if key is not None else ("id=?", repair_id)
+        db, lock = self._store._db, self._store._lock
+        with lock:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                rows = db.execute(f"SELECT doc FROM repairs WHERE {where}", (arg,)).fetchall()
+                doc = fn(json.loads(rows[0]["doc"]) if rows else None)
+                if doc is not None:
+                    db.execute(PUT, _put_args(doc))
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        return doc
 
     def list(self, *, flow: str | None = None, base: str | None = None, states: tuple[str, ...] = (),
              patched: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
@@ -126,6 +144,15 @@ class RepairStore:
             c["alternates"] += counted["alternates_matched"]
             c["interruptions"] += counted["interruptions_handled"]
         return out
+
+
+PUT = ("INSERT INTO repairs (id, flow, base, key, state, created_at, updated_at, doc) VALUES (?,?,?,?,?,?,?,?) "
+       "ON CONFLICT(id) DO UPDATE SET state=excluded.state, updated_at=excluded.updated_at, doc=excluded.doc")
+
+
+def _put_args(doc: dict[str, Any]) -> tuple[Any, ...]:
+    return (doc["id"], doc["flow"], doc["base"], doc["key"], doc["state"], doc["created_at"], doc["updated_at"],
+            json.dumps(doc, sort_keys=True, default=str))
 
 
 def _json(text: str | None) -> Any:
