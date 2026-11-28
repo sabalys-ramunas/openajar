@@ -1,8 +1,10 @@
 """What the real pages found: each case where a real page defeats the recorder, a locator, the brief's
-ranking or a tool, as the smallest reproduction over the node's MCP tools, marked xfail with the reason.
+ranking or a tool, as the smallest reproduction over the node's MCP tools. One still open is marked xfail
+with the reason (not strict: a site that changes can make one pass, and that is news, not a failure);
+one that is fixed stays as a plain test of the right answer.
 
-Live tests (`live`, `network`), deselected by default, run before test_live.py in the same session.
-Not strict: a site that changes can make one pass, and that is news, not a failure. Each test says
+Live tests (`live`, `network`), deselected by default: `OPENAJAR_LIVE_TESTS=tests/live/test_findings.py
+scripts/live-rescue.sh` runs them. Each test says
 the site, the page and what a good answer would be; tests/live/README.md and docs/BENCH.md list them.
 """
 
