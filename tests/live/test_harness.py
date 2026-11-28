@@ -367,7 +367,8 @@ async def test_the_harness_runs_end_to_end_on_the_dev_node(tmp_path):
     async with dev_node(tmp_path / "home") as node:
         target = dev_target(node)
         flow = DEV_FLOWS[0]
-        r, definition = await stages.run_flow(target, DEV_SITE, flow)
+        r, definition, features = await stages.run_flow(target, DEV_SITE, flow)
+        assert features["find"] is True
         assert r.stages["author"].status == PASSED, r.stages
         assert r.stages["run"].status == PASSED, r.stages["run"]
         assert r.stages["drift"].status == PASSED, r.stages["drift"]

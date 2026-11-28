@@ -37,8 +37,9 @@ def test_flow(flow, live_node, live_results):
     if not chosen(flow.site):
         pytest.skip("not in OPENAJAR_LIVE_SITES")
     site = sites.site(flow.site)
-    row, definition = asyncio.run(stages.run_flow(live_node.target(), site, flow))
+    row, definition, features = asyncio.run(stages.run_flow(live_node.target(), site, flow))
     live_results.rows.append(row)
+    live_results.features = features
     if definition is not None:
         live_results.definitions[f"{flow.site}/{flow.name}"] = definition
     assert row.screenshots == 0
