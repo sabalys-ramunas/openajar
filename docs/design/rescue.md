@@ -1010,7 +1010,14 @@ automatic checks 19 ways. Each is closed by a check with no model and no person,
   named as that step (a twin of Post) and any click while a flow element could not be placed are refused. A
   relocate never moves a step onto what a later step that may publish finds (V2). Done interruption steps
   count again on resume, and whether an input that may have published acted is read from the journal (S3);
-  a fill whose text holds a line break is such an input (V1).
+  a fill whose text holds a line break is such an input (V1), and so is a fill or a type the page acted on by
+  itself (right after it the page moved, or the field no longer holds the text: a code box that submits when
+  full), which is never entered again (the verification's risk 6; an autosaving editor keeps its text and is
+  rescued as before).
+- **What the brief offers.** No candidate something else covers (`FlowDriver.covered_refs`: an overlay takes a
+  click at its middle); a candidate refused at a stop is marked so in place (the pilot keeps the indexes it was
+  given); at a later stop of the same run the element the run's own fix already moved the step onto is not
+  offered (the verification's live finding on onetrust.com).
 - **The content is the flow's.** Read back exactly (S7), uploads too (S8), again right before the commit when
   an added step acted (S9), a password fill entered again every time (S10), and a line break the node entered with Enter
   ends what is read, so a message sent that way is never read back as changed (S16; the read after any wait
