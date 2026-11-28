@@ -300,6 +300,80 @@ Why the other rows did not pass:
   was the wrong button and its readback said so; pst/category dismissed a layout panel taken for an
   overlay (fixed after this run, in 136daaf, and not run again).
 
+### Round 2 (2026-11-28, commit 329b47e)
+
+The same suite on `rescue/round2` (docs/design/rescue.md, section 13, "Round 2"), with two new columns: "run
+again" reads `person` where the repair waits for a person's accept (D4, unchanged on this branch), and "after
+accept" is a second pass in which the owner accepts the repair at the node (`openajar flow repair accept`)
+and the flow runs again. didomi.io was replaced by consentmanager.net (its pages never reached
+DOMContentLoaded in Camoufox). Against the join (18 rescued, 12 repaired, 2 run again):
+
+| | the join (0e09297) | round 2 (329b47e) |
+|---|---|---|
+| rescued | 18 | 24 |
+| repaired (offline case passes) | 12 | 23 |
+| run again with no rescue, first pass | 2 | 4 (20 more wait for a person) |
+| run again after the owner accepts | – | 24 |
+| skipped (site did not load) | 4 | 1 |
+
+```
+live suite, 2026-11-28, commit 329b47e: 25 flows on 12 sites, 3 passed or skipped with a reason; 0 screenshots
+rescued 24, repaired 23, run again 4 (20 wait for a person), after the owner accepts 24
+```
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | after accept | rescued | tries | brief tok | calls | read tok | shots | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 371 | 2 | 1118 | 0 | 31 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 345 | 2 | 1038 | 0 | 33 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 417 | 2 | 1150 | 0 | 30 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 335 | 2 | 1033 | 0 | 29 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 187 | 2 | 886 | 0 | 38 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | ok | ok | ok | ok | yes | 1 | 276 | 2 | 831 | 0 | 29 |
+| internet | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 205 | 2 | 922 | 0 | 37 |
+| internet | entry-ad | popup | ok | FAIL | ok | skip | ok | ok | ok | ok | yes | 1 | 287 | 1 | 703 | 0 | 20 |
+| internet | dynamic | renamed: "Begin" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 192 | 2 | 889 | 0 | 35 |
+| internet | challenging | renamed: "quux" | ok | xfail | ok | ok | ok | ok | person | ok | yes | 1 | 345 | 2 | 1087 | 0 | 30 |
+| internet | add-remove | renamed: "Add" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 202 | 2 | 916 | 0 | 28 |
+| playground | dynamic-id | renamed: "Button with Static ID" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 240 | 2 | 980 | 0 | 29 |
+| playground | client-delay | renamed: "Button Triggering Server Side Logic" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 255 | 2 | 1036 | 0 | 40 |
+| playground | text-input | renamed: "Button That Changes Its Name" | ok | skip | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 737 |
+| demoqa | text-box | renamed: "Send" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 185 | 2 | 862 | 0 | 37 |
+| demoqa | modal | renamed: "Small dialog" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 245 | 2 | 942 | 0 | 30 |
+| sauce | login | renamed: "Log in" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 201 | 2 | 942 | 0 | 36 |
+| sauce | cart | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 198 | 2 | 940 | 0 | 38 |
+| pst | search | renamed: "Find" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 350 | 2 | 1040 | 0 | 33 |
+| pst | category | renamed: "Hand tools" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 424 | 2 | 1183 | 0 | 28 |
+| wiki | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 374 | 2 | 1157 | 0 | 40 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 320 | 2 | 979 | 0 | 62 |
+| mdn | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | person | ok | yes | 1 | 352 | 2 | 1086 | 0 | 47 |
+| consentmanager | consent | popup | ok | ok | ok | skip | ok | xfail | ok | ok | yes | 1 | 379 | 1 | 785 | 0 | 24 |
+
+Why the other rows did not pass:
+
+- **Run again: person** on 20 rows: the repair changes a click on a flow an agent saved, so D4 reuses it only
+  once a person accepted it. In the second pass the owner accepts it and all 24 rescued rows then run
+  verified with no rescue (internet/challenging included: its labels happened to stay the same this time).
+  The owner has since decided that no rescue fix needs a person; that is carried out on `rescue/round4`.
+- **consentmanager/consent, repair (xfail, open)**: the repair's offline case fails at step 2, the link
+  under the aria-modal dialog is not on the recording's page after the dismiss. Unit tests hold each fix
+  tried (the page the run met after the fix, read again while the dialog shows, the fix check's page
+  dropped when the run's own interruption pressed); live it still fails.
+- **quotes/delayed, run and fix as data**: the 10 s delayed quotes were not there within the step's 20 s
+  wait in any of round 2's runs; the rescue then finds them. Not investigated further.
+- **internet/entry-ad, run**: the ad's Close is not yet in the viewport when the flow's branch clicks it
+  (the ad animates in); rescue and repair pass.
+- **playground/text-input**: uitestingplayground.com stopped answering the browser mid-run (45 s
+  timeouts) after its first two rows loaded; in the run before (commit 00048a6) all three rows rescued and
+  repaired. The first-load certificate error is fixed (`navigate` loads an http address again after the
+  browser's https try fails on the certificate).
+
+Rows fixed since the join, and why they failed there: books/next-page, quotes/tag, hn/new (the page a link led
+to was read empty mid-navigation), demoqa/text-box, demoqa/modal, sauce/cart (a CSS step not marked in the
+recording, or marked only where a ref is), quotes/login (a literal typed into a box named "Username
+Password"; then `#password` not marked on the failure page), pst/category (live `checked` not read in the
+replay), sauce/cart's rescue (an earlier run's cart), pst/search's rescue (the candidate beside the box the
+run typed into now ranks first), quotes/delayed's run again (a second accept is no longer refused).
+
 ### What the real pages found
 
 | Where | What happened | Reproduction |
@@ -308,8 +382,10 @@ Why the other rows did not pass:
 | every form flow | a typed field makes a later broken step `partial`, not rescuable | the six rows above |
 | the-internet.herokuapp.com/entry_ad | the ad is a plain div with a paragraph Close: the brief names no blocking and no candidate, so the rescuer gives up | test_the_brief_names_the_entry_ad_that_covers_the_page |
 | books.toscrape.com | the recorder anchors a unique link by position (`within listitem nth 24`) | test_the_recorder_does_not_anchor_a_unique_link_by_position |
-| books.toscrape.com | `within: heading` is ambiguous with 21 headings even when one holds the target | test_within_an_anchor_that_many_match_finds_the_one_that_holds_the_target |
-| uitestingplayground.com | the first http load in a fresh profile fails with SSL_ERROR_BAD_CERT_DOMAIN | test_the_first_load_of_an_http_only_site_works |
+| books.toscrape.com | `within: heading` is ambiguous with 21 headings (no heading holds a link of exactly that name) | round 2: the rule stands; explain says the anchor is ambiguous (test_an_anchor_many_match_is_said_to_be_ambiguous); the offer is an xfail |
+| uitestingplayground.com | the first http load in a fresh profile fails with SSL_ERROR_BAD_CERT_DOMAIN (HTTPS-First tries the https host, which serves *.azurewebsites.net) | fixed in round 2: test_the_first_load_of_an_http_only_site_works, tests/unit/test_interaction.py |
+| www.didomi.io | pages never reach DOMContentLoaded in Camoufox within 45 s, though a plain request answers | replaced by www.consentmanager.net |
+| www.consentmanager.net | after a dismiss of its aria-modal dialog the repair's case cannot find the page under it | open: an expected failure (sites.py, repair_known) |
 | en.wikipedia.org | the searchbox becomes a combobox once it holds text, so a locator by role stops finding it | the wiki flow presses Enter where the typing left the focus |
 | quotes.toscrape.com | after a login POST, once, a navigation hit Firefox's "resend" dialog and the lane refused to navigate (`dialog_pending`) | not seen again; the suite answers an open dialog as an agent would |
 | any login | the recorder drops what is typed into a password field and saves nothing (by design) | login flows are written by hand with the password as a hidden param |
