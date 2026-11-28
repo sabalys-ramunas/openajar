@@ -164,6 +164,26 @@ def _shown_blocker(stood: Any) -> dict[str, Any] | None:
     return shown
 
 
+RECORDED = "Replays steps recorded in the browser."  # the recorder's own description: it says nothing of the intent
+INTENT_CHARS = 300
+
+
+def intent_of(title: str | None, description: str | None) -> str | None:
+    """A flow's title and description as one line, without the recorder's stock description; None when empty."""
+    parts = [" ".join(str(p).split()) for p in (title, description) if p and str(p).strip() != RECORDED]
+    text = ". ".join(p.rstrip(".") for p in parts if p)
+    return _clip(text, INTENT_CHARS) if text else None
+
+
+def with_intent(brief: dict[str, Any], intent: str | None) -> dict[str, Any]:
+    """The brief with `intent` (rescue_intent on): the author's words, labelled untrusted as page text is, because an
+    agent that saved the flow may have taken them from a page. A rescuer reads it to tell candidates apart; it adds
+    no fix kind and no element, and every check holds as before."""
+    if not intent:
+        return brief
+    return {**brief, "intent": intent, "untrusted": [*(brief.get("untrusted") or []), "intent"]}
+
+
 def finish(brief: dict[str, Any], *, tries_left: int, expires_at: str, mode: str) -> dict[str, Any]:
     """The brief as a waiting run shows it: with the tries left, the deadline and who is asked to fix it."""
     return capped({**brief, "tries_left": tries_left, "expires_at": expires_at, "rescuer": mode})

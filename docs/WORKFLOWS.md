@@ -1011,6 +1011,7 @@ The node's settings, in node.toml (`openajar config` shows them):
 | `rescue_minutes` | `15` | how long a run waits for a fix (1 to 1440) |
 | `rescue_accept` | `proven` | which repairs the node saves as a new version on its own (Repairs, below) |
 | `rescue_pay` | `false` | whether a flow that declares it pays or does what cannot be undone is rescued (below) |
+| `rescue_intent` | `false` | a prototype (docs/design/intent.md): a waiting run's brief also carries `intent`, the flow's title and description in its author's words, labelled untrusted, so a rescuer can tell which candidate does what the step did. It changes what a rescuer reads, never what a fix may do |
 
 **Flows that pay.** A flow whose declared effect is `pay` or `irreversible` is not rescued at or before its
 commit unless `rescue_pay = true` in node.toml: it fails as it did before rescue existed, and you fix the
