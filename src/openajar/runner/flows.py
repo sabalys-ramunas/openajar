@@ -240,6 +240,24 @@ class FlowService:
         self.store.stage_flow(fv)
         return fv
 
+    def stage_draft(self, definition: dict[str, Any] | FlowDefinition, *,
+                    by: Principal | dict[str, Any] | str | None = None) -> FlowVersion:
+        """A plain flow's version with no head, for flow_record_stop's test run (runner.record_test): a run that
+        pins it reads it, and no tool, schedule or list reaches it. Saving the same content later makes it the
+        head. A connector's is `stage`."""
+        defn = self.parse(definition)
+        if is_connector_id(defn.id):
+            raise PolicyDenied(CONNECTOR_RESERVED)
+        version = defn.content_hash()
+        existing = self.store.get_flow(defn.id, version)
+        if existing is not None:
+            return existing
+        saved_by = _saved_by(by)
+        fv = FlowVersion(definition=defn, version=version, created_at=self.clock.now(),
+                         created_by=(saved_by or {}).get("id"), saved_by=saved_by)
+        self.store.stage_flow(fv)
+        return fv
+
     def get(self, flow_id: str, version: str | None = None) -> FlowVersion:
         fv = self.store.get_flow(flow_id, version)
         if fv is None:

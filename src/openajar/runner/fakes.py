@@ -486,7 +486,11 @@ class FakeDriver:
         # node's snapshot writes them: the rescue's element checks read both
         flags = "".join(f" [{k}]" for k in ("disabled",) if k in el.attrs) + \
             (f" [box={el.attrs['box']}]" if el.attrs.get("box") else "")
-        lines.append(f"{'  ' * depth}- {el.role}{name}{flags} [ref={ref}]{text}{':' if el.children and not text else ''}")
+        href = el.attrs.get("href") if el.role == "link" else None
+        tail = ":" if (el.children or href) and not text else ""
+        lines.append(f"{'  ' * depth}- {el.role}{name}{flags} [ref={ref}]{text}{tail}")
+        if href:  # a link's address, as the browser's outline writes it
+            lines.append(f"{'  ' * (depth + 1)}- /url: {href}")
         for child in el.children:
             self._outline_lines(child, depth + 1, lines)
 

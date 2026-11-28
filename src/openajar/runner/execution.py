@@ -87,6 +87,7 @@ class Outcome:
     hold_reason: str | None = None  # hold the lane for a human (wrong account): the hold's reason
     signal: Signal | None = None  # report this to the lane, as a page's signal is: it rests or holds the lane
     output: dict[str, Any] | None = None  # a connector run's typed result (Run.output)
+    lessons: list[dict[str, Any]] | None = None  # runner.extracting: list fixes the node made, for the run's patch
     paced: dict[str, Any] | None = None  # a defer for the lane's posting pace: rule, next_at, moved_to (AUD-13)
     # "rescue" (openajar.runner.rescue.stop): the run may wait at the step for a fix. `fallback` is the outcome
     # it gets when it does not (rescue off, none left, retries first): exactly what it got before rescue existed
@@ -227,6 +228,10 @@ class ExecState:
     added_ints: frozenset[int] = frozenset()
     replay_until: str | None = None
     base_publishes: bool = True  # the flow version the run pinned may publish (rescue.element_checks `raise`)
+    # runner.extracting: what this run learned about a list (a shape, a longer wait), as patch operations with the
+    # failure each one answered, and the shapes learned per extract step (static path), used for the rest of the run
+    lessons: list[dict[str, Any]] = field(default_factory=list)
+    learned: dict[str, Any] = field(default_factory=dict)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

@@ -220,6 +220,10 @@ async def _start_flow(ctx: ToolContext, runner: Any, flows: Any, fv: FlowVersion
         run = await runner.wait(run.id, min(float(wait_seconds), MAX_WAIT_S))
     show_steps = run.terminal and run.status != RunStatus.SUCCEEDED_VERIFIED
     out = runner.describe(run, steps=show_steps)
+    if run.output is not None:  # what a flow read from a page: the caller is labelled as for a snapshot of it
+        from openajar.runner.connectors.taint import label_context
+
+        label_context(ctx, run.output, source=f"flow_run:{run.id}")
     if run.status == RunStatus.WAITING_RESCUE:
         out["message"] = RESCUE_WORDS
     elif not run.terminal:
@@ -406,10 +410,12 @@ async def flow_record_start(ctx: ToolContext, *, on: str) -> dict:
 
 async def flow_record_stop(ctx: ToolContext, *, on: str, name: str | None = None, effect: str | None = None,
                            title: str | None = None, save: bool = True, purpose: str | None = None,
-                           steps: list[str] | None = None) -> dict:
+                           steps: list[str] | None = None, params: dict | None = None,
+                           test: bool | None = None) -> dict:
     """Stop recording in a browser and turn the actions into a draft flow. Give `purpose` and
     `steps` in your own words, so a rescue can tell what each step is for when the page changes.
-    Saved as a new version unless save is false. Review the notes and warnings before running it.
+    `params` makes literals you used into inputs: {"category": "World", "count": 5}. A flow that only
+    reads and returns lists (flow_record_list) runs once first and is saved only if its data passes.
 
     Args:
         name: The flow id (default '<workspace>.<browser>.draft-<time>').
@@ -419,7 +425,11 @@ async def flow_record_stop(ctx: ToolContext, *, on: str, name: str | None = None
         purpose: What the flow is for, in one short sentence (at most 200 characters).
         steps: One short phrase per browser_navigate and browser_act you made, in order ("open the email
             settings", "turn off marketing emails"), at most 60 characters each.
+        params: Inputs from what you typed or chose: {"category": "World"}; a number sets how many items.
+        test: Run it once before saving (default: yes for a flow that reads lists).
     """
+    if params is not None and not isinstance(params, dict):
+        raise InvalidRequest('params is an object: {"category": "World", "count": 5}')
     await ctx.authorize(Effect.DRAFT, lane_id=on, summary=f"Save the recording from {on} as a draft flow")
     flows = _flows(ctx)
     rec = flows.recorder.stop(on)
@@ -427,8 +437,14 @@ async def flow_record_stop(ctx: ToolContext, *, on: str, name: str | None = None
     if not events:
         events = await _pull_trace_events(ctx, on, rec["started_at"])
     draft, notes, problem = flows.recorder.build_checked(events, lane=on, flow_id=name, effect=effect, title=title,
-                                                         started_at=rec["started_at"], purpose=purpose, steps=steps)
+                                                         started_at=rec["started_at"], purpose=purpose, steps=steps,
+                                                         params=params)
+    from openajar.runner.recordlists import suggest
+
     out: dict[str, Any] = {"definition": draft, "notes": notes, "events": len(events)}
+    hints = suggest(draft) if not params else []
+    if hints:
+        out["suggested_params"] = hints
     if problem is not None:  # a flow that lost what it records is never saved (QA-2 #15)
         out["saved"] = False
         out["problem"] = problem
@@ -442,6 +458,15 @@ async def flow_record_stop(ctx: ToolContext, *, on: str, name: str | None = None
     out["warnings"] = lint(defn)
     if save:
         check_replace(ctx, defn.id)
+        if test is not False and defn.outputs and defn.effective_effect(owner_saved=False)[0] == Effect.READ:
+            from openajar.runner.record_test import test_run
+
+            out["test"] = await test_run(ctx, defn, by=saver(ctx))
+            if not out["test"].get("passed"):
+                out["saved"] = False
+                out["problem"] = ("the test run did not return data that passes the flow's checks, so it was not "
+                                  "saved: see test, then record again or fix the draft with flow_save")
+                return out
         fv, _ = flows.save(defn, by=saver(ctx))
         out.update(saved=True, id=fv.id, version=fv.version, tool=flows.tool_names().get(fv.id),
                    effect=str(fv.effect))
@@ -491,6 +516,7 @@ def tool_specs(runtime: Any) -> list[ToolSpec]:
     if runtime is not None and runtime.get("flows") is not None:
         specs += flow_tool_specs(runtime, taken={s.name for s in specs})
     from openajar.runner.probe import tool_specs as probe_specs
+    from openajar.runner.record_tools import tool_specs as record_specs
     from openajar.runner.rescue.tools import tool_specs as rescue_specs
     from openajar.runner.trail import tool_specs as trail_specs
 
@@ -498,6 +524,7 @@ def tool_specs(runtime: Any) -> list[ToolSpec]:
     specs += trail_specs(runtime)
 
     specs += probe_specs(runtime)
+    specs += record_specs(runtime)
     from openajar.runner.connectors.tools import tool_specs as connector_specs
 
     specs += connector_specs(runtime, taken={s.name for s in specs})

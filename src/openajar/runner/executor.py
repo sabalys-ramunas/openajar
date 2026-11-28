@@ -86,6 +86,7 @@ from openajar.runner.execution import (
     match_for,
     public_readback,
 )
+from openajar.runner.extracting import ExtractingMixin
 from openajar.runner.flows import FlowService
 from openajar.runner.inputs import InputsMixin
 from openajar.runner.interruptions import InterruptionsMixin, journal_step
@@ -116,7 +117,7 @@ from openajar.runner.util import Clock, clip, url_problem
 log = logging.getLogger("openajar.runner")
 
 
-class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
+class FlowExecutor(InterruptionsMixin, AlternatesMixin, ExtractingMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
                    RescueGoesOnMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
@@ -507,7 +508,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         if t == "preflight":
             return {"url": await d.current_url(), "preflight": await self._preflight(step, state)}
         if t == "extract":
-            return await self._extract(step, state)
+            return await self._extract(step, state, path)
         if t == "read_json":
             return await self._read_json(step, path, state, control)
         if t == "for_each":
@@ -722,10 +723,20 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                     "code": "output_contract_violation", "problems": state.scrub(problems[:10]),
                     "message": ("the run's result does not match the connector's output contract (the site may "
                                 f"have changed shape): {state.scrub('; '.join(problems[:5]))}")})
+        elif state.flow.outputs:
+            from openajar.runner.flowoutput import plain_output
+
+            output, problems = plain_output(state, self.clock.now().isoformat())
+            if problems:
+                return Outcome("finish", self._final_status(state), proof=proof, lessons=state.lessons or None,
+                               error={"code": "output_contract_violation", "message": problems[0]})
         outcome = self._verdict(state, proof)
-        if output is not None and not state.readbacks and not state.acted and not state.writes_done:
+        outcome.lessons = state.lessons or None
+        plain_proof = output is not None and state.flow.connector is None and bool(output.get("checked"))
+        if output is not None and not state.readbacks and not state.acted and not state.writes_done and (
+                state.flow.connector is not None or plain_proof):
             # a read operation: the typed output, read from the page and checked against the
-            # contract, is the proof
+            # contract (a plain flow: every list it returns passed its checks), is the proof
             outcome.status, outcome.reason = RunStatus.SUCCEEDED_VERIFIED, None
         if state.meta.get("signed_out") and outcome.status == RunStatus.SUCCEEDED_VERIFIED:
             proof["public"] = await self._signed_out(state)
@@ -764,6 +775,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         """What a failed step ends in; a failure a rescue can answer (rescue.stop.rescuable) also offers to
         wait at the step, with what it would have ended in as the fallback."""
         outcome = await self._settled_outcome(f, state)
+        outcome.lessons = state.lessons or None  # what the run learned before it failed: kept as a repair
         if self.rescue_gate is None or not rescue_stop.rescuable(f, state, outcome) or not self.rescue_gate(state.run):
             return outcome
         return await rescue_stop.offer(f, state, outcome)

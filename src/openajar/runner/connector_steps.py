@@ -1,5 +1,5 @@
 """The connector steps of a flow execution (docs/design/connectors.md 4.5): assert_identity, the
-preflight, extract, read_json and for_each items.
+preflight, read_json and for_each items. Extract is runner.extracting.
 """
 
 from __future__ import annotations
@@ -35,11 +35,9 @@ from openajar.runner.readvalues import (
     on_site,
     output_labels,
     picked_by_caller,
-    typed_value,
 )
 from openajar.runner.steps import (
     ExtractField,
-    ExtractStep,
     ForEachStep,
     IdentityCheck,
     NavigateStep,
@@ -144,45 +142,6 @@ class ConnectorStepsMixin:
                                 "expected": c.equals, "found": st.count})
         return results
 
-    async def _extract(self, step: ExtractStep, state: ExecState) -> dict[str, Any]:
-        d = state.driver
-        fn = getattr(d, "extract_items", None)
-        if fn is None:
-            raise StepFailure("unsupported", "this node's flow driver cannot extract records", acted=False)
-        loc = self._loc(step.items, state)
-        fields = {name: f.model_copy(update={"locator": self._loc(f.locator, state)}) if f.locator else f
-                  for name, f in step.fields.items()}
-        pick = {"pick": step.pick} if step.pick else {}  # a driver from before `pick` still reads a plain extract
-        rows, total = await guarded(fn(loc, fields, step.max_items, **pick), "find", loc)
-        url = await d.current_url()
-        items: list[dict[str, Any]] = []
-        problems: list[str] = []
-        clipped = total > step.max_items or len(rows) > step.max_items
-        for k, row in enumerate(rows[: step.max_items]):
-            rec: dict[str, Any] = {}
-            for name, f in step.fields.items():
-                value, cut, problem = typed_value(row.get(name), f, url)
-                if problem:
-                    problems.append(f"item {k} {name}: {problem}")
-                clipped = clipped or cut
-                rec[name] = value
-            if step.drop_empty and all(v is None for v in rec.values()):
-                total -= 1
-                continue
-            items.append(rec)
-        if problems:
-            raise StepFailure("output_contract_violation", "extracted values do not match the connector's types (the "
-                              f"site may have changed shape): {'; '.join(problems[:5])}", acted=False, locator=loc,
-                              found=problems[:10])
-        saved = {"items": items, "count": len(items), "total": total, "truncated": clipped}
-        labels = {"untrusted": sorted(n for n, f in step.fields.items() if f.untrusted),
-                  "private": sorted(n for n, f in step.fields.items() if f.private)}
-        out: dict[str, Any] = {"url": url, "extracted": len(items), "total": total,
-                               "vars": {step.save_as: saved}, "labels": {step.save_as: labels}}
-        if clipped:
-            out["truncated_vars"] = [step.save_as]
-        return out
-
     def _watch(self, steps: list[Any], i: int, prefix: str, state: ExecState) -> None:
         """Before a navigate loads, start listening for each read_json that watches it."""
         if not isinstance(steps[i], NavigateStep):
@@ -250,7 +209,13 @@ class ConnectorStepsMixin:
         items = value.get("items") if isinstance(value, dict) and "items" in value else value
         if not isinstance(items, list):
             raise StepFailure("invalid", f"for_each over {step.over!r}: it holds no list", acted=False)
-        return items[: step.max_items]
+        most = step.max_items
+        if step.count is not None:  # the run's own number, never more than the flow allows
+            wanted = state.scope.get(step.count)
+            if isinstance(wanted, bool) or not isinstance(wanted, int):
+                raise StepFailure("missing_param", f"param {step.count!r} is not a whole number", acted=False)
+            most = max(0, min(wanted, most))
+        return items[:most]
 
     async def _discard(self, state: ExecState) -> str | None:
         """Run the connector's discard steps (close the composer without saving), best effort.

@@ -106,6 +106,9 @@ class FlowDefinition(StrictModel):
     # beyond the steps (outputs, readback, commit, pace, signals); hashed with everything else
     connector: dict[str, Any] | None = None
     operation: OperationBlock | None = None  # what it says about itself for workflows
+    # what a plain flow's run returns (runner.flowoutput): output name -> the save_as of an extract step. Only
+    # declared fields leave, each labelled for the taint rules; a connector says this in its own metadata
+    outputs: dict[str, str] | None = None
 
 
     def iter_steps(self) -> Any:
@@ -214,6 +217,7 @@ class FlowDefinition(StrictModel):
         if self.connector is None and any(s.type == "read_json" for _, s in iter_steps(self.steps)):
             raise ValueError("read_json belongs to a connector or a site API, which have a domain, an output "
                              "contract and labels: a plain flow has none of these")
+        _check_outputs(self)
         return self
 
     @property
@@ -293,6 +297,29 @@ def _check_references(steps: list[Any], declared: set[str], *, what: str = "step
                 raise ValueError(f"interruption {interruption.name!r}: ${{{root}}} is not a declared param")
 
 
+def _check_outputs(d: FlowDefinition) -> None:
+    """A plain flow's outputs each name an extract step's save_as (the records, with their labels), and a
+    for_each's count names an integer param."""
+    props = d.params.get("properties", {})
+    for _, step in iter_steps(d.steps):
+        if isinstance(step, ForEachStep) and step.count is not None:
+            prop = props.get(step.count)
+            if not isinstance(prop, dict) or prop.get("type") != "integer":
+                raise ValueError(f"for_each count {step.count!r} is not a declared integer param")
+    if not d.outputs:
+        d.outputs = None  # an empty map is no map: the canonical form stays the same
+        return
+    if d.connector is not None:
+        raise ValueError("a connector's outputs are in its own metadata, not in outputs")
+    extracts = {s.save_as for _, s in iter_steps(d.steps) if s.type == "extract"}
+    for name, saved in d.outputs.items():
+        if not PARAM_NAME_RE.match(name):
+            raise ValueError(f"output name {name!r} must be lowercase_with_underscores")
+        if saved not in extracts:
+            raise ValueError(f"output {name!r} names {saved!r}, which no extract step saves: an output is the "
+                             "records an extract read")
+
+
 def _step_strings(step: Any) -> list[str]:
     out: list[str] = []
     for key in ("url", "text", "option", "key", "expect"):
@@ -302,7 +329,7 @@ def _step_strings(step: Any) -> list[str]:
     loc = getattr(step, "locator", None)
     if loc is not None:
         out += loc.strings()
-    for alt in getattr(step, "alternates", None) or []:
+    for alt in (getattr(step, "alternates", None) or []) if not isinstance(step, ExtractStep) else []:
         out += alt.strings()
     rb = getattr(step, "readback", None)
     if rb is not None:
@@ -323,6 +350,12 @@ def _step_strings(step: Any) -> list[str]:
         out += step.items.strings()
         for f in step.fields.values():
             out += f.locator.strings() if f.locator else []
+        for shape in step.alternates or []:
+            out += shape.items.strings()
+            for sf in shape.fields.values():
+                out += sf.locator.strings() if sf.locator else []
+        if step.more is not None and step.more.next is not None:
+            out += step.more.next.strings()
     return out
 
 

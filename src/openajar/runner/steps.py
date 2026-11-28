@@ -31,6 +31,13 @@ from pydantic import (
 
 from openajar.core.locator import ATTR_NAME_RE, REF_MESSAGE, Condition, Locator, StrictModel, check_regex
 from openajar.core.models import Effect
+from openajar.runner.listshape import (
+    MAX_EXTRACT_WAIT_MS,
+    MAX_LIST_ALTERNATES,
+    ListMore,
+    ListShape,
+    check_shape,
+)
 from openajar.runner.names import PARAM_NAME_RE
 from openajar.runner.urlpattern import JSON_PATH_RE, JSON_ROOT, names_secret, url_pattern
 
@@ -381,7 +388,9 @@ class ExtractField(StrictModel):
     Checked by the executor: `pattern` (a search; anchor it), `format` (date-time, uri,
     integer, number), `host` (a URL inside it, else dropped), `max_chars` (clipped, the run
     reports `truncated`). `capture` (a regex with one group) keeps that group of the value, and
-    no match means no value. `untrusted` and `private` label the field for the taint rules."""
+    no match means no value. `untrusted` and `private` label the field for the taint rules.
+    `required`: a record with no value here fails the step's checks (runner.extracting), so a field
+    that moved or came back empty is noticed instead of returned as null."""
 
     locator: Locator | None = None
     attr: str | None = Field(default=None, pattern=ATTR_NAME_RE)
@@ -393,6 +402,7 @@ class ExtractField(StrictModel):
     max_chars: int | None = Field(default=None, ge=1, le=20_000)
     untrusted: bool = False
     private: bool = False
+    required: bool | None = None  # None, not False, so a flow without it keeps its version
 
     @model_validator(mode="after")
     def _check(self) -> ExtractField:
@@ -414,7 +424,12 @@ class ExtractStep(_StepBase):
     `pick` narrows the matches: `outermost` drops a match inside another (a reply inside a post);
     `card` makes each match stand for the widest element around it holding no other match, for
     cards of plain boxes no role can name. `drop_empty` skips a record with no value at all (a
-    table's header row)."""
+    table's header row).
+
+    The checks (runner.extracting): `min_items` (fewer records fail), a field's `required`, and its
+    `pattern` and `format`. With `timeout_ms` the page is read again until they pass or the time is up (a
+    list a script renders late). `alternates` are other shapes of the list (runner.listshape), tried in
+    order when the records fail the checks; a list fix adds one. `more` reads past the first screen."""
 
     type: Literal["extract"] = "extract"
     save_as: str
@@ -423,13 +438,31 @@ class ExtractStep(_StepBase):
     fields: dict[str, ExtractField] = Field(min_length=1, max_length=30)
     pick: Literal["outermost", "card"] | None = None
     drop_empty: bool | None = None
+    min_items: int | None = Field(default=None, ge=0, le=500)
+    timeout_ms: int | None = Field(default=None, ge=0, le=MAX_EXTRACT_WAIT_MS)
+    alternates: list[ListShape] | None = Field(default=None, max_length=MAX_LIST_ALTERNATES)
+    more: ListMore | None = None
 
     @model_validator(mode="after")
     def _names(self) -> ExtractStep:
         for name in self.fields:
             if not PARAM_NAME_RE.match(name):
                 raise ValueError(f"field name {name!r} must be lowercase_with_underscores")
+        if self.min_items is not None and self.min_items > self.max_items:
+            raise ValueError(f"min_items ({self.min_items}) is more than max_items ({self.max_items})")
+        if not self.alternates:
+            self.alternates = None  # an empty list is no list: the canonical form stays the same
+            return self
+        names = set(self.fields)
+        for i, shape in enumerate(self.alternates):
+            check_shape(shape, names, f"extract alternate {i}")
         return self
+
+    @property
+    def checked(self) -> bool:
+        """Does a record have to be something? At least one record, and a field that must be there: then
+        records that pass are this read's proof (runner.extracting), and a list fix may be proven by them."""
+        return bool(self.min_items) and any(f.required for f in self.fields.values())
 
 
 def _json_path(path: str, what: str) -> None:
@@ -496,17 +529,21 @@ class ForEachStep(_StepBase):
     saved list), at most `max_items` times; the item is `${vars.<as>}`. No input step may sit
     inside, at any depth. A value saved inside is collected over the iterations: an
     extract's items are appended, any other saved value becomes a list with one entry per
-    iteration."""
+    iteration. `count` names an integer param that takes fewer items in a run (never more than max_items)."""
 
     model_config = ConfigDict(extra="forbid", validate_by_name=True, validate_by_alias=True)
     type: Literal["for_each"] = "for_each"
     over: str
     as_: str = Field(alias="as")
     max_items: int = Field(ge=1, le=200)
+    # an integer param that says how many items this run takes (at most max_items): "the 5 newest"
+    count: str | None = None
     steps: list[Step] = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def _read_only(self) -> ForEachStep:
+        if self.count is not None and not PARAM_NAME_RE.match(self.count):
+            raise ValueError(f"for_each count {self.count!r} names a param: lowercase_with_underscores")
         for name in (self.over, self.as_):
             if not PARAM_NAME_RE.match(name):
                 raise ValueError(f"for_each over/as {name!r} must be lowercase_with_underscores")
