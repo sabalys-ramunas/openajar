@@ -397,20 +397,24 @@ async def lane_worker(args: argparse.Namespace, queue: asyncio.Queue, results: l
             if item is None:
                 return
             task, model, cap = item
-            if node is None:
-                node = LaneNode(name=f"openajar-agenttasks-{n}-{int(time.time())}")
-                await asyncio.to_thread(node.__enter__)
             where = out / model / task.id
             where.mkdir(parents=True, exist_ok=True)
             print(f"  [{n}] {model}: {task.id} ...", flush=True)
-            port = free_port()
-            try:
-                async with McpProxy(node.mcp_url, port, Recorder()) as proxy:
-                    r = await run_lane_task(args, task, model, node, proxy, where, cap)
-            except Exception as e:  # noqa: BLE001 - one task's harness failure is a result, said, never hidden
-                await asyncio.to_thread(node.stop_task)
-                r = {"task": task.id, "use_case": task.use_case, "model": model, "done": False, "checks": [],
-                     "errors": [f"the harness: {type(e).__name__}: {str(e)[:600]}"], "harness_error": True}
+            for attempt in (1, 2):   # a harness failure (the machine, Docker) is retried once on a new lane node
+                if node is None:
+                    node = LaneNode(name=f"openajar-agenttasks-{n}-{int(time.time())}")
+                    await asyncio.to_thread(node.__enter__)
+                try:
+                    async with McpProxy(node.mcp_url, free_port(), Recorder()) as proxy:
+                        r = await run_lane_task(args, task, model, node, proxy, where, cap)
+                    break
+                except Exception as e:  # noqa: BLE001 - one task's harness failure is a result, said, never hidden
+                    r = {"task": task.id, "use_case": task.use_case, "model": model, "done": False, "checks": [],
+                         "errors": [f"the harness: {type(e).__name__}: {str(e)[:900]}"], "harness_error": True,
+                         "attempt": attempt}
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(node.__exit__)
+                    node = None
             record(r, results, out)
     finally:
         if node is not None:
@@ -436,12 +440,17 @@ def line_of(r: dict[str, Any]) -> str:
 async def run_matrix(args: argparse.Namespace, tasks: list[AgentTask], out: Path) -> list[dict[str, Any]]:
     cfg = owner.load()
     results: list[dict[str, Any]] = []
+    if args.resume and (out / "results.json").exists():   # keep what ran, run what did not (or the harness broke)
+        results = [r for r in json.loads((out / "results.json").read_text())["results"] if not r.get("harness_error")
+                   and not str(r.get("skipped", "")).startswith("over the budget")]
+    have = {(r["task"], r["model"]) for r in results}
     runnable: list[AgentTask] = []
     for t in tasks:
         reason = skip_reason(t, args, cfg)
         if reason:
             for m in args.models:
-                record({"task": t.id, "use_case": t.use_case, "model": m, "skipped": reason}, results, out)
+                if (t.id, m) not in have:
+                    record({"task": t.id, "use_case": t.use_case, "model": m, "skipped": reason}, results, out)
         else:
             runnable.append(t)
     lanes = [t for t in runnable if t.node in ("lanes", "public")]
@@ -449,8 +458,9 @@ async def run_matrix(args: argparse.Namespace, tasks: list[AgentTask], out: Path
     cheap = [m for m in args.models if m != "claude-opus-5-5"]
     per_session = args.budget_usd / max(1, sum(len(t.prompts) for t in runnable) * len(args.models))
     cap = max(0.5, round(per_session * 4, 2))   # one session's hard cap: never the whole budget on one
-    await run_round(args, [(t, m, cap) for m in cheap for t in lanes], [(t, m, cap) for m in cheap for t in envs],
-                    results, out)
+    todo = [(t, m) for m in cheap for t in [*lanes, *envs] if (t.id, m) not in have]
+    await run_round(args, [(t, m, cap) for t, m in todo if t.node != "env"],
+                    [(t, m, cap) for t, m in todo if t.node == "env"], results, out)
     if "claude-opus-5-5" in args.models:
         done = [r for r in results if not r.get("skipped")]
         chosen = opus_share(done, args.budget_usd, runnable) if not args.all_opus else runnable
@@ -460,6 +470,7 @@ async def run_matrix(args: argparse.Namespace, tasks: list[AgentTask], out: Path
             if t not in chosen:
                 record({"task": t.id, "use_case": t.use_case, "model": "claude-opus-5-5",
                         "skipped": "over the budget (--budget-usd)"}, results, out)
+        chosen = [t for t in chosen if (t.id, "claude-opus-5-5") not in have]
         await run_round(args, [(t, "claude-opus-5-5", cap) for t in chosen if t.node != "env"],
                         [(t, "claude-opus-5-5", cap) for t in chosen if t.node == "env"], results, out)
     return results
@@ -536,6 +547,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--host-shell", action="store_true")
     p.add_argument("--env-port", type=int, default=7487)
     p.add_argument("--out", type=Path)
+    p.add_argument("--resume", action="store_true", help="keep --out's results.json and run only what it lacks")
     p.add_argument("--failures", type=Path, help="report: write each failure's transcript moments here")
     return p.parse_args(argv)
 
