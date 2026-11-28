@@ -19,7 +19,7 @@ everyday_params_undescribed = 0      # their arguments with no description: only
 # composer flow read 104 tokens, its brief 195, the rescue 868 in 2 calls, no screenshot.
 [rescue]
 author_read_tokens = 160             # tool output read while authoring one flow (104 today)
-brief_tokens = 260                   # the rescue brief (195 today; the plan's target is under 600)
-rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (868 today)
+brief_tokens = 260                   # the rescue brief (256 today: round 2's 195, round 3's `acted`, round 4's `checks`; the plan's target is under 600)
+rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (795 today)
 rescuer_calls = 3                    # the rescuer's tool calls (2 today)
 screenshots = 0                      # nothing in authoring, rescue or debugging may need one
