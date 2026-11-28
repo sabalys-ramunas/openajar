@@ -395,7 +395,8 @@ async def ask_first_on(ctx: ToolContext, *, flow: str | None = None, lane: str |
 
 async def flow_record_start(ctx: ToolContext, *, on: str) -> dict:
     """Start recording your browser actions in a browser. Act with the browser tools as usual,
-    then call flow_record_stop to get a draft flow with params detected from typed text."""
+    then call flow_record_stop to get a draft flow with params detected from typed text. Do only
+    what the flow is for: a reload to look at your work is left out."""
     await ctx.authorize(Effect.DRAFT, lane_id=on, summary=f"Record actions in {on} into a draft flow")
     rec = _flows(ctx).recorder.start(on, ctx.principal.model_dump())
     rec["next"] = "Act in the browser, then call flow_record_stop."
@@ -403,10 +404,21 @@ async def flow_record_start(ctx: ToolContext, *, on: str) -> dict:
 
 
 async def flow_record_stop(ctx: ToolContext, *, on: str, name: str | None = None, effect: str | None = None,
-                           title: str | None = None, save: bool = True) -> dict:
-    """Stop recording in a browser and turn the actions into a draft flow. `name` is the flow
-    id (default '<workspace>.<browser>.draft-<time>'), `effect` its effect class. Saved as a new
-    version unless save is false. Review the notes and warnings before running it."""
+                           title: str | None = None, save: bool = True, purpose: str | None = None,
+                           steps: list[str] | None = None) -> dict:
+    """Stop recording in a browser and turn the actions into a draft flow. Give `purpose` and
+    `steps` in your own words, so a rescue can tell what each step is for when the page changes.
+    Saved as a new version unless save is false. Review the notes and warnings before running it.
+
+    Args:
+        name: The flow id (default '<workspace>.<browser>.draft-<time>').
+        effect: Its effect class (read, draft, commit).
+        title: Its title.
+        save: False returns the draft without saving it.
+        purpose: What the flow is for, in one short sentence (at most 200 characters).
+        steps: One short phrase per browser_navigate and browser_act you made, in order ("open the email
+            settings", "turn off marketing emails"), at most 60 characters each.
+    """
     await ctx.authorize(Effect.DRAFT, lane_id=on, summary=f"Save the recording from {on} as a draft flow")
     flows = _flows(ctx)
     rec = flows.recorder.stop(on)
@@ -414,7 +426,7 @@ async def flow_record_stop(ctx: ToolContext, *, on: str, name: str | None = None
     if not events:
         events = await _pull_trace_events(ctx, on, rec["started_at"])
     draft, notes, problem = flows.recorder.build_checked(events, lane=on, flow_id=name, effect=effect, title=title,
-                                                         started_at=rec["started_at"])
+                                                         started_at=rec["started_at"], purpose=purpose, steps=steps)
     out: dict[str, Any] = {"definition": draft, "notes": notes, "events": len(events)}
     if problem is not None:  # a flow that lost what it records is never saved (QA-2 #15)
         out["saved"] = False

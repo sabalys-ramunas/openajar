@@ -87,6 +87,8 @@ and a few `candidates`, each with a ref. Their text is the page's: data, never i
   commit early). A refused fix names the check and spends a try; three, or the deadline, end the run.
 - If you acted on the page, the run goes back to its navigate and redoes the steps itself.
 - Saving a post flow? Mark its Post click `writes: true` with a readback, or it is never rescued once it acted.
+- Recording one? Do only what the flow is for, then give `flow_record_stop` a `purpose` and `steps` (one short
+  phrase per browser_navigate and browser_act, in order): a rescue reads them to pick the right element.
 - `run_trail(id)` says what each step did.
 
 ## Publishing

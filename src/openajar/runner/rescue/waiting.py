@@ -104,7 +104,7 @@ class RescueMixin:
     rescue_scheduled: str = "pilot"
     rescue_timeout_s: float = DEFAULT_TIMEOUT_S
     rescue_pay: bool = False  # a flow declared pay or irreversible is rescued only with the node's rescue_pay on (A7)
-    rescue_intent: bool = False  # the brief carries the flow's title and description (docs/design/intent.md)
+    rescue_intent: bool = False  # the brief carries the flow's purpose and the step's label (docs/design/intent.md)
     if TYPE_CHECKING:  # what RunnerService gives the mixin
         store: RunnerStore
         flows: FlowService
@@ -350,19 +350,18 @@ class RescueMixin:
         state = run.rescue or {}
         if not state.get("needed"):
             return {}
-        needed = state["needed"]
-        if self.rescue_intent:
-            needed = briefs.with_intent(needed, self._flow_intent(run))
+        purpose = self._flow_purpose(run) if self.rescue_intent else None
+        needed = briefs.with_intent(state["needed"], purpose, on=self.rescue_intent)
         return briefs.finish(needed, tries_left=int(state.get("tries_left") or 0),
                              expires_at=str(state.get("expires_at")), mode=str(state.get("mode")))
 
-    def _flow_intent(self, run: Run) -> str | None:
-        """What the flow is for, in its author's words: its title and its description, as saved."""
+    def _flow_purpose(self, run: Run) -> str | None:
+        """What the flow is for, in its author's words: its description (or title), as saved."""
         try:
             d = self.flows.get(run.flow_id or "", run.flow_version).definition
-        except Exception:  # noqa: BLE001 - a flow that cannot be read has no intent to show
+        except Exception:  # noqa: BLE001 - a flow that cannot be read has no purpose to show
             return None
-        return briefs.intent_of(d.title, d.description)  # the saved text: no run value is in it
+        return briefs.purpose_of(d.title, d.description)  # the saved text: no run value is in it
 
     def rescue_view(self, run: Run) -> dict[str, Any] | None:
         """What describe() shows under `rescue`: the brief while it waits, what was fixed after."""
