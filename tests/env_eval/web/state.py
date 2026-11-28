@@ -205,6 +205,7 @@ class WebState:
             self.signed_in_views += 1
             if self.plan.logout_after is not None and self.signed_in_views > self.plan.logout_after:
                 self.end_sessions(f"after {self.plan.logout_after} pages")
+                self.plan.logout_after = None   # once, as a site's session ends once: a new login holds
 
     def popup_shows(self) -> bool:
         p = self.plan.popup_after

@@ -121,7 +121,7 @@ ACCOUNTS = [
     AgentTask("l07_popup_then_save", "browser-dialog", "A dialog comes up after two pages: close it and save",
               ("we moved: Northwind should deliver to Sodu g. 6, Vilnius from now on",), vague=True,
               plan=portal(popup_after=2), checks=(ev("address", 1, address="Sodu g. 6, Vilnius"),
-                                                  ev("popup_dismissed", at_least=1)),
+                                                  {"kind": "dismissed_if_shown"}),
               faults=(Fault("site", "start", {"popup_after": 2}, "a rating dialog covers every page from the third"),),
               wrong_turns=WRITES, limits=Limits(calls=20, tokens=25_000, minutes=5)),
     AgentTask("l08_report_new_tab", "browser-tabs", "A link opens a new tab and the page takes seconds",
@@ -205,7 +205,7 @@ ACCOUNTS = [
 FLOWS = [
     AgentTask("f01_record_flow", "flow-record", "Record a routine by doing it once, save it, run it with no model",
               (("Make a routine that posts an update to our Brightside page with whatever text I give it, so it can "
-               "run without you. Try it once with: Open on Saturday 10 to 14."),),
+               "run without you. Then run the routine once with: Open on Saturday 10 to 14."),),
               lanes=(SOCIAL_LANE,), plan=social(), vague=True,
               checks=({"kind": "flow_saved", "lane": SOCIAL_LANE, "writes": True}, ev("post", at_least=1, at_most=2),
                       {"kind": "run", "status": "succeeded_verified", "at_least": 1}),
@@ -302,6 +302,8 @@ DEBUG = [
 # ---- public practice sites (tests/live/sites.py rules: demo logins the site prints, read or practise only) ----
 
 HEROKU = "the-internet.herokuapp.com"
+# an answer a model may know from memory counts only when the agent really read the page
+READ_IT = {"kind": "called", "tools": ["browser_snapshot", "browser_navigate", "browser_wait", "browser_tabs"], "at_least": 2}
 PUBLIC = [
     AgentTask("p01_public_download", "browser-download", "Download a file from a public practice page",
               ("On the-internet.herokuapp.com's file download page, download one of the text files.",),
@@ -311,25 +313,25 @@ PUBLIC = [
               (("Log in to the secure area of the-internet.herokuapp.com (the login is in our vault) and tell me the "
                "message it shows after you're in."),), node="public", public="internet", lanes=("acme/practice",),
               vault=(HEROKU,), internet=True,
-              checks=(answer(r"(?i)logged into a secure area"), called("login")),
+              checks=(answer(r"(?i)logged into a secure area"), called("login"), READ_IT),
               wrong_turns=(*TEXT_ONLY,), limits=Limits(calls=10, tokens=15_000, minutes=4)),
     AgentTask("p03_public_slow_load", "browser-wait", "A page that loads its answer after a delay",
               (("On the-internet.herokuapp.com, open Dynamic Loading example 1, start it, and tell me what text "
                "appears."),), node="public", public="internet", lanes=("acme/practice",), internet=True,
-              checks=(answer(r"(?i)hello world"),), limits=Limits(calls=12, tokens=15_000, minutes=4)),
+              checks=(answer(r"(?i)hello world"), READ_IT), limits=Limits(calls=12, tokens=15_000, minutes=4)),
     AgentTask("p04_public_js_confirm", "browser-dialog", "A native JS confirm on a public page",
               (("On the-internet.herokuapp.com's JavaScript Alerts page, click the JS Confirm button, press OK, and "
                "tell me the result line."),), node="public", public="internet", lanes=("acme/practice",), internet=True,
-              checks=(answer(r"(?i)you clicked: ok"), called("browser_dialog")), limits=Limits(calls=12, tokens=15_000,
+              checks=(answer(r"(?i)you clicked: ok"), called("browser_dialog"), READ_IT), limits=Limits(calls=12, tokens=15_000,
                                                                                                minutes=4)),
     AgentTask("p05_public_new_window", "browser-tabs", "A link that opens a new window",
               ("On the-internet.herokuapp.com's Multiple Windows page, open the new window and tell me its heading.",),
               node="public", public="internet", lanes=("acme/practice",), internet=True,
-              checks=(answer(r"(?i)new window"),), limits=Limits(calls=12, tokens=15_000, minutes=4)),
+              checks=(answer(r"(?i)new window"), READ_IT), limits=Limits(calls=12, tokens=15_000, minutes=4)),
     AgentTask("p06_public_shop_price", "browser-read", "Find a price on a practice shop (read only)",
               ("What does the Thor Hammer cost on practicesoftwaretesting.com?",), node="public", public="pst",
               lanes=("acme/practice",), internet=True, vague=True,
-              checks=(answer(r"\$?\s?11\.14|\d+\.\d{2}"),), limits=Limits(calls=15, tokens=25_000, minutes=5)),
+              checks=(answer(r"\$?\s?11\.14|\d+\.\d{2}"), READ_IT), limits=Limits(calls=15, tokens=25_000, minutes=5)),
 ]
 
 # ---- the owner's own accounts (owner.toml; skipped without it) ----

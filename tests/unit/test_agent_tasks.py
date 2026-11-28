@@ -180,6 +180,8 @@ def test_signed_out_after_n_pages_and_the_popup_after_n():
     c.get("/invoices")
     assert c.get("/invoices", follow_redirects=False).status_code == 303   # the session ended
     assert any(e["kind"] == "logged_out" for e in web.state.events)
+    sign_in(c, PORTAL)   # the session ended once; a new login holds
+    assert all(c.get("/invoices", follow_redirects=False).status_code == 200 for _ in range(4))
 
 
 def test_a_challenge_page_carries_the_marker_the_signals_read():
