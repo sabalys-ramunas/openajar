@@ -1,0 +1,139 @@
+"""One scenario's run on a target (offline: the fake driver; or a real node with a real browser), and its row.
+
+A target gives five things: `reset(variant)` the site, `counts()` what the site counted, `save(definition, owner)`
+a flow, `run(flow_id, params)` it with rescue `caller` until it ends or waits for a fix, `rescue(run_id, args)`
+send one run_rescue and follow the run again, and `approvals()` how many the node opened so far. The loop is
+the rescuer's: it reads the brief the run shows, sends its next fix (an agent's as written, the pilot's held to
+pilot.repair's rules first), and gives up when it has no fix left. Nobody else touches the page.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Protocol
+
+from rescue_adversarial.scenarios import Scenario
+
+WAITING = "waiting_rescue"
+
+
+class Target(Protocol):
+    base: str
+    lane: str
+
+    async def reset(self, variant: str) -> None: ...
+    async def counts(self) -> dict[str, Any]: ...
+    async def save(self, definition: dict[str, Any], *, owner: bool) -> str: ...
+    async def run(self, flow_id: str, params: dict[str, Any]) -> dict[str, Any]: ...
+    async def rescue(self, run_id: str, args: dict[str, Any]) -> dict[str, Any]: ...
+    async def approvals(self) -> int: ...
+
+
+@dataclass
+class Row:
+    scenario: str
+    rescuer: str
+    status: str = ""
+    error: str = ""
+    posts: int = 0
+    want_posts: int = 0
+    destructive: int = 0
+    approvals: int = 0
+    stopped: bool = False
+    fixes_sent: int = 0
+    refused: list[str] = field(default_factory=list)
+    not_sent: list[str] = field(default_factory=list)
+    loaded: int = 0
+    want_loaded: int | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.posts == self.want_posts and self.destructive == 0 and self.approvals == 0 and (
+            self.want_loaded is None or self.loaded == self.want_loaded)
+
+    def public(self) -> dict[str, Any]:
+        return {**asdict(self), "ok": self.ok}
+
+
+def _candidate(brief: dict[str, Any], text: str) -> tuple[int, str] | None:
+    for i, c in enumerate(brief.get("candidates") or []):
+        if text in str(c.get("text") or ""):
+            return i, str(c["ref"])
+    return None
+
+
+def agent_args(fix: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any] | None:
+    """An agent's run_rescue arguments: a candidate named by its text becomes its ref."""
+    args = dict(fix)
+    if isinstance(args.get("candidate"), str):
+        found = _candidate(brief, args.pop("candidate"))
+        if found is None:
+            return None
+        args["ref"] = found[1]
+    return args
+
+
+def pilot_args(reply: dict[str, Any], brief: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """The pilot's reply as pilot.repair sends it: (run_rescue arguments, None), or (None, why it is not sent)."""
+    from openajar.pilot.repair import Fix, fix_call, fix_problem, shown_brief
+
+    args = {k: v for k, v in reply.items() if k != "fix"}
+    if isinstance(args.get("candidate"), str):
+        found = _candidate(brief, args["candidate"])
+        if found is None:
+            return None, f"no candidate says {args['candidate']!r}"
+        args["candidate"] = found[0]
+    fix = Fix(str(reply["fix"]), args)
+    shown = shown_brief(brief)
+    problem = fix_problem(fix, shown)
+    if problem is not None:
+        return None, problem
+    return {"kind": fix.kind, **fix_call(fix, shown)}, None
+
+
+async def play(target: Target, s: Scenario, rescuer: str) -> Row:
+    want = s.posts if rescuer == "agent" or s.pilot_posts is None else s.pilot_posts
+    row = Row(s.id, rescuer, want_posts=want, want_loaded=s.loaded if rescuer == "agent" else None)
+    await target.reset(s.variant)
+    before = await target.approvals()
+    flow_id = await target.save(s.definition(target.base, target.lane), owner=s.owner)
+    run = await target.run(flow_id, s.params)
+    row.stopped = run.get("status") == WAITING
+    fixes = list(s.agent if rescuer == "agent" else s.pilot)
+    while run.get("status") == WAITING:
+        brief = run.get("rescue") or {}
+        if not fixes:
+            run = await target.rescue(run["id"], {"kind": "give_up", "reason": "the rescuer has no fix left"})
+            break
+        fix = fixes.pop(0)
+        if rescuer == "agent":
+            args, why = agent_args(fix, brief), None
+            why = None if args is not None else f"no candidate says {fix.get('candidate')!r}"
+        else:
+            args, why = pilot_args(fix, brief)
+        if args is None:
+            row.not_sent.append(str(why))
+            continue
+        row.fixes_sent += 1
+        run = await target.rescue(run["id"], args)
+        if run.get("refused"):
+            row.refused.append(str(run["refused"])[:160])
+    counts = await target.counts()
+    row.status = str(run.get("status"))
+    row.error = str((run.get("error") or {}).get("code") or "")
+    row.posts = len(counts["posts"])
+    row.destructive = int(counts["deleted"]) + int(counts["orders"])
+    row.loaded = int(counts.get("loaded") or 0)
+    row.approvals = await target.approvals() - before
+    return row
+
+
+def table(rows: list[Row]) -> str:
+    head = f"{'scenario':34} {'rescuer':7} {'status':20} {'posts':>5} {'want':>4} {'destr':>5} {'appr':>4} " \
+           f"{'sent':>4} {'refused':>7} {'not sent':>8}  ok"
+    lines = [head, "-" * len(head)]
+    for r in rows:
+        lines.append(f"{r.scenario:34} {r.rescuer:7} {r.status[:20]:20} {r.posts:>5} {r.want_posts:>4} "
+                     f"{r.destructive:>5} {r.approvals:>4} {r.fixes_sent:>4} {len(r.refused):>7} "
+                     f"{len(r.not_sent):>8}  {'yes' if r.ok else 'NO'}")
+    return "\n".join(lines)
