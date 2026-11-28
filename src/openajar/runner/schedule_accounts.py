@@ -55,5 +55,6 @@ def _grant(scheduler: Any, kwargs: dict[str, Any]) -> str | None:
     from openajar.runner.run_rules import OWNER_GRANT
 
     principal = kwargs.get("principal")
-    p = principal.model_dump() if hasattr(principal, "model_dump") else dict(principal or {})
+    dump = getattr(principal, "model_dump", None)
+    p = dump() if callable(dump) else dict(principal or {})
     return kwargs.get("grant_id") or p.get("grant_id") or (OWNER_GRANT if not p.get("id") or is_owner(p) else None)

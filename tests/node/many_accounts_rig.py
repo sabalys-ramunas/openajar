@@ -123,6 +123,7 @@ class Site:
 
     def __init__(self, port: int = 0):
         self.hits: list[dict[str, str]] = []
+        self.posts: list[dict[str, str]] = []
         self.counts: dict[str, int] = {}
         site = self
 
@@ -151,8 +152,8 @@ class Site:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
-    def url(self, path: str) -> str:
-        return f"http://localhost:{self.port}{path}"
+    def url(self, path: str, host: str = "localhost") -> str:
+        return f"http://{host}:{self.port}{path}"
 
     def answer(self, path: str, q: dict[str, str], req: Any) -> tuple[Any, str, list[tuple[str, str]]]:
         html = "text/html; charset=utf-8"
@@ -184,6 +185,16 @@ class Site:
                            for rel in ("dns-prefetch", "preconnect", "prefetch"))
             body = f"<a href='http://leak-{lane}-link.example/'>a link</a><img src='http://leak-{lane}-img.example/x.png'>"
             return PAGE.format(title=f"many {lane} prefetch", head=head, body=body), html, nocache
+        if path == "/compose":
+            body = ("<form action='/posted' method='get'><label for='text'>Text</label>"
+                    "<input id='text' name='text'><button type='submit'>Post</button></form>")
+            return PAGE.format(title="compose", head="", body=body), html, nocache
+        if path == "/posted":
+            self.posts.append({"peer": req.client_address[0], "text": q.get("text", "")})
+            return PAGE.format(title="posted", head="", body="<p>posted</p>"), html, nocache
+        if path == "/mine":  # what was posted from the exit asking: the account's own posts
+            items = "".join(f"<li>{p['text']}</li>" for p in self.posts if p["peer"] == req.client_address[0])
+            return PAGE.format(title="mine", head="", body=f"<ul id='mine'>{items}</ul>"), html, nocache
         if path == "/download":
             return f"report of {lane}\n", "text/csv", [("Content-Disposition", f"attachment; filename={lane}.csv")]
         return PAGE.format(title=f"many {lane} {path}", head="", body=path), html, nocache
@@ -201,7 +212,7 @@ class Site:
 
 
 @dataclass
-class TestProxy:
+class LoopProxy:
     """An HTTP proxy of ours on `ip` that connects onwards from `ip`, to the fixture site only."""
     ip: str
     site_port: int
@@ -212,7 +223,7 @@ class TestProxy:
     _loop: Any = None
     _thread: Any = None
 
-    def start(self) -> TestProxy:
+    def start(self) -> LoopProxy:
         ready = threading.Event()
 
         def run() -> None:
@@ -294,7 +305,7 @@ async def _pipe(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
             w.close()
 
 
-def fake_exits(proxies: dict[str, TestProxy]):
+def fake_exits(proxies: dict[str, LoopProxy]):
     """Patch Camoufox's public IP lookup: each test proxy stands in for one public address."""
     import camoufox.ip
     import camoufox.utils
@@ -316,7 +327,7 @@ def fake_exits(proxies: dict[str, TestProxy]):
 # ---------------------------------------------------------------- the node
 
 
-def build_manager(home: Path, site: Site, proxies: dict[str, TestProxy], **cfg: Any) -> Any:
+def build_manager(home: Path, site: Site, proxies: dict[str, LoopProxy], **cfg: Any) -> Any:
     from openajar.core.config import NodeConfig
     from openajar.core.models import ProxyConfig
     from openajar.node.camoufox.engine import CamoufoxEngine
@@ -439,18 +450,18 @@ def _identity(mgr: Any, lane: str, seen: dict[str, Any]) -> dict[str, Any]:
                                   if any(mark(o) in x for o in ACCOUNTS if o != lane))}
 
 
-def _up(home: Path) -> tuple[Site, dict[str, TestProxy], Any, Any]:
+def _up(home: Path) -> tuple[Site, dict[str, LoopProxy], Any, Any]:
     home.mkdir(parents=True, exist_ok=True)
     ports = home / "many-ports.json"
     fixed = json.loads(ports.read_text()) if ports.exists() else {"site": free_port(), "proxy": free_port()}
     ports.write_text(json.dumps(fixed))
     site = Site(fixed["site"])
-    proxies = {lane: TestProxy(ip, site.port, port=fixed["proxy"]).start() for lane, (ip, _) in ACCOUNTS.items()}
+    proxies = {lane: LoopProxy(ip, site.port, port=fixed["proxy"]).start() for lane, (ip, _) in ACCOUNTS.items()}
     undo = fake_exits(proxies)
     return site, proxies, undo, build_manager(home, site, proxies)
 
 
-async def _down(site: Site, proxies: dict[str, TestProxy], undo: Any, mgr: Any) -> None:
+async def _down(site: Site, proxies: dict[str, LoopProxy], undo: Any, mgr: Any) -> None:
     with contextlib.suppress(Exception):
         await mgr.shutdown()
     for p in proxies.values():

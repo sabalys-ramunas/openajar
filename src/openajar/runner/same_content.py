@@ -107,7 +107,9 @@ def upload_params(definition: Any) -> set[str]:
 def _texts(props: dict[str, Any], params: dict[str, Any], media: set[str]) -> str:
     parts = []
     for name in sorted(params):
-        value, prop = params[name], props.get(name) if isinstance(props.get(name), dict) else {}
+        value = params[name]
+        raw = props.get(name)
+        prop: dict[str, Any] = raw if isinstance(raw, dict) else {}
         if name in media or _ID_NAME.search(name.lower()) or prop.get("enum") or prop.get("format") in ("uri", "url"):
             continue
         if isinstance(value, str) and value.strip():
@@ -219,7 +221,8 @@ def recent_posts(runner: Any, site: str | None, now: datetime, *, skip: Iterable
     """What other runs published (or may have) on `site` in the last WINDOW, one Content per run."""
     if not site:
         return []
-    skipped, cache = set(skip), {}
+    skipped = set(skip)
+    cache: dict[tuple[str, str], tuple[str | None, Any]] = {}
     out = []
     for run in runner.store.list_runs(limit=limit):
         if run.created_at < now - WINDOW:

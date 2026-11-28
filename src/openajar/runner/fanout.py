@@ -333,7 +333,7 @@ def status_of(runs: list[Any], refused: int) -> str:
 def _seen(ctx: Any, target: str | None) -> bool:
     from openajar.runner.tools import flow_seen
 
-    return bool(target) and flow_seen(ctx, target)
+    return bool(target) and flow_seen(ctx, str(target))
 
 
 async def view(ctx: Any, runner: Any, doc: dict[str, Any], wait_seconds: float = 0.0) -> dict[str, Any]:

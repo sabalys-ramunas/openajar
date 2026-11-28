@@ -13,6 +13,7 @@ OPENAJAR_TEST_RESULTS=<file> keeps the measurements (switch time, memory per lan
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -30,8 +31,8 @@ from many_accounts_rig import (
     READ_JS,
     RTC_JS,
     WRITE_JS,
+    LoopProxy,
     Site,
-    TestProxy,
     _prepare,
     _verify,
     build_manager,
@@ -85,7 +86,7 @@ def proxies(site):
     from many_accounts_rig import free_port
 
     port = free_port()  # one port, each proxy on its own loopback address
-    ps = {lane: TestProxy(ip, site.port, port=port).start() for lane, (ip, _) in ACCOUNTS.items()}
+    ps = {lane: LoopProxy(ip, site.port, port=port).start() for lane, (ip, _) in ACCOUNTS.items()}
     undo = fake_exits(ps)
     yield ps
     undo()
@@ -196,8 +197,12 @@ async def test_storage_cache_history_and_forms_stay_with_their_account(node, sit
         await mgr.close(lane)
     pa, pb = mgr.config.profile_dir(A), mgr.config.profile_dir(B)
     secret = f"Company {mark(A)} secret"
-    assert sqlite_rows(pa / "formhistory.sqlite", "SELECT value FROM moz_formhistory") == [(secret,)]
-    assert sqlite_rows(pb / "formhistory.sqlite", "SELECT value FROM moz_formhistory") == []
+    # Camoufox turns form history and saved passwords off (browser.formfill.enable, signon.rememberSignons):
+    # no profile keeps what a form was given, so there is nothing to offer another account; logins come
+    # from the vault, bound to their own lane
+    for profile in (pa, pb):
+        assert sqlite_rows(profile / "formhistory.sqlite", "SELECT value FROM moz_formhistory") == []
+        assert secret not in (profile / "logins.json").read_text() if (profile / "logins.json").exists() else True
     assert any(f"secret-{mark(A)}" in u for (u,) in sqlite_rows(pa / "places.sqlite", "SELECT url FROM moz_places"))
     assert not any(mark(A) in u for (u,) in sqlite_rows(pb / "places.sqlite", "SELECT url FROM moz_places"))
     assert not any(mark(A) in n for (n,) in sqlite_rows(pb / "cookies.sqlite", "SELECT name FROM moz_cookies"))
@@ -268,6 +273,8 @@ async def test_names_and_webrtc_never_leave_around_the_account_proxy(node, site)
                                    text=True)
         await asyncio.sleep(1.5)
     try:
+        with contextlib.suppress(OSError):  # the capture's positive control: a lookup it must see
+            await asyncio.to_thread(socket.getaddrinfo, "capture-control.example", 80)
         async with mgr.using(B) as page:
             await page.goto(site.url(f"/prefetch?lane={mark(B)}"))
             await page.hover("a")
@@ -286,9 +293,12 @@ async def test_names_and_webrtc_never_leave_around_the_account_proxy(node, site)
             capture.terminate()
             dns = capture.communicate(timeout=10)[0]
     assert got == []  # no STUN packet went straight from the machine
+    reflexive = {c.split()[4] for c in candidates if " typ srflx " in c}
+    assert reflexive <= {ACCOUNTS[B][1]}, reflexive  # WebRTC shows B's own exit, never the machine's
     machine = set(socket.gethostbyname_ex(socket.gethostname())[2]) - {"127.0.0.1", "127.0.1.1"}
     assert not any(ip in c for c in candidates for ip in machine), candidates
     if capture is not None:
+        assert "capture-control" in dns  # the capture sees the machine's lookups
         assert f"leak-{mark(B)}" not in dns  # no name of the page was looked up on the machine
     keep("dns_webrtc", {"candidates": candidates, "dns_captured": capture is not None,
                         "dns_leaks": [line for line in dns.splitlines() if "leak-" in line][:5]})
@@ -337,3 +347,51 @@ async def test_a_restart_keeps_each_account_exactly_as_it_was(home):
         assert before[lane]["exit_ip"] == ACCOUNTS[lane][0] and before[lane]["other_marks"] == []
         assert len(before[lane]["own_marks"]) >= 2
     keep("restart", {"before": before, "after": after["now"]})
+
+
+# ---------------------------------------------------------------- one call, three accounts
+
+
+async def test_one_flow_run_posts_for_three_accounts_each_as_itself(node, site):
+    from openajar.core.runtime import Runtime
+    from openajar.node.flow_driver import driver_factory
+    from openajar.runner.fakes import FakeCtx
+    from openajar.runner.same_content import SameContent
+    from openajar.runner.service import build
+    from openajar.runner.tools import tool_specs
+
+    mgr = await node(max_warm_lanes=1)  # one browser at a time: the machine switches account to account
+    SHOP = "shop.test"  # a name only each account's own proxy resolves
+    runtime = Runtime(lanes=mgr)
+    runner = build(runtime, home=mgr.config.home, driver_factory=driver_factory(runtime), max_concurrent=2,
+                   dispatch_interval_s=0.2)
+    runtime.flows.save({
+        "id": "any.site.post", "title": "Post a note", "lane": "*/site", "effect": "commit", "domain": "shop.test",
+        "params": {"type": "object", "additionalProperties": False, "required": ["text"],
+                   "properties": {"text": {"type": "string", "show": True}}},
+        "steps": [
+            {"type": "navigate", "url": site.url("/compose", SHOP)},
+            {"type": "fill", "locator": {"role": "textbox", "name": "Text"}, "param": "text",
+             "readback": {"condition": {"kind": "value", "equals": "${text}"}}},
+            {"type": "click", "locator": {"role": "button", "name": "Post"}, "writes": True},
+            {"type": "readback", "url": site.url("/mine", SHOP), "locator": {"css": "#mine"},
+             "condition": {"kind": "text", "contains": "${text}"}},
+        ]})
+    flow_run = next(s for s in tool_specs(runtime) if s.name == "flow_run").handler
+    texts = {A: "Biz A: our autumn menu is out", B: "Biz B opens a second shop", C: "Biz C is hiring two mechanics"}
+    await runner.start()
+    try:
+        t0 = time.monotonic()
+        out = await flow_run(FakeCtx(runtime), name="any.site.post", accounts=LANES,
+                             per_account={lane: {"text": t} for lane, t in texts.items()}, wait_seconds=110)
+        took = time.monotonic() - t0
+        with pytest.raises(SameContent, match="reads as coordinated"):
+            await flow_run(FakeCtx(runtime), name="any.site.post", accounts=[A, B], params={"text": "Same words"})
+    finally:
+        await runner.stop()
+    assert out["status"] == "succeeded_verified", [a.get("error") for a in out["accounts"]]
+    assert [a["on"] for a in out["accounts"]] == LANES and out["parallel"] == 1
+    assert sorted((p["peer"], p["text"]) for p in site.posts) == sorted(
+        (ACCOUNTS[lane][0], t) for lane, t in texts.items())  # each posted from its own exit, as itself
+    keep("fanout", {"seconds": round(took, 1), "accounts": [{"on": a["on"], "status": a["status"],
+                                                            "summary": a["summary"]} for a in out["accounts"]]})
