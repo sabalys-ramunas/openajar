@@ -306,18 +306,76 @@ a step only the rescuer's judgment and the readback stand in the way. Not change
 branch's to change).
 
 The brief: the eval's composer brief is 252 tokens with `rescue_intent` off (the step's empty label is gone)
-and 268 on (its description "Live suite: Open the composer." as `intent.flow`), against the 260 budget in
-tests/env_eval/budgets.toml.
+and 268 on (its description "Live suite: Open the composer." as `intent.flow`). The budget in
+tests/env_eval/budgets.toml went from 260 to 270 for it, with the reason below.
 
 ### The measurement on a real browser
 
-Not run yet: the node allows two cloud computers at once and both were held by other chats for the whole
-time this round had (more than 80 minutes of asking). The harness is ready: `scripts/intent-study.sh up
---here` starts the node on a cloud computer with no Docker, bound to loopback, reached through an ssh tunnel
-(`-L 7811 -L 7812`, `STUDY_SSH=<host>`), and `python -m intent.round2` runs, from the computer where `claude`
-is signed in: `as-recorded --runs 2` (the study's flow unchanged on base, renamed, popup and vary), `record`
-(Haiku does the task with the recorder on and stops it itself, so the row shows whether the skill gets it to
-give a purpose and phrases), `ab --label intent-off --runs 6` and, with the node started again with
-`STUDY_RESCUE_INTENT=1`, `ab --label intent-on --runs 6`, then `table`. Its estimate is $0.27.
+One cloud computer (Hetzner cx33, 4 CPU, 8 GB; the larger size had no capacity), the node and Camoufox on it
+with no Docker (`scripts/intent-study.sh up --here`, bound to loopback, reached through the environment's port
+forwards), `claude -p` and the repair model on the owner's computer. Rescue by the product's repair loop
+(`Repairer`) with Haiku 5.5 in the model's seat, as the study did (Jev still answers 402). Every row judged
+from Harbor's own state. The table as `python -m intent.round2 table` printed it (the column "what happened" is
+the first run's):
 
-So `rescue_intent` stays off: nothing measured yet shows that it helps.
+| way              | pages    | runs | done | rescues | $ total | what happened (first run) |
+|---|---|---|---|---|---|---|
+| as-recorded      | base     |    2 |    2 |       0 | 0.0000 | succeeded_verified  step |
+| as-recorded      | renamed  |    2 |    0 |       4 | 0.0024 | 1:fixed:run_rescue took the fix, and the run goes on from the step. |
+| as-recorded      | popup    |    2 |    2 |       1 | 0.0005 | 1:fixed:run_rescue took the fix, and the run goes on from the step. |
+| as-recorded      | vary     |    2 |    2 |       0 | 0.0000 | succeeded_verified  step |
+| record-r2        | base     |    1 |    1 |       0 | 0.0075 | done |
+| record-r2-asked  | base     |    1 |    1 |       0 | 0.0073 | done |
+| intent-off-base  | base     |    2 |    2 |       0 | 0.0000 | succeeded_verified  step |
+| intent-off-study | renamed  |    6 |    5 |       7 | 0.0085 | 1:fixed:run_rescue took the fix, and the run goes on from the step.; 2:gave_up:The pilot gave up: The page is  |
+| intent-off-new   | renamed  |    6 |    6 |       1 | 0.0004 | 3:fixed:run_rescue took the fix, and the run goes on from the step. |
+| intent-off-study-fresh | renamed  |    6 |    1 |      24 | 0.0316 | 1:gave_up:The pilot gave up: No candidate is named "Notifications". The Studio navigation has Update; 1:gave_u |
+| intent-off-new-fresh | renamed  |    6 |    6 |       6 | 0.0025 | 3:fixed:run_rescue took the fix, and the run goes on from the step. |
+| intent-on-study-fresh | renamed  |    6 |    6 |      12 | 0.0055 | 1:fixed:run_rescue took the fix, and the run goes on from the step.; 3:fixed:run_rescue took the fix, and the  |
+| intent-on-new-fresh | renamed  |    6 |    6 |       6 | 0.0026 | 3:fixed:run_rescue took the fix, and the run goes on from the step. |
+
+How to read it:
+
+- **F1.** The study's flow exactly as recorded, the reload after Save included, now saves on the base page 2 of
+  2 (0 of 3 in the study), on `vary` 2 of 2 (0 of 2) and on `popup` 2 of 2 (the second with the repair the first
+  left, no model). On `renamed` it fails as recorded, for reasons that are not F1: its checkbox's anchor is an
+  unnamed group, which the renamed page makes ambiguous, and once a click acted, a flow that declares no commit is
+  not rescued (rescue.md 13, D1). The study's `authored` copy (the commit declared) is what the A/B rows run.
+- **The recording.** Haiku did the task with the recorder on (`record-r2`) and reloaded the page right after
+  Save again; the recorder left that reload out. It called `flow_record_stop` through `tools_call` with no
+  `purpose` and no `steps`: the skill's line and the tool's description did not reach it (it never loaded the
+  flows toolset, so it never read the description). Asked in the prompt (`record-r2-asked`), it gave both, and
+  the recorder put each phrase on its step ("open notification settings page", "uncheck marketing emails
+  checkbox", "click Save"). One run each.
+- **The A/B, `-fresh` rows.** Each run under a flow id of its own, so no repair an earlier run left is reused and
+  every run is a rescue. Two flows: `study` is the study's recording (its first click is the Notifications
+  link, which the renamed page calls Email preferences) with Haiku's own words from `record-r2-asked` on the
+  steps that do the same job; `new` is the round 2 recording, which opens the settings page by its address, so
+  only Save (now Update) drifts. On `study`, without the intent: 1 of 6. In all five failures Haiku relocated the
+  link onto "Updates" (the renamed Posts link: same role, same area, so every check passed), the run went to
+  /posts, and the checkbox step gave up three times there. With the intent: 6 of 6, each with two fixes (the
+  link onto Email preferences, Save onto Update), at $0.0009 a run against $0.005. On `new`: 6 of 6 both ways
+  (one candidate, the renamed Save).
+- **Rows without `-fresh`** are the first pass of the off arm, under one flow id: after the first fix, later
+  runs reused its repair with no model, so they measure the repair, not the rescuer. They are kept as printed,
+  and the harness was changed to the fresh ids. Six more rows, refused before they ran because a long fresh id
+  read as a token, were set aside (`results.jsonl.harness-broken`).
+
+What it means: the intent turned the one drift the study failed on (a renamed link with the right candidate on
+offer) from 1 in 6 to 6 in 6, and cost less, because the rescuer stops guessing. It is also a measure of a harm
+the checks cannot see: without the intent the rescuer's wrong pick passed every check, and only the next step
+stopped it. Six runs a side is not a rate, but the difference was not close.
+
+### The decision
+
+`rescue_intent` is on by default (node.toml, the runner's own default). The tests above show it changes no
+verdict of the checks, and the table shows it helps where it matters. The eval's brief went from 256 to 268
+tokens (252 off), so its budget is 270, raised for that reason.
+
+What is still open: the recording agent did not give its words unasked. The tool's description and the
+lanes skill say it, and Haiku, which reached `flow_record_stop` through `tools_call`, read neither. A recorded
+flow with no words gets no intent, and its rescue is as before. So `flow_record_start`'s result now says what to
+give at the stop (its `next`), where an agent that records reads it; that line is not measured yet (here the
+harness started the recording, so the agent never saw it).
+
+Spend in round 2: $0.069 of models (cap $2). VM: one cx33 from 21:00 to its close (below).

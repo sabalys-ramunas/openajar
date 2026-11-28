@@ -399,7 +399,8 @@ async def flow_record_start(ctx: ToolContext, *, on: str) -> dict:
     what the flow is for: a reload to look at your work is left out."""
     await ctx.authorize(Effect.DRAFT, lane_id=on, summary=f"Record actions in {on} into a draft flow")
     rec = _flows(ctx).recorder.start(on, ctx.principal.model_dump())
-    rec["next"] = "Act in the browser, then call flow_record_stop."
+    rec["next"] = ("Act in the browser, then call flow_record_stop with purpose (what the flow is for, one "
+                   "sentence) and steps (one short phrase per browser_navigate and browser_act, in order).")
     return rec
 
 
