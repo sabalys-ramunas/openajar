@@ -31,7 +31,7 @@ from openajar.core.errors import (
 from openajar.core.locator import Locator
 from openajar.core.models import RunStatus, Signal
 from openajar.core.signals import RUN_SIGNAL_CODES
-from openajar.core.template import TemplateError
+from openajar.core.template import TemplateError, render
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.proof import ResolvedCheck
 from openajar.runner.records import Run, StepRecord, StepStatus
@@ -294,6 +294,23 @@ class ExecState:
         if step.type in ACTION_TYPES and self.commit_label and getattr(step, "label", None) == self.commit_label:
             return True
         return may_publish(step, owner_saved=self.owner_saved)
+
+
+def submits(step: Any, scope: dict[str, Any]) -> bool:
+    """Could this input step, once it acted, have published on its own? Text entered into a field (a fill, or a
+    type whose text holds no newline, which would press Enter) posts nothing by itself: a click, a press, a
+    choice or an upload may (rescue.stop: on a flow that declares no commit, only those block a rescue)."""
+    if step.type == "fill":
+        return False
+    if step.type != "type":
+        return True
+    try:
+        value = scope.get(step.param) if step.param is not None else render(step.text, scope)
+    except Exception:  # noqa: BLE001 - a value that cannot be read again counts as one that may have submitted
+        return True
+    if value is None:
+        return True
+    return "\n" in str(value) or "\r" in str(value)
 
 
 def classify(e: BaseException, phase: str) -> StepFailure:

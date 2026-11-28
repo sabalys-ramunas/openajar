@@ -85,10 +85,11 @@ from openajar.runner.execution import (
     learned_flow,
     match_for,
     public_readback,
+    submits,
 )
 from openajar.runner.flows import FlowService
 from openajar.runner.inputs import InputsMixin
-from openajar.runner.interruptions import InterruptionsMixin, journal_step
+from openajar.runner.interruptions import INT_PATH, InterruptionsMixin, journal_step
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
@@ -281,6 +282,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         for i, step in enumerate(steps):
             path = f"{prefix}{i}"
             rec = state.records.get(path)
+            self._apply_interruptions(path, state)
             if rec and rec.status in (StepStatus.DONE, StepStatus.SKIPPED) and not self._recheck(steps, i, prefix, state):
                 self._apply_inserted(step, path, state)
                 self._apply(step, path, rec.result or {}, state)
@@ -289,6 +291,20 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                     await self._run_list(step.before, f"{path}.before.", state, journal, control)
                 rec = await self._run_journaled(steps, i, prefix, state, journal, control)
             await self._descend(step, path, rec, state, journal, control)
+
+    def _apply_interruptions(self, path: str, state: ExecState) -> None:
+        """The interruptions' steps the journal holds as done for this step ('7.int0.0'), counted as they ran
+        (what they acted: a click an interruption made may have published, so on a flow that declares no commit
+        it blocks a rescue after a resume as before it), whether the step itself is done or runs now."""
+        for rec_path, rec in list(state.records.items()):
+            m = INT_PATH.match(rec_path)
+            if m is None or m["step"] != path or rec.status != StepStatus.DONE:
+                continue
+            try:
+                inner = journal_step(state.flow, rec_path)
+            except (KeyError, IndexError, ValueError):
+                continue
+            self._apply(inner, rec_path, rec.result or {}, state)
 
     def _apply_inserted(self, step: Any, path: str, state: ExecState) -> None:
         """A step that is done already: the steps a fix inserted before it are not run again (in a for_each,
@@ -394,19 +410,10 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             return True
         return nxt.status == StepStatus.FAILED and (nxt.result or {}).get("acted") is False
 
-    def _submits(self, step: Any, state: ExecState) -> bool:
-        """Could this input step, once it acted, have published on its own? Text entered into a field (a fill, or a
-        type whose text holds no newline, which would press Enter) posts nothing by itself: a click, a press, a
-        choice or an upload may (rescue.stop: on a flow that declares no commit, only those block a rescue)."""
-        if step.type == "fill":
-            return False
-        if step.type != "type":
-            return True
-        try:
-            text = self._value(step, state, "text")
-        except Exception:  # noqa: BLE001 - a value that cannot be read again counts as one that may have submitted
-            return True
-        return "\n" in text or "\r" in text
+    @staticmethod
+    def _submits(step: Any, state: ExecState) -> bool:
+        """Could this input step, once it acted, have published on its own (execution.submits)?"""
+        return submits(step, state.scope)
 
     def _apply(self, step: Any, path: str, result: dict[str, Any], state: ExecState) -> None:
         if result.get("url"):

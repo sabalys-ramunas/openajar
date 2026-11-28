@@ -142,9 +142,6 @@ def agent_sheet_flow():
     }
 
 
-@pytest.mark.xfail(strict=True, reason="S3: on a flow that declares no commit, a click an interruption made is "
-                                       "counted in memory only (acted_submits) and not rebuilt from the journal, so "
-                                       "after the run pauses and resumes a rescue is offered and posts again")
 async def test_s3_a_click_an_interruption_made_still_blocks_a_rescue_after_the_run_resumed(tmp_path):
     from openajar.core.errors import HumanInControl
 

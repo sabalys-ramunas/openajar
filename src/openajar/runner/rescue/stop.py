@@ -37,10 +37,11 @@ import logging
 from typing import Any
 
 from openajar.core.models import RunStatus
-from openajar.runner.execution import HOLDS, ExecState, Outcome, StepFailure
+from openajar.runner.execution import HOLDS, ExecState, Outcome, StepFailure, submits
 from openajar.runner.flowdoc import FlowDefinition
+from openajar.runner.interruptions import journal_step
 from openajar.runner.owner import TRY_SOURCE
-from openajar.runner.records import Run
+from openajar.runner.records import Run, StepStatus
 from openajar.runner.rescue import brief as briefs
 from openajar.runner.rescue.patch import apply as apply_ops
 from openajar.runner.steps import ACTION_TYPES, step_at
@@ -77,6 +78,25 @@ def _timeout_rescuable(f: StepFailure, step: Any) -> bool:
     return (step.type == "wait_for" and getattr(step, "state", None) == "visible") or step.type in ACTION_TYPES
 
 
+def submitted_before(state: ExecState) -> bool:
+    """Did an input that may have published on its own act in this run, as the journal has it (never memory
+    alone: a step of an interruption done before the run paused and resumed is in the journal only)? A done step
+    that acted, or a failed one that may have, an interruption's and an inserted one's included."""
+    if state.journal is None:
+        return False
+    for rec in state.journal.load().values():
+        acted = (rec.result or {}).get("acted")
+        if not (rec.status == StepStatus.DONE and acted) and not (rec.status == StepStatus.FAILED and acted is not False):
+            continue
+        try:
+            step = journal_step(state.flow, rec.path)
+        except (KeyError, IndexError, ValueError):
+            return True  # a step the flow no longer has: counted as one that may have published
+        if step.type in ACTION_TYPES and state.publishes(step) and submits(step, state.scope):
+            return True
+    return False
+
+
 def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
     """The facts of 4.1 a failure carries (the module's docstring). The run's own switch is the runner's."""
     if state.journal is None or state.driver is None or state.run.source == TRY_SOURCE:
@@ -85,7 +105,7 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
         return False  # a decision, a park or a defer: never rescued
     if f.signal is not None or f.hold or f.code in HOLDS or f.acted is not False or state.committed:
         return False
-    if state.acted_submits and not state.declares_commit:
+    if not state.declares_commit and (state.acted_submits or submitted_before(state)):
         return False  # a flow that does not say which step publishes: an input that may have published blocks
     if not f.path or f.path.startswith("interruptions") or not tried(f):
         return False
