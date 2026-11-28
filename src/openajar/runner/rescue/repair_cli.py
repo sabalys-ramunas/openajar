@@ -1,4 +1,5 @@
-"""`openajar flows repairs | repair apply | stats`, and `openajar connector repair export`.
+"""`openajar flows repairs | repair apply | repair accept | repair reject | stats`, and `openajar connector
+repair export`.
 
 The flows commands work on this computer next to the repository, through the connection's MCP
 endpoint (openajar.client.call), as `openajar flows pull | diff | push` do: flow_repairs and
@@ -7,7 +8,9 @@ file (openajar.runner.rescue.repair_files), with its recording and a test case `
 test` runs; the change is then reviewed and pushed like any edit, and the node marks the repair
 merged when the pushed flow is exactly the patched one.
 
-`connector repair export` runs on the node, as the other `openajar connector` commands do.
+`repair accept` and `repair reject` run on the node, as `openajar approvals approve` does: the owner at the
+node decides in person, as Accept and Reject in the panel do. `connector repair export` runs on the node, as
+the other `openajar connector` commands do.
 """
 
 from __future__ import annotations
@@ -20,9 +23,10 @@ import typer
 
 from openajar.client.call import CallError, NodeOpt, Session, UrlOpt
 from openajar.client.errors import ClientError
-from openajar.core.errors import InvalidRequest
+from openajar.core.errors import InvalidRequest, OpenajarError
 
-repair_app = typer.Typer(no_args_is_help=True, help="One repair: write it into the flow files (apply).")
+repair_app = typer.Typer(no_args_is_help=True, help="One repair: write it into the flow files (apply), or accept or "
+                         "reject it as the owner at the node.")
 DirArg = Annotated[Path, typer.Argument(help="The flows folder (or the flow's file).")]
 JsonOpt = Annotated[bool, typer.Option("--json", help="Print JSON.")]
 
@@ -188,6 +192,52 @@ def merged_by(session: Session, flow_id: str, version: str | None) -> list[str]:
     return [r["id"] for r in rows if r.get("patched") == version]
 
 
+# ---- repair accept | reject, on the node -------------------------------------------------------
+
+CLI_OWNER = {"kind": "human", "id": "owner", "owner": "owner", "via": "cli"}  # who decided, as the repair keeps it
+
+
+def _node_repairs() -> Any:
+    from openajar.core.config import home_from_env
+    from openajar.core.runtime import Runtime
+    from openajar.runner.service import build
+
+    runtime = Runtime()
+    build(runtime, home=home_from_env())  # this node's runner database, as `openajar flows save` uses it
+    return runtime.require("repairs")
+
+
+def accept_cmd(repair_id: Annotated[str, typer.Argument(help="The repair (openajar flows repairs).")],
+               as_json: JsonOpt = False) -> None:
+    """Accept a repair as the owner, in person at the node: its patched flow is saved as a new version.
+
+    Run it where the node runs, as `openajar approvals approve` is: you vouch for the change, as Accept in the
+    panel does, so a repair that changes a step that may publish is then reused by later runs of the old
+    version. A repair accepted already answers with the version it produced, and nothing is saved again."""
+    from openajar.core.models import Principal
+
+    owner = Principal(kind="human", id="owner", owner="owner", grant_id="owner")  # root on the node is the owner
+    try:
+        out = _node_repairs().accept_in_person(repair_id, owner=owner, by=CLI_OWNER)
+    except OpenajarError as e:
+        raise _fail(e.message) from None
+    if as_json:
+        typer.echo(json.dumps(out, indent=2, default=str))
+        return
+    typer.echo(out.get("message") or f"{out['id']} accepted: {out['flow']} is now version {out['version']}")
+
+
+def reject_cmd(repair_id: Annotated[str, typer.Argument(help="The repair (openajar flows repairs).")],
+               reason: Annotated[str, typer.Option("--reason", help="Why: kept with the repair.")]) -> None:
+    """Reject an open repair as the owner, in person at the node, so no run reuses it."""
+    svc = _node_repairs()
+    try:
+        out = svc.reject(repair_id, reason, by=CLI_OWNER, person=True)
+    except OpenajarError as e:
+        raise _fail(e.message) from None
+    typer.echo(f"{out['id']} rejected")
+
+
 # ---- connector repair export ------------------------------------------------------------------
 
 
@@ -222,6 +272,8 @@ def register(flows_app: typer.Typer) -> None:
     flows_app.command("repairs")(repairs)
     flows_app.command("stats")(stats)
     repair_app.command("apply")(apply_cmd)
+    repair_app.command("accept")(accept_cmd)
+    repair_app.command("reject")(reject_cmd)
     flows_app.add_typer(repair_app, name="repair")
 
 

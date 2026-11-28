@@ -217,6 +217,20 @@ class RepairService:
         return {**out, "version": version,
                 "message": f"Repair {doc['id']} was accepted already as version {version}; nothing was saved again."}
 
+    def accept_in_person(self, repair_id: str, *, owner: Any, by: dict[str, Any]) -> dict[str, Any]:
+        """The owner's Accept at the node (`openajar flows repair accept`): the patched flow saved as `owner`, the
+        decision a person's. A repair accepted already answers as accepted_already does."""
+        again = self.accepted_already(repair_id)
+        if again is not None:
+            return again
+        plan, defn = self.plan_accept(repair_id)
+        fv = None
+        if defn is not None:
+            with self.deciding(plan["id"]):
+                fv = self.flows.save(defn, by=owner)[0]
+        out = self.accepted(plan, fv, by=by, person=True)
+        return {**out, "version": out["decided"]["version"]}
+
     def plan_accept(self, repair_id: str) -> tuple[dict[str, Any], FlowDefinition | None]:
         """(the repair, the definition to save), or (the repair, None) when the flow already is the
         patched version. The flow moved on since `base`: the patch is rebased onto the head, or refused
