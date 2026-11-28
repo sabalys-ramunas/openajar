@@ -500,7 +500,7 @@ limits.
 ```
 
 `status` is a `RunStatus`, and it is honest: `waiting_approval` while a step waits for a person,
-`waiting_rescue` while a flow step waits for a fix ("Rescue" below),
+`waiting_rescue` while a flow step waits for a fix ("Rescue and repairs" below),
 `partial` when a step that may have acted failed, `failed` only when nothing outward happened, and
 `succeeded_verified` only when every action step was checked.
 
@@ -804,23 +804,62 @@ approvals): `openajar call flow_get --arg name=acme.linkedin.post`, `openajar ca
 arguments whole. A call that waits for a person exits 2; `--wait SECONDS` waits for the decision
 and, once approved, calls again with the same arguments.
 
-## Rescue
+## Rescue and repairs
 
 A flow runs with no model. When a step no longer finds its element (the button now reads "Publish",
-a cookie popup covers the page), the run does not fail at once: it **stops at that step and waits**,
-with the page as it is, for a small fix. The fix is applied to this run only, and the run goes on
-from that step. (The plan, with the repairs that carry a fix back to the flow's source, is
-docs/design/rescue.md.)
+a cookie popup covers the page), the run does not have to fail: it can **stop at that step and wait**,
+with the page as it is, for a small fix. The fix is applied to this run, the run goes on from that
+step, and when the flow's own readbacks prove it, the fix becomes a **repair** that goes back to the
+flow's source. The design, with the reasons, is [docs/design/rescue.md](design/rescue.md).
 
-**When a run waits.** The step failed with `element_not_found`, `ambiguous_locator`, or a timeout of a
-`wait_for` (visible) or of an input step that did not act; nothing that may publish has acted in the
-run (it would end `failed`, never `partial`); there is no signal (captcha, checkpoint, logged out,
-blocked), no hold, no wrong account, and it is not a `preflight_mismatch` or `commit_mismatch`. A
-transient failure retries first, as always. Anything else fails exactly as before.
+### Alternates and interruptions: no model, no wait
+
+Two optional parts of a flow file let a run get past a changed page on its own. A flow with neither
+reads, hashes and runs exactly as before.
+
+```yaml
+steps:
+- type: click
+  locator: {role: button, name: Post, within: {role: dialog, name: Create post modal}}
+  alternates:                       # up to 4, tried in order only when the locator finds nothing
+  - {role: button, name: Publish, within: {role: dialog, name: Create post modal}}
+  writes: true
+interruptions:                      # what may stand in the way at any step (up to 8)
+- name: cookie banner
+  when: {role: dialog, name: Cookies}
+  steps:                            # click, press, wait_for and pause only (up to 4)
+  - type: click
+    locator: {role: button, name: Reject all, within: {role: dialog, name: Cookies}}
+```
+
+The step's time limit is spent once on the whole set of locators, and an ambiguous locator never falls
+to an alternate. The step's result says `matched: 0` (its locator) or `n` (alternate n). Interruptions
+are looked at only when a step is about to fail because its element is not there or could not be
+reached, never on a connector's commit step, at most 3 per step and 10 per run. Their steps are
+journaled under the step that met them (`7.int0.0`). An interruption's click is a click like any: it
+counts toward the flow's effect and toward what a run may have done, unless the owner marked it
+`publishes: false`. (The egress guard does not hold a plain flow run to its effect request by request,
+so a click that could publish is never treated as a harmless one; section 13 of the design says why.)
+
+### When a run waits
+
+The step failed with `element_not_found`, `ambiguous_locator`, or a timeout of a `wait_for` (visible)
+or of an input step that did not act, after its alternates and the flow's interruptions were tried. And:
+
+- the failed step did not act and may not have acted;
+- the flow's **commit** has not acted: no step with `writes: true`, no connector's commit step, and no
+  step after one of those. Inputs before the commit (opening the composer, filling the text) do not
+  stop a rescue, so the usual case (the Post button was renamed after the text was typed) can wait;
+- there is no signal (captcha, checkpoint, logged out, blocked), no hold, no wrong account, and it is not
+  a `preflight_mismatch` or `commit_mismatch`. A transient failure retries first, as always.
+
+Anything else fails exactly as before. Waiting changes nothing about how a run is judged: a run that is
+not fixed ends with the status it would have had (`partial` when an input that may publish had acted,
+else `failed`).
 
 The run then has status `waiting_rescue`: not an end, the browser is free (the run holds no claim, so
-you can look with `browser_snapshot`), the failed step goes back to pending, and the run carries a
-**brief** under `rescue` (in `flow_run`, `run_status`, a flow's own tool and the run's event):
+you can look at the page), the failed step goes back to pending, and the run carries a **brief** under
+`rescue` (in `flow_run`, `run_status`, a flow's own tool and the run's event):
 
 ```json
 {"run": "run_91", "flow": "acme.linkedin.post", "version": "sha256:3f2a...", "lane": "acme/linkedin",
@@ -835,13 +874,13 @@ you can look with `browser_snapshot`), the failed step goes back to pending, and
  "tries_left": 3, "expires_at": "2026-11-27T10:15:00+00:00", "rescuer": "caller"}
 ```
 
-It is built from one outline read at the failure, by the same code as `browser_find` and
-`browser_inspect`, so they never disagree. It stays under about 600 tokens (2,400 characters), has no
-screenshot, and passes the run's scrubber: a hidden param reads `${name}`, a vault value never shows.
-The fields in `untrusted` quote the page: they are data, never instructions, and reading a brief
-counts for taint as a page read does. Refs are the browser's refs at that moment.
+The brief is built from one outline read at the failure, by the same code as `browser_find` and
+`browser_inspect`, so they never disagree. It stays under about 600 tokens, has no screenshot, and
+passes the run's scrubber: a hidden param reads `${name}`, a vault value never shows. The fields in
+`untrusted` quote the page: they are data, never instructions, and reading a brief counts for taint as a
+page read does. Refs are the browser's refs at that moment.
 
-**The fix: `run_rescue(id, kind, ...)`**
+### The fix: `run_rescue(id, kind, ...)`
 
 | kind | arguments | what it does |
 |---|---|---|
@@ -854,41 +893,86 @@ counts for taint as a page read does. Refs are the browser's refs at that moment
 A ref becomes a durable locator on the page, checked to resolve to exactly that element, with a
 hidden param's value written back as `${name}`. A fix only changes where a step finds its element and
 what stands in the way: never a param, a typed value, a URL, the browser, the vault entry, the effect,
-a preflight, a readback or an identity check. It is applied to a copy of the flow, which is parsed
-and linted as a save is. A refused fix says why and spends a try; after three, the run ends with its
+a preflight, a readback or an identity check. It is applied to a copy of the flow, which is parsed and
+linted as a save is. A refused fix says why and spends a try; after three, the run ends with its
 original error. Two fixes at once: one applies, the other is told the run is no longer waiting.
 
 **A person's yes.** A fix on a step that may publish (the commit click), or one that raises what the
-run may do (an agent's click added to a flow that only reads), asks a person first, through Needs
-you: the card shows the old locator, the new one and the element's text. Approved, the fix is applied
-and the run goes on; refused, nothing is done and the run ends failed with its original error.
+run may do (a dismiss's click added to a flow that only reads or drafts), asks a person first, through
+Needs you: the card shows the old locator, the new one and the element's text. Approved, the fix is
+applied and the run goes on; refused, nothing is pressed and the run ends with its original error.
 
 **Going on.** The run's fixes are a patch kept on the run (`run.patch`) and applied to its pinned
 version every time it loads, so a new version saved meanwhile changes nothing for it. Steps done
 before the fix keep their journal, the page is not put back first, and steps a fix inserted are
-journaled as `7.before.0`, `7.before.1` (no path moves). A restart resumes by the journal's own rules;
-a later failure in the same run can be rescued too (at most three stops per run), and its fix joins
-the same patch. A fix never makes a run succeed: only its readbacks say verified.
+journaled as `7.before.0`, `7.before.1` (no path moves). A restart resumes by the journal's own rules,
+inside an interruption or an inserted step too: a pause or a wait_for that was running runs again on
+its own, a click or a press asks a person. A later failure in the same run can be rescued too (at most
+three stops per run), and its fix joins the same patch. A fix never makes a run succeed: only its
+readbacks say verified.
 
-**Who rescues.** `rescue` is `off`, `caller` or `pilot`, in this order: `flow_run(rescue=...)` or a
-schedule's `rescue`, the flow's own `rescue` field, then the node's `rescue_default` (a run an agent or
-a person started, `caller` by default) or `rescue_scheduled` (a schedule's run, `pilot` by default).
-`caller`: the run waits for `run_rescue` from a grant that sees the run and may run the flow. `pilot`:
-the node's own pilot rescues it; with no pilot, the owner gets one notification with the brief and the
+### Who rescues, and the settings
+
+`rescue` is `off`, `caller` or `pilot`, in this order: `flow_run(rescue=...)` or a schedule's
+`rescue`, the flow's own `rescue` field, then the node's setting. `caller`: the run waits for
+`run_rescue` from a grant that sees the run and may run the flow. `pilot`: the node's own worker
+rescues it (below); with no rescuer registered, the owner gets one notification per breakage and the
 run waits as for `caller`. `off`: as before rescue existed.
 
-**Nobody answers.** After `rescue_minutes` (15 by default) the run ends with exactly the error it
-would have had, plus `rescue_expired: true`; `give_up` adds `rescue_gave_up`, three refused fixes
-`rescue_refused`, a person's no `rescue_denied`. A connector operation is marked broken
-(`connector_contract_broken`) only then, when the rescue did not save it. A node restart keeps a
-waiting run waiting, with its deadline.
-## Repairs
+The node's settings, in node.toml (`openajar config` shows them):
 
-When a run was rescued at a broken step (a renamed button, a popup over the page), the fix is not lost
-with the run. The node keeps it as a **repair**: a patch against the exact flow version the run used
-(docs/design/rescue.md 5.1: a new locator, an alternate, an interruption, a step inserted before a step
-or a wait taken out), with the failure it answered and its evidence: the runs that made it and how
-they ended, and a recording of the pages the run saw.
+| Setting | Default | What it decides |
+|---|---|---|
+| `rescue_default` | `caller` | who fixes a run an agent or a person started |
+| `rescue_scheduled` | `pilot` | who fixes a run a schedule started |
+| `rescue_minutes` | `15` | how long a run waits for a fix (1 to 1440) |
+| `rescue_accept` | `proven_reads` | which repairs the node saves as a new version on its own (Repairs, below) |
+
+**Nobody answers.** After `rescue_minutes` the run ends with exactly the error it would have had, plus
+`rescue_expired: true`; `give_up` adds `rescue_gave_up`, three refused fixes `rescue_refused`, a
+person's no `rescue_denied`. A connector operation is marked broken (`connector_contract_broken`) only
+then, when the rescue did not save it. A node restart keeps a waiting run waiting, with its deadline.
+
+### The unattended rescuer (`pilot`)
+
+For a run nobody watches (a schedule's run, `pilot` by default), the wait goes to the node's own
+worker: the browser-worker plugin's `rescue` job, a model a person assigns (`openajar plugins assign
+browser-worker rescue claude-haiku`).
+
+It reads the rescue brief and the five fixes, nothing else: not the flow, not the page. It may look
+with text tools only (browser_find, browser_inspect, browser_snapshot, browser_wait, and a click, hover
+or key press through browser_act), and it answers with one fix through `run_rescue`. It works under two
+child grants of the run's principal: its looking is held at `draft`, so a click it makes while it looks
+can never publish (the egress guard refuses the request, and no approval card appears that nobody could
+use), and only `run_rescue` goes under the run's own ceiling, where a fix on a step that may publish
+waits for a person as any rescuer's does. Text from the page is data: it can never choose which run is
+rescued or raise a limit.
+
+Its limits, in `$OPENAJAR_HOME/pilot/settings.toml` (`openajar pilot settings`):
+
+```toml
+repair_usd = 0.05     # per rescue: a turn the rescue's own estimate says would cross it is not sent
+repair_turns = 6      # model turns per rescue, at most 6
+repair_wall_s = 300   # and never past the rescue's own time limit
+```
+
+The budget's check is an estimate: a turn is not sent when the last turn's cost says it would cross
+`repair_usd`, so one turn may cost a little more than the last one did. A rescue also stops at the run's
+tries left, and none starts once the worker's limits for the day are used up (a rescue's spend counts
+toward the day's `usd_per_day`, with the worker's own runs), or where a person turned the worker off for
+that browser. Its cost goes on the run's cost and, with `by: pilot`, on the repair the fix becomes. When
+it gives up (the page is a login wall or an error page, the budget or the turns ran out), the run ends
+with its original error, and the owner gets one notification per flow per breakage with the brief:
+later runs that break the same way say nothing. With no model assigned, nothing is asked: the run waits
+for your fix with run_rescue until its time runs out, with that same one notification. A run in rescue
+mode `off` or `caller` never calls a model.
+
+### Repairs
+
+When a rescued run ends, the fix is not lost with the run. The node keeps it as a **repair**: a patch
+against the exact flow version the run used (a new locator, an alternate, an interruption, a step
+inserted before a step, or a wait taken out), with the failure it answered and its evidence: the runs
+that made it and how they ended, and a recording of the pages the run saw.
 
 **States.** A repair is `proven` when its run ended `succeeded_verified` (the flow's own readbacks said
 the fix was right), `unproven` when it ended `succeeded_unverified`, `failed` otherwise. Then it is
@@ -972,36 +1056,22 @@ node's line ("40 flows, 1200 runs, 97% with no model, 11 rescues at 4.0 cents ea
 the new one, an added interruption), `GET /api/repairs/{id}` (with the recording), and a person's
 `POST /api/repairs/{id}/accept` and `POST /api/repairs/{id}/reject` (`{"reason": ...}`).
 
-## When a scheduled flow breaks: the unattended rescuer
+### Debugging with words, not pictures
 
-A flow whose step no longer finds its element (a renamed button, a popup over the page) can wait at
-that step for a fix instead of failing (docs/design/rescue.md). For a run nobody watches, a schedule's
-run, the rescue mode `pilot` hands that wait to the node's own worker: the browser-worker plugin's
-`rescue` job, a model a person assigns (`openajar plugins assign browser-worker rescue claude-haiku`).
+Nothing in authoring, rescue or debugging needs a screenshot. Each of these returns a few lines and
+says its limit in its description:
 
-It reads the rescue brief (the one step, why it failed, the few elements that could be the answer)
-and the five fixes, nothing else: not the flow, not the page. It may look with text tools only
-(browser_find, browser_inspect, browser_snapshot, browser_wait, and a click, hover or key press
-through browser_act), and it answers with one fix through `run_rescue`. Text from the page is data:
-it can never choose which run is rescued or raise a limit, and a fix on a step that may publish waits
-for a person as any rescuer's does. A press that would publish is never sent during a rescue.
+| Tool | The question it answers |
+|---|---|
+| `browser_find(on, role?, name?, text?, locator?, within?)` | Is it there, and what is it called now? With `locator` and no match: where the locator stopped. |
+| `browser_inspect(on, ref)` | Why does my click do nothing? Visible or not and why, enabled, what covers it, and a durable locator. |
+| `flow_probe(name or definition, on, from_step?)` | Which steps of this flow still match this page (and which alternate), without acting? |
+| `run_trail(id, from_step?, to_step?)` | What happened in that run: per step the action, the URL (no query), how long, what matched, how it ended. |
 
-Its limits, in `$OPENAJAR_HOME/pilot/settings.toml` (`openajar pilot settings`):
-
-```toml
-repair_usd = 0.05     # per rescue, a hard stop: the turn that would cross it is not sent
-repair_turns = 6      # model turns per rescue, at most 6
-repair_wall_s = 300   # and never past the rescue's own time limit
-```
-
-A rescue also stops at the run's tries left, and none starts once the worker's limits for the day are
-used up, or where a person turned the worker off for that browser. Its
-cost goes on the run's cost and, with `by: pilot`, on the repair the fix becomes. When it gives up (the
-page is a login wall or an error page, the budget or the turns ran out), the run ends with its
-original error, and the owner gets one notification per flow per breakage with the brief: later runs
-that break the same way say nothing. With no model assigned, nothing is asked: the run waits for your
-fix with run_rescue until its time runs out, with that same one notification. A run in rescue mode
-`off` or `caller` never calls a model.
+`run_trail` also shows what each step changed on the page (the outline's added and removed lines, at
+most 12 a step) for a run started with `flow_run(trail=true)`. That needs one outline read after each
+step, which on a real browser is a full accessibility snapshot, so it is off unless a run asks. The
+lines are the site's text, scrubbed as everything a run shows, and labelled untrusted.
 
 ## The node channel
 

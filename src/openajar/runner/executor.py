@@ -108,12 +108,13 @@ from openajar.runner.steps import (
     step_at,
     watchers,
 )
+from openajar.runner.trail import TrailMixin
 from openajar.runner.util import Clock, clip, url_problem
 
 log = logging.getLogger("openajar.runner")
 
 
-class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
+class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -294,6 +295,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         """Run one step, journaled as started before it acts and as done or failed after."""
         step, path = steps[i], f"{prefix}{i}"
         control.check()
+        trail = await self._trail_start(state)  # None unless the run keeps its trail (runner.trail)
         journal.start(path, i, step.type)
         try:
             try:
@@ -305,6 +307,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
                 raise classify(e, "act") from e
         except StepFailure as f:
             await self._step_failed(f, step, path, state, journal)
+            await self._trail_end(state, path, trail)
             raise
         check = result.pop("_check", None)
         shown = state.scrub(result)
@@ -316,6 +319,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         if state.flow.connector is not None:  # what the site said stays out of what is shown
             shown = {k: v for k, v in shown.items() if k != "vars"}
         journal.done(path, shown, private=private)
+        await self._trail_end(state, path, trail)
         result = {**shown, **{k: result[k] for k in ("url", "vars") if k in result}}
         self._apply(step, path, result, state)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.DONE, result=result)

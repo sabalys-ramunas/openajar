@@ -37,7 +37,7 @@ class SubmitMixin:
                authorized: bool = False, approval_id: str | None = None,
                grant_id: str | None = None, not_before: datetime | None = None,
                surface: str | None = None, auto: bool = False, pace_id: int | None = None,
-               target: Any = None, rescue: str | None = None) -> tuple[Run, bool]:
+               target: Any = None, rescue: str | None = None, trail: bool = False) -> tuple[Run, bool]:
         """Queue a run. Returns (run, created); an existing idempotency key returns the
         existing run and creates nothing (a key used for another flow or lane is refused).
 
@@ -95,7 +95,7 @@ class SubmitMixin:
                   updated_at=now,
                   status=RunStatus.WAITING_APPROVAL if approval_id else RunStatus.QUEUED,
                   parked_at=now if approval_id else None, not_before=start_after, start_after=start_after,
-                  rescue={"asked": rescue} if rescue else None)
+                  rescue={"asked": rescue} if rescue else None, trail=trail)
         run, created = self.store.insert_run(run)
         if created:
             self._emit(run)

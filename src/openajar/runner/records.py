@@ -64,6 +64,7 @@ class Run(BaseModel):
     # applied to the pinned version on every load
     rescue: dict[str, Any] | None = None
     patch: dict[str, Any] | None = None
+    trail: bool = False  # keep what each step changed on the page (runner.trail, flow_run's `trail`)
     recheck_at: datetime | None = None
     rechecks: int = 0
     cancel_requested: bool = False

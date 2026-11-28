@@ -210,6 +210,7 @@ class ExecState:
     # the flow's commit acted (rescue.stop: a run past it is never rescued): a step with writes: true, the
     # connector's commit step, or any step after one of those in the run's order (commit_side)
     committed: bool = False
+    trail_outline: str | None = None  # runner.trail: the page's outline after the last step, for the next delta
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 
@@ -227,6 +228,14 @@ class ExecState:
         saved = {k: _texts(v) for k, v in self.scope["vars"].items()} if self.flow.connector is not None else {}
         reads = Scrubber({k: v for k, v in saved.items() if v})
         return {**failure, **{k: reads(failure[k]) for k in TOLD if failure.get(k) is not None}} if reads else failure
+
+    def unread_text(self, value: Any) -> Any:
+        """Any shown value of a connector run with what the run saved taken out (as `unread` does a failure)."""
+        if self.flow.connector is None:
+            return value
+        saved = {k: _texts(v) for k, v in self.scope["vars"].items()}
+        reads = Scrubber({k: v for k, v in saved.items() if v})
+        return reads(value) if reads else value
 
     def commit_side(self, step: Any, path: str) -> bool:
         """Is this step the flow's commit, or after it? A step with writes: true, the connector's commit step,

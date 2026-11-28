@@ -58,6 +58,7 @@ SELF_AUTHORIZED_LANE_PARAM = {
 # authorizes or checks it itself.
 SELF_AUTHORIZED_INDIRECT = {
     "run_rescue": "run id -> its lane; seen_run, then ctx.authorize(DRAFT, lane_id=run.target)",
+    "run_trail": "run id -> its lane; seen_run, then ctx.authorize(READ, lane_id=run.target)",
     "shell_write": "session -> lane; ctx.authorize(EXEC, lane_id=s.lane_id)",
     "shell_read": "session -> lane; ctx.authorize(READ, lane_id=s.lane_id)",
     "shell_close": "session -> lane; ctx.authorize(EXEC, lane_id=s.lane_id)",
