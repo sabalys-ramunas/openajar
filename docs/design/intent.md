@@ -378,4 +378,14 @@ flow with no words gets no intent, and its rescue is as before. So `flow_record_
 give at the stop (its `next`), where an agent that records reads it; that line is not measured yet (here the
 harness started the recording, so the agent never saw it).
 
-Spend in round 2: $0.069 of models (cap $2). VM: one cx33 from 21:00 to its close (below).
+### The checks, on the same cloud computer
+
+On `5ab0d5d`: lint, layers, size limits, dead code, shell, em dash and the type check pass. The unit suite (on 4
+workers, `--dist loadfile`, to fit the hour): 14,857 passed, 304 skipped, 39 failed; run alone, 37 of them fail
+on this branch and on `87be1df` alike (the computer runs as root, and its own environment job shows in process
+and port listings) and 2 pass (`test_environments_save_leaks`, `test_environments_saves`: they fail only beside
+other workers). On real Camoufox, tests/node/test_flow_driver_node.py: 66 passed, 1 skipped, 1 failed, and that
+one (`test_upload_from_the_inbox_with_readback`, an old message's wording) fails on `87be1df` too. The two new
+tests (a POST that takes 0.8 s to leave: saved with the wait, never seen by the site without it) pass.
+
+Spend in round 2: $0.069 of models (cap $2). One cloud computer, 61 minutes, €0.033, closed.
