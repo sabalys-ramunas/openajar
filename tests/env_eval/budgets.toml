@@ -23,3 +23,17 @@ brief_tokens = 260                   # the rescue brief (256 today: round 2's 19
 rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (795 today)
 rescuer_calls = 3                    # the rescuer's tool calls (2 today)
 screenshots = 0                      # nothing in authoring, rescue or debugging may need one
+
+# Haiku's paths (tests/env_eval/paths.py, docs/EVALS.md "Haiku's paths"): the agent task suite's wrong turns of
+# 2026-11-28 replayed on the dev node. Before the fixes (rescue/round4, 6bdfe15): 8 wrong turns over the five
+# paths, tools_more("accounts") 14,245 characters, every toolset's listing 148,384 together. After (2026-11-29):
+# 0 wrong turns, accounts 2,727, all 31,174.
+[paths]
+wrong_turns = 0                      # per path: only shrinks
+account_job_chars = 1200             # an account job from a first call with no `on` to the page (828 today; 15,848 before)
+routine_chars = 11500                # "run our routine" to flows_list, through tools_more() (10,333 today; 34,093 before)
+routine_guess_chars = 4500           # the same from a guess, tools_more("routines") (3,817 today; 34,414 before)
+file_to_person_chars = 2800          # a browser's download to the person on a grant without exec (2,281 today; 10,148 before)
+browser_died_chars = 800             # a click after the browser died, to navigating again (585 today; 604 before)
+listing_chars_max = 3800             # the longest tools_more(toolset) answer (terminals, 3,411 today; flows 16,993 before)
+accounts_listing_chars = 3000        # tools_more("accounts"), paid in every account-browser job (2,727 today)

@@ -8,7 +8,7 @@ import functools
 import logging
 from typing import Any
 
-from openajar.core.errors import EgressRefused, InvalidRequest
+from openajar.core.errors import BrowserRestarted, EgressRefused, InvalidRequest, OpenajarError
 from openajar.core.models import ActionKind, Effect
 from openajar.core.tools import ToolContext, ToolImage
 from openajar.node import commitgate, deadlines, egress, human
@@ -50,6 +50,31 @@ log = logging.getLogger(__name__)
 # per lane, for the replay).
 AFTER_COMMIT = "after_commit"
 SUMMARY_TEXT_CHARS = 80
+
+
+# what a page-level failure is when the browser exited on its own during the call (a crash, a kill): not a
+# changed form or a stale ref, but a new browser with none of the page (the task suite's l20, 2026-11-28)
+PAGE_CODES = frozenset({"ref_not_found", "form_changed", "engine_error", "dialog_pending", "deadline_exceeded",
+                        "not_found", "error"})
+RESTARTED_NOTE = ("the browser of {on} had exited on its own (a crash or a kill) and was started again for this "
+                  "call: this is a new tab, and the page it was on is gone. browser_navigate to it again")
+
+
+def restarts(ctx: ToolContext, on: str) -> int:
+    """How many times this browser exited on its own and was started again (0 when not known)."""
+    count = getattr(ctx.runtime.lanes, "restarts", None)
+    if not callable(count):
+        return 0
+    try:
+        return int(count(on) or 0)
+    except Exception:  # noqa: BLE001 - an unknown browser: the tool says so itself
+        return 0
+
+
+def restarted_error(on: str) -> BrowserRestarted:
+    return BrowserRestarted(f"the browser of {on} exited on its own (a crash or a kill) and was started again, so "
+                            "the page and the refs of your last snapshot are gone; nothing was done on the page. "
+                            "browser_navigate to the page again, then take a new snapshot")
 
 
 def act_summary(on: str, ref: str, action: ActionKind, text: str | None) -> str:
@@ -122,10 +147,14 @@ async def browser_snapshot(ctx: ToolContext, *, on: str, main_only: bool = False
     on = lane_id(on)
     await ctx.authorize(Effect.READ, lane_id=on, summary=f"read the page outline in {on}")
     interaction = ctx.runtime.interaction
+    before = restarts(ctx, on)
     async with driven_session(ctx, on, mode=READ) as page:
         snap = await interaction.snapshot(page)
         label_page_text(ctx, "browser_snapshot", getattr(snap, "url", None) or getattr(page, "url", None))
-        return render_snapshot(ctx, on, page, snap, "full", labeled=False, main_only=main_only)
+        out = render_snapshot(ctx, on, page, snap, "full", labeled=False, main_only=main_only)
+    if restarts(ctx, on) > before:  # a blank tab is not the page the agent left: say why
+        return f"({RESTARTED_NOTE.format(on=on)}.)\n{out}"
+    return out
 
 
 async def browser_act(
@@ -153,13 +182,28 @@ async def browser_act(
         snapshot: "delta" (only the outline lines that changed since your last snapshot of this tab:
             the cheapest way to see what it did, also after a click opens another page) or "full".
     """
+    on = lane_id(on)
+    before = restarts(ctx, on)
+    try:
+        return await _act(ctx, on=on, ref=ref, action=action, text=text, snapshot=snapshot)
+    except OpenajarError as e:
+        if e.code in PAGE_CODES and restarts(ctx, on) > before:
+            raise restarted_error(on) from None
+        raise
+    except Exception:
+        if restarts(ctx, on) > before:  # the old page's driver calls fail every way once its browser is gone
+            raise restarted_error(on) from None
+        raise
+
+
+async def _act(ctx: ToolContext, *, on: str, ref: str, action: ActionKind, text: str | None,
+               snapshot: SnapshotMode) -> dict[str, Any] | str:
     target = normalize_ref(ref)
     if action in NEEDS_TEXT and not text:
         raise InvalidRequest(f"action {action.value} needs `text`")
     if text is not None and len(text) > MAX_TEXT_CHARS:
         raise InvalidRequest(f"text is {len(text)} characters; the limit is {MAX_TEXT_CHARS} (typing is "
                              "human-paced, so longer text would hold the browser for too long)")
-    on = lane_id(on)
     mode = snapshot_mode(snapshot)
     # DRAFT: what a click does is not known before it. A request it sets off that matches a
     # commit rule is held by the commit gate (openajar.node.commitgate) until a person approved

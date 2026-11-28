@@ -176,6 +176,22 @@ class OwnerContext:
             log.debug("trace %s %s %s", self.tool, kind, safe_fields(fields))
 
 
+# A terminal or file tool on a grant without exec: an agent of the account browsers alone (the task suite's l02
+# asked for "the invoices into a folder"). Its files are the browser's downloads, not a grant away.
+MACHINE_FILES_HINT = ("{name} works on the files of an environment (your own cloud computer), and this grant has "
+                      "none. A file an account browser downloaded is in that browser's outbox: browser_files(on) "
+                      "lists it, and browser_file_get(on, file_id) gives it with `fetch`, the command the person runs "
+                      "to copy it to their computer (both in the browser toolset)")
+MACHINE_FILES_FIX = ("fix: For a browser's download, call browser_files and browser_file_get (tools_call works) and give "
+                     "the person its fetch command. For work on a machine of your own, tell the human what the "
+                     "message says.")
+
+
+def is_machine_tool(spec: ToolSpec) -> bool:
+    """A tool that runs on an environment's machine (a command, its files)."""
+    return getattr(spec.effect, "value", None) == "exec" and "terminal" in getattr(spec, "tags", ())
+
+
 def grant_hint(spec: ToolSpec, has_special: bool = False) -> str:
     """Why a tool this node serves is not open to a grant, from what it needs: a special the grant
     leaves out, or more than its ceiling. `has_special`: the grant already uses another tool of the
@@ -680,6 +696,9 @@ class ToolServer(MCPServer):
             shown = name if len(name) <= 64 else name[:61] + "..."
             if name in self.specs:  # served here, but not to this grant: say what it needs
                 spec = self.specs[name]
+                if is_machine_tool(spec):  # the browser's files are where an account job's files are
+                    return error_result(f"not_found: no tool named {shown!r} for your grant. "
+                                        f"{MACHINE_FILES_HINT.format(name=spec.name)}.\n{MACHINE_FILES_FIX}")
                 return error_result(f"not_found: no tool named {shown!r} for your grant. "
                                     f"{grant_hint(spec, self._has_same_special(spec, names))}\n"
                                     "fix: Do not look for another way to do it. Tell the human what the "
@@ -733,7 +752,8 @@ class ToolServer(MCPServer):
             return error_result(with_catalog_lines(error))
         if changed:
             await tools_changed(context)
-        return to_result(result, self.redactor)
+        data = _jsonable(result, self.redactor)  # one line a tool (ts.render), the same structured content
+        return CallToolResult(content=[TextContent(type="text", text=ts.render(data))], structured_content=data)
 
 
 def advertise_tools_changed(server: MCPServer) -> None:

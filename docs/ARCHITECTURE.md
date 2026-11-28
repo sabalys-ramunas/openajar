@@ -358,6 +358,14 @@ effect ceiling, a budget (money and tokens with a counter), not-before and expir
 depth and fan-out, pinned tool and program manifest hashes, an egress allowlist, taint
 policy, and a revocation id. The panel shows a readable projection.
 
+**Domains.** A grant's `domains` (`openajar grants issue --domain`) are matched one way everywhere: a
+navigation by the host it opens, a `login` or `vault_fill` by the host the login is typed on, an upload or a
+publish by the page's host. `portal.example.net` covers that host alone, `*.example.net` every host under
+example.net (not example.net itself), and `*` any. Before 2026-11-29 a login was matched by its vault entry's registrable
+domain instead, so an owner needed both `example.net` and `*.example.net` for one site; the exact host is the
+stricter of the two readings, so it is the rule. A host outside the list is `denied: domain`, and the message
+names the value that covers it.
+
 **Effect classes**, lowest to highest: `read`, `draft` (private writes), `commit` (post or
 publish on the bound site), `pay`, `irreversible`. Specials for the generalized surface:
 `secret` (login and vault fill, URL-mode elicitation), `exec` (terminal and commands, off by

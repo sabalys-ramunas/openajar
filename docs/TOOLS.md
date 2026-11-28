@@ -33,12 +33,12 @@ tools_more lists only tools the caller's grant can see. Connector operations (`<
 |---|---|---|
 | `core` | your own computer: open, save, close, its terminal, files and browser, proof, the pull request | `approval_wait`, `browser_act`, `browser_dialog`, `browser_navigate`, `browser_record`, `browser_screenshot`, `browser_snapshot`, `browser_tabs`, `browser_wait`, `browser_wait_handback`, `environment`, `environment_checkpoint`, `environment_close`, `environment_download`, `environment_open`, `environment_port`, `environment_pull_request`, `environment_rollback`, `environment_save`, `environment_upload`, `file_edit`, `file_read`, `file_write`, `login`, `terminal_exec`, `terminal_job_cancel`, `terminal_job_read`, `terminal_job_start` |
 | `accounts` | the owner's account browsers: list, open, claim and release one, its live view, files to upload, asking a person, workspace memory, a run's status | `approval_confirm`, `browser_claim`, `browser_close`, `browser_file_put`, `browser_open`, `browser_release`, `browser_upload`, `browser_view`, `browsers_list`, `howto`, `human_ask`, `memory_context`, `run_status`, `whoami` |
-| `browser` | more for a browser: its inbox and downloads, scrolling a feed | `browser_file_delete`, `browser_file_get`, `browser_files`, `browser_scroll` |
+| `browser` | a browser's files: what it downloaded (to give the person) and the inbox for uploads; scrolling a feed | `browser_file_delete`, `browser_file_get`, `browser_files`, `browser_scroll` |
 | `devtools` | why a page broke: its console messages and page errors, its requests and which failed, one response's body, where an element is and why a click does nothing | `browser_console`, `browser_find`, `browser_inspect`, `browser_network` |
 | `control` | sharing account browsers: who has one, asking a person for it, the queue, a safety check, a freeze | `browser_check`, `browser_control`, `browser_freeze`, `browser_queue`, `browser_request_control` |
 | `vault` | stored logins: what the vault holds, filling one login field, asking for a log in | `browser_login_request`, `vault_fill`, `vault_list` |
-| `flows` | saved flows and their runs: list, read, probe against a page, run, record, save, cancel, Ask me first, the repairs rescued runs left and the numbers | `ask_first_on`, `flow_get`, `flow_probe`, `flow_record_start`, `flow_record_stop`, `flow_repair_accept`, `flow_repair_get`, `flow_repair_reject`, `flow_repairs`, `flow_run`, `flow_save`, `flow_stats`, `flows_list`, `run_cancel`, `run_rescue`, `run_trail`, and every `flow_<name>` |
-| `workflows` | routines (workflows): a trigger such as a schedule, a webhook or an email, then steps; save, propose, run, retry, and the leads and opt-outs their mail steps use | `leads_propose`, `send_suppress`, `workflow_catalog`, `workflow_discard`, `workflow_get`, `workflow_list`, `workflow_propose`, `workflow_retry`, `workflow_run`, `workflow_runs`, `workflow_save` |
+| `flows` | saved routines (flows): the steps a person or agent saved or recorded once, a playbook to run again; list, run, record, save, probe, fix a run that waits, Ask me first, repairs | `ask_first_on`, `flow_get`, `flow_probe`, `flow_record_start`, `flow_record_stop`, `flow_repair_accept`, `flow_repair_get`, `flow_repair_reject`, `flow_repairs`, `flow_run`, `flow_save`, `flow_stats`, `flows_list`, `run_cancel`, `run_rescue`, `run_trail`, and every `flow_<name>` |
+| `workflows` | automations (workflows): when a schedule, a webhook or an email comes, run steps; save, propose, run, retry, and the leads and opt-outs their mail steps use | `leads_propose`, `send_suppress`, `workflow_catalog`, `workflow_discard`, `workflow_get`, `workflow_list`, `workflow_propose`, `workflow_retry`, `workflow_run`, `workflow_runs`, `workflow_save` |
 | `connectors` | installed connector operations, one tool per site operation (like instagram_post_photo), and their health | `connector_status`, `connectors_list`, and every `<site>_<op>` |
 | `site_apis` | a site's data as typed endpoints: find what a page repeats, try a draft, ask a person to turn it on, list them | `site_api_discover`, `site_api_propose`, `site_api_try`, `site_apis_list` |
 | `mail` | mailboxes: find yours, list, read, mark, send, and asking a person to connect one | `mail_connect`, `mail_list`, `mail_mailboxes`, `mail_mark`, `mail_read`, `mail_send` |
@@ -57,7 +57,7 @@ tools_more lists only tools the caller's grant can see. Connector operations (`<
 
 Meta tool, listed whenever the list is not `full`. Effect: none (it lists tools).
 
-More openajar tools, by toolset: accounts (the owner's signed-in browsers), browser (files, scroll), devtools, control (who has a browser, asking for it, queue, freeze), vault (stored logins), flows (saved flows and runs), workflows (routines on a schedule or a trigger), connectors (site operations), site_apis (a page's data as an API), mail, memory, profiles, studio (check a page you build), workspaces, worker (hand a browser job to the node), admin (grant, call trail), terminals (shells, services, raw VMs), screen (a desktop app's windows), brains (agent tasks on the node), automation (events, triggers, agenda). tools_more(toolset) adds its tools to your list and returns their arguments (a tool's name works too); with none, it lists them all. tools_call runs any tool, listed or not.
+More openajar tools, by toolset: accounts (the owner's signed-in browsers), browser (downloads, scroll), devtools, control (who has a browser, asking for it, queue, freeze), vault (stored logins), flows (saved routines), workflows (automations on a schedule or trigger), connectors (site operations), site_apis (a page's data as an API), mail, memory, profiles, studio (check a page you build), workspaces, worker (hand a browser job to the node), admin (grant, call trail), terminals (shells, services, raw VMs), screen (a desktop app's windows), brains (agent tasks on the node), automation (events, triggers, agenda). tools_more(toolset) adds its tools to your list, a line each (a tool's name: that tool in full); with none, the toolsets. tools_call runs any tool.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -150,9 +150,9 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`browser_control`](#browser_control) | control | read | Who may act in a browser right now: "agent" (you may act), "human" (a person took over; wait) or "paused" (a person stopped agents, or openajar holds the browser after a challenge: `next` says which; wait) |
 | [`browser_dialog`](#browser_dialog) | core | read | The dialog waiting in the browser (alert, confirm, prompt, beforeunload; browser_snapshot shows it too) |
 | [`browser_file_delete`](#browser_file_delete) | browser | draft | Delete a file from the browser's inbox or outbox |
-| [`browser_file_get`](#browser_file_get) | browser | read | One file from the browser's inbox or outbox |
+| [`browser_file_get`](#browser_file_get) | browser | read | One file from the browser's inbox or outbox, and how the person gets it: `fetch` is the command they run on their computer to copy it there (give it to them; to put a download "in a folder", that is the step) |
 | [`browser_file_put`](#browser_file_put) | accounts | draft | Store a file in the browser's inbox, ready for browser_upload or a connector tool (`on` may be a connector surface: the file goes to the browser it acts through) |
-| [`browser_files`](#browser_files) | browser | read | The browser's files: the inbox (what you stored with browser_file_put, the only files browser_upload can attach) and the outbox (everything the browser downloaded, with a status: complete, downloading, partial or failed), and the size limits |
+| [`browser_files`](#browser_files) | browser | read | The browser's files: the outbox (everything the browser downloaded, with a status: complete, downloading, partial or failed; browser_file_get gives the person one) and the inbox (what you stored with browser_file_put, the only files browser_upload can attach), and the size limits |
 | [`browser_find`](#browser_find) | devtools | read | Is an element there, and what is it called now? Answers in a few lines instead of a whole snapshot or a screenshot: the count and at most 10 matches, one line each with its ref (`button "Save" [ref=e12] within region "Profile"`) |
 | [`browser_freeze`](#browser_freeze) | control | read | Freeze a browser (or its whole workspace, or this node) at once: every agent there is stopped, in-flight calls are cancelled, no agent grant (yours too) takes a call there until the owner unfreezes, grants that reach only that are revoked (a node freeze revokes every agent grant), runs are cancelled and schedules and triggers paused |
 | [`browser_inspect`](#browser_inspect) | devtools | read | Why does my click do nothing? One element by its ref, in a few lines instead of a screenshot: visible or not and why (zero size, off screen, transparent or clipped by an ancestor), enabled, focused, what covers it (the element on top at its centre, with its ref: dismiss that first), its box (x, y, width, height in the view), its value (never a password's), a clip of its text, up to 12 of its attributes, and a durable locator for a flow step |
@@ -174,7 +174,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`browser_view`](#browser_view) | accounts | read | A live-view link for a warm browser, so a human can watch and take over: log in, pass a CAPTCHA or a security check |
 | [`browser_wait`](#browser_wait) | core | read | Wait for the page instead of polling with snapshots: a text appears (for_text) or goes away (gone_text), an element reaches a state (for_ref_state), the network goes quiet (network_quiet_ms) or the URL matches (url_matches) |
 | [`browser_wait_handback`](#browser_wait_handback) | core | read | Wait until the human hands the browser back (or it goes back after a while without human input); use it instead of retrying browser tools |
-| [`browsers_list`](#browsers_list) | accounts | read | Every account browser you may use on this node (the owner's, signed in to real accounts): id, kind, engine, state (cold, warming, warm, active, quarantined), proxy label, device (browsers on one device share one computer's fingerprint and proxy; null: a device of its own) and last use |
+| [`browsers_list`](#browsers_list) | accounts | read | Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it is on, and its state |
 | [`connector_status`](#connector_status) | connectors | read | The health of one connector operation on one surface, and its last run there |
 | [`connectors_list`](#connectors_list) | connectors | read | List installed connector operations: each one's tool (<site>_<op>; none for a learned profile operation, which only the profile sync runs), effect, version and contract hash, and the surfaces you can act as with it, each with its health (healthy, broken, held or unknown) |
 | [`environment`](#environment) | core | read | Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and the last 10 calls |
@@ -597,7 +597,7 @@ Delete a file from the browser's inbox or outbox. A download still running is ca
 
 Toolset: `browser`. Effect: `read`. Needs the `lanes` service.
 
-One file from the browser's inbox or outbox. Small images come back as an image (which costs context like a screenshot) and small text or CSV files as text; anything larger (or a video, a PDF, an archive) comes back as details plus the path on the node and a command the owner can run to copy it. Effect: read. Errors: not_found (no such file: see browser_files), invalid (not a file id).
+One file from the browser's inbox or outbox, and how the person gets it: `fetch` is the command they run on their computer to copy it there (give it to them; to put a download "in a folder", that is the step). Small images also come back as an image (costs context like a screenshot) and small text or CSV files as text. Effect: read. Errors: not_found (no such file: see browser_files), invalid (not a file id).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -621,7 +621,7 @@ Store a file in the browser's inbox, ready for browser_upload or a connector too
 
 Toolset: `browser`. Effect: `read`. Needs the `lanes` service.
 
-The browser's files: the inbox (what you stored with browser_file_put, the only files browser_upload can attach) and the outbox (everything the browser downloaded, with a status: complete, downloading, partial or failed), and the size limits. Does not start the browser. Cheap. Effect: read. Errors: invalid (not a browser).
+The browser's files: the outbox (everything the browser downloaded, with a status: complete, downloading, partial or failed; browser_file_get gives the person one) and the inbox (what you stored with browser_file_put, the only files browser_upload can attach), and the size limits. Does not start the browser. Cheap. Effect: read. Errors: invalid (not a browser).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -810,7 +810,7 @@ Read the browser's active tab as an accessibility outline: roles, names and text
 
 Toolset: `core`. Effect: `read`. Needs the `lanes` service.
 
-The browser's open tabs and popups: which one is active (every browser tool acts on it) and which opened which. A popup or new tab becomes active when it opens; when it closes (a sign-in window finishing) the tab that opened it is active again.
+The browser's open tabs and popups: which one is active (every browser tool acts on it) and which opened which. A popup or new tab becomes active when it opens; when it closes, the tab that opened it is active again.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -895,7 +895,7 @@ Wait until the human hands the browser back (or it goes back after a while witho
 
 Toolset: `accounts`. Effect: `read`. Needs the `lanes` service.
 
-Every account browser you may use on this node (the owner's, signed in to real accounts): id, kind, engine, state (cold, warming, warm, active, quarantined), proxy label, device (browsers on one device share one computer's fingerprint and proxy; null: a device of its own) and last use. The human creates them, tools cannot. Call it once a session, or not at all when the user named the browser. Cheap: reads no page. Effect: read.
+Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it is on, and its state. The human creates them, tools cannot. Call it once a session, or not at all when the user named the browser. Cheap: reads no page. Effect: read.
 
 ## connector_status
 
@@ -922,7 +922,7 @@ List installed connector operations: each one's tool (<site>_<op>; none for a le
 
 Toolset: `core`. Effect: `read`. Needs the `environments` service.
 
-Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and the last 10 calls. Cheap: call it to see if it is ready or what is left to push. It always lists your agent's open and saved ones (`open`, `saved`).
+Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and the last 10 calls. Cheap: call it to see if it is ready or what to push. It always lists your agent's open and saved ones (`open`, `saved`).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1955,7 +1955,7 @@ Create a terminal `workspace/name` on the node. Agents may create sandbox (throw
 
 Toolset: `core`. Effect: `exec`. Needs the `envs` service.
 
-Run one shell command (bash) on your environment's machine (or a terminal) and wait for it; binary output comes back base64. Processes it starts end with it: use terminal_job_start for a dev server and for anything longer than timeout_s.
+Run one shell command (bash) on your environment's machine (or a terminal) and wait for it; binary output comes back base64. Processes it starts end with it: use terminal_job_start for a dev server and for anything longer than timeout_s. Files: file_read, never cat or head, also after git status.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

@@ -495,6 +495,27 @@ def cmd_rescue() -> int:
     return 0 if all(c["ok"] for c in checks.values()) else 1
 
 
+def cmd_paths(argv: list[str]) -> int:
+    """Haiku's paths (paths.py): the dev node in this process, no Docker, no model; exit 1 over a budget. Each
+    run is a line of agent `paths` in the history, so `run.py compare --agent paths` shows a change.
+    `--json FILE` also keeps the numbers; `--no-history` leaves the history alone."""
+    from env_eval import paths, smoke
+
+    result = paths.measure()
+    print(paths.show(result))
+    if "--json" in argv and argv.index("--json") + 1 < len(argv):
+        Path(argv[argv.index("--json") + 1]).write_text(json.dumps(result, indent=2) + "\n")
+    if "--no-history" not in argv:
+        commit, dirty = git_state(REPO)
+        rec = history.record(paths.as_results(result), agent=paths.AGENT, model=None, commit=commit, dirty=dirty,
+                             host=host_id(), at=datetime.now(UTC).isoformat(timespec="seconds"), repeat=1)
+        rec["task_set"] = sorted(r["task"] for r in paths.as_results(result))
+        history.append(HISTORY, rec)
+    checks = paths.checks(result)
+    print(smoke.show(checks))
+    return 0 if all(c["ok"] for c in checks.values()) else 1
+
+
 def cmd_list() -> int:
     for t in all_tasks():
         extra = f" (needs {', '.join(t.requires)})" if t.requires else ""
@@ -516,6 +537,8 @@ def main(argv: list[str] | None = None) -> int:
         from env_eval.agent_tasks import runner
 
         return runner.main(argv[1:])
+    if argv[:1] == ["paths"]:
+        return cmd_paths(argv[1:])
     if argv[:1] == ["clean"]:
         print(f"removed: {sweep_stale()}")
         return 0

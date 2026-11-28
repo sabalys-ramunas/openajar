@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 log = logging.getLogger("openajar.environments")
@@ -163,15 +163,57 @@ def binding(session: str | None, grant_id: str | None) -> str:
     return binding_of(session, grant_id)
 
 
+ACCOUNT_BROWSERS_NAMED = 6  # account browsers a browser call without `on` names; past that, browsers_list
+
+
+def name_account_browsers(runtime: Any, lane_ok: Callable[[str], bool] | None) -> str | None:
+    """What a browser call without `on` in a chat with no machine hears about the account browsers this
+    caller may use: the one to pass when there is exactly one, else a short list with each one's sites.
+    None when the caller has none (then a machine is what it needs)."""
+    from openajar.node.tools.lanes import lane_sites_short
+
+    lanes = getattr(runtime, "lanes", None)
+    try:
+        infos = list(lanes.list()) if lanes is not None else []
+    except Exception:  # noqa: BLE001 - no list: the plain words stand
+        return None
+    mine = [i.spec for i in infos if not i.spec.id.startswith("env/") and (lane_ok is None or lane_ok(i.spec.id))]
+    if not mine:
+        return None
+
+    def named(spec: Any) -> str:
+        sites = lane_sites_short(spec)
+        return f"on=\"{spec.id}\"" + (f" ({sites})" if sites else "")
+
+    if len(mine) == 1:
+        return f" Your one account browser: call again with {named(mine[0])}."
+    shown = ", ".join(named(spec) for spec in mine[:ACCOUNT_BROWSERS_NAMED])
+    more = f" and {len(mine) - ACCOUNT_BROWSERS_NAMED} more (browsers_list)" if len(mine) > ACCOUNT_BROWSERS_NAMED else ""
+    return f" For an account browser, call again with the one for the job: {shown}{more}."
+
+
+def _named(err: Any, runtime: Any, lane_ok: Callable[[str], bool] | None) -> Any:
+    """A NoEnvironment for a browser call, its sentence about account browsers made the caller's own."""
+    hint = getattr(err, "lanes_hint", None)
+    named = name_account_browsers(runtime, lane_ok) if hint is not None else None
+    if not named:
+        return err
+    from openajar.environments.errors import NoEnvironment
+
+    message = err.message.replace(hint, named) if hint else err.message + named
+    return NoEnvironment(message)
+
+
 def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | None, grant_id: str | None,
-          family: str | None = None) -> Any:
+          family: str | None = None, lane_ok: Callable[[str], bool] | None = None) -> Any:
     """Fill `on` for a routed tool (in place) and return the environment it goes to, else None. No
     `on`: the session's own (no_environment with none; which_environment for a client with no
     session while its agent has a machine open). `on` naming an environment the caller holds (its
     handle; its id or env/<id> for the session that holds it): its lane for this tool's kind. A
     title or the id of a live machine: which_environment. An account lane, or env/<x> naming none
     of the family's (the policy refuses it as not found): left alone. `family`: the caller's grant
-    root (None: the owner with no policy)."""
+    root (None: the owner with no policy). `lane_ok`: whether the caller may use an account browser, so a
+    browser call without `on` and no machine hears which of its browsers to pass (None: every one)."""
     from openajar.environments.errors import NoEnvironment
 
     on = kwargs.get("on")
@@ -182,7 +224,9 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
     if svc is None:
         if on:
             return None
-        raise NoEnvironment("this node has no environments, so name the terminal or browser with `on`")
+        err = NoEnvironment("this node has no environments, so name the terminal or browser with `on`")
+        err.lanes_hint = "" if kind == "browser" else None  # type: ignore[attr-defined]
+        raise _named(err, runtime, lane_ok)
     if not callable(getattr(svc, "pick", None)):  # a service that only resolves lanes (a test's stand-in)
         if not on:
             kwargs["on"] = svc.resolve(binding(session, grant_id), kind, family)
@@ -206,7 +250,12 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
 
             raise NoEnvironment(closed_words(svc, env))
     else:
-        env = svc.pick(binding(session, grant_id), family, kind)
+        try:
+            env = svc.pick(binding(session, grant_id), family, kind)
+        except NoEnvironment as err:
+            if kind != "browser":
+                raise
+            raise _named(err, runtime, lane_ok) from None
     if env.state == "starting":
         clock = getattr(svc, "_clock", None)
         not_yet(env, clock() if callable(clock) else None)

@@ -143,6 +143,13 @@ class FormChanged(OpenajarError):
     code = "form_changed"
 
 
+class BrowserRestarted(OpenajarError):
+    """The browser's process exited on its own (it crashed or was killed) and the node started it again
+    for this call: its tabs and pages are gone, so the refs of every earlier snapshot are too. Nothing was
+    done on the page."""
+    code = "browser_restarted"
+
+
 class PublishChanged(OpenajarError):
     """A person approved a publish, but the act, run again, made the page send other content
     (another text, target, media or any other field the digest binds): nothing was sent, and the

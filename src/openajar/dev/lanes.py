@@ -16,6 +16,7 @@ import logging
 import secrets
 import shutil
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -231,6 +232,7 @@ class FakeLaneManager:
         self._maybe_fail()
         info = self._require(lane_id)
         self._gate(info, principal_kind)
+        self._revive(info)
         self._warm(info)
         return info
 
@@ -480,6 +482,22 @@ class FakeLaneManager:
     def view(self, lane_id: str) -> ViewerInfo | None:
         return self._require(lane_id).viewer
 
+    def page_url(self, lane_id: str) -> str | None:
+        return getattr(self.pages.get(lane_id), "url", None)
+
+    def kill(self, lane_id: str) -> None:
+        """The browser process dies: the next call into the lane starts it on a new tab and counts it, as the node does."""
+        self.__dict__.setdefault("dead", set()).add(lane_id)
+
+    def _revive(self, info: LaneInfo) -> None:
+        if info.spec.id in self.__dict__.get("dead", ()):
+            self.dead.discard(info.spec.id)
+            self.pages.pop(info.spec.id, None)
+            self.__dict__.setdefault("restart_counts", Counter())[info.spec.id] += 1
+
+    def restarts(self, lane_id: str) -> int:
+        return self.__dict__.get("restart_counts", Counter())[lane_id]
+
     @asynccontextmanager
     async def _using(self, lane_id: str, principal_kind: str) -> AsyncIterator[FakePage]:
         self.calls.append(("using", lane_id))
@@ -487,6 +505,7 @@ class FakeLaneManager:
         self._maybe_fail()
         info = self._require(lane_id)
         self._gate(info, principal_kind)
+        self._revive(info)
         self._warm(info)
         info.state = LaneState.ACTIVE
         try:
