@@ -82,7 +82,9 @@ def dismiss_choice(elements: list[Element]) -> Element | None:
 
 
 def candidates_of(brief: dict[str, Any]) -> list[dict[str, Any]]:
-    return [c for c in brief.get("candidates") or [] if isinstance(c, dict) and c.get("ref")]
+    """The brief's candidates with a ref, leaving out what an earlier fix of this step tried and did not hold."""
+    return [c for c in brief.get("candidates") or [] if isinstance(c, dict) and c.get("ref")
+            and not str(c.get("why") or "").startswith("tried before")]
 
 
 def blocking_of(brief: dict[str, Any]) -> dict[str, Any] | None:

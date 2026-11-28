@@ -414,13 +414,54 @@ class FlowRun:
             if self.params.get(secret) and self.params[secret] in json.dumps(first):
                 self.row.set("rescue", FAILED, f"the brief shows the hidden param {secret}")
                 return
+        read = await self._rescue_rounds(run)
+        rescuer_calls = self.meter.since(self.rescue_mark, "rescuer")
+        self.row.rescuer_calls = len(rescuer_calls)
+        self.row.read_chars = read + sum(c.chars for c in rescuer_calls)
+        self.row.read_tokens = tokens(self.row.read_chars)
+        self.row.seconds = round(time.monotonic() - self.rescue_t0, 1)
+        run = self.rescued_run or run
+        self.row.rescued = run_status(run) == "succeeded_verified"
+        if self.row.rescued:
+            self.row.set("rescue", PASSED)
+        else:
+            self.row.set("rescue", FAILED, f"{run_status(run)} after {self.row.tries} tries: "
+                                           f"{error_of(run).get('message', '')}"[:300])
+
+    async def _rescue_rounds(self, run: dict[str, Any]) -> int:
+        """The rescuer's tries; the characters of the briefs it read. A fix whose action ran and whose readback
+        then failed ends that run (it never goes back: the action may have published). The next run of the broken
+        copy stops at the same step with a brief that ranks the candidate tried last, and the rescuer tries the
+        next one, while tries are left."""
+        self.reread = 0
         read = self.row.brief_chars
+        while True:
+            run = await self._rescue_one(run)
+            err = error_of(run)
+            if run_status(run) not in ("failed", "partial") or err.get("code") != "readback_failed" \
+                    or self.row.tries >= MAX_TRIES:
+                break
+            self.row.notes.append(f"the fix ran and its readback failed ({err.get('message', '')[:80]}): a new "
+                                  "run of the broken copy, whose brief ranks the candidate tried last")
+            assert self.flow.drift is not None and self.definition is not None
+            run = await self.run(broken(self.definition, self.flow.drift)["id"], rescue=True)
+            await self.page_load()
+            if run_status(run) != WAITING_RESCUE:
+                break
+            read += len(json.dumps(brief_of(run) or {}))
+        self.rescued_run = run
+        return read + self.reread
+
+    async def _rescue_one(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Fixes from the scripted rescuer while this run waits and tries are left; the run as it ended."""
+        tried_here = False
         while run_status(run) == WAITING_RESCUE and self.row.tries < MAX_TRIES:
             brief = brief_of(run) or {}
-            if self.row.tries:
-                read += len(json.dumps(brief))
+            if tried_here:  # the brief again, after a refused fix
+                self.reread += len(json.dumps(brief))
             fix = await rescuer.decide(self.meter, self.lane, brief)
             self.row.tries += 1
+            tried_here = True
             self.row.notes.append(f"rescue try {self.row.tries}: {fix.kind} ({fix.why})")
             res = await self.call("run_rescue", fix.call_args(run["id"]), role="rescuer")
             answer = res.text[:200] if res.error else f"{res.get('status')} {res.get('refused') or ''}".strip()
@@ -433,18 +474,7 @@ class FlowRun:
             await self.call("run_rescue", {"id": run["id"], "kind": "give_up",
                                            "reason": f"the scripted rescuer is out of its {MAX_TRIES} tries"},
                             role="runner")
-        rescuer_calls = self.meter.since(self.rescue_mark, "rescuer")
-        self.row.rescuer_calls = len(rescuer_calls)
-        self.row.read_chars = read + sum(c.chars for c in rescuer_calls)
-        self.row.read_tokens = tokens(self.row.read_chars)
-        self.row.seconds = round(time.monotonic() - self.rescue_t0, 1)
-        self.rescued_run = run
-        self.row.rescued = run_status(run) == "succeeded_verified"
-        if self.row.rescued:
-            self.row.set("rescue", PASSED)
-        else:
-            self.row.set("rescue", FAILED, f"{run_status(run)} after {self.row.tries} tries: "
-                                           f"{error_of(run).get('message', '')}"[:300])
+        return run
 
     async def repairs(self) -> list[dict[str, Any]]:
         assert self.flow.drift is not None and self.definition is not None
@@ -459,7 +489,7 @@ class FlowRun:
         if not self.row.rescued:
             self.row.set("repair", SKIPPED, "no rescued run to repair from")
             return
-        listed = await self.repairs()
+        listed = sorted(await self.repairs(), key=lambda r: r.get("state") not in ("proven", "accepted"))
         if not listed:
             self.row.set("repair", FAILED, "the rescued run left no repair")
             return
