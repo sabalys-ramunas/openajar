@@ -8,6 +8,7 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from rescue_support import ctx_for, harness, owner_flow, read_flow
 from testkit.pilot import ScriptedRepairModel
 
@@ -168,3 +169,30 @@ async def test_with_no_rescuer_registered_the_owner_hears_once_per_breakage(tmp_
         await asyncio.sleep(0)
     sent = [n for n in notifier.sent if (n.get("data") or {}).get("kind") == "rescue_gave_up"]
     assert len(sent) == 1 and "waits for a fix with run_rescue" in sent[0]["body"]
+
+
+async def test_a_rescues_spend_counts_toward_the_workers_day(tmp_path: Any, monkeypatch: Any) -> None:
+    from datetime import datetime, timedelta
+
+    from openajar.pilot import day as days
+    from openajar.pilot.errors import PilotDayLimit
+    from openajar.pilot.service import PilotService, Settings
+
+    h = harness(tmp_path, mode="pilot")
+    quiet_hook(h)
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    run, brief = await waiting(h, fv)
+    ref = next(c["ref"] for c in brief["candidates"] if "Show more" in c["text"])
+    pilot, _ = rescuer(h, ScriptedRepairModel({"fix": "relocate", "ref": ref}, usd=0.004, tokens=900))
+    await pilot(h.runner.get(run.id), brief)
+    await h.runner.run_until_idle()
+    started = h.runner.get(run.id).created_at - timedelta(hours=1)  # the fake clock's day is "today"
+    monkeypatch.setattr(days, "start_of_today", lambda now=None: started)
+    assert isinstance(started, datetime)
+    service = PilotService(h.runtime, Settings(), wiring=({}, lambda *a: None, lambda *a: None))
+    day = service.today()
+    assert day.rescue_usd == 0.004 and day.usd == 0.004
+    service.settings = service.settings.model_copy(update={"usd_per_day": 0.004})
+    with pytest.raises(PilotDayLimit):
+        service.check_day()

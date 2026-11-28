@@ -40,7 +40,7 @@ from openajar.core.runtime import Runtime
 from openajar.node import egress
 from openajar.pilot import grant as grants
 from openajar.pilot.anchor import Target
-from openajar.pilot.day import Day, count
+from openajar.pilot.day import Day, count, pilot_rescued
 from openajar.pilot.deciders import (
     BrainRescue,
     BrainText,
@@ -277,7 +277,9 @@ class PilotService:
         return list(session.state.rows) if session is not None else []
 
     def today(self) -> Day:
-        return count(self.runs(), {run_id: session.state.n for run_id, session in self.sessions.items()})
+        rescued = self.runtime.require("runner").list(kind=RunKind.FLOW, limit=500)
+        return count(self.runs(), {run_id: session.state.n for run_id, session in self.sessions.items()},
+                     rescued=[run for run in rescued if pilot_rescued(run)])
 
     def check_day(self) -> None:
         """Today's limits, across every run. A run that starts is held to what is left (`_limits`)."""

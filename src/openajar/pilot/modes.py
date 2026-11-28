@@ -50,3 +50,11 @@ REPAIR_LOOKS = frozenset({"browser_snapshot", "browser_find", "browser_inspect",
 # because the run takes the lane again to go on.
 REPAIR = Mode(name="repair", ceiling=Effect.COMMIT, tools=REPAIR_LOOKS | {"run_rescue", "browser_claim",
                                                                          "browser_release"})
+
+# The rescuer acts under two child grants (pilot/rescuer.py). Its looking tools under REPAIR_LOOK: a click it
+# makes while it looks at the page, outside the flow, is held at draft, so the egress guard refuses a publish
+# outright and no approval card is opened that the owner would see and nobody could use (the grant is revoked
+# when the rescue ends). Only the fix, `run_rescue`, goes under the run's own ceiling (REPAIR_FIX), and a fix
+# on a step that may publish waits for a person there.
+REPAIR_LOOK = Mode(name="repair_look", ceiling=Effect.DRAFT, tools=REPAIR.tools - {"run_rescue"})
+REPAIR_FIX = Mode(name="repair_fix", ceiling=Effect.COMMIT, tools=frozenset({"run_rescue"}))

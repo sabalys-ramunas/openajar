@@ -26,7 +26,7 @@ from openajar.core.models import Principal, parse_lane_id, utcnow
 from openajar.pilot import grant as grants
 from openajar.pilot.deciders import BrainText, Text
 from openajar.pilot.hands import NodeTools, ToolFailed
-from openajar.pilot.modes import REPAIR
+from openajar.pilot.modes import REPAIR_FIX, REPAIR_LOOK
 from openajar.pilot.repair import Outcome, Repairer, RepairLimits, RepairResult, by_pilot
 from openajar.pilot.repair_port import RepairPort
 
@@ -140,25 +140,53 @@ class PilotRescuer:
                 await tools.call("browser_release", on=run.lane)
             except ToolFailed:
                 pass
-            self.service._revoke(child.grant_id)
+            for grant_id in {child.grant_id, getattr(child, "fix_grant_id", None)} - {None}:
+                self.service._revoke(grant_id)
 
-    def _open(self, run: Any, brain: str, limits: RepairLimits) -> tuple[grants.ChildGrant, NodeTools, BrainRepair]:
-        """The child grant (repair mode, at most the run's own effect), its tools, and the model."""
+    def _open(self, run: Any, brain: str, limits: RepairLimits) -> tuple[RescueGrants, RescueTools, BrainRepair]:
+        """The two child grants (looking at draft, the fix at the run's own effect), their tools, and the model."""
         service = self.service
         principal = Principal(**run.principal)
         workspace, _ = parse_lane_id(run.lane)
-        mode = REPAIR.narrowed(self.port.effect(run))
+        effect = self.port.effect(run)
         specs, wrap, bind = service.wiring()
-        child = grants.mint(service.runtime.get("policy"), principal, run_id=run.id, lane=run.lane, mode=mode,
-                            specs=specs, ttl_s=limits.wall_s + 60, max_usd=limits.max_usd)
+        policy = service.runtime.get("policy")
+        minted: list[str] = []
         try:
-            tools = NodeTools(service.runtime, lane=run.lane, token=child.token, grant_id=child.grant_id,
-                              run_id=run.id, allowed=mode.tools, specs=specs, wrap=wrap, bind=bind,
-                              redact=service._redact())
+            made: dict[str, tuple[grants.ChildGrant, NodeTools]] = {}
+            for mode in (REPAIR_LOOK.narrowed(effect), REPAIR_FIX.narrowed(effect)):
+                child = grants.mint(policy, principal, run_id=run.id, lane=run.lane, mode=mode, specs=specs,
+                                    ttl_s=limits.wall_s + 60, max_usd=limits.max_usd)
+                minted.append(child.grant_id)
+                made[mode.name] = child, NodeTools(service.runtime, lane=run.lane, token=child.token,
+                                                   grant_id=child.grant_id, run_id=run.id, allowed=mode.tools,
+                                                   specs=specs, wrap=wrap, bind=bind, redact=service._redact())
             model = BrainRepair(service.runtime.require("brains"), principal, workspace=workspace, brain=brain,
                                 authorize=service._authorizer(run, principal, brain))
         except BaseException:
-            service._revoke(child.grant_id)
+            for grant_id in minted:
+                service._revoke(grant_id)
             raise
-        return child, tools, model
+        (look, look_tools), (fix, fix_tools) = made[REPAIR_LOOK.name], made[REPAIR_FIX.name]
+        return RescueGrants(look.grant_id, fix.grant_id), RescueTools(look_tools, fix_tools), model
+
+
+class RescueGrants:
+    """The rescuer's two child grants: `grant_id` looks (draft at most), `fix_grant_id` sends run_rescue."""
+
+    def __init__(self, grant_id: str, fix_grant_id: str):
+        self.grant_id, self.fix_grant_id = grant_id, fix_grant_id
+
+
+class RescueTools:
+    """The rescuer's tools: run_rescue through the fix's grant, every other tool through the looking grant."""
+
+    def __init__(self, looking: NodeTools, fixing: NodeTools):
+        self.looking, self.fixing = looking, fixing
+
+    async def call(self, name: str, /, **arguments: Any) -> Any:
+        return await (self.fixing if name in REPAIR_FIX.tools else self.looking).call(name, **arguments)
+
+    async def look(self) -> None:
+        await self.looking.look()
 
