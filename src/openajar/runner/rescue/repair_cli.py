@@ -79,14 +79,18 @@ def repairs(flow: Annotated[str | None, typer.Option("--flow", help="Only this f
 
 
 def _wanted(session: Session, root: Path, repair_id: str | None) -> list[str]:
-    """The repairs to apply: the one named, or the newest proven repair of each flow with a file here."""
+    """The repairs to apply: the one named, or the newest proven or accepted repair of each flow with a file here
+    (the node accepts a proven one on its own by default, rescue_accept, and the file in git still lacks it)."""
     from openajar.client.call import call_tool
     from openajar.runner.rescue.repair_files import flow_file_of
 
     if repair_id:
         return [repair_id]
     out, seen = [], set()
-    for row in call_tool(session, "flow_repairs", {"state": "proven"}).get("repairs") or []:
+    rows = [r for state in ("proven", "accepted")
+            for r in call_tool(session, "flow_repairs", {"state": state}).get("repairs") or []]
+    rows.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+    for row in rows:
         if row["flow"] not in seen and flow_file_of(root, row["flow"]) is not None:
             seen.add(row["flow"])
             out.append(row["id"])

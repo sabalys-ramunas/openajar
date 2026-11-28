@@ -81,13 +81,13 @@ class NodeConfig(BaseModel):
     rescue_default: str = "caller"
     rescue_scheduled: str = "pilot"
     rescue_minutes: int = 15
-    # Repairs (docs/design/rescue.md 5.3): which proven repair of a rescued run the node saves as a new
-    # flow version on its own. never, proven_reads (a read or draft flow, no input step changed), proven.
-    rescue_accept: str = "proven_reads"
-    # Off: a repair that changes or adds a step that may publish is reused only once a person accepted it
-    # as a new version. On: a person's yes to that very fix at rescue time also covers the next runs of
-    # the same flow version reusing exactly the same patch (never a rebased or changed one).
-    rescue_reuse_approved: bool = False
+    # Repairs (docs/design/rescue.md 5.3, 13 A5): which proven repair of a rescued run the node saves as a
+    # new flow version on its own, with nobody asked. proven (the default), proven_reads (a read or draft
+    # flow, no input step changed), never.
+    rescue_accept: str = "proven"
+    # A flow whose declared effect is pay or irreversible is not rescued at or before its commit unless this
+    # is on (A7): it fails as it did before rescue existed.
+    rescue_pay: bool = False
 
     # Controller channel (docs/PROTOCOL.md), written by `openajar node join`. The node key is
     # secrets/node.key; with controller_url and node_id set, agentosd keeps the channel up.

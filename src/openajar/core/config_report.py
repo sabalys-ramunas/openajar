@@ -92,16 +92,15 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
                             "pilot the owner gets one notification and the run waits as for caller.",
         "rescue_minutes": "How long a run waits for a fix (1 to 1440). Then it ends with its original error, "
                           "as it would have without rescue.",
-        "rescue_accept": "Which repair of a rescued run the node saves as a new flow version on its own: never; "
-                         "proven_reads (the default: a repair whose run ended verified, on a flow that only reads or "
-                         "drafts, that changes no input step); or proven (every repair whose run ended verified). A "
-                         "repair of a step that may publish always waits for a person, and none raises a flow's "
-                         "effect.",
-        "rescue_reuse_approved": "Off (the default): a repair that changes or adds a step that may publish is "
-                                 "reused by the next run only once a person accepted it as a new flow version. "
-                                 "On: a person's yes to that very fix when the run was rescued also lets the next "
-                                 "runs of the same flow version reuse exactly the same patch; a patch moved onto "
-                                 "a newer version, or changed, always asks again.",
+        "rescue_accept": "Which repair of a rescued run the node saves as a new flow version on its own, with "
+                         "nobody asked: proven (the default: every repair whose run ended verified by the flow's "
+                         "own readbacks); proven_reads (only a flow that reads or drafts, with no input step "
+                         "changed); or never. A saved repair is the rescuer's version, never the owner's, so it "
+                         "never lowers a flow below its steps; one whose next reuse fails is withdrawn and its "
+                         "version rolled back.",
+        "rescue_pay": "Off (the default): a flow that declares it pays or does what cannot be undone is not "
+                      "rescued at or before its commit, and fails as it did before rescue existed. On: it is "
+                      "rescued like any flow, held to the same checks.",
     }),
     ("Agenda (planned actions, docs/AGENDA.md)", {
         "agenda_approval_max_days": "The longest a request for an agenda entry waits in Needs you (1 to 90 days). "

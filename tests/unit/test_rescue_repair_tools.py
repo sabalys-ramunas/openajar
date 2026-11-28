@@ -179,7 +179,9 @@ def client(h) -> TestClient:
     return TestClient(Starlette(routes=repair_api.routes(h.runtime)))
 
 
-def test_the_panel_lists_repairs_with_their_diff_in_words_and_a_person_accepts_one(tmp_path):
+def test_the_panel_lists_repairs_with_their_diff_in_words_and_its_optional_accept_and_reject(tmp_path):
+    """Accept and Reject are the owner's optional controls (D6): accept saves the repair as the owner's version
+    (nothing waits for it), and reject withdraws it and rolls its version back."""
     h, fv, rp = setup(tmp_path)
     c = client(h)
     listed = c.get("/api/repairs").json()
@@ -194,7 +196,10 @@ def test_the_panel_lists_repairs_with_their_diff_in_words_and_a_person_accepts_o
     assert h.runtime.require("repairs").reuse_for(fv.id, fv.version, "7", "element_not_found") is not None
     again = c.post(f"/api/repairs/{rp['id']}/accept").json()  # a second click: the same answer, nothing saved
     assert again["state"] == "accepted" and again["version"] == out["decided"]["version"] == h.flows.get(fv.id).version
-    assert c.post(f"/api/repairs/{rp['id']}/reject", json={"reason": "x"}).status_code == 400
+    withdrawn = c.post(f"/api/repairs/{rp['id']}/reject", json={"reason": "x"}).json()
+    assert withdrawn["state"] == "rejected" and h.flows.get(fv.id).version == fv.version  # rolled back
+    assert h.runtime.require("repairs").reuse_for(fv.id, fv.version, "7", "element_not_found") is None
+    assert c.post(f"/api/repairs/{rp['id']}/reject", json={"reason": "x"}).status_code == 400  # rejected already
     assert c.get("/api/repairs/rp_000000000000").status_code == 404
 
 

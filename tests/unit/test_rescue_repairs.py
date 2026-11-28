@@ -207,20 +207,16 @@ def test_a_proven_repair_whose_last_run_failed_is_not_reused(tmp_path):
     assert svc.reuse_for(fv.id, fv.version, "1", "timeout") is None
 
 
-def test_a_repair_of_a_step_that_may_publish_is_reused_only_once_a_person_accepted_it(tmp_path):
-    h = harness(tmp_path)
+def test_a_proven_repair_of_a_step_that_may_publish_is_reused_with_nobody_asked(tmp_path):
+    """D6, A5: no person's accept is needed: the next run of the version applies a proven repair of the commit step
+    (the runner holds its element to the checks on the page first), and each reuse is counted."""
+    h = harness(tmp_path, accept="never")
     fv = example(h)
     svc = repairs(h)
     rp = svc.on_rescued(run_of(fv), patch(fv, ALT_7), RunStatus.SUCCEEDED_VERIFIED, BRIEF_7, [])
-    assert svc.reuse_for(fv.id, fv.version, "7", "element_not_found") is None
-    plan, defn = svc.plan_accept(rp["id"])
-    with svc.deciding(plan["id"]):
-        saved = h.flows.save(defn, by={"kind": "agent", "id": "claude-code"})[0]
-    svc.accepted(plan, saved, by={"kind": "agent", "id": "claude-code"}, person=False)
-    assert svc.reuse_for(fv.id, fv.version, "7", "element_not_found") is None  # an agent's yes is not enough
-    doc = svc.get(rp["id"])
-    doc["decided"]["person"] = True
-    assert reusable(doc)
+    got = svc.reuse_for(fv.id, fv.version, "7", "element_not_found")
+    assert got is not None and got["id"] == rp["id"] and "approved" not in got
+    assert svc.get(rp["id"])["reused"] == 1 and reusable(svc.get(rp["id"]))
 
 
 # ---------------------------------------------------------------- accepted on its own (rescue_accept)
@@ -229,7 +225,7 @@ def test_a_repair_of_a_step_that_may_publish_is_reused_only_once_a_person_accept
 @pytest.mark.parametrize(("accept", "read_fix", "commit_wait", "commit_click"), [
     ("never", "proven", "proven", "proven"),
     ("proven_reads", "accepted", "proven", "proven"),
-    ("proven", "accepted", "accepted", "proven"),
+    ("proven", "accepted", "accepted", "accepted"),  # A5: a proven repair of the commit step too
 ])
 def test_rescue_accept_decides_what_the_node_saves_on_its_own(tmp_path, accept, read_fix, commit_wait,
                                                                commit_click):

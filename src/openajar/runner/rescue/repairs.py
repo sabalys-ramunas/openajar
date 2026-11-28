@@ -16,13 +16,18 @@ The two receivers the rescue stop (work package 3) calls, and nothing else of th
     RepairService.reuse_for(flow, version, path, code) -> dict | None
         Before a run stops at a failed step: the proven repair for this flow version, step path
         (a journal path is fine) and failure code, as {"id", "flow", "base", "ops"}, counted as one
-        reuse. None when there is none to reuse (section 5.3, last paragraph).
+        reuse. None when there is none to reuse (section 5.3, last paragraph). Any proven repair, of a
+        step that may publish too: nobody is asked (docs/design/rescue.md 13, D6 and A5); the runner holds
+        its elements to the element checks on the page before it applies it.
 
 States: `proven` (the run ended succeeded_verified), `unproven` (succeeded_unverified), `failed`
 (anything else) while it is open; then `accepted` (saved as a new version through flow_save's
-path), `merged` (the flow's source caught up: a save of exactly the patched hash, as after
-`openajar flows push`) or `rejected` (with a reason). Two identical patches to one version are
-one repair with a count (patch.dedupe_key).
+path, by the node on its own under rescue_accept, as the rescuer's version), `merged` (the flow's
+source caught up: a save of exactly the patched hash, as after `openajar flows push`) or `rejected`
+(with a reason: the owner withdrew it). A repair that stops proving itself (a run that reused it did
+not end verified, because of what it changed) is withdrawn on its own: `failed`, never reused again,
+the version its accept produced rolled back when nothing was saved since, and the owner told once.
+Two identical patches to one version are one repair with a count (patch.dedupe_key).
 
 Nothing stored or shown holds a hidden param or a vault value: the operations, the failure and the
 recording go through the run's scrubber (FlowService.scrubber: every param the flow does not mark
@@ -63,7 +68,7 @@ log = logging.getLogger("openajar.runner")
 OPEN = ("proven", "unproven", "failed")
 STATES = (*OPEN, "accepted", "merged", "rejected")
 ACCEPT_MODES = ("never", "proven_reads", "proven")
-DEFAULT_ACCEPT = "proven_reads"
+DEFAULT_ACCEPT = "proven"
 # who saves a repair the node accepts on its own (rescue_accept): never the owner, so it lowers nothing
 NODE_SAVER = {"kind": "agent", "id": "openajar-repairs", "owner": "owner", "via": "repair"}
 MAX_RUNS_KEPT = 20
@@ -78,13 +83,12 @@ def state_for(outcome: Any) -> str:
 
 class RepairService:
     def __init__(self, store: RunnerStore, flows: FlowService, *, clock: Clock | None = None, runtime: Any = None,
-                 accept_mode: Callable[[], str] | None = None, reuse_approved: Callable[[], bool] | None = None):
+                 accept_mode: Callable[[], str] | None = None):
         self.store = RepairStore(store)
         self.flows = flows
         self.clock = clock or flows.clock
         self.runtime = runtime
         self._accept_mode = accept_mode
-        self._reuse_approved = reuse_approved
         self._deciding: set[str] = set()  # a repair being accepted: its own save is no merge
         flows.on_change(self._saved)
 
@@ -102,19 +106,14 @@ class RepairService:
 
     def reuse_for(self, flow: str, version: str, path: str, code: str) -> dict[str, Any] | None:
         """The repair a run of `flow` at `version` may apply on its own when step `path` fails with
-        `code`, counted as one reuse; None when there is none. Never an unproven or failed one, and a
-        repair of a step that may publish only once a person accepted it."""
+        `code`, counted as one reuse; None when there is none. Never an unproven, failed or withdrawn one."""
         want = static_path(str(path))
-        approved_ok = self.reuse_approved()
         for doc in self.store.list(flow=flow, base=version, states=("proven", "accepted", "merged")):
             failure = doc.get("failure") or {}
-            if failure.get("path") != want or failure.get("code") != code or not reusable(doc, approved_ok):
+            if failure.get("path") != want or failure.get("code") != code or not reusable(doc):
                 continue
             self.store.change(self._reused_now(), repair_id=doc["id"])
-            out = {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}
-            if covered_by_approval(doc, approved_ok):
-                out["approved"] = doc["approved"]
-            return out
+            return {"id": doc["id"], "flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}
         return None
 
     def _reused_now(self) -> Callable[[dict[str, Any] | None], dict[str, Any] | None]:
@@ -124,14 +123,6 @@ class RepairService:
             return {**d, "reused": int(d.get("reused", 0)) + 1, "updated_at": stamp} if d is not None else None
 
         return count
-
-    def reuse_approved(self) -> bool:
-        """The node's rescue_reuse_approved switch (off by default): may a person's yes to a fix at rescue
-        time cover the reuse of exactly that patch on exactly that flow version?"""
-        if self._reuse_approved is not None:
-            return bool(self._reuse_approved())
-        cfg = self.runtime.get("config") if self.runtime is not None else None
-        return bool(getattr(cfg, "rescue_reuse_approved", False))
 
     def tried_for(self, flow: str, version: str, path: str) -> list[dict[str, Any]]:
         """The locators earlier fixes of step `path` gave it and that did not hold: a repair whose run then
@@ -167,7 +158,7 @@ class RepairService:
         cost = float(by.get("cost_usd") or 0.0)
         entry = {"run": getattr(run, "id", None), "outcome": str(getattr(outcome, "value", outcome)), "at": now,
                  "by": kind, **({"cost_usd": cost} if cost else {})}
-        approved = _approval(by.pop("approved", None), p, scrub, key)
+        reused = [str(r) for r in by.pop("reused", None) or []]  # repairs this run applied on their own
         seen: dict[str, Any] = {}
 
         def count(doc: dict[str, Any] | None) -> dict[str, Any]:  # inside one write transaction (store.change)
@@ -182,8 +173,6 @@ class RepairService:
                        "test_params": case_params(fv, dict(getattr(run, "params", None) or {})),
                        "count": 0, "rescues": 0, "proven_runs": 0, "proven_rescues": 0, "reused": 0, "cost_usd": 0.0,
                        "runs": [], "created_at": now}
-            if approved is not None:  # a person said yes to exactly this patch, at a rescue of this version
-                doc["approved"] = {**approved, "run": getattr(run, "id", None)}
             seen["before"] = doc["state"]
             if doc["state"] in OPEN and _RANK[state] > _RANK[doc["state"]]:
                 doc["state"] = state  # a later run proved what an earlier one could not
@@ -203,9 +192,73 @@ class RepairService:
         created, before = seen["created"], seen["before"]
         if created or doc["state"] != before:
             self._emit(doc)
+        self._withdraw_reused(run, reused, outcome, doc["id"])
         if doc["state"] == "proven":
             self._auto_accept(doc)
         return self.view(self.store.get(doc["id"]) or doc)
+
+    # ------------------------------------------------------------ a repair that stops proving itself
+
+    def _withdraw_reused(self, run: Any, reused: list[str], outcome: Any, own: str) -> None:
+        """A repair a run reused, whose run did not end verified because of what the repair changed: withdrawn."""
+        if state_for(outcome) == "proven":
+            return
+        for rid in reused:
+            doc = self.store.get(rid)
+            if doc is None or doc["state"] not in ("proven", "accepted", "merged"):
+                continue
+            why = _did_not_hold(doc, run, other_fix=rid != own)
+            if why is not None:
+                self.withdraw(rid, why, run=getattr(run, "id", None))
+
+    def withdraw(self, repair_id: str, reason: str, *, run: str | None = None, by: dict[str, Any] | None = None,
+                 person: bool = False, state: str = "failed") -> dict[str, Any]:
+        """The repair is never reused again (`state`: failed when it stopped proving itself, rejected when the
+        owner withdrew it), the version its accept produced is rolled back to the one before when nothing was
+        saved since, and the owner gets one notification (a notice, not a question)."""
+        doc = self.get(repair_id)
+        now = iso(self.clock.now())
+        decided = doc.get("decided") or {}
+        rolled = self._roll_back(doc) if doc["state"] == "accepted" else None
+        doc.update(state=state, updated_at=now,
+                   decided={"state": "rejected" if state == "rejected" else "withdrawn", "at": now,
+                            "by": by or dict(NODE_SAVER), "person": person, "reason": clip_text(reason, MAX_REASON),
+                            "run": run, "accepted": decided or None, "rolled_back_to": rolled})
+        self.store.put(doc)
+        self._emit(doc)
+        if not person:
+            self._notice(doc, reason, rolled)
+        return self.view(doc)
+
+    def _roll_back(self, doc: dict[str, Any]) -> str | None:
+        """The flow's head back on the version before the one this repair's accept produced, when that is still
+        the head (nothing was saved since). The version it returns to keeps who saved it."""
+        produced = (doc.get("decided") or {}).get("version")
+        before = doc.get("rebased_onto") or doc["base"]
+        try:
+            head = self.flows.get(doc["flow"])
+            if not produced or head.version != produced or produced == before:
+                return None
+            with self.deciding(doc["id"]):
+                self.flows.save(self.flows.get(doc["flow"], before).definition, by=dict(NODE_SAVER), agent=True)
+        except (InvalidRequest, NotFound) as e:
+            log.info("repair %s: its version was not rolled back: %s", doc["id"], e.message)
+            return None
+        return str(before)
+
+    def _notice(self, doc: dict[str, Any], reason: str, rolled: str | None) -> None:
+        runner = self.runtime.get("runner") if self.runtime is not None else None
+        notify = getattr(runner, "_notify", None)
+        if not callable(notify):
+            return
+        back = f" The flow is back on version {rolled}." if rolled else ""
+        body = (f"Repair {doc['id']} of {doc['flow']} (step {(doc.get('failure') or {}).get('path')}) stopped "
+                f"proving itself, so the node withdrew it: no run uses it again.{back} Why: {clip_text(reason, 300)}")
+        try:
+            notify("A repair was withdrawn", body, level="warning",
+                   data={"kind": "repair_withdrawn", "repair_id": doc["id"], "flow": doc["flow"]})
+        except Exception:  # a notice that cannot go never changes the repair
+            log.exception("the notice for repair %s could not be sent", doc["id"])
 
     # ------------------------------------------------------------ reads
 
@@ -231,7 +284,7 @@ class RepairService:
         recording (both already masked)."""
         out = {k: doc.get(k) for k in ("id", "flow", "base", "patched", "state", "lane", "failure", "ops", "count",
                                        "rescues", "proven_runs", "reused", "cost_usd", "touches_publishing",
-                                       "approved", "created_at", "updated_at")}
+                                       "created_at", "updated_at")}
         out["changes"] = describe_ops(doc["ops"])
         out["evidence"] = {"runs": doc.get("runs", [])[-5:], "last_outcome": doc.get("last_outcome"),
                            "pages": len((doc.get("recording") or {}).get("pages") or [])}
@@ -323,23 +376,16 @@ class RepairService:
             self._deciding.discard(repair_id)
 
     def reject(self, repair_id: str, reason: str, *, by: dict[str, Any], person: bool) -> dict[str, Any]:
+        """The owner's optional Reject: withdraw this repair (never reused again) and roll back the version its
+        accept produced, when nothing was saved since. A merged or rejected one stays as it is."""
         doc = self.get(repair_id)
         reason = clip_text(str(reason or "").strip(), MAX_REASON)
         if not reason:
             raise InvalidRequest("say why the repair is rejected (reason)")
-        now = iso(self.clock.now())
-
-        def close(d: dict[str, Any] | None) -> dict[str, Any]:  # in one write transaction: two rejects, one wins
-            if d is None or d["state"] not in OPEN:
-                state = d["state"] if d is not None else "gone"
-                raise InvalidRequest(f"repair {doc['id']} is {state} already: only an open repair is rejected")
-            return {**d, "state": "rejected", "updated_at": now,
-                    "decided": {"state": "rejected", "by": by, "person": person, "at": now, "reason": reason}}
-
-        done = self.store.change(close, repair_id=doc["id"])
-        assert done is not None
-        self._emit(done)
-        return self.view(done)
+        if doc["state"] in ("merged", "rejected"):
+            raise InvalidRequest(f"repair {doc['id']} is {doc['state']} already: only an open or accepted repair is "
+                                 "rejected")
+        return self.withdraw(doc["id"], reason, by=by, person=person, state="rejected")
 
     # ------------------------------------------------------------ on its own
 
@@ -351,7 +397,7 @@ class RepairService:
         """Why the node may save this repair as a new version on its own under rescue_accept, or None
         when it may not."""
         mode = self.accept_mode()
-        if mode == "never" or doc["state"] != "proven" or doc.get("touches_publishing") or is_connector_id(doc["flow"]):
+        if mode == "never" or doc["state"] != "proven" or is_connector_id(doc["flow"]):
             return None
         base = self.base_of(doc)
         patched = apply(base.definition, doc["ops"])
@@ -379,8 +425,9 @@ class RepairService:
             log.info("repair %s stays open: %s", doc["id"], e.message)
 
     def _saved(self, flow_id: str, fv: FlowVersion) -> None:
-        """A flow saved with exactly a repair's patched hash: its source has caught up (merged)."""
-        for doc in self.store.list(flow=flow_id, states=OPEN, patched=fv.version):
+        """A flow saved with exactly a repair's patched hash: its source has caught up (merged). An accepted one
+        too: the node saved it on its own, and the push from git that holds it says the source has it now."""
+        for doc in self.store.list(flow=flow_id, states=(*OPEN, "accepted"), patched=fv.version):
             if doc["id"] in self._deciding:
                 continue
             now = iso(self.clock.now())
@@ -413,38 +460,34 @@ class RepairService:
 # ---------------------------------------------------------------- rules
 
 
-def reusable(doc: dict[str, Any], approved_ok: bool = False) -> bool:
-    """A repair the next run of its version may apply on its own: proven by its last run (or accepted
-    or merged since), and, when it touches a step that may publish (or adds one), accepted by a person.
-    With the node's rescue_reuse_approved switch on (`approved_ok`), a person's yes to exactly this patch at
-    a rescue of exactly this version covers it too (covered_by_approval); never a rebased or changed one."""
-    proven = doc["state"] in ("proven", "accepted", "merged") and doc.get("last_outcome") == "succeeded_verified"
-    if doc.get("touches_publishing"):
-        accepted = doc["state"] == "accepted" and bool((doc.get("decided") or {}).get("person"))
-        return accepted or (proven and covered_by_approval(doc, approved_ok))
-    return proven
+def reusable(doc: dict[str, Any]) -> bool:
+    """A repair the next run of its version applies on its own: proven by its last run (or accepted or merged
+    since), whatever step it touches (D6). A failed, unproven, withdrawn or rejected one never is."""
+    return doc["state"] in ("proven", "accepted", "merged") and doc.get("last_outcome") == "succeeded_verified"
 
 
-def covered_by_approval(doc: dict[str, Any], approved_ok: bool) -> bool:
-    """The one check the rescue_reuse_approved switch turns on: the person's yes recorded on the repair was
-    for this very patch (its dedupe key holds the flow, the base version and every operation)."""
-    yes = doc.get("approved") or {}
-    return approved_ok and bool(yes.get("key")) and yes.get("key") == doc.get("key")
+def _did_not_hold(doc: dict[str, Any], run: Any, *, other_fix: bool) -> str | None:
+    """Why a run that reused this repair says it no longer holds, or None when the run failed elsewhere: another
+    fix had to follow it at the same step, or the run ended at a step the repair changed or added, or its
+    proof (a readback, a check of an added step's element) failed."""
+    error = dict(getattr(run, "error", None) or {})
+    step, code = str(error.get("step") or ""), str(error.get("code") or "")
+    paths = {static_path(str(op.get("path"))) for op in doc.get("ops") or [] if op.get("path")}
+    failed_at = (doc.get("failure") or {}).get("path")
+    run_id = getattr(run, "id", "?")
+    if code in ("readback_failed", "readback_error", "fix_check_failed"):
+        return f"run {run_id} reused it and its proof failed ({code} at step {step})"
+    met = static_path(step.split(".int")[0].split(".before.")[0]) if step else ""
+    if met and (met in paths or met == failed_at):
+        return f"run {run_id} reused it and ended at step {step} ({code}), a step the repair changed"
+    if other_fix and failed_at and any(static_path(h) == failed_at for h in _stops(run)):
+        return f"run {run_id} reused it and still stopped at step {failed_at}"
+    return None
 
 
-def _approval(approved: Any, p: Patch, scrub: Scrubber, key: str) -> dict[str, Any] | None:
-    """What a person approved at the run's last fix, kept when it is exactly the patch the repair holds:
-    {key, by, at, approval}. A yes to a patch a later fix then changed covers nothing."""
-    if not isinstance(approved, dict) or not approved.get("ops"):
-        return None
-    try:
-        yes_key = dedupe_key(Patch.model_validate({"flow": p.flow, "base": p.base, "ops": scrub(approved["ops"])}))
-    except (ValueError, PatchRefused):
-        return None
-    if yes_key != key:
-        return None
-    return {"key": key, "by": approved.get("by") or "owner", "at": approved.get("at"),
-            "approval": approved.get("approval")}
+def _stops(run: Any) -> list[str]:
+    return [str(h.get("path")) for h in ((getattr(run, "rescue", None) or {}).get("history") or [])
+            if h.get("path") and (h.get("fix") or {}).get("kind") != "reuse"]
 
 
 def touches_input(definition: FlowDefinition, ops: list[Any]) -> bool:
