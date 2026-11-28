@@ -22,10 +22,12 @@ def _section(title: str) -> str:
 
 
 def _rows(part: str) -> list[dict[str, str]]:
-    lines = [line for line in part.splitlines() if line.startswith("| ")]
-    head = [c.strip() for c in lines[0].strip().strip("|").split("|")]
-    return [dict(zip(head, (c.strip() for c in line.strip().strip("|").split("|")), strict=True))
-            for line in lines[1:] if not line.startswith("|---")]
+    """The rows of the section's flow table (its header starts `| site`), not of a comparison table above it."""
+    lines = part.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| site |"))
+    head = [c.strip() for c in lines[start].strip().strip("|").split("|")]
+    body = [line for line in lines[start + 1:] if line.startswith("| ")]
+    return [dict(zip(head, (c.strip() for c in line.strip().strip("|").split("|")), strict=True)) for line in body]
 
 
 @pytest.mark.parametrize("title", ["### After the join", "### Round 4"])
