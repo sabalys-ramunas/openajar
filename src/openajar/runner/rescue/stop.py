@@ -12,7 +12,10 @@ A step failure is rescuable when all of these hold:
   Post button was renamed after the text was filled) can wait for a fix. On a flow that declares no commit
   (no step with `writes: true`, no connector commit step), any input step that may publish and acted
   blocks it, as before section 13's D1 (ExecState.declares_commit): nothing says which of its clicks
-  posted, so the Post click may be behind the run already. Inputs the owner marked `publishes: false`
+  posted, so the Post click may be behind the run already. Text entered into a field is the exception (a
+  fill, or a type whose text holds no newline: round 4): it posts nothing on its own, the form's submit does,
+  so a login or a search whose button was renamed after its text was typed can still wait for a fix
+  (ExecState.acted_submits). Inputs the owner marked `publishes: false`
   never block. This changes only whether the run may wait: its fallback is what it would have ended in
   without rescue, `partial` when an input step that may publish acted, and an expired, refused or given
   up rescue ends in exactly that;
@@ -82,8 +85,8 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
         return False  # a decision, a park or a defer: never rescued
     if f.signal is not None or f.hold or f.code in HOLDS or f.acted is not False or state.committed:
         return False
-    if state.acted and not state.declares_commit:
-        return False  # a flow that does not say which step publishes: any input that may publish and acted blocks
+    if state.acted_submits and not state.declares_commit:
+        return False  # a flow that does not say which step publishes: an input that may have published blocks
     if not f.path or f.path.startswith("interruptions") or not tried(f):
         return False
     try:

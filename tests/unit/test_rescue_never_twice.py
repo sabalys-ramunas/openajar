@@ -209,3 +209,20 @@ async def test_a_dismiss_presses_inside_the_run_journaled_and_counted(tmp_path):
     journal = {s.path: s for s in h.store.steps(run.id)}
     assert journal["1.int0.0"].status == "done" and journal["1.int0.0"].result["acted"] is True
     assert len([op for op, what in h.driver.log if op == "click" and "Reject all" in what]) == 1
+
+
+async def test_on_a_flow_that_declares_no_commit_typed_text_does_not_block_a_rescue_and_a_click_does(tmp_path):
+    """D1 as round 4 reads it: an agent's login or search flow (no `writes: true`) types its text, then its
+    renamed submit button fails: the text posted nothing, so the run waits for a fix and the rescue posts once. A
+    click that acted (the review's unmarked Post) still blocks: it may have posted."""
+    h = harness(tmp_path, approvals=new_approvals())
+    flow = post_flow()
+    flow["steps"][1] = {"type": "type", "locator": {"role": "textbox", "name": "Text"}, "param": "text"}
+    flow["steps"][2] = {k: v for k, v in flow["steps"][2].items() if k != "writes"}
+    fv = h.save(flow)  # an agent's: the type may publish, and no commit is declared
+    h.site.state["commit"] = "Publish"
+    run, brief = await stopped(h, fv)
+    await fix(h, run.id, kind="relocate", ref=publish_ref(brief))
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED and h.site.state["posts"] == ["hello"]
+    newline = await h.run(fv.id, {"text": "hello\nworld"})  # a newline presses Enter: it may have submitted
+    assert newline.status == RunStatus.PARTIAL and not (newline.rescue or {}).get("count")

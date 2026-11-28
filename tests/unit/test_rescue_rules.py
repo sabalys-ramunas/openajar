@@ -59,8 +59,9 @@ def test_what_a_rescue_may_answer(tmp_path, failure, outcome, why):
 
 def test_never_after_the_commit_acted_but_inputs_before_a_declared_commit_do_not_block(tmp_path):
     """D1 as narrowed by the review (R1): inputs before the commit do not block a rescue only on a flow that
-    declares its commit (writes: true, or a connector's commit step). On a flow that declares none, any input
-    that may publish and acted blocks it, as before D1: nothing says which click posted."""
+    declares its commit (writes: true, or a connector's commit step). On a flow that declares none, an input
+    that may have published on its own and acted (a click, a press, a choice, an upload, a type with a newline)
+    blocks it, as before D1: nothing says which click posted. Text entered into a field does not (round 4)."""
     h = harness(tmp_path)
     fv = owner_flow(h, read_flow())  # declares no commit
     post = owner_flow(h, post_flow(params={"type": "object", "properties": {
@@ -70,7 +71,8 @@ def test_never_after_the_commit_acted_but_inputs_before_a_declared_commit_do_not
     assert not rescuable(_failure(), _state(h, post, acted=1, writes_done=1, committed=True), partial)
     assert not rescuable(_failure(), _state(h, fv, committed=True), FAILED)
     assert rescuable(_failure(), _state(h, post, acted=1), partial)  # a fill before the declared commit acted
-    assert not rescuable(_failure(), _state(h, fv, acted=1), partial)  # an input acted, and no commit declared
+    assert not rescuable(_failure(), _state(h, fv, acted=1, acted_submits=1), partial)  # a click acted, no commit
+    assert rescuable(_failure(), _state(h, fv, acted=1, acted_submits=0), partial)  # only text was typed
     assert rescuable(_failure(), _state(h, fv, acted=0), FAILED)  # inputs the owner vouched never count
 
 

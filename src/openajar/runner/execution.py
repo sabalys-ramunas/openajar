@@ -194,6 +194,9 @@ class ExecState:
     readbacks: list[dict[str, Any]] = field(default_factory=list)  # as shown (scrubbed)
     writes_done: int = 0  # acted steps flagged writes: true
     acted: int = 0  # acted input steps that can publish (any of them makes a failure partial)
+    # of those, the ones that may have published on their own: every one but text entered into a field (a fill,
+    # a type with no newline). On a flow that declares no commit, only these block a rescue (rescue.stop, D1)
+    acted_submits: int = 0
     last_url: str | None = None
     owner_saved: bool = False
     # a learned operation's run (saved_by kind `learned`): its commit scope is strict (FlowCommit.strict)

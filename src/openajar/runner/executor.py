@@ -348,6 +348,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             state.writes_done += 1
         if f.acted and state.publishes(step):
             state.acted += 1
+            state.acted_submits += 1 if self._submits(step, state) else 0
         if f.acted:
             state.note_acted(step, path)
         if f.readback:
@@ -393,6 +394,20 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             return True
         return nxt.status == StepStatus.FAILED and (nxt.result or {}).get("acted") is False
 
+    def _submits(self, step: Any, state: ExecState) -> bool:
+        """Could this input step, once it acted, have published on its own? Text entered into a field (a fill, or a
+        type whose text holds no newline, which would press Enter) posts nothing by itself: a click, a press, a
+        choice or an upload may (rescue.stop: on a flow that declares no commit, only those block a rescue)."""
+        if step.type == "fill":
+            return False
+        if step.type != "type":
+            return True
+        try:
+            text = self._value(step, state, "text")
+        except Exception:  # noqa: BLE001 - a value that cannot be read again counts as one that may have submitted
+            return True
+        return "\n" in text or "\r" in text
+
     def _apply(self, step: Any, path: str, result: dict[str, Any], state: ExecState) -> None:
         if result.get("url"):
             state.last_url = result["url"]
@@ -410,6 +425,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             state.writes_done += 1
         if result.get("acted") and state.publishes(step):
             state.acted += 1
+            state.acted_submits += 1 if self._submits(step, state) else 0
         if result.get("acted"):
             state.note_acted(step, path)
 

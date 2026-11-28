@@ -855,8 +855,10 @@ or of an input step that did not act, after its alternates and the flow's interr
 - the flow's **commit** has not acted: no step with `writes: true`, no connector's commit step, and no
   step after one of those. On a flow that declares its commit that way, inputs before the commit
   (opening the composer, filling the text) do not stop a rescue, so the usual case (the Post button was
-  renamed after the text was typed) can wait. On a flow that declares no commit, any input step that may
-  publish and acted stops it: nothing says which click posted. **An agent that wants its post flow to be
+  renamed after the text was typed) can wait. On a flow that declares no commit, an input step that may
+  have published on its own and acted stops it (a click, a press, a choice, an upload, or typed text with a
+  newline, which presses Enter): nothing says which click posted. Text typed into a field does not stop it,
+  so a login or a search whose button was renamed can still wait for a fix. **An agent that wants its post flow to be
   rescuable marks the Post click `writes: true` and gives it its readback.** Inputs the owner marked
   `publishes: false` never stop a rescue;
 - there is no signal (captcha, checkpoint, logged out, blocked), no hold, no wrong account, and it is not
