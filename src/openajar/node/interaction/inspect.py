@@ -15,7 +15,7 @@ from typing import Any
 from openajar.node.flow_scripts import _PATH_FN, PATH_JS, ROLE_JS
 from openajar.node.interaction.dialogs import _DialogOpened, _pending_error, dialog_guard
 from openajar.node.interaction.pages import _url_of
-from openajar.node.interaction.urls import normalize_ref
+from openajar.node.interaction.urls import normalize_ref, ref_matches
 
 Page = Any
 
@@ -143,7 +143,7 @@ class InspectMixin:
                             attr_chars: int = 80) -> dict[str, Any] | None:
         """One element's facts (FACTS_JS), or None when the ref matches nothing."""
         target = page.locator(f"aria-ref={normalize_ref(ref)}")
-        if await target.count() != 1:
+        if await ref_matches(target) != 1:
             return None
         guard = dialog_guard(page)
         try:
