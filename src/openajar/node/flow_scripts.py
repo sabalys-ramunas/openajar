@@ -264,3 +264,19 @@ COVER_JS = """
           text: clean(layer.innerText || layer.textContent).slice(0, 80), css, path: pathOf(layer), close};
 }
 """
+
+
+# Is something else on top at the middle of this element (an overlay that takes the click)? null when it cannot say:
+# no size, or its middle is off the viewport (a click scrolls it into view first). Read only.
+COVERED_JS = """
+(el) => {
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+  const top = document.elementFromPoint(x, y);
+  if (!top) return null;
+  return top !== el && !el.contains(top) && !top.contains(el);
+}
+"""
+

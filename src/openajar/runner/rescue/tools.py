@@ -297,9 +297,9 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
         page, attrs, placed = await _on_lane(runner, run, checks, look, own, scope)
         _element_checks(runner, run, fx, ops, page, attrs, publishes=_publishes(fv), css=placed, scope=scope)
     except CheckFailed as e:
-        return _refused(runner, run, f"the fix was {e.words()}")
+        return _refused(runner, run, f"the fix was {e.words()}", _named_ref(run, args))
     except FixRefused as e:
-        return _refused(runner, run, e.message)
+        return _refused(runner, run, e.message, _named_ref(run, args))
     fix = {"kind": kind, "by": getattr(ctx.principal, "id", None), "at": runner.clock.now().isoformat()}
     # what the rescuer did on the lane is not the flow's: the run goes back to the last navigate and does it all
     # itself (rescue.goes_on), a recorded insert's steps included
@@ -310,8 +310,18 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
     return None
 
 
-def _refused(runner: Any, run: Run, message: str) -> dict[str, Any]:
-    runner.refuse_fix(run, message)
+def _named_ref(run: Run, args: dict[str, Any]) -> str | None:
+    """The page's ref a fix named (by itself, or as a candidate's index), so a refused one is not offered again."""
+    if args.get("candidate") is not None:
+        try:
+            return _candidate_ref(((run.rescue or {}).get("needed") or {}), args["candidate"])
+        except FixRefused:
+            return None
+    return str(args["ref"]) if args.get("ref") else None
+
+
+def _refused(runner: Any, run: Run, message: str, ref: str | None = None) -> dict[str, Any]:
+    runner.refuse_fix(run, message, ref=ref)
     return {**runner.describe(run, steps=False), "refused": message,
             "tries_left": int((run.rescue or {}).get("tries_left") or 0)}
 

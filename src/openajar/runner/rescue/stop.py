@@ -116,6 +116,21 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
     return f.code in LOCATOR_CODES or _timeout_rescuable(f, step)
 
 
+async def _uncovered(driver: Any, outline: str, needed: dict[str, Any]) -> dict[str, Any]:
+    """The brief less the candidates something else covers now (an overlay takes a click at them: a relocate
+    onto one would fail as the step did, and a rescuer would pick it again)."""
+    read = getattr(driver, "covered_refs", None)
+    cands = list(needed.get("candidates") or [])
+    if not callable(read) or not cands:
+        return needed
+    try:
+        covered = set(await read(outline, [str(c.get("ref")) for c in cands]))
+    except Exception:
+        log.info("no covered read for the rescue brief", exc_info=True)
+        return needed
+    return {**needed, "candidates": [c for c in cands if c.get("ref") not in covered]} if covered else needed
+
+
 async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
     """Outcome("rescue"): one outline read now, the brief built from it (scrubbed), and the fallback."""
     outline, url = "", state.last_url
@@ -137,6 +152,7 @@ async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
         except Exception:
             log.info("run %s: no cover for the rescue brief", state.run.id, exc_info=True)
     needed = briefs.build(state, f, step, outline=outline or "", url=url, cover=cover)
+    needed = await _uncovered(driver, outline or "", needed)
     from openajar.runner.trail import mark_css
 
     kept = await mark_css(state, outline or "")  # the recording's first page: what the flow's CSS finds on it

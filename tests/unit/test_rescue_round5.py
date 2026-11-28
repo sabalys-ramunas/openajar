@@ -378,3 +378,60 @@ async def test_an_editor_that_saves_by_itself_keeps_its_text_and_the_run_is_resc
     ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Next" in c["text"])
     await fix(h, run.id, kind="relocate", ref=ref)
     assert h.site.state["saved"] == ["draft notes"], h.site.state["saved"]
+
+
+async def test_a_covered_element_is_not_a_relocate_candidate(tmp_path):
+    """Round 4's live finding (onetrust.com): a consent banner no dialog role names covered the renamed link, the
+    brief offered it, and the rescuer relocated onto it again and again. A candidate something else covers (an
+    overlay takes a click at its middle: FlowDriver.covered_refs) is not offered."""
+    from rescue_support import rescue_site
+
+    site = rescue_site()
+    feed = site.routes[f"{SITE}/feed"]
+
+    def covered(s, d):
+        doc = feed(s, d)
+        for el in doc.children[0].children:
+            if el.name == "Show more":
+                el.attrs["covered"] = "1"
+        return doc
+
+    site.route(f"{SITE}/feed", covered)
+    h = harness(tmp_path, site=site, approvals=new_approvals())
+    fv = owner_flow(h, read_flow())
+    site.state["button"] = "Show more"
+    run = await h.run(fv.id, {"topic": "a"})
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    assert not any("Show more" in c["text"] for c in h.runner.describe(run)["rescue"]["candidates"])
+
+
+async def test_a_candidate_refused_or_tried_in_this_run_is_marked_and_not_offered_at_the_next_stop(tmp_path):
+    """The other half: a candidate the node refused at this stop is marked so in the brief the rescuer reads next
+    (in place, since the pilot keeps the indexes it was given), and after a relocate whose step failed the same way
+    (the run stopped at the step again), the next stop does not offer the element the run's own fix moved it onto."""
+    from openajar.core.driver import ElementNotFound
+
+    h = harness(tmp_path, site=feed_with_delete_account(), approvals=new_approvals())
+    fv = owner_flow(h, read_flow())
+    h.site.state["button"] = "Show more"
+    h.site.state["twin"] = True  # a second Show more in a sidebar inside main
+    run = await h.run(fv.id, {"topic": "a"})
+    brief = h.runner.describe(run)["rescue"]
+    delete = next(c["ref"] for c in brief["candidates"] if "Delete account" in c["text"])
+    out = await fix(h, run.id, kind="relocate", ref=delete, keep_old=False)
+    assert "destructive" in out["refused"]
+    after = h.runner.describe(h.runner.get(run.id))["rescue"]
+    marked = next(c for c in after["candidates"] if "Delete account" in c["text"])  # in place: indexes hold
+    assert marked["why"].startswith("refused at this stop"), marked
+
+    def stuck(op, target, d):  # the step finds nothing through the main Show more's locator any more
+        if op == "find" and getattr(target, "name", "") == "Show more" and "Sidebar" not in target.describe():
+            raise ElementNotFound("covered: no element takes the click there")
+
+    h.driver.hooks.append(stuck)
+    ref = next(c["ref"] for c in after["candidates"] if "Show more" in c["text"] and "Sidebar" not in c["text"])
+    await fix(h, run.id, kind="relocate", ref=ref, keep_old=False)
+    again = h.runner.get(run.id)
+    assert again.status == RunStatus.WAITING_RESCUE and again.rescue["count"] == 2, (again.status, again.error)
+    texts = [c["text"] for c in h.runner.describe(again)["rescue"]["candidates"]]
+    assert texts and all("Sidebar" in t for t in texts if "Show more" in t), texts

@@ -226,21 +226,31 @@ class RescueMixin:
 
     def _tried_last(self, run: Run, info: dict[str, Any]) -> dict[str, Any]:
         """The brief, with each candidate an earlier fix of this step already tried and that did not hold (its
-        run's readback failed, or a person rejected it: RepairService.tried_for) marked as such and put last.
-        A run never goes back after a fix's action ran, since it may have published and the steps before it
-        would act again: the next run's rescuer gets the remaining candidates first instead."""
+        run's readback failed, or a person rejected it: RepairService.tried_for) marked as such and put last, and
+        none this run's own earlier fix of the step moved it onto (the step stopped again there: offering it again
+        would have the rescuer pick it again). A run never goes back after a fix's action ran, since it may have
+        published and the steps before it would act again: the next run's rescuer gets the remaining candidates
+        first instead."""
         needed = dict(info.get("needed") or {})
-        cands = list(needed.get("candidates") or [])
         outline = (info.get("pages") or {}).get("failure") or ""
+        if not needed.get("candidates") or not outline:
+            return needed
+        scope = {**(run.params or {}), "vars": {}}
+        here = static_path(info["path"])
+        own = [{"id": "this run", "locator": op.get("locator")} for op in (run.patch or {}).get("ops") or []
+               if op.get("op") in ("add_alternate", "set_locator") and static_path(str(op.get("path"))) == here]
+        mine = tried_refs(outline, own, scope)
+        cands = [c for c in needed["candidates"] if c.get("ref") not in mine]
+        needed["candidates"] = cands
         tried = getattr(self._service("repairs"), "tried_for", None)
-        if not cands or not outline or tried is None:
+        if not cands or tried is None:
             return needed
         try:
-            found = tried(run.flow_id or "", run.flow_version or "", static_path(info["path"]))
+            found = tried(run.flow_id or "", run.flow_version or "", here)
         except Exception:
             log.exception("run %s: the repairs that did not hold could not be read", run.id)
             return needed
-        refs = tried_refs(outline, found, {**(run.params or {}), "vars": {}})
+        refs = tried_refs(outline, found, scope)
         if not refs:
             return needed
         fresh = [c for c in cands if c.get("ref") not in refs]
@@ -426,10 +436,17 @@ class RescueMixin:
         expires = parse_dt((run.rescue or {}).get("expires_at"))
         return expires is not None and expires <= self.clock.now()
 
-    def refuse_fix(self, run: Run, message: str) -> Run:
+    def refuse_fix(self, run: Run, message: str, *, ref: str | None = None) -> Run:
         """A fix that cannot be applied spends a try and the run keeps waiting; with no try left it ends with
-        its original error. Raises InvalidRequest when the run changed meanwhile."""
+        its original error. `ref`: the element it named, marked in the brief's candidates as refused at this stop
+        (in place: a rescuer keeps the indexes it was given; the next stop of the run drops what this run tried).
+        Raises InvalidRequest when the run changed meanwhile."""
         state = dict(run.rescue or {})
+        needed = state.get("needed")
+        if ref and isinstance(needed, dict):  # marked in place: a rescuer keeps the indexes it was given
+            state["needed"] = {**needed, "candidates": [
+                {**c, "why": f"refused at this stop: {message[:80]}"} if c.get("ref") == ref else c
+                for c in needed.get("candidates") or []]}
         state["tries_left"] = left = max(0, int(state.get("tries_left") or 0) - 1)
         state["refused"] = [*(state.get("refused") or []), message[:300]][-MAX_TRIES:]
         run.rescue = state

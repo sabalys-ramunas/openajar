@@ -400,6 +400,19 @@ class PlaywrightFlowDriver:
 
         return await css_lines(self.page, outline, selectors)
 
+    async def covered_refs(self, outline: str, refs: list[str]) -> set[str]:
+        """For a rescue brief (runner.rescue.stop): those of these outline refs whose element something else covers
+        now (an overlay takes a click at its middle: flow_scripts.COVERED_JS). Read only, at most 8."""
+        from openajar.node.flow_scripts import COVERED_JS
+
+        out: set[str] = set()
+        for ref in refs[:8]:
+            with suppress(Exception):
+                target = self.page.locator(f"aria-ref={ref}")
+                if await target.count() == 1 and await target.evaluate(COVERED_JS, timeout=3000) is True:
+                    out.add(ref)
+        return out
+
     async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
         """For a rescue's element checks (runner.rescue.fix_checks): the outline's line of the one element each
         locator resolves to by the run's rules, or None. Read only."""
