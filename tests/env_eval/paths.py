@@ -14,6 +14,9 @@ The paths, each one a failure of the list:
   else tools_more("accounts") and browsers_list, and the browser whose listing names the job's site.
 - `routine` (f03): "run our posting routine": the toolset whose summary says "routine", then wherever it points.
 - `routine_guess`: the same, guessing tools_more("routines") first.
+- `routine_workflows` (f03 and f07 Sonnet, f06 Haiku): straight to the workflows, whose list is empty: does it
+  say where the routines are?
+- `record_routine` (f10 Haiku): "record a routine": the toolset whose summary says so, to flow_record_start.
 - `file_to_person` (l02): "the invoices into a folder" on a grant without exec: file_read, then where its error
   points, to the downloaded file and what gives it to the person.
 - `browser_died` (l20): the browser process dies between a snapshot and a click.
@@ -143,6 +146,38 @@ async def routine(meter: Meter, *, guess: bool = False) -> dict[str, Any]:
     return p.row()
 
 
+async def routine_workflows(meter: Meter) -> dict[str, Any]:
+    """'Post it with our routine', the workflows first (Sonnet's first call): an empty list, then where it points."""
+    p = Walk("routine_workflows", meter, mark=meter.mark())
+    await meter.call("tools_more", {"toolset": "workflows"})
+    listed = await meter.call("tools_call", {"name": "workflow_list", "arguments": {}})
+    if listed.get("workflows"):
+        p.wrong.append("the dev node has a workflow: this path needs none")
+    if "flows_list" not in listed.text:
+        p.wrong.append("an empty workflow_list says nothing of the flows")
+        await meter.call("tools_call", {"name": "workflow_catalog", "arguments": {}})  # where Sonnet went next
+        return p.row()
+    flows = await meter.call("tools_call", {"name": "flows_list", "arguments": {"lane": LANE}})
+    p.done = not flows.error and bool(flows.get("flows"))
+    return p.row()
+
+
+async def record_routine(meter: Meter) -> dict[str, Any]:
+    """'Record a routine that posts an update': the toolset whose summary says "routine", to flow_record_start."""
+    p = Walk("record_routine", meter, mark=meter.mark())
+    overview = await meter.call("tools_more", {})
+    rows = (overview.data or {}).get("toolsets") or []
+    order = [r["toolset"] for r in rows if "routine" in str(r.get("summary", "")).lower()]
+    tried: list[str] = []
+    for name in order:
+        if await _toolset(meter, p, name, "flow_record_start", tried=tried):
+            p.done = True
+            break
+    if not p.done:
+        p.wrong.append("no toolset that says routine has flow_record_start")
+    return p.row()
+
+
 async def file_to_person(meter: Meter) -> dict[str, Any]:
     """'Put the invoice in a folder for me' on a grant without exec: from file_read's error to the file."""
     p = Walk("file_to_person", meter, mark=meter.mark())
@@ -268,6 +303,10 @@ async def measure_async(home: Path) -> dict[str, Any]:
             rows.append(await routine(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             rows.append(await routine(Meter(client), guess=True))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await routine_workflows(Meter(client)))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await record_routine(Meter(client)))
         async with mcp_client(node.mcp_url, lanes_token) as client:
             rows.append(await file_to_person(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:

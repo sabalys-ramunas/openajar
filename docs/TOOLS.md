@@ -2297,7 +2297,7 @@ One workflow: its trigger and steps, what is unfinished, and which steps always 
 
 Toolset: `workflows`. Effect: `read`. Needs the `workflows` service.
 
-List the workflows your grant can see: what each does, whether it is on, what it did last.
+List the workflows your grant can see: what each does, whether it is on, what it did last. A saved routine to run now is a flow (flows_list).
 
 ## workflow_propose
 
