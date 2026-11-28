@@ -242,8 +242,11 @@ async def _ask_person(ctx: Any, runner: Any, run: Run, summary: str, card: dict[
     binding = ActionBinding(effect=str(Effect.COMMIT), tool="run_rescue", lane=run.target,
                             content={"rescue": {**card, "ops": ops}}, summary=summary[:900])
     gid = grant_of(ctx)
+    # the family that sent the fix never decides its card (the approvals service's self-approval rule reads
+    # grant_path): a grant the policy cannot place is its own family, never none
+    path = (runner._grant_path(gid) or f"/{gid}/") if gid else None
     ap = approvals.ask_for_action(binding, ctx.principal, f"A fix to a run waits for your yes: {why}.", grant_id=gid,
-                                  grant_path=runner._grant_path(gid) if gid else None)
+                                  grant_path=path)
     return str(ap.id)
 
 
