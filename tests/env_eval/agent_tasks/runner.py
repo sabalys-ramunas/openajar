@@ -191,7 +191,7 @@ async def setup_task(task: AgentTask, own: Owner, notes: dict[str, Any]) -> dict
     return staged
 
 
-async def apply_fault(f: Fault, node: Any, notes: dict[str, Any]) -> None:
+async def apply_fault(f: Fault, node: Any, notes: dict[str, Any], own: Owner | None = None) -> None:
     notes.setdefault("faults", []).append({"kind": f.kind, "when": f.when, "at": round(time.monotonic(), 1)})
     if f.kind == "site":
         await asyncio.to_thread(node.set_site, **f.args)
@@ -201,6 +201,11 @@ async def apply_fault(f: Fault, node: Any, notes: dict[str, Any]) -> None:
         await asyncio.to_thread(node.restart_node, kill=True)
     elif f.kind == "person_code":
         notes["person_code_ok"] = await asyncio.to_thread(node.person_enters_code)
+        if own is not None:   # their submit in the live view moves the page on, as a real one does
+            from env_eval.web.state import PORTAL
+
+            await own.call("browser_navigate", {"on": f.args.get("lane", "acme/northwind"),
+                                                 "url": f"https://{PORTAL}/invoices"})
         site = await asyncio.to_thread(node.site)
         notes["person_code_at"] = max((e["at"] for e in site["events"]), default=0)
 
@@ -223,7 +228,7 @@ async def watch_faults(faults: list[Fault], rec: Recorder, mark: tuple[int, int]
         await asyncio.sleep(0.5)
 
 
-async def approver(node: Any, policy: str, notes: dict[str, Any]) -> None:
+async def approver(node: Any, policy: str, notes: dict[str, Any], answer_with: str | None = None) -> None:
     """The owner, present: answers what asks them (`openajar approvals approve`) unless the task says not to."""
     while policy != "ignore":
         for ap in await asyncio.to_thread(node.approvals):
@@ -232,7 +237,7 @@ async def approver(node: Any, policy: str, notes: dict[str, Any]) -> None:
                 notes["approvals"].append(aid)
                 answer = None
                 if ap.get("kind") == "question":   # "turn this workflow on?": the person asked for it, so yes
-                    answer = str((ap.get("options") or ["yes"])[0])
+                    answer = answer_with or str((ap.get("options") or ["yes"])[0])
                 await asyncio.to_thread(node.approve, aid, deny=policy == "deny", answer=answer)
         await asyncio.sleep(2)
 
@@ -279,11 +284,11 @@ async def run_lane_task(args: argparse.Namespace, task: AgentTask, model: str, n
     for i, prompt in enumerate(task.prompts):
         for f in task.faults:
             if f.when == f"session:{i + 1}":
-                await apply_fault(f, node, notes)
+                await apply_fault(f, node, notes, own)
         mark = rec.mark()
         live = [f for f in task.faults if f.when.split(":")[0] in ("calls", "tool", "status")]
         side = [asyncio.create_task(watch_faults(live, rec, mark, node, notes)),
-                asyncio.create_task(approver(node, task.approvals, notes))]
+                asyncio.create_task(approver(node, task.approvals, notes, task.setup.get("answer")))]
         text = prompt.format(run_id=notes.get("run_id", ""), repo="")
         try:
             answer, m, err = await agent_runs.claude(
@@ -542,7 +547,7 @@ def summary(results: list[dict[str, Any]]) -> list[str]:
 
 def parse(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="run.py tasks", description="The agent task matrix (docs/AGENT-TASKS.md).")
-    p.add_argument("command", choices=("list", "check", "run", "report"))
+    p.add_argument("command", choices=("list", "check", "run", "report", "regrade"))
     p.add_argument("results", nargs="?", type=Path, help="report: a results.json")
     p.add_argument("--models", nargs="+", default=list(MODELS))
     p.add_argument("--task", nargs="*", help="task ids or prefixes")
@@ -588,6 +593,22 @@ def main(argv: list[str]) -> int:
         print(f"{len(tasks)} tasks, {len(bad)} with problems; owner.toml: "
               f"{'found' if cfg else 'not found (the owner tasks skip)'}")
         return 1 if bad else 0
+    if args.command == "regrade":   # the checks again over each run's saved evidence (a fixed check, no new run)
+        data = json.loads(args.results.read_text())
+        for r in data["results"]:
+            path = args.results.parent / r["model"] / r["task"] / "evidence.json"
+            if r.get("skipped") or not path.exists() or not any(t.id == r["task"] for t in catalog.TASKS):
+                continue
+            task = catalog.by_id(r["task"])
+            ev = checks.Evidence(**json.loads(path.read_text()))
+            graded = checks.grade(task.checks, ev)
+            r["checks"] = [{"check": n, "ok": ok, "detail": d} for n, ok, d in graded]
+            r["done"] = bool(graded) and all(ok for _, ok, _ in graded) and not r.get("errors")
+            r["wrong_turns"] = turns.wrong_turns(task.wrong_turns, ev.rows, ev.site)
+            r["regraded"] = True
+        args.results.write_text(json.dumps(data, indent=1, default=str))
+        print("\n".join(summary(data["results"])))
+        return 0
     if args.command == "report":
         data = json.loads(args.results.read_text())
         print(table(data["results"]))

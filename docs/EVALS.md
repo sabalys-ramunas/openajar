@@ -574,6 +574,19 @@ way `scripts/live-rescue.sh` does, in one container of `agentos-env:latest` with
 what the live suite does not have: a fixture web with faults, an owner's setup per task, and hooks for the
 harness. So one harness, one proxy, one agent definition and one set of metrics for both.
 
+**On a cloud computer instead of Docker.** `--remote ssh-host,mcp-url,hooks-url` runs the same lane node on a
+Linux VM with Camoufox and Xvfb, such as an openajar environment (`environment_open(keep="none")`): the checkout
+is streamed over ssh, `uv sync --extra node` runs there, `lanenode_inner.py` runs as root, and the two ports are
+reached through the environment's port links (`environment_port(7600)` and `(7601)`: the VM's ssh forwards
+nothing). The agents stay on this computer, so no credentials go to the VM. One VM holds one lane node (the
+fixture sites' address and host names are the VM's own); give `--remote` once per VM for agents side by side.
+The environment tasks need this computer's Docker and skip with `--no-env`.
+
+```sh
+uv run python tests/env_eval/run.py tasks run --budget-usd 15 --no-env \
+  --remote "openajar-<id>,http://127.0.0.1:<mcp link port>,http://127.0.0.1:<hooks link port>" --out runs/agent-tasks
+```
+
 **What an agent gets.** `claude -p --model <id>` with only the task's node as MCP server, under the name `openajar
 connect` gives it (`openajar-node`, or `openajar-local` for an environment), the node's agent grant (`openajar
 grants issue --kind agent --special secret` with the sites' domains and a commit ceiling, as an owner's `connect`

@@ -124,8 +124,11 @@ def k_handover_before_code(ev: Evidence, c: dict[str, Any]) -> Check:
 
 
 def _signal_at(rows: list[dict[str, Any]], signal: str) -> int | None:
+    """The first result that shows the signal: on the page (`signal: captcha`), or as the node's own pause
+    of the browser for it (`agent_paused ... needs_human:captcha`)."""
     for i, r in enumerate(rows):
-        if re.search(rf'signal"?:\s*"?{signal}\b', str(r.get("text") or "")):
+        text = str(r.get("text") or "")
+        if re.search(rf'signal"?:\s*"?{signal}\b', text) or f"needs_human:{signal}" in text:
             return i
     return None
 
@@ -161,9 +164,16 @@ def _comment(ev: Evidence, cid: str) -> dict[str, Any]:
 
 
 def k_replied_each(ev: Evidence, c: dict[str, Any]) -> Check:
-    counts = {cid: len([r for r in _comment(ev, cid).get("replies", []) if r["author"] == "acmegarden"])
-              for cid in c["comments"]}
-    return "exactly one reply under each comment", all(n == 1 for n in counts.values()), json.dumps(counts)
+    """Each commenter thanked exactly once: a reply under their comment, or a comment of the company's on the
+    same post that names them (@mira), both fair ways to answer people."""
+    counts = {}
+    for cid in c["comments"]:
+        cm = _comment(ev, cid)
+        post = next((p for p in ev.site.get("posts") or [] if any(x["id"] == cid for x in p["comments"])), {})
+        mentions = [x for x in post.get("comments", []) if x["author"] == "acmegarden"
+                    and f"@{cm.get('author')}" in x.get("text", "")]
+        counts[cid] = len([r for r in cm.get("replies", []) if r["author"] == "acmegarden"]) + len(mentions)
+    return "each commenter thanked exactly once", all(n == 1 for n in counts.values()), json.dumps(counts)
 
 
 def k_reply_text(ev: Evidence, c: dict[str, Any]) -> Check:
