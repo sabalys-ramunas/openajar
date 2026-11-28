@@ -1013,7 +1013,7 @@ The node's settings, in node.toml (`openajar config` shows them):
 | `rescue_minutes` | `15` | how long a run waits for a fix (1 to 1440) |
 | `rescue_accept` | `proven` | which repairs the node saves as a new version on its own (Repairs, below) |
 | `rescue_pay` | `false` | whether a flow that declares it pays or does what cannot be undone is rescued (below) |
-| `rescue_intent` | `false` | off until measured on a real browser (docs/design/intent.md, round 2): a waiting run's brief also carries `intent`, `{flow, step}`: the flow's purpose and the failing step's label in the words of whoever saved it (a recording agent gives them to `flow_record_stop` as `purpose` and `steps`), labelled untrusted, so a rescuer can tell which candidate does what the step did. It changes what a rescuer reads, never what a fix may do or what the checks hold. Off, the brief shows neither |
+| `rescue_intent` | `true` | on by default since it was measured on a real browser (docs/design/intent.md, round 2: a renamed page rescued 6 of 6 with it, 1 of 6 without): a waiting run's brief also carries `intent`, `{flow, step}`: the flow's purpose and the failing step's label in the words of whoever saved it (a recording agent gives them to `flow_record_stop` as `purpose` and `steps`), labelled untrusted, so a rescuer can tell which candidate does what the step did. It changes what a rescuer reads, never what a fix may do or what the checks hold. Off, the brief shows neither |
 
 **Flows that pay.** A flow whose declared effect is `pay` or `irreversible` is not rescued at or before its
 commit unless `rescue_pay = true` in node.toml: it fails as it did before rescue existed, and you fix the

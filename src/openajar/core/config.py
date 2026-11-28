@@ -88,9 +88,9 @@ class NodeConfig(BaseModel):
     # A flow whose declared effect is pay or irreversible is not rescued at or before its commit unless this
     # is on (A7): it fails as it did before rescue existed.
     rescue_pay: bool = False
-    # docs/design/intent.md, off until measured: a waiting run's brief carries `intent`, the flow's purpose and the
-    # failing step's label in its author's words (untrusted), so a rescuer can tell which candidate does that.
-    rescue_intent: bool = False
+    # On by default (docs/design/intent.md, round 2): a waiting run's brief carries `intent`, the flow's purpose and
+    # the failing step's label in its author's words (untrusted), so a rescuer can tell which candidate does that.
+    rescue_intent: bool = True
 
     # Controller channel (docs/PROTOCOL.md), written by `openajar node join`. The node key is
     # secrets/node.key; with controller_url and node_id set, agentosd keeps the channel up.

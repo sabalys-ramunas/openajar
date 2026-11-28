@@ -72,7 +72,7 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin, Rescue
                  shots_dir: Path | None = None, ref_base: Path | None = None, poll_s: float = 0.5,
                  dispatch_interval_s: float = 1.0, approvals_interval_s: float = 15.0,
                  rescue_default: str = "off", rescue_scheduled: str = "off",
-                 rescue_timeout_s: float = DEFAULT_TIMEOUT_S, rescue_pay: bool = False, rescue_intent: bool = False):
+                 rescue_timeout_s: float = DEFAULT_TIMEOUT_S, rescue_pay: bool = False, rescue_intent: bool = True):
         self.store, self.flows, self.runtime = store, flows, runtime
         self.clock = clock or Clock()
         self.rng = rng or random.Random()

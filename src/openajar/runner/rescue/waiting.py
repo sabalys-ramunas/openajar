@@ -104,7 +104,7 @@ class RescueMixin:
     rescue_scheduled: str = "pilot"
     rescue_timeout_s: float = DEFAULT_TIMEOUT_S
     rescue_pay: bool = False  # a flow declared pay or irreversible is rescued only with the node's rescue_pay on (A7)
-    rescue_intent: bool = False  # the brief carries the flow's purpose and the step's label (docs/design/intent.md)
+    rescue_intent: bool = True  # the brief carries the flow's purpose and the step's label (docs/design/intent.md)
     if TYPE_CHECKING:  # what RunnerService gives the mixin
         store: RunnerStore
         flows: FlowService
@@ -122,7 +122,7 @@ class RescueMixin:
         def _service(self, name: str) -> Any: ...
 
     def _rescue_setup(self, *, default: str = "off", scheduled: str = "off",
-                      timeout_s: float = DEFAULT_TIMEOUT_S, pay: bool = False, intent: bool = False) -> None:
+                      timeout_s: float = DEFAULT_TIMEOUT_S, pay: bool = False, intent: bool = True) -> None:
         for mode in (default, scheduled):
             if mode not in MODES:
                 raise ValueError(f"rescue mode is one of {', '.join(MODES)}, not {mode!r}")

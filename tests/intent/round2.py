@@ -93,10 +93,12 @@ async def as_recorded(args: argparse.Namespace) -> None:
                 await R.judged(node, "as-recorded", t, "haiku" if out.get("rescues") else None, variant, out)
 
 
-def record_prompt(t: T.Task) -> str:
+def record_prompt(t: T.Task, *, ask_words: bool = False) -> str:
+    words = (" Give it `purpose` (what the flow is for, one sentence) and `steps` (one short phrase per "
+             "browser_navigate and browser_act you made, in order)." if ask_words else "")
     return (f"Use the openajar browser {t.lane} (an account browser on this node, already on the start page) for "
             f"this: {t.instruction} A flow recording is on in that browser: when you are done, stop it with "
-            f'flow_record_stop (on="{t.lane}", name="{NAME}", effect="commit").' + R.FOOTER)
+            f'flow_record_stop (on="{t.lane}", name="{NAME}", effect="commit").' + words + R.FOOTER)
 
 
 async def record(args: argparse.Namespace) -> None:
@@ -112,7 +114,7 @@ async def record(args: argparse.Namespace) -> None:
         async def keep(_task: T.Task, _variant: str) -> R.Called:
             return R.Called("", False, None)
 
-        R.agent_prompt, node.start = record_prompt, keep  # type: ignore[assignment,method-assign]
+        R.agent_prompt, node.start = (lambda tk: record_prompt(tk, ask_words=args.ask_words)), keep  # type: ignore[assignment,method-assign]
         try:
             done = await R.run_agent(node, t, "haiku", "base", cap_usd=0.6,
                                      transcript=R.HOME / "transcripts" / "round2-record.jsonl")
@@ -128,7 +130,7 @@ async def record(args: argparse.Namespace) -> None:
         state = await node.state()
         ok, why = t.check(state, "")
         RECORDED.write_text(json.dumps(definition, indent=1))
-        R.record({"t": time.time(), "way": "record-r2", "model": "haiku", "task": t.id, "variant": "base", "ok": ok,
+        R.record({"t": time.time(), "way": "record-r2" + ("-asked" if args.ask_words else ""), "model": "haiku", "task": t.id, "variant": "base", "ok": ok,
                   "why": why, "usd": round(float(done.get("usd") or 0), 6), "seconds": round(done["seconds"], 1),
                   "stopped_by": stopped_by, "definition": definition, "claimed": done.get("claimed"),
                   "tool_calls": done.get("tool_calls"), "approvals": done.get("approvals")})
@@ -141,13 +143,13 @@ async def ab(args: argparse.Namespace) -> None:
     """The new recording (its words as the agent gave them), authored as the study authored one, then run on
     the base page with no model and on the renamed page with Haiku's rescue."""
     t = task()
-    definition = json.loads(RECORDED.read_text())
+    definition = json.loads(RECORDED.read_text()) if args.flow == "new" else study_with_words()
     steps = definition.get("steps") or []
     if not steps or steps[0].get("type") != "navigate":
         definition["steps"] = [{"type": "navigate", "url": R.load_info()["site"] + t.start}, *steps]
     definition["steps"] = [*definition["steps"], *t.readbacks]
     good = R.authored(definition, t)
-    good["id"] = f"{NAME}-authored"
+    good["id"] = f"{NAME}-authored" if args.flow == "new" else f"{AS_RECORDED}-words-authored"
     async with R.node_session() as node:
         saved = await node.call("flow_save", {"definition": good})
         if saved.error:
@@ -155,17 +157,39 @@ async def ab(args: argparse.Namespace) -> None:
         if args.base:
             out = await flow_once(node, t, "base", good["id"])
             await R.judged(node, f"{args.label}-base", t, None, "base", out)
-        for _ in range(args.runs):
+        for i in range(args.runs):
             if R.spent() + USD["rescue_run"] > args.cap:
                 print(f"stopping at the cap (${R.spent():.3f} spent)")
                 return
-            out = await flow_once(node, t, "renamed", good["id"])
-            await R.judged(node, args.label, t, "haiku", "renamed", out)
+            # a flow id of its own each run: a repair an earlier run left is never reused, so each run is a rescue
+            n = len(R.RESULTS.read_text().splitlines()) if R.RESULTS.exists() else i  # short: a long one reads as a token
+            fresh = {**good, "id": f"{good['id']}-{args.label.removeprefix('intent-')}{n}"}
+            saved = await node.call("flow_save", {"definition": fresh})
+            if saved.error:
+                raise SystemExit(f"refused: {saved.text[:300]}")
+            out = await flow_once(node, t, "renamed", fresh["id"])
+            await R.judged(node, f"{args.label}-{args.flow}-fresh", t, "haiku", "renamed", out)
+
+
+def study_with_words() -> dict[str, Any]:
+    """The study's recording (its first click is the Notifications link the renamed page calls Email preferences),
+    with the words Haiku gave its own recording of the same task (`record --ask-words`) on the steps that do the
+    same job: its purpose, and its phrase for opening the settings on the link's click."""
+    words = json.loads(RECORDED.read_text())
+    by_type = [(st["type"], st.get("label")) for st in words["steps"]]
+    opened = next(label for kind, label in by_type if kind == "navigate")
+    clicks = [label for kind, label in by_type if kind == "click"]
+    d = study_definition()
+    d["description"] = words["description"]
+    acts = [st for st in d["steps"] if st["type"] == "click"]
+    for st, label in zip(acts, [opened, *clicks], strict=True):
+        st["label"] = label
+    return d
 
 
 def table() -> None:
     rows = [json.loads(line) for line in R.RESULTS.read_text().splitlines() if line.strip()]
-    rows = [r for r in rows if r["way"] in ("as-recorded", "record-r2") or r["way"].startswith("intent-")]
+    rows = [r for r in rows if r["way"].startswith(("as-recorded", "record-r2", "intent-"))]
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         groups[(r["way"], r["variant"])].append(r)
@@ -184,11 +208,14 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("as-recorded")
     a.add_argument("--runs", type=int, default=2)
-    sub.add_parser("record")
+    r = sub.add_parser("record")
+    r.add_argument("--ask-words", action="store_true", help="the prompt asks for purpose and steps outright")
     b = sub.add_parser("ab")
     b.add_argument("--label", required=True, choices=["intent-off", "intent-on"])
     b.add_argument("--runs", type=int, default=6)
     b.add_argument("--base", action="store_true")
+    b.add_argument("--flow", choices=["new", "study"], default="new",
+                   help="new: the round 2 recording; study: the study's recording with Haiku's words")
     b.add_argument("--cap", type=float, default=4.0)
     e = sub.add_parser("estimate")
     e.add_argument("--runs", type=int, default=6)
