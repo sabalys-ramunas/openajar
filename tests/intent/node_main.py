@@ -1,4 +1,4 @@
-"""The study's node, inside the environment image on Docker (scripts/intent-study.sh starts it).
+"""The study's node, inside the environment image on Docker or on a cloud computer (scripts/intent-study.sh starts it).
 
 One process holds, until it is stopped:
 - the Harbor site on 127.0.0.1 (site.py), and its checker on 0.0.0.0 behind a token;
@@ -81,7 +81,8 @@ def main() -> None:
     mcp_port, site_port, checker_port = (int(os.environ[k]) for k in ("STUDY_MCP_PORT", "STUDY_SITE_PORT",
                                                                        "STUDY_CHECKER_PORT"))
     prepare_home(home)
-    cfg = NodeConfig(name="intent-node", home=home, mcp_host="0.0.0.0", mcp_bind_any=True, mcp_port=mcp_port,
+    bind = os.environ.get("STUDY_BIND", "0.0.0.0")  # inside Docker; on a cloud computer loopback (an ssh tunnel)
+    cfg = NodeConfig(name="intent-node", home=home, mcp_host=bind, mcp_bind_any=bind != "127.0.0.1", mcp_port=mcp_port,
                      mcp_token=secrets.token_urlsafe(24), display_base=180, vnc_base=5180, viewer_base=6180,
                      max_slots=2, max_warm_lanes=1, idle_seconds=3600, self_check=False,
                      rescue_intent=os.environ.get("STUDY_RESCUE_INTENT") == "1")
@@ -108,7 +109,7 @@ def main() -> None:
     def site_thread() -> None:
         async def run() -> None:
             async with serve(harbor, port=site_port, checker_port=checker_port, token=checker_token,
-                             checker_host="0.0.0.0"):
+                             checker_host=bind):
                 while not stop.is_set():
                     await asyncio.sleep(0.5)
         asyncio.run(run())

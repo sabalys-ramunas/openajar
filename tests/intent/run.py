@@ -96,8 +96,12 @@ def record(row: dict[str, Any]) -> None:
 
 
 def owner_log() -> list[dict[str, Any]]:
-    out = subprocess.run(["docker", "exec", CONTAINER, "sh", "-c", "cat /work/home/owner.jsonl 2>/dev/null"],
-                         capture_output=True, text=True, timeout=30, check=False).stdout
+    """The approvals the owner loop answered. On a cloud computer (STUDY_SSH names its ssh host, as
+    `scripts/intent-study.sh up --here` runs the node there) over ssh, else in the Docker container."""
+    host, home = os.environ.get("STUDY_SSH"), os.environ.get("STUDY_HOME", "/work/home")
+    argv = (["ssh", host, f"cat {home}/owner.jsonl 2>/dev/null"] if host else
+            ["docker", "exec", CONTAINER, "sh", "-c", "cat /work/home/owner.jsonl 2>/dev/null"])
+    out = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False).stdout
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
