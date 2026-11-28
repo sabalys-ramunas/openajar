@@ -78,20 +78,17 @@ class RepairPort(Protocol):
 
 
 class RunnerPort:
-    """The runner as the rescuer sees it, by the names of the rescue stop (runner/rescue/waiting.py)."""
+    """The runner as the rescuer sees it, by the names of the rescue stop (runner/rescue/waiting.py):
+    rescue_brief, run.rescue, rescue_lock and end_rescue."""
 
     def __init__(self, runner: Any):
         self.runner = runner
 
     def brief(self, run: Any) -> dict[str, Any] | None:
-        shown = getattr(self.runner, "rescue_brief", None)
-        if callable(shown):
-            return shown(run) or None
-        needed = (getattr(run, "rescue", None) or {}).get("needed")
-        return dict(needed) if isinstance(needed, dict) else None
+        return self.runner.rescue_brief(run) or None
 
     def mode(self, run: Any) -> str:
-        return str((getattr(run, "rescue", None) or {}).get("mode") or "off")
+        return str((run.rescue or {}).get("mode") or "off")
 
     def effect(self, run: Any) -> Any:
         from openajar.core.models import Effect
@@ -107,20 +104,22 @@ class RunnerPort:
         cost["tokens"] = int(cost.get("tokens") or 0) + tokens
         cost["usd"] = round(float(cost.get("usd") or 0.0) + usd, 6)
         run.cost = cost
-        if isinstance(getattr(run, "rescue", None), dict):
-            run.rescue = {**run.rescue, "by": by}  # what on_rescued_run_end hands RepairService.on_rescued
-        self.runner.store.save_run(run, expect={run.status})
+        if isinstance(run.rescue, dict):
+            run.rescue = {**run.rescue, "by": by}  # for on_rescued_run_end's `by` (rescue/waiting.py)
+        from openajar.core.models import RunStatus
+
+        self.runner.store.save_run(run, expect={RunStatus(run.status)})
 
     async def give_up(self, run_id: str, reason: str) -> bool:
-        lock, end = getattr(self.runner, "rescue_lock", None), getattr(self.runner, "end_rescue", None)
-        if lock is None or end is None:
-            return False
-        async with lock(run_id):
+        """As run_rescue give_up does it (runner/rescue/tools.py), under the run's rescue lock."""
+        from openajar.core.models import RunStatus
+
+        async with self.runner.rescue_lock(run_id):
             run = self.runner.get(run_id)
-            if str(run.status) != "waiting_rescue":
+            if run.status != RunStatus.WAITING_RESCUE:
                 return False
-            end(run, "gave_up", reason=reason)
-            if not self.runner.store.save_run(run, expect={"waiting_rescue"}):
+            self.runner.end_rescue(run, "gave_up", reason=reason)
+            if not self.runner.store.save_run(run, expect={RunStatus.WAITING_RESCUE}):
                 return False
             self.runner._emit(run)
         return True

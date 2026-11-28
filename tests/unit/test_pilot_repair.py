@@ -408,13 +408,11 @@ def test_the_runner_port_adds_the_cost_to_the_run_and_keeps_who_rescued() -> Non
     run = SimpleNamespace(id=RUN, lane=LANE, status="waiting_rescue", cost={"tokens": 10, "usd": 0.0, "ms": 5},
                           rescue={"needed": brief(), "mode": "pilot"})
     store = FakeStore()
-    port = RunnerPort(SimpleNamespace(get=lambda run_id: run, store=store))
+    port = RunnerPort(SimpleNamespace(get=lambda run_id: run, store=store, rescue_brief=lambda r: {"flow": "f"}))
     port.spent(RUN, tokens=800, usd=0.003, by={"kind": "pilot", "cost_usd": 0.003})
     assert run.cost == {"tokens": 810, "usd": 0.003, "ms": 5} and store.saved == [run]
     assert run.rescue["by"] == {"kind": "pilot", "cost_usd": 0.003}
-    assert port.brief(run) == brief() and port.mode(run) == "pilot"
-    shown = RunnerPort(SimpleNamespace(rescue_brief=lambda r: {"flow": "f", "tries_left": 2}))
-    assert shown.brief(run) == {"flow": "f", "tries_left": 2}  # the runner's own finished brief, when it has one
+    assert port.brief(run) == {"flow": "f"} and port.mode(run) == "pilot"
 
 
 def test_what_run_rescue_answered() -> None:
