@@ -103,12 +103,20 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None) -> dic
         if holder is None or len(hits) < 2:
             continue
         fields = {k: _plain(v) for k, v in (cand.get("fields") or {}).items()}
-        present = {k: sum(1 for h in hits if _field_value(page, h, spec)) / len(hits) for k, spec in fields.items()}
+        values = {k: [_field_value(page, h, spec) for h in hits] for k, spec in fields.items()}
+        present = {k: sum(1 for v in vs if v) / len(hits) for k, vs in values.items()}
+        kinds = {k: "date" for k, vs in values.items() if fields[k].get("attr") is None and _dates(vs)}
         first = {k: _clip(_field_value(page, holder, spec)) for k, spec in fields.items()}
         return {"name": field_name(name, cand["name"]) if name else cand["name"], "kind": "list",
                 "items": cand["items"], "pick": cand.get("pick"), "fields": fields, "count": len(hits),
-                "present": present, "first": first}
+                "present": present, "first": first, "kinds": kinds}
     return _one_record(page, at, name=name)
+
+
+def _dates(values: list[str | None]) -> bool:
+    """Is every value there a date (of the forms DATE_RE knows), and is there one at least?"""
+    seen = [v for v in values if v]
+    return bool(seen) and all(DATE_RE.search(v) for v in seen)
 
 
 def _plain(spec: dict[str, Any]) -> dict[str, Any]:

@@ -289,6 +289,7 @@ def proposals(step: ExtractStep, outline: str, url: str) -> list[ListShape]:
         shape = _mapped(step, cand)
         if shape is not None and shape not in out:
             out.append(shape)
+    out = [*_narrowed(step, outline), *[s for s in out if s not in _narrowed(step, outline)]]
     if step.max_items == 1 or not out:
         out += [s for s in _one_record(step, outline) if s not in out]
     if step.more is not None and step.more.next is not None:
@@ -370,6 +371,34 @@ def _score(name: str, f: ExtractField, cname: str, spec: dict[str, Any], values:
     if f.pattern or f.format or f.capture:
         s += 1.0  # its values fit what the field says a value is
     return s
+
+
+def _narrowed(step: ExtractStep, outline: str) -> list[ListShape]:
+    """A list that grew rows of another kind (a sponsored row between the stories): the step's own items narrowed to
+    the element most of them hold (an article in each list item), where the new rows hold none. The fields stay
+    where they were: inside that element."""
+    from collections import Counter
+
+    from openajar.node.locate import AnchorProblem, Outline, OutlineCannotTell, matches_in
+
+    page = Outline.parse(outline)
+    try:
+        items = matches_in(page, step.items.model_copy(update={"nth": None}))
+    except (AnchorProblem, OutlineCannotTell):
+        return []
+    held: list[str | None] = []
+    for i in items:
+        kids = [j for j in page.descendants(i) if page.nodes[j].parent == i and page.nodes[j].role]
+        held.append(page.nodes[kids[0]].role if len(kids) == 1 else None)
+    counts = Counter(r for r in held if r and r not in ("generic", "text", "none"))
+    if not counts:
+        return []
+    role, n = counts.most_common(1)[0]
+    if n == len(items) or n < max(1, step.min_items or 1):
+        return []  # every row holds one (nothing new among them), or too few would be left
+    narrowed = Locator(role=role, within=step.items.within) if step.items.within else Locator(role=role)
+    base = shape_of(step)
+    return [base.model_copy(update={"items": narrowed, "pick": "outermost"})]
 
 
 def _one_record(step: ExtractStep, outline: str) -> list[ListShape]:

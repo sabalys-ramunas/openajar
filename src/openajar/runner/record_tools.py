@@ -135,7 +135,7 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
     got = propose(outline, url, ref, name=name or (_single(events) if each else None))
     ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": got.get("pick"),
           "fields": got["fields"], "count": got["count"], "present": got["present"], "each": bool(each),
-          "kind": got["kind"]}
+          "kind": got["kind"], "kinds": got.get("kinds") or {}}
     if fields:
         ev = _renamed(ev, fields)
     recorder.observe(on, ev)

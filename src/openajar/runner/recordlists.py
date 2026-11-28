@@ -35,6 +35,8 @@ MAX_EACH = 20         # and a for_each visits at most this many item pages
 DIGIT = r"\d"
 NUMERIC_NAMES = ("date", "price", "number", "time", "points", "score", "count", "year", "amount", "total")
 WAIT_MS = 10_000      # a recorded extract waits up to this long for its records to pass
+# a field whose values were dates keeps only the date, wherever it sits in the text (runner.listpropose.DATE_RE)
+DATE_CAPTURE = r"(\d{4}-\d{2}-\d{2}|\d{1,2} [A-Z][a-z]{2,8} \d{4}|[A-Z][a-z]{2,8} \d{1,2}, \d{4})"
 
 
 def extract_step(ev: dict[str, Any], *, single: bool = False) -> dict[str, Any]:
@@ -46,6 +48,8 @@ def extract_step(ev: dict[str, Any], *, single: bool = False) -> dict[str, Any]:
                                                      "max_chars")}
         if f.get("attr") == "href":
             f["format"] = "uri"
+        elif (ev.get("kinds") or {}).get(name) == "date" and not f.get("capture"):
+            f["capture"] = DATE_CAPTURE
         elif not f.get("pattern") and not f.get("capture") and name.rstrip("_0123456789") in NUMERIC_NAMES:
             f["pattern"] = DIGIT
         if float(present.get(name, 0)) >= 0.999:

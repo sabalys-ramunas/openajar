@@ -25,6 +25,9 @@ def article_card(i: int, *, markup: str = "base") -> El:
     title = f"Story {i}"
     link = El("link", name=title, text=title, attrs={"href": f"/a/{i}"})
     date = El("time", name="", text=f"2026-11-{10 + i:02d}")
+    if markup == "wrapped":  # each story inside an article in its list item, as most sites write it
+        return El("listitem", children=[El("article", name="", children=[
+            El("heading", name=title, children=[link]), date])])
     if markup == "cards":  # the list's markup changed: articles in a feed, the date in a paragraph
         return El("article", name="", children=[El("heading", name=title, children=[link]),
                                                  El("paragraph", text=f"2026-11-{10 + i:02d}")])
@@ -43,6 +46,10 @@ def news_site(state: dict[str, Any]) -> FakeSite:
             items: list[El] = []
         else:
             items = [article_card(i, markup=markup) for i in range(s.state.get("first", 0), n)]
+            if s.state.get("ads"):  # a sponsored row after every second story: a link, no date
+                for at in range(len(items) - 1, 0, -2):
+                    items.insert(at, El("listitem", children=[El("link", name="Sponsored offer", text="Sponsored offer",
+                                                                 attrs={"href": "https://ads.example/x"})]))
         if markup == "cards":
             lst = El("feed", name="Latest", children=items)
         else:
@@ -320,3 +327,18 @@ def test_a_list_fix_never_changes_a_check():
     loosened["steps"][1]["min_items"] = 0
     with pytest.raises(PatchRefused, match="its checks are its proof"):
         check_fix_scope(defn, parse_definition(loosened))
+
+
+@pytest.mark.asyncio
+async def test_rows_of_a_new_kind_are_left_out_by_the_element_each_story_holds(tmp_path: Path):
+    state: dict[str, Any] = {"markup": "wrapped"}
+    h = harness(tmp_path, state)
+    h.save(list_flow())
+    assert (await run(h, "biz-a.news.latest")).status == RunStatus.SUCCEEDED_VERIFIED
+    state["ads"] = True
+    off = await run(h, "biz-a.news.latest", rescue="off")
+    assert off.error["code"] == "extract_check_failed"
+    r = await run(h, "biz-a.news.latest")
+    assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
+    assert [i["title"] for i in r.output["data"]["articles"]["items"]] == [f"Story {i}" for i in range(6)]
+    assert r.patch["ops"][0]["shape"]["items"]["role"] == "article"
