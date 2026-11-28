@@ -18,7 +18,7 @@ from openajar.core.models import RunKind, RunStatus, utcnow
 
 TERMINAL = frozenset({RunStatus.SUCCEEDED_VERIFIED, RunStatus.SUCCEEDED_UNVERIFIED, RunStatus.PARTIAL,
                       RunStatus.FAILED, RunStatus.CANCELLED})
-ACTIVE = frozenset({RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL})
+ACTIVE = frozenset({RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL, RunStatus.WAITING_RESCUE})
 SUCCEEDED = frozenset({RunStatus.SUCCEEDED_VERIFIED, RunStatus.SUCCEEDED_UNVERIFIED})
 
 
@@ -59,6 +59,11 @@ class Run(BaseModel):
     auto: bool = False  # authorized because nothing asked ("Ask me first" off), not by a person or a standing approval
     pace_id: int | None = None  # its row on the lane's pace ledger (openajar.policy.pace), once it holds one
     decision: dict[str, Any] | None = None  # {"needed": {...}} or {"choice": ..., "path": ...}
+    # rescue (docs/design/rescue.md 4, openajar.runner.rescue): {"mode"} as asked when queued, then while it
+    # waits {"needed": brief, "expires_at", "tries_left", "error", ...}; `patch` is {"flow", "base", "ops"}
+    # applied to the pinned version on every load
+    rescue: dict[str, Any] | None = None
+    patch: dict[str, Any] | None = None
     recheck_at: datetime | None = None
     rechecks: int = 0
     cancel_requested: bool = False
@@ -78,6 +83,10 @@ class Run(BaseModel):
     @property
     def terminal(self) -> bool:
         return self.status in TERMINAL
+
+    @property
+    def waiting_rescue(self) -> bool:
+        return self.status == RunStatus.WAITING_RESCUE
 
     @property
     def needs_decision(self) -> bool:
@@ -167,6 +176,8 @@ class Schedule(BaseModel):
     enabled: bool = True
     principal: dict[str, Any] = Field(default_factory=dict)
     grant_id: str | None = None  # the creator's grant; every fire runs under it
+    # who rescues a fire that stops at a broken step (docs/design/rescue.md 4.2); None: the flow's, then the node's
+    rescue: Literal["off", "caller", "pilot"] | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     state: dict[str, Any] = Field(default_factory=dict)

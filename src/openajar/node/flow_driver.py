@@ -78,6 +78,8 @@ from openajar.node.flow_lanes import (
     install_take_over_pause,
 )
 from openajar.node.flow_match import (
+    ANCHOR_ROLES,
+    NO_NEST_ROLES,
     _browser_error,
     _norm,
     attr_css,
@@ -102,6 +104,8 @@ from openajar.node.interaction import PlaywrightInteraction
 
 # Names other packages import from here; they live in the modules above.
 __all__ = [
+    "ANCHOR_ROLES",
+    "NO_NEST_ROLES",
     "TakeOverPause",
     "install_take_over_pause",
 ]
@@ -123,10 +127,7 @@ LOAD_TIMEOUT_MS = 10_000
 MAX_TEXT = 20_000
 MAX_ATTRS = 80
 DWELL_MS = (600, 1500)       # a look at a freshly loaded page before acting on it
-NO_NEST_ROLES = frozenset({"", "generic", "none", "presentation"})
 OUTLINE_MAX_CHARS = 400_000  # a site API's discovery reads a whole page; no model reads this
-ANCHOR_ROLES = ("article", "dialog", "alertdialog", "form", "region", "listitem", "row", "tabpanel", "group",
-                "feed", "navigation", "main", "complementary", "search", "banner", "contentinfo")
 MAX_ANCHOR_DEPTH = 3
 # what an extract looks at, far above any max_items: past this a page only costs the node time
 MAX_EXTRACT_MATCHES = 5000

@@ -140,6 +140,7 @@ export const RUN_WORDS: Record<RunStatus, Term> = {
   queued: { word: 'Queued', technical: 'queued' },
   running: { word: 'Working now', technical: 'running' },
   waiting_approval: { word: 'Waiting for you', technical: 'waiting_approval' },
+  waiting_rescue: { word: 'Waiting for a fix', technical: 'waiting_rescue' },
   succeeded_verified: { word: 'Checked', technical: 'verified' },
   succeeded_unverified: { word: 'Not checked', technical: 'unverified' },
   partial: { word: 'Partly done', technical: 'partial' },

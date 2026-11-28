@@ -45,6 +45,7 @@ export const runStatus: Record<RunStatus, StatusLabel> = {
   queued: { label: 'Queued', tone: 'neutral' },
   running: { label: 'Running', tone: 'live', pulse: true },
   waiting_approval: { label: 'Waiting for you', tone: 'warn' },
+  waiting_rescue: { label: 'Waiting for a fix', tone: 'warn' },
   succeeded_verified: { label: 'Verified', tone: 'ok' },
   succeeded_unverified: { label: 'Unverified', tone: 'neutral' },
   partial: { label: 'Partial', tone: 'warn' },

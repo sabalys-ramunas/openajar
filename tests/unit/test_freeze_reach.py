@@ -155,7 +155,7 @@ FREEZE_REACH = {
     "environment_forget": "check", "environment_checkpoint": "id", "environment_rollback": "id",  # checkpoint_tools: _find
     "environment_app_restart": "id",
     "terminals_list": "filter", "events_list": "filter", "triggers_list": "filter", "trigger_propose": "check",
-    "flow_get": "id", "flow_run": "id", "flow_save": "check", "flows_list": "filter",
+    "flow_get": "id", "flow_probe": "id", "flow_run": "id", "flow_save": "check", "flows_list": "filter",
     "grant_info": "filter", "howto": "none", "human_ask": "none", "image_build": "none", "images_list": "none",
     "browser_check": "filter", "terminal_job_cancel": "id", "terminal_job_read": "id", "terminal_jobs": "filter",
     "browsers_list": "filter", "leads_propose": "check", "mail_mailboxes": "filter",
@@ -166,6 +166,7 @@ FREEZE_REACH = {
     "profile_update": "check", "profile_use": "check", "profile_propose": "check",
     "profile_learn_brand": "check",
     "run_cancel": "id", "run_status": "id",
+    "run_rescue": "id",  # seen_run, as run_status: a frozen lane reads as not found
     # openajar.environments.screen: `on` (filled by routing) names the environment, desktop_of calls refuse_frozen
     # on its lanes and every call authorizes lane_id=on
     "screen_act": "id", "screen_open": "id", "screen_snapshot": "id",

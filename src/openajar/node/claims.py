@@ -7,8 +7,8 @@ Modes of a waiter:
 
   read    a tool that cannot disturb anyone: it reads the current page and changes nothing the
           next caller would notice (browser_snapshot, browser_screenshot, browser_tabs,
-          browser_dialog, browser_wait, browser_console, browser_network). Reads share the lane
-          with each other.
+          browser_dialog, browser_wait, browser_console, browser_network, browser_find,
+          browser_inspect, flow_probe). Reads share the lane with each other.
   act     anything that changes the page, the active tab or the lane: navigate, act, upload,
           tab switch, dialog answers, vault login and fill, browser_close. One at a time.
   claim   browser_claim: becomes the lane's claim when it reaches the front of the queue.

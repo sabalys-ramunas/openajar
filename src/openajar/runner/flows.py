@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from openajar.core import globs
 from openajar.core.errors import InvalidRequest, NotFound, PolicyDenied
-from openajar.core.models import LANE_ID_RE, Effect, Principal
+from openajar.core.models import LANE_ID_RE, Effect, Principal, RunStatus
 from openajar.runner.flowdoc import FlowDefinition, FlowVersion
 from openajar.runner.names import CONNECTOR_RESERVED, is_connector_id, lane_matches
 from openajar.runner.owner import INSTALL_KINDS, NodeInstall, is_owner
@@ -421,6 +421,10 @@ class FlowService:
         else:
             out["flows"] = [self.summary(fv, tools, lane_seen) for fv in matching if fv.id.count(".") == depth][:limit]
             out["hint"] = "Many flows match. Call flows_list again with one of the namespace prefixes."
+        waiting = Counter(r.flow_id for r in self.store.list_runs(status=RunStatus.WAITING_RESCUE, limit=500))
+        for item in out["flows"]:  # runs stopped at a broken step, waiting for a fix (run_rescue)
+            if waiting.get(item["id"]):
+                item["waiting_rescue"] = waiting[item["id"]]
         return out
 
 

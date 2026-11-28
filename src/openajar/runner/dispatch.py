@@ -286,7 +286,10 @@ class DispatchMixin:
         run.cost = {**run.cost, "ms": int(run.cost.get("ms", 0) + (self.clock.monotonic() - t0) * 1000)}
         run.updated_at = now
         a = outcome.action
-        if outcome.proof is not None:
+        if a == "rescue":  # it waits at the step for a fix, or gets the outcome it had before rescue existed
+            outcome = self.rescue_outcome(run, outcome, now)
+            a = outcome.action
+        if outcome.proof is not None and a != "rescue":
             run.proof = outcome.proof
         if a == "finish":
             run.output = outcome.output
@@ -344,6 +347,8 @@ class DispatchMixin:
             run.recheck_at = None
         if self.store.save_run(run, expect={RunStatus.RUNNING}):
             self._emit(run)
+            if run.status == RunStatus.WAITING_RESCUE:
+                self.rescue_waiting(run)
 
     def _notify(self, title: str, body: str, *, level: str = "warning", data: dict | None = None) -> None:
         notifier = self._service("notifier")

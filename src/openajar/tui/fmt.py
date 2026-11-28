@@ -51,6 +51,7 @@ RUN_STATUS: dict[str, tuple[str, str, str]] = {
     "running": ("running", INFO, "▸"),
     "queued": ("queued", MUTED, "·"),
     "waiting_approval": ("waiting for you", WARN, "!"),
+    "waiting_rescue": ("waiting for a fix", WARN, "!"),
     "cancelled": ("cancelled", MUTED, "-"),
 }
 TRACE_STATUS: dict[str, tuple[str, str, str]] = {

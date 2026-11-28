@@ -1272,7 +1272,9 @@ the id string; traces never carry the grant path or arguments.
 run (outboxed like every event, so runs that change while the channel is down arrive later, in
 order): `{ id, lane, flow, version, status, summary, principal, effect, approval_id, trigger,
 schedule_id, created_at, started_at, finished_at, cost: { tokens, usd }, proof, steps: [], error? }`.
-`lane` is the run's surface for a connector run; `principal` is the id string; `effect` is the
+`status` may be `waiting_rescue` (additive): the run stopped at a broken step and waits for a fix
+(docs/WORKFLOWS.md, "Rescue"); it is not an end, like `waiting_approval`, and the brief stays on the
+node (it quotes the page). `lane` is the run's surface for a connector run; `principal` is the id string; `effect` is the
 effective effect of the flow version (left out when the flow is gone); `started_at` is when it
 started, else when it was created; `version` is the flow's content hash, a string. A run never
 carries its params. `proof` is `{ url, id, screenshot, readbacks }` or null: `url` has no query or
