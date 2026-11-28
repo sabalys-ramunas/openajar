@@ -86,11 +86,14 @@ async def _locator(ctx: Any, runner: Any, run: Run, fv: Any, ref: str | None, ra
     return Locator.model_validate(templated)
 
 
-async def _on_lane(runner: Any, run: Run, check: list[Locator]) -> tuple[str, str | None]:
-    """The page now (its outline, for the repair's recording) and the first element's text, after checking
-    each locator resolves to exactly one element as the run renders it."""
+async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locator] | None = None
+                   ) -> tuple[str, str | None, list[str | None]]:
+    """The page now (its outline, for the repair's recording), the first element's text, after checking each
+    locator of `check` resolves to exactly one element as the run renders it, and the text of each locator of
+    `look` (the steps an insert adds: None for one that is not on the page now), for the person's card."""
     scope = {**run.params, "vars": {}}
     text = None
+    looked: list[str | None] = []
     async with runner.lane_session(run.lane or "") as driver:
         for i, loc in enumerate(check):
             rendered = loc.render(scope)
@@ -103,12 +106,22 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator]) -> tuple[str, st
             if not st.found:
                 raise FixRefused(f"{loc.describe()} matches {st.count} elements on the page now, not exactly one")
             if i == 0:
-                text = clip_text(" ".join((st.text or "").split()), TEXT_CHARS) or None
+                text = _text_of(st)
+        for loc in look or []:
+            try:
+                st = await driver.read_state(loc.render(scope))
+                looked.append(_text_of(st) if st.found else None)
+            except Exception:  # noqa: BLE001 - the card's courtesy: an element it cannot read reads as absent
+                looked.append(None)
         try:
             outline = await driver.outline()
         except Exception:  # noqa: BLE001 - the recording's second page is a courtesy
             outline = ""
-    return outline, text
+    return outline, text, looked
+
+
+def _text_of(st: Any) -> str | None:
+    return clip_text(" ".join((st.text or "").split()), TEXT_CHARS) or None
 
 
 def _steps(raw: Any) -> list[dict[str, Any]]:
@@ -176,14 +189,45 @@ def _waiting(runner: Any, run: Run) -> None:
         raise InvalidRequest(f"run {run.id} waited too long for a fix and ended as it would have")
 
 
-def _card(run: Run, kind: str, fx: Fixing, checks: list[Locator], text: str | None) -> tuple[str, dict[str, Any]]:
-    old = ((run.rescue or {}).get("needed") or {}).get("step", {}).get("locator_text") or fx.step.type
-    new = checks[0].describe() if checks else kind
-    card = {"run": run.id, "flow": run.flow_id, "version": run.flow_version, "step": fx.path, "kind": kind,
-            "old_locator": old, "new_locator": new, "element_text": text}
-    summary = (f"Fix run {run.id} ({run.flow_id} on {run.target}) at step {fx.path}: {old} becomes {new}"
-               + (f' (the element reads "{text}")' if text else ""))
+def _card(run: Run, kind: str, fx: Fixing, checks: list[Locator], text: str | None, ops: list[dict[str, Any]],
+          looked: list[str | None]) -> tuple[str, dict[str, Any]]:
+    """What the person decides on: the old locator and the new one with the element's text (relocate); what
+    stands in the way and what is pressed (dismiss); every step an insert adds with its element's text; and
+    the input steps that already acted in this run (the brief's `acted`)."""
+    needed = (run.rescue or {}).get("needed") or {}
+    old = (needed.get("step") or {}).get("locator_text") or fx.step.type
+    card: dict[str, Any] = {"run": run.id, "flow": run.flow_id, "version": run.flow_version, "step": fx.path,
+                            "kind": kind, "old_locator": old, "acted": needed.get("acted") or []}
+    head = f"Fix run {run.id} ({run.flow_id} on {run.target}) at step {fx.path}: "
+    if kind == "insert":
+        steps = [{"step": _step_words(st), "element_text": looked[i] if i < len(looked) else None}
+                 for i, st in enumerate(ops[0]["steps"])]
+        card["steps"] = steps
+        summary = head + "before it, the run will " + ", then ".join(
+            s["step"] + (f' (the element reads "{s["element_text"]}")' if s["element_text"] else "") for s in steps)
+    elif kind == "dismiss":
+        interruption = ops[0]["interruption"]
+        when = Locator.model_validate(interruption["when"]).describe()
+        press = _step_words(interruption["steps"][0])
+        card.update({"when": when, "press": press, "element_text": text})
+        summary = head + f"when {when} stands in the way, the run will {press}" + (
+            f' (the element reads "{text}")' if text else "")
+    else:
+        new = checks[0].describe() if checks else kind
+        card.update({"new_locator": new, "element_text": text})
+        summary = head + f"{old} becomes {new}" + (f' (the element reads "{text}")' if text else "")
+    if card["acted"]:
+        summary += ". Already done in this run: " + ", ".join(f"step {a['path']} ({a['type']})" for a in card["acted"])
     return summary, card
+
+
+def _step_words(step: dict[str, Any]) -> str:
+    loc = Locator.model_validate(step["locator"]).describe() if step.get("locator") else None
+    if step.get("type") == "press":
+        return f"press {step.get('key')}" + (f" on {loc}" if loc else "")
+    if step.get("type") == "pause":
+        return "pause"
+    return f"{step.get('type')} {loc}" if loc else str(step.get("type"))
 
 
 async def _ask_person(ctx: Any, runner: Any, run: Run, summary: str, card: dict[str, Any], ops: list[dict[str, Any]],
@@ -256,12 +300,18 @@ async def _fix(ctx: Any, runner: Any, run: Run, kind: str, args: dict[str, Any])
         ops, checks, interruption = await _build(ctx, runner, run, fv, fx, kind, args)
         checked = fixes.check(fx, ops, secret=runner.flows.vault_scrub)
         _check_grants(ctx, runner, run, checked.effect)
-        page, text = await _on_lane(runner, run, checks)
+        look = [Locator.model_validate(st["locator"]) for st in ops[0].get("steps") or [] if st.get("locator")] \
+            if kind == "insert" else []
+        page, text, looked = await _on_lane(runner, run, checks, look)
         page = runner._scrubber(run)(page)
         fix = {"kind": kind, "by": getattr(ctx.principal, "id", None), "at": runner.clock.now().isoformat()}
         done = _recorded_done(fx, path, kind, args, ops)
         if checked.asks_person:
-            summary, card = _card(run, kind, fx, checks, runner._scrubber(run)(text))
+            if kind == "insert":  # the texts line up with the added steps that have a locator
+                it = iter(looked)
+                looked = [next(it, None) if st.get("locator") else None for st in ops[0]["steps"]]
+            scrub = runner._scrubber(run)
+            summary, card = _card(run, kind, fx, checks, scrub(text), ops, [scrub(t) for t in looked])
             approval_id = await _ask_person(ctx, runner, run, summary, card, ops, checked.why_person)
             runner.park_fix(run, {"ops": ops, "fix": fix, "path": path, "card": card, "interruption": interruption,
                                   "done": done}, approval_id, page=page)

@@ -187,3 +187,31 @@ async def test_a_repair_that_adds_a_click_is_never_accepted_on_its_own(tmp_path)
     repairs = h.runtime.require("repairs")
     doc = {**removed, "id": "rp_x", "state": "proven", "key": "sha256:" + "0" * 16, "touches_publishing": True}
     assert repairs.may_accept_alone(doc) is None
+
+
+async def test_the_card_for_an_insert_shows_each_step_and_its_elements_text(tmp_path):
+    approvals = new_approvals()
+    h = harness(tmp_path, site=composer_site(), approvals=approvals)
+    fv = h.save(declared_flow())
+    run = await stopped(h, fv)
+    out = await fix(h, run.id, kind="insert", steps=[{"type": "press", "key": "Escape"},
+                                                     {"type": "click", "locator": POST}])
+    card = approvals.items[out["approval_id"]]
+    rescue = card["content"]["rescue"]
+    assert [s["step"] for s in rescue["steps"]] == ["press Escape", 'click button "Post" within dialog "Create post"']
+    # each step carries the text its element reads now (the fake site's buttons have a name and no text of
+    # their own, so it reads None here; on a lane it is the button's text)
+    assert all("element_text" in s for s in rescue["steps"]) and rescue["acted"][0]["path"] == "1"
+    assert "becomes insert" not in card["summary"] and 'click button "Post"' in card["summary"]
+    assert "Already done in this run: step 1 (fill)" in card["summary"]
+
+
+async def test_the_card_for_a_dismiss_shows_what_stands_in_the_way_and_what_is_pressed(tmp_path):
+    approvals = new_approvals()
+    h = harness(tmp_path, site=composer_site(), approvals=approvals)
+    fv = h.save(declared_flow())
+    run = await stopped(h, fv)
+    out = await fix(h, run.id, kind="dismiss", locator=POST, when={"role": "dialog", "name": "Create post"})
+    rescue = approvals.items[out["approval_id"]]["content"]["rescue"]
+    assert rescue["when"] == 'dialog "Create post"' and rescue["press"].startswith('click button "Post"')
+    assert "element_text" in rescue
