@@ -1160,7 +1160,7 @@ Which steps of a flow still match the page the browser shows now? Per step from 
 
 Toolset: `flows`. Effect: `draft`. Needs the `flows` service.
 
-Start recording your browser actions in a browser. Act with the browser tools as usual, then call flow_record_stop to get a draft flow with params detected from typed text.
+Start recording your browser actions in a browser. Act with the browser tools as usual, then call flow_record_stop to get a draft flow with params detected from typed text. Do only what the flow is for: a reload to look at your work is left out.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1170,15 +1170,17 @@ Start recording your browser actions in a browser. Act with the browser tools as
 
 Toolset: `flows`. Effect: `draft`. Needs the `flows` service.
 
-Stop recording in a browser and turn the actions into a draft flow. `name` is the flow id (default '<workspace>.<browser>.draft-<time>'), `effect` its effect class. Saved as a new version unless save is false. Review the notes and warnings before running it.
+Stop recording in a browser and turn the actions into a draft flow. Give `purpose` and `steps` in your own words, so a rescue can tell what each step is for when the page changes. Saved as a new version unless save is false. Review the notes and warnings before running it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `on` | `str` | yes | The browser or terminal: "workspace/name". |
-| `name` | `str \| None` | no (default None) |  |
-| `effect` | `str \| None` | no (default None) |  |
-| `title` | `str \| None` | no (default None) |  |
-| `save` | `bool` | no (default True) |  |
+| `name` | `str \| None` | no (default None) | The flow id (default '<workspace>.<browser>.draft-<time>'). |
+| `effect` | `str \| None` | no (default None) | Its effect class (read, draft, commit). |
+| `title` | `str \| None` | no (default None) | Its title. |
+| `save` | `bool` | no (default True) | False returns the draft without saving it. |
+| `purpose` | `str \| None` | no (default None) | What the flow is for, in one short sentence (at most 200 characters). |
+| `steps` | `list[str] \| None` | no (default None) | One short phrase per browser_navigate and browser_act you made, in order ("open the email settings", "turn off marketing emails"), at most 60 characters each. |
 
 ## flow_repair_accept
 

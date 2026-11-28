@@ -735,7 +735,9 @@ under the same rules a browser lane follows (role, name, `within`, `nth`, attrib
 and `/url:`), and a locator the page does not have fails the test as it would fail the run. A
 navigate shows the next state loaded at that URL; a click or a press shows the next state recorded
 after that action (before the next page load), or loads a link's URL; typed text stays in the page,
-so a value readback reads it. `${name}` in an outline is the test's param, so a recorded post shows
+so a value readback reads it. A state marked `sent: true` is the page a request the action sent loaded (a
+form's submit): the action waits for it, as a browser lane's click does, and a navigation before it arrived
+would cancel it and leave the page as it was before. `${name}` in an outline is the test's param, so a recorded post shows
 each case's own text. An outline has no CSS, so an element a step finds by CSS is marked on its line
 with the selector, `- paragraph [css=#output #name]: Name: Ana` (`]` written `%5D`, `%` written `%25`),
 and a click on it is recorded `after: click css #close`; a rescued run's recording marks them itself. A
