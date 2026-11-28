@@ -276,6 +276,7 @@ class FakeDriver:
     def __init__(self, site: FakeSite, *, url: str = "about:blank"):
         self.site = site
         self.url = url
+        self.reloaded = False  # as the node's: the lane reloaded the page when the run took it (a test sets it)
         self.values: dict[str, str] = {}
         self.root = El("document")
         self.hooks: list[Hook] = []        # run before an operation
@@ -424,7 +425,11 @@ class FakeDriver:
         self.refs[ref] = el
         name = f" {json.dumps(el.name, ensure_ascii=False)}" if el.name else ""
         text = f": {el.text}" if el.text and el.text != el.name and el.role not in ("textbox", "combobox") else ""
-        lines.append(f"{'  ' * depth}- {el.role}{name} [ref={ref}]{text}{':' if el.children and not text else ''}")
+        # an element's box and disabled state, when a test gives them (attrs "box": "x,y,w,h", "disabled"), as the
+        # node's snapshot writes them: the rescue's element checks read both
+        flags = "".join(f" [{k}]" for k in ("disabled",) if k in el.attrs) + \
+            (f" [box={el.attrs['box']}]" if el.attrs.get("box") else "")
+        lines.append(f"{'  ' * depth}- {el.role}{name}{flags} [ref={ref}]{text}{':' if el.children and not text else ''}")
         for child in el.children:
             self._outline_lines(child, depth + 1, lines)
 
