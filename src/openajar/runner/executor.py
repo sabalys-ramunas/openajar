@@ -94,7 +94,7 @@ from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.rescue import stop as rescue_stop
-from openajar.runner.rescue.goes_on import RescueGoesOnMixin, added_steps
+from openajar.runner.rescue.goes_on import RescueGoesOnMixin, added_steps, is_added
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -234,7 +234,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         try:
             await self._reposition(state)
             self._replay_after_fix(state, journal)  # the rescuer acted: back to the last navigate (rescue.goes_on)
-            await self._inputs_hold(state, journal)  # after any wait: what the flow entered is still there
+            state.reads_back = self._reads_back(state)
+            if state.reads_back:  # after any wait: what the flow entered is still there (runner.inputs)
+                await self._inputs_hold(state, journal)
             await self._run_list(state.flow.steps, "", state, journal, control)
         except StopRun as s:
             if s.why == "drain":
@@ -289,6 +291,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             else:
                 if step.before:  # steps a fix inserted run right before it ('7.before.0')
                     await self._run_list(step.before, f"{path}.before.", state, journal, control)
+                await self._inputs_before(step, path, state, journal, control)  # a step a fix added acted (inputs)
                 rec = await self._run_journaled(steps, i, prefix, state, journal, control)
             await self._descend(step, path, rec, state, journal, control)
 
@@ -435,6 +438,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             state.acted_submits += 1 if self._submits(step, state) else 0
         if result.get("acted"):
             state.note_acted(step, path)
+            state.inputs_dirty = state.inputs_dirty or is_added(state, path)
 
     @staticmethod
     def _save_vars(step: Any, path: str, saved: dict[str, Any], state: ExecState) -> None:

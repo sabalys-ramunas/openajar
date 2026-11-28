@@ -3,8 +3,6 @@ did on 87be1df (before rescue). Self-contained on runner.fakes, so the same test
 
 from __future__ import annotations
 
-import pytest
-
 from openajar.core.driver import DriverTimeout
 from openajar.core.models import RunStatus
 from openajar.runner.fakes import El, FakeSite, Harness
@@ -45,10 +43,6 @@ def chat_flow():
     }
 
 
-@pytest.mark.xfail(strict=True, reason="S16: with rescue off, a run that retried after a transient failure now reads "
-                                       "back what it typed before the commit (inputs.entered), so a message typed "
-                                       "with Enter that sent and emptied the box ends inputs_changed instead of "
-                                       "verified as on 87be1df")
 async def test_s16_with_rescue_off_a_retry_after_a_sent_message_still_ends_verified(tmp_path):
     site = chat_site()
     h = Harness(tmp_path, site=site)  # rescue off: the runner's default

@@ -227,6 +227,10 @@ class ExecState:
     added_ints: frozenset[int] = frozenset()
     replay_until: str | None = None
     base_publishes: bool = True  # the flow version the run pinned may publish (rescue.element_checks `raise`)
+    # runner.inputs: what the flow entered is read back on this run (rescue is on for it, or it was rescued), and
+    # a step a fix added acted since it was last read, so it is read again right before the commit
+    reads_back: bool = False
+    inputs_dirty: bool = False
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

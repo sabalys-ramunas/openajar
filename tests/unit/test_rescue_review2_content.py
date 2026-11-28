@@ -4,7 +4,6 @@ Publish for the rescue) appends what the composer holds to `posts`."""
 
 from __future__ import annotations
 
-import pytest
 from rescue_support import SITE, ctx_for, harness, new_approvals, owner_flow, post_flow
 
 from openajar.core.models import RunStatus
@@ -27,9 +26,6 @@ async def relocate_to_publish(h, run, brief):
     return out
 
 
-@pytest.mark.xfail(strict=True, reason="S7: a typed field is read back as holding the flow's text when that text is "
-                                       "anywhere in it, so text the page added around it while the run waited is "
-                                       "posted with it")
 async def test_s7_text_the_page_added_around_what_the_flow_typed_is_never_posted(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     flow = post_flow()
@@ -58,9 +54,6 @@ def upload_site(h):
     h.site.route(f"{SITE}/compose", compose)
 
 
-@pytest.mark.xfail(strict=True, reason="S8: an upload is not among what the run reads back after a wait "
-                                       "(inputs.ENTRY_TYPES), so a photo the page dropped while the run waited is "
-                                       "missing from the post and the run still reads verified")
 async def test_s8_a_photo_the_page_dropped_while_the_run_waited_is_uploaded_again_or_nothing_posts(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     upload_site(h)
@@ -76,9 +69,6 @@ async def test_s8_a_photo_the_page_dropped_while_the_run_waited_is_uploaded_agai
     assert h.site.state["posts"] in ([], [("hello", "cat.jpg")]), h.site.state["posts"]
 
 
-@pytest.mark.xfail(strict=True, reason="S9: what the flow entered is read back once, when the run starts again, and "
-                                       "never after the steps a fix added: an inserted click that rewrites the "
-                                       "composer makes the commit post the page's text")
 async def test_s9_an_inserted_click_that_rewrites_the_composer_never_changes_what_posts(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
 
@@ -121,8 +111,6 @@ class PasswordDriver(FakeDriver):
         return st
 
 
-@pytest.mark.xfail(strict=True, reason="S10: a password field is read back by its length only, so a different value "
-                                       "of the same length entered while the run waited is what the commit submits")
 async def test_s10_a_password_changed_to_another_of_the_same_length_is_entered_again(tmp_path):
     from rescue_support import rescue_site
 

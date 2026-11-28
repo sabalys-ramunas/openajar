@@ -34,7 +34,7 @@ from openajar.runner.interruptions import INT_PATH, journal_step
 from openajar.runner.records import StepRecord, StepStatus
 from openajar.runner.rescue.element_checks import CheckFailed
 from openajar.runner.rescue.stop import fixed
-from openajar.runner.steps import iter_steps, may_publish, static_path
+from openajar.runner.steps import ACTION_TYPES, iter_steps, may_publish, static_path, step_at
 
 log = logging.getLogger("openajar.runner")
 
@@ -116,6 +116,39 @@ class RescueGoesOnMixin:
                 attrs[_loc_key(loc)] = dict(st.attributes or {})
         return page, attrs
 
+    def _reads_back(self, state: ExecState) -> bool:
+        """Is what the flow entered read back on this run (runner.inputs)? When a fix is in its patch, or rescue is
+        on for it: with rescue off a run behaves as it did before rescue existed."""
+        if (state.run.patch or {}).get("ops") or (state.run.rescue or {}).get("count"):
+            return True
+        gate = getattr(self, "rescue_gate", None)
+        try:
+            return bool(gate is not None and gate(state.run))
+        except Exception:
+            log.debug("run %s: the rescue gate could not say", state.run.id, exc_info=True)
+            return True
+
+    async def _inputs_before(self, step: Any, path: str, state: ExecState, journal: Journal, control: Any) -> None:
+        """Right before the commit, when a step a fix added acted since what the flow entered was last read: read it
+        again, and enter again in its place what is safe to (runner.inputs), so a click that rewrote the composer
+        never changes what posts."""
+        if not state.inputs_dirty or not self._commit_like(step, path, state):
+            return
+        state.inputs_dirty = False
+        again = await self._inputs_hold(state, journal, records=journal.load(), upto=static_path(path))  # type: ignore[attr-defined]
+        for p in again:
+            steps, i, prefix = _container(state.flow, p)
+            await self._run_journaled(steps, i, prefix, state, journal, control)  # type: ignore[attr-defined]
+
+    @staticmethod
+    def _commit_like(step: Any, path: str, state: ExecState) -> bool:
+        """The flow's commit, or on a flow that declares none any click or press of its own that may publish."""
+        if step.type not in ACTION_TYPES or is_added(state, path) or ".each" in path:
+            return False
+        if getattr(step, "writes", False) or (state.commit_label and getattr(step, "label", None) == state.commit_label):
+            return True
+        return not state.declares_commit and step.type in ("click", "press") and state.publishes(step)
+
     def _replay_after_fix(self, state: ExecState, journal: Journal) -> list[str]:
         """Back to the last navigate before the failed step when the page cannot be trusted any more (the
         module's docstring). The journal paths that run again."""
@@ -157,6 +190,18 @@ class RescueGoesOnMixin:
         result = {"skipped": "a step a fix added, not on the page when the run replayed: the page it was for is gone"}
         journal.skip(path, result=result)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.SKIPPED, result=result)
+
+
+def _container(flow: Any, path: str) -> tuple[list[Any], int, str]:
+    """(the list that holds the step at `path`, its index there, the journal prefix of that list)."""
+    parts = path.split(".")
+    if len(parts) == 1:
+        return flow.steps, int(parts[0]), ""
+    parent = step_at(flow.steps, ".".join(parts[:-2]))
+    key = parts[-2]
+    found = {"then": getattr(parent, "then", None), "else": getattr(parent, "else_", None),
+             "before": getattr(parent, "before", None), "steps": getattr(parent, "steps", None)}.get(key)
+    return list(found or []), int(parts[-1]), ".".join(parts[:-1]) + "."
 
 
 def _step(state: ExecState, path: str) -> Any:
