@@ -53,7 +53,6 @@ from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, ValidationEr
 
 from openajar.core.errors import InvalidRequest
 from openajar.core.locator import Locator, StrictModel
-from openajar.core.models import Effect
 from openajar.runner.connectors.steps import is_structural
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flows import parse_definition, validation_message
@@ -460,13 +459,12 @@ def added_publishing_step(definition: FlowDefinition, op: Any) -> bool:
 
 
 def touches_publishing_step(definition: FlowDefinition, patch: Patch | Sequence[Any], owner_saved: bool) -> bool:
-    """Whether a person has to say yes before a run goes on under this patch: one of its operations
-    addresses a step that may publish (steps.may_publish: an input step, unless the owner marked it
-    "publishes": false), whether it changes that step's locator or inserts steps right before it, or
-    addresses an inserted step that may publish, or it adds a step that may publish (an inserted click
-    or press, an interruption's: added_publishing_step), whatever the flow's effect already is. The
-    reuse of a proven repair and the node's own accept read the same answer (rescue/waiting.py,
-    rescue/repairs.py)."""
+    """Does this patch touch a step that may publish? One of its operations addresses a step that may
+    publish (steps.may_publish: an input step, unless the owner marked it "publishes": false), whether it
+    changes that step's locator or inserts steps right before it, or addresses an inserted step that may
+    publish, or it adds a step that may publish (an inserted click or press, an interruption's:
+    added_publishing_step), whatever the flow's effect already is. Nobody is asked because of it (D6): a
+    repair records it (`touches_publishing`) for the panel and the owner to read."""
     ops = patch.ops if isinstance(patch, Patch) else parse_ops(patch)
     for n, op in enumerate(ops):
         if added_publishing_step(definition, op):
@@ -480,15 +478,6 @@ def touches_publishing_step(definition: FlowDefinition, patch: Patch | Sequence[
         if step is not None and may_publish(step, owner_saved=owner_saved):
             return True
     return False
-
-
-def raises_effect(before: FlowDefinition, after: FlowDefinition, *, owner_saved: bool) -> Effect | None:
-    """The patched flow's effective effect when it is above the original's (an interruption's click
-    or an inserted press on a flow that only read), else None: then a run authorized for less asks a
-    person before it goes on."""
-    was = before.effective_effect(owner_saved=owner_saved)[0]
-    now = after.effective_effect(owner_saved=owner_saved)[0]
-    return now if (now.rank or 0) > (was.rank or 0) else None
 
 
 def _step_or_none(definition: FlowDefinition, path: str) -> Any:

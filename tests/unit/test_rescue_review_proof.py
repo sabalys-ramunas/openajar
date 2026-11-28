@@ -61,13 +61,14 @@ async def test_r5_a_step_whose_own_readback_proves_the_run_is_never_relocated(tm
     assert done.status != RunStatus.SUCCEEDED_VERIFIED or h.site.state["saved"]
 
 
-def test_r5_the_brief_offers_relocate_on_that_step():
-    """The brief's own list of fixes says the same thing the patch layer does (pure)."""
+def test_r5_the_brief_does_not_offer_relocate_on_that_step():
+    """The brief's own list of fixes says the same thing the patch layer does (pure): a step whose own readback
+    proves the run is never relocated (A4). Round 3 left this pin asserting the opposite; it is flipped."""
     from openajar.runner.flows import parse_definition
     from openajar.runner.rescue.brief import fixes_for
 
     step = parse_definition(save_flow()).steps[1]
-    assert "relocate" in fixes_for(step, "1")  # holds today: pins what R5 is about
+    assert "relocate" not in fixes_for(step, "1")
 
 
 def test_r6_a_recorded_act_that_failed_is_not_taken_as_done():

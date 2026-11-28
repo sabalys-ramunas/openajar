@@ -231,8 +231,6 @@ class ApprovalMixin:
             log.exception("tracing an approval edit failed")
 
     async def _resolve_wait(self, run: Run, state: str | None) -> int:
-        if (run.rescue or {}).get("pending"):  # a fix that waits for a person's yes (rescue/tools.py)
-            return await self.resolve_fix_wait(run, state)
         now = self.clock.now()
         edited: dict[str, Any] | None = None
         editor = "the owner"

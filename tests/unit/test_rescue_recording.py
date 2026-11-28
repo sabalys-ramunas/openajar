@@ -287,8 +287,9 @@ async def test_the_page_after_a_dismiss_is_read_again_while_the_dialog_is_still_
 
 async def test_the_page_after_a_dismiss_is_the_one_the_runs_own_interruption_press_left(tmp_path):
     """consentmanager.net on rescue/round2: the press the run's interruption made came after the page right after
-    the fix was read (on that press's own action), so the page kept still had the dialog."""
-    await _dismiss_case(tmp_path, FakeDriver, presses=2)
+    the fix was read (on that press's own action), so the page kept still had the dialog. Since round 3 a dismiss
+    presses nothing at the fix (A1: its press runs inside the run), so the run's interruption makes the one press."""
+    await _dismiss_case(tmp_path, FakeDriver, presses=1)
 
 
 async def _dismiss_case(tmp_path, make_driver, presses: int = 1):
@@ -313,10 +314,7 @@ async def _dismiss_case(tmp_path, make_driver, presses: int = 1):
     assert close["text"].startswith('button "Reject all"')
     out = await run_rescue(ctx_for(h), id=run.id, kind="dismiss", ref=close["ref"], wait_seconds=0)
     await h.runner.run_until_idle()
-    if out.get("status") == "waiting_approval":  # a dismiss's click on a flow that reads asks a person (D2)
-        approvals.set(out["approval_id"], "approved")
-        await h.runner.poll_approvals()
-        await h.runner.run_until_idle()
+    assert out.get("approval_id") is None and not approvals.items  # nobody is asked (D6)
     assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
     await settle()
     (row,) = h.runtime.require("repairs").list(flow=fv.id)

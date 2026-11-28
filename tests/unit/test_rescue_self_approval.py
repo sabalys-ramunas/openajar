@@ -1,67 +1,63 @@
-"""A fix's card is never decided by the grant family that sent the fix (the approvals service's self-approval
-rule, as it applies to run_rescue cards; the review's list of what it did not get to)."""
+"""The self-approval attack on a rescue: the grant family that sent a fix deciding its own card. Since D6 no fix
+opens a card at all, so there is nothing for any family to decide; what the card guarded (the fix on the commit
+step) is held by the element checks, and the agent's own live grant still bounds what the fix may make the run
+do (its ceiling)."""
 
 from __future__ import annotations
 
-import pytest
 from rescue_support import TaintCtx, harness, owner_flow, post_flow
 from test_policy_support import make_service
 
-from openajar.core.errors import PolicyDenied
 from openajar.core.models import Effect, Principal, RunStatus
 from openajar.runner.rescue.tools import run_rescue
 
 
-async def test_the_family_that_sent_a_fix_cannot_approve_it_and_the_owner_can(tmp_path):
-    policy, _ = make_service(tmp_path / "policy")
-    h = harness(tmp_path, services={"policy": policy, "approvals": policy.approvals})
+async def _stopped(h, policy):
     _, token = policy.issue(subject={"id": "claude-code"}, workspaces=["biz-a"], ceiling=Effect.COMMIT)
     principal, grant = policy.resolve(token)
     fv = owner_flow(h, post_flow())
     h.site.state["commit"] = "Publish"
     run = await h.run(fv.id, {"text": "hello"})
     assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
-    brief = h.runner.describe(run)["rescue"]
-    ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
     ctx = TaintCtx(h.runtime, principal=principal)
     ctx.grant = grant  # the agent's own live grant, as a PolicyContext carries it
+    return run, ctx, grant
+
+
+async def test_the_family_that_sent_a_fix_has_no_card_to_approve_and_the_fix_posts_once(tmp_path):
+    policy, _ = make_service(tmp_path / "policy")
+    h = harness(tmp_path, services={"policy": policy, "approvals": policy.approvals})
+    run, ctx, grant = await _stopped(h, policy)
+    brief = h.runner.describe(run)["rescue"]
+    ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
     out = await run_rescue(ctx, id=run.id, kind="relocate", ref=ref, wait_seconds=0)
-    assert out["status"] == "waiting_approval", out
-    card = policy.approvals.get(out["approval_id"])
+    assert out["status"] == "queued" and out.get("approval_id") is None, out
     root = grant.path.strip("/").split("/")[0]
-    assert card.grant_path == grant.path
-    with pytest.raises(PolicyDenied, match="self_approval"):
-        policy.approvals.decide(out["approval_id"], "approve", by="claude-code", refuse_family=root)
-    assert policy.approvals.get(out["approval_id"]).state == "pending"
-    policy.approvals.decide(out["approval_id"], "approve", by="owner")  # the owner, in person
-    await h.runner.poll_approvals()
+    assert policy.approvals.count_pending(root) == 0  # no card exists for the family, or anyone, to decide
     await h.runner.run_until_idle()
     assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
     assert h.site.state["posts"] == ["hello"]
     policy.close()
 
 
-def test_a_grant_the_policy_cannot_place_is_its_own_family_on_the_card():
-    """A fix sent under a grant the policy does not know still carries a family on its card, never none."""
-    from types import SimpleNamespace
+async def test_a_fix_the_checks_refuse_opens_no_card_either(tmp_path):
+    """What a family approving its own card would have let through (a relocate of the commit onto Delete) ends
+    refused by a named check, with no card anywhere."""
+    from test_rescue_review_publish import composer_site
 
-    from openajar.runner.rescue import tools
-
-    seen = {}
-
-    class Approvals:
-        def count_pending(self, family):
-            return 0
-
-        def ask_for_action(self, binding, requester, reason, *, grant_id, grant_path):
-            seen["path"] = grant_path
-            return SimpleNamespace(id="ap_1")
-
-    runner = SimpleNamespace(_service=lambda name: Approvals(), check_pending=lambda a, g: None,
-                             _grant_path=lambda gid: None)
-    ctx = SimpleNamespace(principal=Principal(kind="agent", id="a", grant_id="gr_gone"), grant=None)
-    run = SimpleNamespace(target="biz-a/site")
-    import asyncio
-
-    asyncio.run(tools._ask_person(ctx, runner, run, "s", {}, [], "why"))
-    assert seen["path"] == "/gr_gone/"
+    policy, _ = make_service(tmp_path / "policy")
+    h = harness(tmp_path, site=composer_site(), services={"policy": policy, "approvals": policy.approvals})
+    _, token = policy.issue(subject={"id": "claude-code"}, workspaces=["biz-a"], ceiling=Effect.COMMIT)
+    principal, grant = policy.resolve(token)
+    flow = post_flow()
+    flow["steps"][2]["locator"]["name"] = "Send"
+    fv = owner_flow(h, flow)
+    run = await h.run(fv.id, {"text": "hello"})
+    ctx = TaintCtx(h.runtime, principal=Principal(kind="agent", id="claude-code", grant_id=grant.id))
+    out = await run_rescue(ctx, id=run.id, kind="relocate", wait_seconds=0,
+                           locator={"role": "button", "name": "Delete account",
+                                    "within": {"role": "dialog", "name": "Create post"}})
+    assert "refused by the destructive check" in out["refused"], out
+    assert policy.approvals.count_pending(grant.path.strip("/").split("/")[0]) == 0
+    assert h.site.state["delete"] == 0 and h.site.state["posts"] == []
+    policy.close()

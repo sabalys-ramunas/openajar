@@ -120,4 +120,5 @@ async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
     fallback.error, fallback.proof = state.scrub(fallback.error), state.scrub(fallback.proof)
     fallback.reason = state.scrub(fallback.reason)
     return Outcome("rescue", fallback.status, proof=fallback.proof, error=fallback.error, fallback=fallback,
-                   rescue={"path": f.path, "needed": needed, "pages": {"failure": state.scrub(kept)}})
+                   rescue={"path": f.path, "needed": needed, "pages": {"failure": state.scrub(kept)},
+                           "outline": outline or ""})  # as read, for a reused repair's checks: never stored

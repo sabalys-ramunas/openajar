@@ -14,8 +14,8 @@ TEXT = {"text": "hello"}
 
 
 async def _stopped_then_changed(h, flow, change, params=None):
-    """The commit button is renamed, the run waits, a relocate waits for a person, `change(driver)` happens to
-    the page meanwhile, then the person says yes and the run goes on."""
+    """The commit button is renamed, the run waits, a relocate is taken (nobody is asked: D6) and the run is due,
+    `change(driver)` happens to the page before it takes the lane again, then the run goes on."""
     approvals = h.runtime.require("approvals")
     fv = owner_flow(h, flow)
     h.site.state["commit"] = "Publish"
@@ -24,10 +24,8 @@ async def _stopped_then_changed(h, flow, change, params=None):
     brief = h.runner.describe(run)["rescue"]
     ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
     out = await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
-    assert out["status"] == "waiting_approval", out
+    assert out["status"] == "queued" and not approvals.items, out
     change(h.driver)
-    approvals.set(out["approval_id"], "approved")
-    await h.runner.poll_approvals()
     await h.runner.run_until_idle()
     return h.runner.get(run.id)
 

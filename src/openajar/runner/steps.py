@@ -55,7 +55,7 @@ MAX_INTERRUPTION_STEPS = 4
 FIX_STEP_TYPES = frozenset({"click", "press", "wait_for", "pause"})
 # the keys such a press may send: they move focus, scroll or close, and none of them types a character or
 # pastes (docs/design/rescue.md 2: a fix never enters text). Enter submits, so it counts as publishing as
-# every added press and click does (rescue/patch.py touches_publishing_step)
+# every added press and click does, and an added Enter must name the element it presses (rescue/fix_checks.py)
 ADDED_KEYS = frozenset({"Escape", "Tab", "Shift+Tab", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
                         "PageUp", "PageDown", "Home", "End"})
 # the steps that find an element with their own `locator`, and so take alternates

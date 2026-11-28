@@ -61,6 +61,14 @@ def fixes_for(step: Any, path: str) -> list[str]:
     return [*out, "give_up"]
 
 
+def checks_of(step: Any, path: str, *, publishing: bool) -> dict[str, list[str]]:
+    """Per fix kind this step takes, the element checks a fix of that kind is held to (A3)."""
+    from openajar.runner.rescue.element_checks import checks_for
+
+    per = checks_for(step.type, publishing=publishing)
+    return {k: per[k] for k in fixes_for(step, path) if k in per}
+
+
 def _own_dialogs(state: ExecState) -> list[str]:
     """Names of the dialogs the flow's own steps anchor on: never reported as what stands in the way."""
     names: list[str] = []
@@ -133,7 +141,8 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         # the input steps that acted in this run before the stop: what the run may have done already
         "acted": [{"path": p, "type": t, "may_publish": pub} for p, t, pub in state.acted_steps[-MAX_ACTED:]],
         "fixes": fixes_for(step, f.path),
-        "asks_person": bool(step.type in ACTION_TYPES and state.publishes(step)),
+        # what the node checks of the element each fix names, with nobody asked (rescue/element_checks.py)
+        "checks": checks_of(step, f.path, publishing=bool(step.type in ACTION_TYPES and state.publishes(step))),
         "untrusted": list(UNTRUSTED),
     }
     return capped(state.scrub(out))

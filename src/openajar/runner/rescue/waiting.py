@@ -36,8 +36,9 @@ Hooks other packages register on `runner.rescue_hooks` (RescueHooks):
     proven_repair(flow: str, version: str, path: str, code: str) -> {"ops": [...], ...} | list | None
         package 4 (5.3, reuse): before a run waits, "is there a proven repair for this version, step (its
         static path) and failure code?" Unset: the "repairs" service's `reuse_for`. Operations returned
-        are applied without waiting, unless they touch a step that may publish or raise the flow's effect:
-        then the run waits for a fix as usual.
+        are applied without waiting, once their elements pass the element checks on the page at the stop
+        (rescue/fix_checks.py), whatever step they touch; nobody is asked (D6). A repair whose elements fail
+        a check is not applied, and the run waits for a fix as usual.
     ref_locator(ctx, lane: str, ref: str) -> Awaitable[Locator]
         a snapshot ref turned into a structural locator that resolves to exactly that element. The node's
         is node.flow_recorder.structural_locator_for on the lane's page (rescue/tools.py); tests set one.
@@ -57,11 +58,12 @@ from typing import TYPE_CHECKING, Any
 
 from openajar.core.aio import maybe_await
 from openajar.core.errors import InvalidRequest, NotFound
-from openajar.core.models import RunKind, RunStatus
+from openajar.core.models import Effect, RunKind, RunStatus
 from openajar.runner.execution import Journal, Outcome
 from openajar.runner.records import Run
 from openajar.runner.rescue import brief as briefs
-from openajar.runner.rescue.patch import PatchRefused, apply, raises_effect, touches_publishing_step
+from openajar.runner.rescue.element_checks import CheckFailed
+from openajar.runner.rescue.patch import PatchRefused, apply
 from openajar.runner.rescue.stop import MODES, patched
 from openajar.runner.run_rules import unattended
 from openajar.runner.steps import static_path
@@ -90,22 +92,6 @@ class RescueHooks:
     ref_locator: Callable[[Any, str, str], Awaitable[Any]] | None = None
 
 
-def _approved_for(found: Any, run: Run, ops: list[dict[str, Any]]) -> bool:
-    """A repair the provider says a person approved, for exactly these operations on this run's own version,
-    with no other fix in the run before it (the node's rescue_reuse_approved switch, read by the provider:
-    rescue/repairs.py reusable)."""
-    from openajar.runner.rescue.patch import dedupe_key
-
-    yes = found.get("approved") if isinstance(found, dict) else None
-    if not isinstance(yes, dict) or (run.patch or {}).get("ops"):
-        return False
-    try:
-        key = dedupe_key({"flow": run.flow_id, "base": run.flow_version, "ops": ops})
-    except PatchRefused:
-        return False
-    return yes.get("key") == key
-
-
 def page_key(n: int, which: str) -> str:
     """The private step_state path that keeps a stop's page outline (never shown, never a step's path)."""
     return f"rescue.{n}.{which}"
@@ -117,6 +103,7 @@ class RescueMixin:
     rescue_default: str = "caller"
     rescue_scheduled: str = "pilot"
     rescue_timeout_s: float = DEFAULT_TIMEOUT_S
+    rescue_pay: bool = False  # a flow declared pay or irreversible is rescued only with the node's rescue_pay on (A7)
     if TYPE_CHECKING:  # what RunnerService gives the mixin
         store: RunnerStore
         flows: FlowService
@@ -124,23 +111,22 @@ class RescueMixin:
         executors: dict[RunKind, Any]
         on_finished: list[Callable[[Run], Any]]
         max_attempts: int
-        approval_timeout_s: float
         _background: set[asyncio.Task]
         _wake: asyncio.Event
 
         def _emit(self, run: Run) -> None: ...
         def _notify(self, title: str, body: str, *, level: str = "warning", data: dict | None = None) -> None: ...
         def _pace_release(self, run: Run) -> None: ...
-        async def _consume(self, approval_id: str | None) -> bool | None: ...
         def lane_session(self, lane: str) -> AbstractAsyncContextManager[Any]: ...
         def _service(self, name: str) -> Any: ...
 
     def _rescue_setup(self, *, default: str = "off", scheduled: str = "off",
-                      timeout_s: float = DEFAULT_TIMEOUT_S) -> None:
+                      timeout_s: float = DEFAULT_TIMEOUT_S, pay: bool = False) -> None:
         for mode in (default, scheduled):
             if mode not in MODES:
                 raise ValueError(f"rescue mode is one of {', '.join(MODES)}, not {mode!r}")
         self.rescue_default, self.rescue_scheduled, self.rescue_timeout_s = default, scheduled, timeout_s
+        self.rescue_pay = pay
         self.rescue_hooks = RescueHooks()
         self._rescue_locks: dict[str, tuple[asyncio.Lock, int]] = {}  # run id -> (its lock, who holds or waits)
         self.on_finished.append(self._rescued_run_ended)
@@ -161,9 +147,22 @@ class RescueMixin:
         return self.rescue_scheduled if unattended(run) else self.rescue_default
 
     def rescue_allowed(self, run: Run) -> bool:
-        """The executor's gate: rescue is on for this run and it has stops left."""
+        """The executor's gate: rescue is on for this run, it has stops left, and its flow is not one whose
+        declared effect is pay or irreversible (unless the node's rescue_pay is on: A7)."""
         return (run.kind == RunKind.FLOW and self.rescue_mode(run) != "off"
-                and int((run.rescue or {}).get("count") or 0) < MAX_RESCUES)
+                and int((run.rescue or {}).get("count") or 0) < MAX_RESCUES and not self.money_flow(run))
+
+    def money_flow(self, run: Run) -> bool:
+        """A flow that declares it pays or does what cannot be undone is not fixed on its own by default: it
+        fails as it did before rescue existed (docs/design/rescue.md 13, A7). Its declared effect, not the
+        steps': a click raising a flow to commit is no payment."""
+        if self.rescue_pay:
+            return False
+        try:
+            declared = self.flows.get(run.flow_id or "", run.flow_version).definition.effect
+        except NotFound:
+            return False
+        return declared in (Effect.PAY, Effect.IRREVERSIBLE)
 
     @contextlib.asynccontextmanager
     async def rescue_lock(self, run_id: str) -> AsyncIterator[None]:
@@ -207,7 +206,7 @@ class RescueMixin:
         needed = self._tried_last(run, info)
         state.update({"mode": mode, "path": path, "expires_at": expires.isoformat(), "tries_left": MAX_TRIES,
                       "error": error, "status": str(fallback.status or RunStatus.FAILED), "refused": [],
-                      "needed": needed, "pending": None})
+                      "needed": needed})
         state["history"] = [*(state.get("history") or []), {"n": n, "path": path, "brief": needed,
                                                             "at": now.isoformat()}]
         state["recording"] = self._start_recording(run)
@@ -241,7 +240,8 @@ class RescueMixin:
         return needed
 
     def _reuse(self, run: Run, state: dict[str, Any], info: dict[str, Any], now: datetime) -> bool:
-        """A proven repair for this version, step and failure (package 4's provider): applied with no wait."""
+        """A proven repair for this version, step and failure (package 4's provider): applied with no wait, once
+        its elements pass the element checks on the page at the stop (D6, A5)."""
         provider = self.rescue_hooks.proven_repair or getattr(self._service("repairs"), "reuse_for", None)
         if provider is None:
             return False
@@ -253,19 +253,35 @@ class RescueMixin:
                 return False
             fv = self.flows.get(run.flow_id or "", run.flow_version)
             before = patched(fv.definition, run)
-            after = apply(before, list(ops))
-            if (touches_publishing_step(before, list(ops), fv.owner_saved) or
-                    raises_effect(before, after, owner_saved=fv.owner_saved) is not None) and \
-                    not _approved_for(found, run, list(ops)):
-                return False  # a person says yes to those: the run waits as usual
+            apply(before, list(ops))
+            self._reuse_checks(run, before, info, list(ops), owner_saved=fv.owner_saved,
+                               publishes=(fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0))
+        except CheckFailed as e:
+            log.info("run %s: the proven repair is not applied, its element was %s", run.id, e.words())
+            return False
         except (PatchRefused, InvalidRequest, NotFound):
             return False
         except Exception:
             log.exception("run %s: the proven repair provider failed", run.id)
             return False
-        self.commit_fix(run, state, list(ops), {"kind": "reuse", "by": "repair", "at": now.isoformat()}, info["path"])
+        rid = found.get("id") if isinstance(found, dict) else None
+        self.commit_fix(run, state, list(ops), {"kind": "reuse", "by": "repair", "at": now.isoformat(),
+                                                **({"repair": rid} if rid else {})}, info["path"])
         run.status, run.not_before = RunStatus.QUEUED, None
         return True
+
+    def _reuse_checks(self, run: Run, before: Any, info: dict[str, Any], ops: list[dict[str, Any]], *,
+                      owner_saved: bool, publishes: bool) -> None:
+        """The element checks of a fix (rescue/fix_checks.py) on the page the stop read, for a reused repair."""
+        from openajar.runner.rescue import fix_checks
+
+        outline = str(info.get("outline") or (info.get("pages") or {}).get("failure") or "")
+        scope = {**(run.params or {}), "vars": {}}
+        path = static_path(info["path"])
+        close = (((info.get("needed") or {}).get("blocking") or {}).get("close") or {}).get("ref")
+        page = fix_checks.page_for(outline, before, path, scope=scope, records=self.store.steps(run.id),
+                                   publishes=publishes)
+        fix_checks.check_ops(page, before, path, ops, owner_saved=owner_saved, scope=scope, close_ref=close)
 
     def rescue_waiting(self, run: Run) -> None:
         """After a run started waiting (saved): the pilot's hook, or one notification to the owner."""
@@ -342,8 +358,6 @@ class RescueMixin:
         if run.status == RunStatus.WAITING_RESCUE:
             return self.rescue_brief(run)
         fixes = [h["fix"]["kind"] for h in state.get("history") or [] if h.get("fix")]
-        if state.get("pending") and run.status == RunStatus.WAITING_APPROVAL:
-            return {"waiting_for": "a person's yes to the fix", "fix": state["pending"].get("card")}
         return {"fixes": fixes, "ops": len((run.patch or {}).get("ops") or [])} if fixes else None
 
     # ------------------------------------------------------------ fixes, refusals and ends
@@ -362,7 +376,7 @@ class RescueMixin:
         # a dismiss's interruption is handled first when the run goes on at that step, inside the run: its
         # press is journaled and counted as any step's (runner.interruptions), and a cancel stops it
         added = [op["interruption"]["name"] for op in ops if op.get("op") == "add_interruption"]
-        state.update({"history": history, "needed": None, "pending": None, "refused": [], "resume_at": path,
+        state.update({"history": history, "needed": None, "refused": [], "resume_at": path, "replay": False,
                       "dismiss_now": {"path": path, "name": added[-1]} if added else None})
         run.patch, run.rescue, run.error, run.attempts = patch, state, None, 0
         run.not_before, run.finished_at = None, None
@@ -379,7 +393,7 @@ class RescueMixin:
         history = list(state.get("history") or [])
         if history:
             history[-1] = {**history[-1], "end": why}
-        state.update({"needed": None, "pending": None, "history": history})
+        state.update({"needed": None, "history": history})
         run.rescue, run.error = state, error
         run.status = RunStatus(state.get("status") or RunStatus.FAILED)
         run.finished_at, run.not_before = at or self.clock.now(), None
@@ -416,83 +430,24 @@ class RescueMixin:
         return run
 
     def accept_fix(self, run: Run, ops: list[dict[str, Any]], fix: dict[str, Any], *,
-                   page: str | None = None, done: tuple[str, ...] | list[str] = ()) -> Run:
-        """The fix goes in the run's patch and the run is due now: it goes on from the failed step. `done`: the
-        journal paths of inserted steps the rescuer already did on the page (a recorded insert): not run again."""
+                   page: str | None = None, replay: bool = False) -> Run:
+        """The fix goes in the run's patch and the run is due now: it goes on from the failed step. `replay`: the
+        rescuer acted on the lane during the stop, so the run goes back to its last navigate and does the steps
+        since then itself (rescue.goes_on), a recorded insert's included: nothing it did not do is trusted."""
         state = dict(run.rescue or {})
         n = int(state.get("count") or 0)
         self.store.put_step_state(run.id, page_key(n, "fix"), {"outline": page})
-        journal = Journal(self.store, run.id, self.clock)
-        for path in done:
-            journal.skip(path, result={"done_by": "the rescuer, on the page, before the run went on"})
         self.commit_fix(run, state, ops, fix, str(state.get("path")))
+        run.rescue = {**(run.rescue or {}), "replay": replay}
         run.status = RunStatus.QUEUED
         self._save_waiting(run)
         self._wake.set()
-        return run
-
-    def park_fix(self, run: Run, pending: dict[str, Any], approval_id: str, *, page: str | None = None) -> Run:
-        """A fix that waits for a person's yes: the run parks on the approval like any run (approvals.py);
-        a yes applies the fix and the run goes on, a no ends it with its original error."""
-        state = dict(run.rescue or {})
-        n = int(state.get("count") or 0)
-        self.store.put_step_state(run.id, page_key(n, "fix"), {"outline": page})
-        state["pending"] = pending
-        run.rescue, run.status, run.approval_id = state, RunStatus.WAITING_APPROVAL, approval_id
-        run.parked_at, run.authorized, run.auto = self.clock.now(), False, False
-        self._save_waiting(run)
         return run
 
     def _save_waiting(self, run: Run) -> None:
         if not self.store.save_run(run, expect={RunStatus.WAITING_RESCUE}):
             raise InvalidRequest(f"run {run.id} is no longer waiting for a fix; read it again with run_status")
         self._emit(run)
-
-    async def resolve_fix_wait(self, run: Run, state: str | None) -> int:
-        """approvals._resolve_wait for a run whose fix waits for a person (`run.rescue.pending`)."""
-        from openajar.runner.run_rules import APPROVED, CONSUMED, DENIED, EXPIRED
-
-        now = self.clock.now()
-        pending = dict((run.rescue or {}).get("pending") or {})
-        approver = await self._approver(run.approval_id) if state in APPROVED else None
-        if state in APPROVED and await self._consume(run.approval_id) is False:
-            state = "consumed"
-        if state in APPROVED:
-            rescue = dict(run.rescue or {})
-            journal = Journal(self.store, run.id, self.clock)
-            for path in pending.get("done") or []:  # a recorded insert: the rescuer did these on the page
-                journal.skip(path, result={"done_by": "the rescuer, on the page, before the run went on"})
-            yes = {"approved": True, "approval": run.approval_id, "approver": approver, "approved_at": now.isoformat()}
-            self.commit_fix(run, rescue, pending.get("ops") or [], {**(pending.get("fix") or {}), **yes},
-                            str(pending.get("path") or rescue.get("path")))
-            # exactly what the person said yes to: the run's whole patch as it stands now, on its pinned version
-            # (a repair keeps it: rescue/repairs.py, the rescue_reuse_approved switch)
-            run.rescue = {**(run.rescue or {}), "approved": {"ops": list((run.patch or {}).get("ops") or []),
-                                                             "by": approver, "at": now.isoformat(),
-                                                             "approval": run.approval_id}}
-            run.status, run.authorized, run.auto = RunStatus.QUEUED, True, False
-        elif state in DENIED | EXPIRED | CONSUMED or (
-                run.parked_at and (now - run.parked_at).total_seconds() > self.approval_timeout_s):
-            self.end_rescue(run, "denied", reason="the owner did not say yes to the fix", at=now)
-        else:
-            return 0
-        if self.store.save_run(run, expect={RunStatus.WAITING_APPROVAL}):
-            self._emit(run)
-            self._wake.set()
-            return 1
-        return 0
-
-    async def _approver(self, approval_id: str | None) -> str:
-        """Who said yes to a fix's card, as the approvals service records it (the owner when it cannot say)."""
-        getter = getattr(self._service("approvals"), "get", None)
-        if not approval_id or not callable(getter):
-            return "owner"
-        try:
-            card = await maybe_await(getter(approval_id))
-        except Exception:  # noqa: BLE001 - who decided is a record; the decision itself was read already
-            return "owner"
-        by = card.get("decided_by") if isinstance(card, dict) else getattr(card, "decided_by", None)
-        return str(by or "owner")
 
     # ------------------------------------------------------------ the recording a recorded insert takes
 
@@ -558,8 +513,10 @@ class RescueMixin:
         by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
               "id": last_fix.get("by"),
               **(state.get("by") or {})}  # the pilot's own (its model, cost_usd, tokens, turns: RunnerPort.spent)
-        if state.get("approved"):  # what a person said yes to at the fix, for the repair to keep
-            by["approved"] = state["approved"]
+        reused = [h["fix"]["repair"] for h in stops if (h.get("fix") or {}).get("kind") == "reuse"
+                  and h["fix"].get("repair")]
+        if reused:  # a repair that does not hold on reuse is withdrawn (RepairService.withdraw)
+            by["reused"] = reused
         self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))
 
 

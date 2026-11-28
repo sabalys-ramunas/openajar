@@ -12,9 +12,9 @@ section 2 it is held to. Pure: the tool (rescue/tools.py) resolves refs to locat
 `check` applies the new operations to the run's flow as patched so far and, all of them, to the pinned
 version (patch.apply: parsed as any save is, then check_fix_scope: a fix changes where a step finds its
 element and what stands in the way, nothing else), lints the result as flow_save does, refuses a locator
-that holds a vault value, and says whether a person must say yes before the run goes on: a fix on a step
-that may publish (or the connector's commit step), or one that raises the flow's effective effect above
-what the run was authorized for.
+that holds a vault value, and gives the patched flow's effective effect, which the caller's grant and the
+run's must allow (rescue/tools.py). Nobody is asked (docs/design/rescue.md 13, D6): the element a fix names
+is held to the checks of rescue/element_checks.py on the page, by the tool.
 """
 
 from __future__ import annotations
@@ -27,14 +27,7 @@ from openajar.core.models import Effect
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flows import lint
 from openajar.runner.rescue.brief import fixes_for
-from openajar.runner.rescue.patch import (
-    PatchRefused,
-    added_publishing_step,
-    apply,
-    parse_ops,
-    raises_effect,
-    touches_publishing_step,
-)
+from openajar.runner.rescue.patch import PatchRefused, apply, parse_ops
 from openajar.runner.steps import FIX_STEP_TYPES, step_at
 
 KINDS = ("relocate", "dismiss", "insert", "remove", "give_up")
@@ -81,8 +74,6 @@ class Checked:
     ops: list[dict[str, Any]]
     definition: FlowDefinition  # the run's flow once this fix is applied
     effect: Effect  # its effective effect
-    asks_person: bool
-    why_person: str | None
     warnings: list[str]
 
 
@@ -194,32 +185,7 @@ def check(fx: Fixing, ops: list[dict[str, Any]], *, secret: Any = None) -> Check
             if secret(text) != text:
                 raise FixRefused("the fix holds a value from the vault, and a flow never holds a secret")
     effect = after.effective_effect(owner_saved=fx.owner_saved)[0]
-    why = None
-    adds = any(added_publishing_step(fx.current, op) for op in parse_ops(ops))
-    if not adds and (touches_publishing_step(fx.current, ops, fx.owner_saved) or _touches_commit(fx, ops)):
-        why = f"it changes step {fx.path}, which may publish"
-    elif (raised := raises_effect(fx.current, after, owner_saved=fx.owner_saved)) is not None:
-        why = f"it raises what the run may do to {raised}"
-    elif adds:
-        why = "it adds a click or a key press, and a step a fix adds may publish"
-    return Checked(ops=ops, definition=after, effect=effect, asks_person=why is not None, why_person=why,
-                   warnings=lint(after, effect=effect))
-
-
-def _touches_commit(fx: Fixing, ops: list[dict[str, Any]]) -> bool:
-    """A connector's commit step always counts as publishing, whatever its marks say."""
-    if not fx.commit_label:
-        return False
-    for op in ops:
-        path = op.get("path")
-        if path is None:
-            continue
-        try:
-            if getattr(step_at(fx.current.steps, path), "label", None) == fx.commit_label:
-                return True
-        except (KeyError, IndexError, ValueError):
-            continue
-    return False
+    return Checked(ops=ops, definition=after, effect=effect, warnings=lint(after, effect=effect))
 
 
 def _strings(value: Any) -> list[str]:

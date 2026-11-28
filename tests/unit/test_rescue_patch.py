@@ -24,7 +24,6 @@ from openajar.runner.rescue.patch import (
     is_removed,
     parse_ops,
     parse_patch,
-    raises_effect,
     rebase,
     touches_publishing_step,
 )
@@ -460,7 +459,7 @@ def test_a_step_whose_own_readback_reads_its_target_is_never_relocated():
     assert "relocate" not in fixes_for(post().steps[5], "5")
 
 
-def test_a_fix_on_a_step_that_may_publish_asks_a_person():
+def test_a_patch_says_when_it_touches_a_step_that_may_publish():
     defn = post()
     assert touches_publishing_step(defn, [{"op": "add_alternate", "path": "7", "locator": PUBLISH}], False)
     assert touches_publishing_step(defn, [{"op": "insert_steps", "path": "7", "steps": [NOT_NOW]}], False)
@@ -492,7 +491,7 @@ def test_an_added_press_never_types_or_pastes(key):
         apply(post(), [{"op": "add_interruption", "interruption": {**COOKIES, "steps": [{"type": "press", "key": key}]}}])
 
 
-def test_an_input_the_owner_vouched_for_asks_nobody():
+def test_an_input_the_owner_vouched_for_is_not_a_publishing_step():
     defn = parse_definition(edited(lambda f: f["steps"][3].update(publishes=False)))
     ops = [{"op": "add_alternate", "path": "3", "locator": PUBLISH}]
     assert not touches_publishing_step(defn, ops, True)
@@ -509,9 +508,10 @@ def test_an_interruption_on_a_flow_that_only_reads_raises_its_effect():
     read = parse_definition({"id": "biz-a.social.read", "lane": "biz-a/social",
                              "steps": [{"type": "navigate", "url": f"{BASE}/"}]})
     after = apply(read, [{"op": "add_interruption", "interruption": COOKIES}])
-    assert raises_effect(read, after, owner_saved=False) == Effect.COMMIT
-    assert raises_effect(post(), apply(post(), [{"op": "add_interruption", "interruption": COOKIES}]),
-                         owner_saved=False) is None
+    assert read.effective_effect(owner_saved=False)[0] == Effect.READ
+    assert after.effective_effect(owner_saved=False)[0] == Effect.COMMIT  # the run's grants must allow it (gate)
+    patched_post = apply(post(), [{"op": "add_interruption", "interruption": COOKIES}])
+    assert patched_post.effective_effect(owner_saved=False)[0] == post().effective_effect(owner_saved=False)[0]
 
 
 # ---------------------------------------------------------------- dedupe

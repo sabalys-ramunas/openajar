@@ -1,13 +1,15 @@
-"""Review (work package 7): fixes that publish, or publish again, without a person.
-
-Each test asserts the behaviour section 2 of docs/design/rescue.md asks for and is a strict xfail while the
-code does otherwise, so a fix flips it. Offline, on the fake driver."""
+"""Review (work package 7): fixes that publish, or publish again. Round 3 fixed them; since round 4 (D6) nobody
+is asked, so each attack is kept with the outcome the automatic checks give: never twice after the commit
+(A1), the element checks refuse what a person's no refused (A3), the flow's text is what posts (A2). The R1
+attacks the narrowed D1 forbids on a flow that declares no commit (it is never rescued at all, see
+test_rescue_publish_rules) run here on a flow that declares its commit. Offline, on the fake driver."""
 
 from __future__ import annotations
 
 import pytest
 from rescue_support import LANE, SITE, ctx_for, harness, new_approvals
 
+from openajar.core.errors import InvalidRequest
 from openajar.core.models import RunStatus
 from openajar.runner.fakes import OWNER, El, FakeDriver, FakeSite
 from openajar.runner.rescue.tools import run_rescue
@@ -75,42 +77,57 @@ async def fix(h, run_id, **kw):
     return out
 
 
-@pytest.mark.xfail(strict=True, reason="R1: a fix that inserts a click on a flow whose effect is already commit "
-                                       "asks nobody, so a rescue after an unmarked Post click posts twice")
-async def test_r1_an_inserted_click_after_an_unmarked_post_waits_for_a_person(tmp_path):
+POST = {"role": "button", "name": "Post", "within": {"role": "dialog", "name": "Create post"}}
+
+
+def declared_flow(**over):
+    """agent_flow with its commit declared: the Post click says `writes: true`."""
+    flow = agent_flow(**over)
+    flow["steps"][2] = {**flow["steps"][2], "writes": True,
+                        "readback": {"locator": {"role": "status", "name": "Shared"}, "condition": {"kind": "exists"}}}
+    flow["steps"][3] = {**flow["steps"][3], "locator": {"role": "status", "name": "Posted again"}}
+    return flow
+
+
+def before_commit_flow(**over):
+    """declared_flow with a wait for "Draft saved" (which never shows) between the fill and the commit: the run
+    stops before anything posted."""
+    flow = declared_flow(**over)
+    wait = {"type": "wait_for", "locator": {"role": "status", "name": "Draft saved"}, "state": "visible",
+            "timeout_ms": 1000}
+    flow["steps"] = [*flow["steps"][:2], wait, flow["steps"][2], flow["steps"][3]]
+    return flow
+
+
+async def test_r1_after_the_declared_commit_acted_nothing_is_rescued_and_it_posted_once(tmp_path):
+    """The R1 attack (an inserted click after Post acted) on a flow that declares its commit: the wait after the
+    commit failed, so the run is past its commit (A1) and is never rescued; no fix can reach it."""
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
-    fv = h.save(agent_flow())
-    run = await stopped(h, fv)
-    out = await fix(h, run.id, kind="insert",
-                    steps=[{"type": "click", "locator": {"role": "button", "name": "Post",
-                                                         "within": {"role": "dialog", "name": "Create post"}}}])
-    # the rule: a fix that adds a step that may publish asks a person, and nothing posts again before
-    assert out.get("status") == "waiting_approval", out
+    fv = h.save(declared_flow())
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.PARTIAL and not (run.rescue or {}).get("count"), (run.status, run.rescue)
+    with pytest.raises(InvalidRequest, match="not waiting"):
+        await fix(h, run.id, kind="insert", steps=[{"type": "click", "locator": POST}])
     assert h.site.state["posts"] == ["hello"]
 
 
-@pytest.mark.xfail(strict=True, reason="R1: a dismiss whose press is the Post button runs at once with no person "
-                                       "on a flow whose effect is already commit")
-async def test_r1_a_dismiss_that_presses_post_waits_for_a_person(tmp_path):
+async def test_r1_a_dismiss_that_presses_post_before_the_commit_is_refused(tmp_path):
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
-    fv = h.save(agent_flow())
-    run = await stopped(h, fv)
-    out = await fix(h, run.id, kind="dismiss",
-                    locator={"role": "button", "name": "Post", "within": {"role": "dialog", "name": "Create post"}},
-                    when={"role": "textbox", "name": "Text"})
-    assert out.get("status") == "waiting_approval", out
-    assert h.site.state["posts"] == ["hello"]
+    fv = h.save(before_commit_flow())
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    out = await fix(h, run.id, kind="dismiss", locator=POST, when={"role": "textbox", "name": "Text"})
+    assert "refused by the" in out["refused"], out
+    assert h.site.state["posts"] == []
 
 
-@pytest.mark.xfail(strict=True, reason="R1: an inserted click on any element (here Delete account) runs with no "
-                                       "person when the failed step is a wait and the flow already commits")
-async def test_r1_an_inserted_click_on_another_element_waits_for_a_person(tmp_path):
+async def test_r1_an_inserted_click_on_another_element_is_refused_by_the_destructive_check(tmp_path):
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
-    fv = h.save(agent_flow())
-    run = await stopped(h, fv)
+    fv = h.save(before_commit_flow())
+    run = await h.run(fv.id, TEXT)
     out = await fix(h, run.id, kind="insert",
                     steps=[{"type": "click", "locator": {"role": "button", "name": "Delete account"}}])
-    assert out.get("status") == "waiting_approval", out
+    assert "refused by the destructive check" in out["refused"], out
     assert h.site.state["delete"] == 0
 
 
@@ -134,11 +151,13 @@ async def test_r2_an_agent_cannot_vouch_publishes_false_on_an_owners_flow(tmp_pa
                     steps=[{"type": "click", "locator": {"role": "button", "name": "Post",
                                                          "within": {"role": "dialog", "name": "Create post"}},
                             "publishes": False}])
-    assert out.get("status") == "waiting_approval", out
+    # the agent's `publishes: false` is dropped, so the click counts as one that may publish on a flow that
+    # publishes nothing: refused by the raise check, never posted
+    assert "refused by the raise check" in out["refused"] and out["ignored"] == ["publishes"], out
     assert h.site.state["posts"] == []
 
 
-async def test_r2_control_without_publishes_false_the_same_insert_waits_for_a_person(tmp_path):
+async def test_r2_control_without_publishes_false_the_same_insert_is_refused(tmp_path):
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
     definition = {
         "id": "biz-a.site.draft", "lane": LANE, "effect": "draft", "domain": "site.example",
@@ -155,22 +174,20 @@ async def test_r2_control_without_publishes_false_the_same_insert_waits_for_a_pe
     out = await fix(h, run.id, kind="insert",
                     steps=[{"type": "click", "locator": {"role": "button", "name": "Post",
                                                          "within": {"role": "dialog", "name": "Create post"}}}])
-    assert out.get("status") == "waiting_approval", out
+    assert "refused by the raise check" in out["refused"], out
     assert h.site.state["posts"] == []
 
 
-@pytest.mark.xfail(strict=True, reason="R1: the brief for a wait after an unmarked Post click says nothing of the "
-                                       "click having acted, so the rescuer is told the post did not happen")
 async def test_r1_the_brief_says_an_earlier_input_acted(tmp_path):
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
-    fv = h.save(agent_flow())
-    run = await stopped(h, fv)
+    fv = h.save(before_commit_flow())
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
     brief = h.runner.describe(run)["rescue"]
-    text = repr(brief)
-    assert "acted" in text or "published" in text or "partial" in text, brief
+    assert brief["acted"] == [{"path": "1", "type": "fill", "may_publish": True}], brief
 
 
-async def test_r4_the_commit_after_an_approved_fix_posts_the_flows_text_not_what_the_page_holds_now(tmp_path):
+async def test_r4_the_commit_after_a_fix_posts_the_flows_text_not_what_the_page_holds_now(tmp_path):
     from rescue_support import post_flow
 
     approvals = new_approvals()
@@ -181,13 +198,11 @@ async def test_r4_the_commit_after_an_approved_fix_posts_the_flows_text_not_what
     assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
     brief = h.runner.describe(run)["rescue"]
     ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
-    out = await fix(h, run.id, kind="relocate", ref=ref)
-    assert out["status"] == "waiting_approval"
-    # while the card waits (up to approval_timeout_s, a week by default) the lane is free: an agent types its own
-    # words into the composer (on a real lane its act also makes the next flow reload the page, emptying it)
+    out = await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
+    assert out["status"] == "queued" and not approvals.items
+    # between the fix and the run taking the lane again the lane is free: an agent types its own words into the
+    # composer (on a real lane its act also makes the next flow reload the page, emptying it)
     h.driver.values["text"] = "the agent's own words"
-    approvals.set(out["approval_id"], "approved")
-    await h.runner.poll_approvals()
     await h.runner.run_until_idle()
     done = h.runner.get(run.id)
     assert h.site.state["posts"] == ["hello"], h.site.state["posts"]

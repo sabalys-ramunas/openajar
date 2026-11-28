@@ -61,7 +61,7 @@ def build(runtime: Any, *, home: Path | None = None, driver_factory: DriverFacto
         options["max_concurrent"] = max(1, min(2, cfg.max_warm_lanes - 1))
     if cfg is not None and "rescue_default" not in options:  # the node's default; a bare runner has rescue off
         options.update(rescue_default=cfg.rescue_default, rescue_scheduled=cfg.rescue_scheduled,
-                       rescue_timeout_s=cfg.rescue_minutes * 60.0)
+                       rescue_timeout_s=cfg.rescue_minutes * 60.0, rescue_pay=cfg.rescue_pay)
     runner = RunnerService(store, flows, runtime=runtime, driver_factory=driver_factory, clock=clock, rng=rng,
                            shots_dir=home / "runner" / "shots", ref_base=home, **options)
     runner.scheduler = Scheduler(store, runner, flows, runtime=runtime, clock=clock)
