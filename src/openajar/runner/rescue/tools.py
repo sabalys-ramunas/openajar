@@ -94,7 +94,7 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
     """The page now (its outline: the element checks read it, and the repair's recording keeps it), after
     checking each locator of `check` resolves to exactly one element as the run renders it, the attributes the
     driver reads of each locator of `check` and `look` (the steps an insert adds), by locator, rendered, and where
-    the browser places each one found by CSS alone ({selector: ref})."""
+    the browser places each one on that outline ({element_checks.key(locator): ref})."""
     scope = {**run.params, "vars": {}}
     attrs: dict[str, dict[str, str]] = {}
     async with runner.lane_session(run.lane or "") as driver:
@@ -121,7 +121,7 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
             outline = await driver.outline()
         except Exception:  # noqa: BLE001 - with no outline the checks find nothing, and refuse
             outline = ""
-        placed = await fix_checks.css_refs(driver, outline, [loc.render(scope) for loc in [*check, *(look or [])]])
+        placed = await fix_checks.placed_refs(driver, outline, [loc.render(scope) for loc in [*check, *(look or [])]])
     return outline, attrs, placed
 
 
@@ -322,7 +322,7 @@ def _element_checks(runner: Any, run: Run, fx: Fixing, ops: list[dict[str, Any]]
     close = ((((run.rescue or {}).get("needed") or {}).get("blocking") or {}).get("close") or {}).get("ref")
     held = fix_checks.page_for(page, fx.current, fx.static, scope=scope, records=runner.store.steps(run.id),
                                publishes=publishes)
-    held.css_refs = css
+    held.placed = css
     fix_checks.check_ops(held, fx.current, fx.static, ops, owner_saved=fx.owner_saved, scope=scope,
                          attributes=lambda loc: attrs.get(_key(loc)), close_ref=close)
 

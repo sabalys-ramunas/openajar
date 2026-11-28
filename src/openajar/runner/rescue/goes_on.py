@@ -68,7 +68,7 @@ class RescueGoesOnMixin:
         """Before an added click or press acts: the element checks on the page now (the module's docstring)."""
         if step.type not in ("click", "press") or not is_added(state, path):
             return
-        from openajar.runner.rescue.fix_checks import _added, css_refs, page_for
+        from openajar.runner.rescue.fix_checks import _added, page_for, placed_refs
 
         scope = state.scope
         m = INT_PATH.match(path)
@@ -81,7 +81,7 @@ class RescueGoesOnMixin:
         records = list((state.journal.load() if state.journal is not None else state.records).values())
         page = page_for(outline, state.flow, met, scope=scope, records=records, publishes=state.base_publishes)
         own = getattr(step, "locator", None)
-        page.css_refs = await css_refs(state.driver, outline, [own.render(scope)] if own is not None else [])
+        page.placed = await placed_refs(state.driver, outline, [own.render(scope)] if own is not None else [])
         when = None
         if m is not None:
             when = (state.flow.interruptions or [])[int(m["k"])].when

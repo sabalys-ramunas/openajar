@@ -20,6 +20,7 @@ from openajar.runner.rescue.element_checks import (
     check_added_click,
     check_relocate,
     css_only,
+    key,
     locators_hit,
     quiet_hits,
 )
@@ -88,22 +89,22 @@ def acted_added(definition: Any, records: list[Any], scope: dict[str, Any]) -> l
     return out
 
 
-async def css_refs(driver: Any, outline: str, locs: list[Locator]) -> dict[str, str]:
-    """{selector: ref} for the CSS-only locators among `locs`, as the browser places them on `outline`."""
-    selectors = sorted({str(loc.css) for loc in locs if css_only(loc)})
-    lines_of = getattr(driver, "css_lines", None)
-    if not selectors or not callable(lines_of):
+async def placed_refs(driver: Any, outline: str, locs: list[Locator]) -> dict[str, str]:
+    """{element_checks.key(locator): ref}: where the browser places the one element each locator resolves to on
+    `outline` (FlowDriver.locator_lines). Empty when the driver cannot say."""
+    lines_of = getattr(driver, "locator_lines", None)
+    if not locs or not callable(lines_of):
         return {}
     try:
-        lines = await lines_of(outline, selectors)
-    except Exception:  # noqa: BLE001 - a selector the browser cannot place is not placed
+        lines = await lines_of(outline, locs)
+    except Exception:  # noqa: BLE001 - a browser that cannot place them places nothing
         return {}
     text = outline.splitlines()
     out: dict[str, str] = {}
-    for css, at in (lines or {}).items():
-        line = text[at] if 0 <= at < len(text) else ""
+    for loc, at in zip(locs, lines or [], strict=False):
+        line = text[at] if at is not None and 0 <= at < len(text) else ""
         if "[ref=" in line:
-            out[css] = line.split("[ref=", 1)[1].split("]", 1)[0]
+            out[key(loc)] = line.split("[ref=", 1)[1].split("]", 1)[0]
     return out
 
 
@@ -132,7 +133,7 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
             new = _rendered(op.locator, scope)
             if new is None:
                 raise CheckFailed("one_element", f"{op.locator.describe()} cannot be placed on the page now")
-            if css_only(new) and page.css_refs is None:
+            if css_only(new) and page.placed is None:
                 continue  # no browser to place a CSS locator: the fix's own check placed it (a reuse at the stop)
             check_relocate(page, _rendered(step.locator, scope), new, step_type=step.type, attributes=attributes(new))
         elif op.op == "add_interruption":
@@ -158,7 +159,7 @@ def _added(page: Page, step: Any, scope: dict[str, Any], attributes: Callable[[L
             raise CheckFailed("flow_element", "an Enter with no element acts on whatever has focus, which may be "
                                               "the flow's own form: name the element it presses")
         return  # Escape, Tab, an arrow: a key that submits nothing
-    if css_only(loc) and page.css_refs is None:
+    if css_only(loc) and page.placed is None:
         return  # no browser to place a CSS locator here: the check right before it presses does (rescue.goes_on)
     if later_ok and not css_only(loc) and not quiet_hits(page, loc):
         return

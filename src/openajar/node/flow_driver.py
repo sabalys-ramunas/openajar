@@ -400,6 +400,19 @@ class PlaywrightFlowDriver:
 
         return await css_lines(self.page, outline, selectors)
 
+    async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
+        """For a rescue's element checks (runner.rescue.fix_checks): the outline's line of the one element each
+        locator resolves to by the run's rules, or None. Read only."""
+        from openajar.node.flow_css import locator_lines
+
+        targets: list[Any] = []
+        for loc in locators:
+            try:
+                targets.append((await self._resolve_one(loc)).loc)
+            except Exception:  # noqa: BLE001 - one that does not resolve to one element is placed nowhere
+                targets.append(self.page.locator("css=openajar-none"))
+        return await locator_lines(self.page, outline, targets)
+
     async def _cover(self, locator: Locator | None) -> dict[str, Any] | None:
         from openajar.node.locate import CLOSE_WORDS
 

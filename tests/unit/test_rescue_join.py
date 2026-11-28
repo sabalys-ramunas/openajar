@@ -499,3 +499,27 @@ async def test_a_dismiss_whose_close_is_known_only_by_css_is_placed_by_the_brows
                     when={"css": "#modal"})
     assert "refused" not in out, out
     assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED and not approvals.items
+
+
+async def test_an_element_the_outline_names_otherwise_than_the_browser_is_placed_by_the_browser(tmp_path):
+    """Live (consentmanager.net, round 4): the browser resolved the dismiss's button within its dialog, but matching the
+    same locator on the outline found nothing (the outline spelled the dialog's name otherwise), so the check refused
+    every try. The browser now places each element it resolves on the outline (FlowDriver.locator_lines)."""
+    from rescue_support import owner_flow, rescue_site
+
+    from openajar.runner.fakes import FakeDriver
+
+    class Spelled(FakeDriver):
+        async def outline(self) -> str:
+            return (await super().outline()).replace('dialog "Cookies"', 'dialog "Cookies & data"')
+
+    site = rescue_site()
+    approvals = new_approvals()
+    h = harness(tmp_path, site=site, approvals=approvals, driver=Spelled(site))
+    fv = owner_flow(h, read_flow(effect="commit"))
+    site.state["popup"] = True
+    run = await h.run(fv.id, {"topic": "autumn"})
+    brief = h.runner.describe(run)["rescue"]
+    out = await fix(h, run.id, kind="dismiss", ref=brief["blocking"]["close"]["ref"])
+    assert "refused" not in out, out
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED and not approvals.items

@@ -51,7 +51,24 @@ async def _path_of(page: Any, ref: str) -> str | None:
 
 
 async def line_of(page: Any, lines: list[str], parsed: list[OutlineLine], css: str) -> int | None:
-    target = page.locator("css=" + css)
+    return await element_line(page, lines, parsed, page.locator("css=" + css))
+
+
+async def locator_lines(page: Any, outline: str, targets: list[Any]) -> list[int | None]:
+    """The outline's line of each element (Playwright locators that each resolve to one), or None: what a rescue's
+    element checks read, placed by the browser rather than by matching names on the outline."""
+    lines = outline.splitlines()
+    parsed = [parse_line(raw) for raw in lines]
+    out: list[int | None] = []
+    for target in targets[:MAX_SELECTORS]:
+        found = None
+        with suppress(Exception):  # an element the page cannot place is not placed
+            found = await element_line(page, lines, parsed, target)
+        out.append(found)
+    return out
+
+
+async def element_line(page: Any, lines: list[str], parsed: list[OutlineLine], target: Any) -> int | None:
     if await target.count() != 1:
         return None
     path = str(await target.evaluate(PATH_JS, timeout=EVAL_MS))

@@ -109,9 +109,10 @@ class Page:
     own_dialogs: Sequence[str] = ()
     flow_elements: frozenset[int] = field(default_factory=frozenset)
     publishes: bool = True  # the flow, as the run was authorized for it, may publish (commit or above)
-    # {selector: ref}: the outline's line of the one element a CSS selector finds, as the browser said
-    # (FlowDriver.css_lines); None when no browser was asked (a reuse at the stop: checked again when it presses)
-    css_refs: dict[str, str] | None = None
+    # {locator: ref}: the outline's ref of the one element a locator resolves to, as the browser placed it by the
+    # run's own rules (FlowDriver.locator_lines, keyed by `key`); None when no browser was asked (a reuse at the
+    # stop: checked again when it presses). A name the outline spells otherwise than the browser cannot hide it
+    placed: dict[str, str] | None = None
 
     @classmethod
     def of(cls, outline: Outline | str, **kw: Any) -> Page:
@@ -133,19 +134,24 @@ def destructive_words(*texts: str | None) -> list[str]:
 
 def css_only(loc: Locator) -> bool:
     """A locator found by CSS alone (an overlay's close the page names no role for): the outline cannot place it, the
-    browser can (Page.css_refs)."""
+    browser can (Page.placed)."""
     return bool(loc.css) and loc.role is None and loc.within is None
 
 
+def key(loc: Locator) -> str:
+    return loc.model_dump_json(exclude_none=True, exclude_defaults=True)
+
+
 def place(page: Page, loc: Locator, what: str = "the element") -> int:
-    """The outline index of the one element `loc` finds (rendered), else CheckFailed(one_element)."""
-    if css_only(loc):
-        ref = (page.css_refs or {}).get(str(loc.css))
-        node = page.outline.by_ref(ref) if ref else None
-        if node is None:
-            raise CheckFailed("one_element", f"{what} ({loc.describe()}) is not exactly one element the browser can "
-                                             "show on the page's outline now")
+    """The outline index of the one element `loc` finds (rendered): where the browser placed it, else by matching it
+    on the outline; CheckFailed(one_element) when it is not exactly one."""
+    ref = (page.placed or {}).get(key(loc))
+    node = page.outline.by_ref(ref) if ref else None
+    if node is not None:
         return node.index
+    if css_only(loc):
+        raise CheckFailed("one_element", f"{what} ({loc.describe()}) is not exactly one element the browser can "
+                                         "show on the page's outline now")
     try:
         hits = matches_in(page.outline, loc)
     except (AnchorProblem, OutlineCannotTell, ValueError):
