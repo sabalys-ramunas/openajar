@@ -50,6 +50,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -153,16 +154,18 @@ class RescueMixin:
                 and int((run.rescue or {}).get("count") or 0) < MAX_RESCUES and not self.money_flow(run))
 
     def money_flow(self, run: Run) -> bool:
-        """A flow that declares it pays or does what cannot be undone is not fixed on its own by default: it
-        fails as it did before rescue existed (docs/design/rescue.md 13, A7). Its declared effect, not the
-        steps': a click raising a flow to commit is no payment."""
+        """A flow that pays or does what cannot be undone is not fixed on its own by default: it fails as it did
+        before rescue existed (docs/design/rescue.md 13, A7). One that declares so (its effect, not the steps': a
+        click raising a flow to commit is no payment), and one whose own action steps up to its commit, or the
+        commit itself, say they buy or pay (words.MONEY: Buy now, Checkout, Place order...), whatever effect it
+        declares or leaves out."""
         if self.rescue_pay:
             return False
         try:
-            declared = self.flows.get(run.flow_id or "", run.flow_version).definition.effect
+            definition = self.flows.get(run.flow_id or "", run.flow_version).definition
         except NotFound:
             return False
-        return declared in (Effect.PAY, Effect.IRREVERSIBLE)
+        return definition.effect in (Effect.PAY, Effect.IRREVERSIBLE) or says_it_pays(definition)
 
     @contextlib.asynccontextmanager
     async def rescue_lock(self, run_id: str) -> AsyncIterator[None]:
@@ -518,6 +521,26 @@ class RescueMixin:
         if reused:  # a repair that does not hold on reuse is withdrawn (RepairService.withdraw)
             by["reused"] = reused
         self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))
+
+
+def says_it_pays(definition: Any) -> bool:
+    """Do the flow's own action steps, up to its commit (all of them when it declares none), name a MONEY word
+    in their locators (a name, a text, a label) or their own label?"""
+    from openajar.runner.rescue.words import money_words
+    from openajar.runner.steps import ACTION_TYPES, iter_steps, locators_of
+
+    commit = ((definition.connector or {}).get("commit") or {}).get("step")
+    for path, step in iter_steps(definition.steps):
+        if ".before." in path or step.type not in ACTION_TYPES:
+            continue
+        texts = [getattr(step, "label", None)]
+        for loc in locators_of(step):  # its name, its names per language, the words its CSS names (#buy-now)
+            texts += [loc.name, *(loc.names or {}).values(), re.sub(r"[^\w]+", " ", loc.css or "")]
+        if money_words(*(t for t in texts if isinstance(t, str))):
+            return True
+        if getattr(step, "writes", False) or (commit and getattr(step, "label", None) == commit):
+            return False  # the commit: what comes after it is not what the flow does to get there
+    return False
 
 
 def tried_refs(outline: str, tried: list[dict[str, Any]], scope: dict[str, Any]) -> dict[str, str]:

@@ -146,9 +146,6 @@ async def test_s11_a_fix_never_turns_an_owners_draft_flow_into_a_post_through_a_
     assert h.site.state["posts"] == [], (out.get("refused"), h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="S12: A7 reads only the declared effect, so an agent's checkout flow that "
-                                       "declares commit (or leaves effect out) is rescued and its renamed Buy now "
-                                       "relocated with nobody asked, though its own step says it buys (Buy now, now Buy it now)")
 async def test_s12_a_flow_whose_commit_says_it_buys_is_not_rescued_without_rescue_pay(tmp_path):
     from openajar.runner.fakes import El
 
