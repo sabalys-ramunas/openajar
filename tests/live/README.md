@@ -23,6 +23,7 @@ wrote.
 ```
 scripts/live-rescue.sh                 # every site: 48 minutes on 2026-11-28
 scripts/live-rescue.sh books,quotes    # some sites (ids in sites.py)
+OPENAJAR_LIVE_TESTS=tests/live/test_findings.py scripts/live-rescue.sh   # the findings
 ```
 
 It writes `live-<date>.json` (or `$OPENAJAR_LIVE_REPORT`) and prints the table. It exits 0 when every
@@ -68,13 +69,21 @@ the finding (stages.py has the details):
 | break | the copy saved with yesterday's name for one step (or with its popup handler taken out) breaks at that step: `failed` with `element_not_found` on today's engine, `waiting_rescue` once the rescue stop is built |
 | rescue | the waiting run is rescued over `run_rescue` by the scripted rescuer (rescuer.py), from the brief, browser_find and browser_inspect only |
 | repair | the repair holds the operations expected (`add_alternate` for a relocate that keeps the old locator, `add_interruption` for a dismiss), `openajar flow repair apply` on a copy of the YAML changes only that step, and `openajar flow test` passes offline |
-| run again | the broken copy runs again with no rescue (the proven repair is reused), then the accepted patched version runs verified |
+| run again | the broken copy runs again with no rescue (the proven repair is reused), then the accepted patched version runs verified. `person` (not a pass) when the repair waits for a person: it changes a step that may publish on a flow an agent saved (docs/design/rescue.md, D4) |
+| after accept | the second pass: the owner accepts the repair in person at the node (`openajar flow repair accept`, as a waiting fix is approved with `openajar approvals approve`), and the flow then runs verified with no rescue |
 | fix as data | the same break with the plan's data instead: the stale locator with today's as an alternate, or the popup as an interruption, runs verified with no model |
 
 A stage whose feature the node does not have yet skips with `not built yet` and the tool or field it
 waited for (features.py): `run_rescue`, `flow_repairs`, `flow_repair_accept`, `browser_find`,
 `browser_inspect`, `flow_probe`, and for alternates and interruptions at run time, a run that tries
 neither. So the suite runs at every point while the plan is built.
+
+The summary line gives the three numbers in both passes: rescued, repaired, run again (and how many of
+those wait for a person), and run again after the owner accepts.
+
+A fix whose readback then fails ends its run (it never goes back: the action may have published); the
+suite then runs the broken copy once more while tries are left, and its brief ranks the candidate tried
+last.
 
 Measures, all from the tool results: rescued or not, tries, characters and tokens of the brief, the
 rescuer's tool calls, characters and tokens of everything the rescuer read (the brief, the answers of
@@ -110,13 +119,15 @@ the plan's scenarios it serves. Checked on 2026-11-27:
 | en.wikipedia.org | public, read only | `/wiki/` allowed | search |
 | news.ycombinator.com | public, read only | Crawl-delay 30 | new (recorded) |
 | developer.mozilla.org | public, read only | `/api/` and files disallowed | search |
-| www.didomi.io | a real consent dialog, the vendor's own | nothing disallowed | consent |
+| www.consentmanager.net | a real consent dialog, the vendor's own (aria-modal) | `/wp-admin/` only | consent |
 | www.onetrust.com | a real consent dialog, the vendor's own | nothing disallowed | consent |
 
 Dropped, with why (`sites.DROPPED`): the news sites the plan suggested for an EU consent dialog
 (Spiegel, Le Monde, BBC, LRT) disallow AI agents in robots.txt (Claude-User, Claude-Web, ClaudeBot,
 anthropic-ai, ChatGPT-User), so the two consent rows use the consent vendors' own sites, which show
-their real dialog and disallow nothing. The Guardian, Cookiebot and Usercentrics answer 403. Osano's
+their real dialog and disallow nothing for agents. www.didomi.io was dropped on 2026-11-28 (its pages
+never reached DOMContentLoaded in Camoufox within 45 s, though a plain request answers) for
+www.consentmanager.net; termly.io's prompt covers nothing, and cookieyes.com disallows AI agents. The Guardian, Cookiebot and Usercentrics answer 403. Osano's
 banner is an animation in the page, not a dialog. uitestingplayground.com's https host does not
 answer, so the plain http host is used.
 
@@ -136,7 +147,8 @@ vault), so the login flows here are written by hand with the password as a hidde
 | `rescuer.py` | the scripted rescuer: pure decisions from the brief and the two tools' answers |
 | `meter.py` | every call measured, and the screenshot rule |
 | `features.py` | which features the node has, from its own tool list and run results |
-| `node.py` | the live agentosd, and why the suite cannot run here (skip_reason) |
+| `node.py` | the live agentosd, the owner's approve and accept, and why the suite cannot run here (skip_reason) |
+| `devnode.py` | the dev node in this process as a target, for the offline harness test and the evals' rescue measure |
 | `report.py` | rows, the JSON report and the table (`python tests/live/report.py live-<date>.json`) |
 | `test_live.py` | the live tests (`live`, `network`) |
 | `test_findings.py` | each finding on a real page, as an xfail live test with the smallest reproduction |

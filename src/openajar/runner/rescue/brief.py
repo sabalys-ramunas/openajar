@@ -91,6 +91,14 @@ def _target(f: StepFailure, step: Any, state: ExecState) -> Locator | None:
         return None
 
 
+def _last_acted(state: ExecState, page: str) -> int | None:
+    """The outline index of the element the run's last input step acted on (the box it typed into), when its
+    locator finds exactly one element on this outline."""
+    from openajar.node.locate import Outline, one_in_quiet
+
+    return one_in_quiet(Outline.parse(page), state.last_found) if state.last_found is not None else None
+
+
 def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str | None,
           cover: dict[str, Any] | None = None) -> dict[str, Any]:
     """The brief, without what only the runner knows (tries left, the deadline: `finish`), scrubbed. `cover`:
@@ -105,7 +113,8 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         except Exception:  # a locator the outline cannot parse explains nothing
             log.debug("no explanation for %s", target.describe(), exc_info=True)
         publishing = step.type in ACTION_TYPES and state.publishes(step)  # nothing framed or unseen offered
-        found_candidates = [c.as_dict() for c in candidates(target, page, publishing=publishing)]
+        found_candidates = [c.as_dict() for c in candidates(target, page, action=step.type,
+                                                            near=_last_acted(state, page), publishing=publishing)]
     stood = blocking(page, skip=_own_dialogs(state)) if page else None
     if stood is None and cover:
         stood = cover_blocker(page, cover)

@@ -81,6 +81,7 @@ class LiveFlow:
     drift: Drift | None = None
     varies: str | None = None   # the page changes between loads: a plain run may fail, and that is the result
     known: str | None = None    # a finding: why today's engine is expected to fail this flow (xfail)
+    repair_known: str | None = None  # a finding: why its repair's offline case is expected to fail (xfail)
 
     @property
     def id(self) -> str:
@@ -160,9 +161,9 @@ SITES: tuple[Site, ...] = (
     Site("mdn", "public", "https://developer.mozilla.org/", ("developer.mozilla.org",),
          "a long reference page, a search dialog built from web components",
          "/api/, /*/files/ and /media disallowed", "read only, MDN content is CC-BY-SA", (3,)),
-    Site("didomi", "consent", "https://www.didomi.io/", ("www.didomi.io", "didomi.io"),
-         "a real consent dialog (the vendor's own) on every new visit",
-         "no Disallow for any agent", "a public marketing page, read only", (1, 2)),
+    Site("consentmanager", "consent", "https://www.consentmanager.net/", ("www.consentmanager.net", "consentmanager.net"),
+         "a real consent dialog (the vendor's own, aria-modal, Reject all) on every new visit",
+         "\"User-agent: *\" with only /wp-admin/ disallowed", "a public marketing page, read only", (1, 2)),
     Site("onetrust", "consent", "https://www.onetrust.com/", ("www.onetrust.com", "onetrust.com"),
          "a real consent dialog (the vendor's own) with Accept only necessary",
          "no Disallow for any agent", "a public marketing page, read only", (1, 2)),
@@ -179,6 +180,11 @@ DROPPED: dict[str, str] = {
     "www.usercentrics.com": "answers 403 to a plain request",
     "www.osano.com": "its banner is an animation in the page, not a real consent dialog",
     "www.uitestingplayground.com": "https does not answer; the plain http host is used",
+    # checked 2026-11-28 (rescue/round2)
+    "www.didomi.io": "its pages never reached DOMContentLoaded in Camoufox within 45 s in two runs, though a plain "
+                     "request answers at once; consentmanager.net serves the same scenario",
+    "termly.io": "its consent prompt is a region at the foot of the page that covers nothing, so a flow never breaks",
+    "www.cookieyes.com": "robots.txt disallows ClaudeBot, Claude-User, Claude-SearchBot and ChatGPT-User",
 }
 
 FLOWS: tuple[LiveFlow, ...] = (
@@ -199,11 +205,13 @@ FLOWS: tuple[LiveFlow, ...] = (
              drift=Drift("stale", "relocate", STALE, name="Love", of="love")),
     LiveFlow("quotes", "login", "Log in with any name and password (the site takes any)", "yaml",
              "https://quotes.toscrape.com/login",
-             # the password box has no accessible name, and the username box is named "Username Password"
-             steps=({"type": "type", "locator": loc("textbox", "Username Password"), "text": "live-suite"},
+             # the password box has no accessible name, and the username box is named "Username Password", so a
+             # literal typed into it reads as a password in a flow file (flowfiles.secret_problems): the user name
+             # is a param shown in the clear, as a login flow takes it, and the password a hidden one
+             steps=({"type": "type", "locator": loc("textbox", "Username Password"), "param": "username"},
                     {"type": "type", "locator": {"css": "#password"}, "param": "password"},
                     click(loc("button", "Login")), readback(loc("link", "Logout"))),
-             params={"password": "any-password"}, secret_params=("password",),
+             params={"username": "live-suite", "password": "any-password"}, secret_params=("password",),
              drift=Drift("stale", "relocate", STALE, step=3, name="Sign in")),
     LiveFlow("quotes", "delayed", "Wait for the delayed quotes", "yaml", "https://quotes.toscrape.com/js-delayed/",
              steps=({"type": "wait_for", "locator": loc("link", "change"), "timeout_ms": 20000},
@@ -281,6 +289,9 @@ FLOWS: tuple[LiveFlow, ...] = (
              steps=({"type": "type", "locator": loc("textbox", "Username"), "text": "standard_user"},
                     {"type": "type", "locator": loc("textbox", "Password"), "param": "password"},
                     click(loc("button", "Login")), url_is("/inventory.html"),
+                    # the lane keeps the site's cart between runs, so an earlier run's backpack is taken out first
+                    # (on rescue/join its Add button read Remove, and the step after the rescued one broke)
+                    if_there({"css": "#remove-sauce-labs-backpack"}, click({"css": "#remove-sauce-labs-backpack"})),
                     click({"css": "#add-to-cart-sauce-labs-backpack"}),
                     readback({"css": ".shopping_cart_badge"}, kind="text", equals="1")),
              params={"password": "secret_sauce"}, secret_params=("password",),
@@ -314,15 +325,20 @@ FLOWS: tuple[LiveFlow, ...] = (
              steps=(click(loc("button", "Search the site")), readback(loc("combobox", "Search", within=loc("dialog")))),
              drift=Drift("stale", "relocate", STALE, step=1, name="Search")),
     # ---- consent dialogs, the vendors' own
-    LiveFlow("didomi", "consent", "Answer the consent dialog when it shows, then open a page", "yaml",
-             "https://www.didomi.io/",
+    LiveFlow("consentmanager", "consent", "Reject the consent dialog when it shows, then open a page", "yaml",
+             "https://www.consentmanager.net/",
              steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000},
-                    if_there(loc("dialog", "Welcome to Didomi", match="contains"),
-                             click(loc("button", "Disagree", match="contains",
-                                       within=loc("dialog", "Welcome to Didomi", match="contains")))),
-                    click(loc("link", "Consent Management", match="contains", nth=0)),
-                    url_is("consent-management")),
-             drift=Drift("popup", "dismiss", POPUP)),
+                    if_there(loc("dialog", "Consent to Cookies", match="contains"),
+                             click(loc("button", "Reject all",
+                                       within=loc("dialog", "Consent to Cookies", match="contains")))),
+                    click(loc("link", "See all solutions", nth=0)),
+                    url_is("/features")),
+             drift=Drift("popup", "dismiss", POPUP),
+             repair_known="open (rescue/round2 at 36bef05): the repair's offline case fails at step 2, `link \"See all "
+                          "solutions\" #0` 0 matches after the interruption presses the dialog's button: the "
+                          "recording's page after the dismiss does not hold the page under the aria-modal dialog. "
+                          "Keeping the page the run met after the fix, reading it again while the dialog shows, and "
+                          "dropping the fix check's page when the run made the press did not settle it live"),
     LiveFlow("onetrust", "consent", "Accept only necessary cookies when asked, then open a page", "yaml",
              "https://www.onetrust.com/",
              steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000},

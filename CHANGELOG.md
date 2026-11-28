@@ -40,6 +40,21 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
   no screenshot. `flow_run(trail=true)` keeps what each step changed on the page for `run_trail`.
 - The dev node's site can be broken on demand (a cookie popup, renamed buttons) at
   `https://social.example/dev/switches`, with a flow to try rescue on in `src/openajar/dev/breaks.py`.
+- `openajar flows repair accept <id>` and `repair reject <id> --reason ...`, run on the node, decide a repair
+  as the owner in person, as Accept and Reject in the panel do.
+- `run.py rescue` in the evals (and `make eval-smoke`): the tokens of tool output an agent reads per authored
+  flow and per rescue, and the screenshots it takes (0), held to budgets in CI.
+
+### Fixed
+
+- A repair's test case now passes offline when its run followed a link: the page the click led to is kept
+  once it has loaded, with its address, and an element a step finds by CSS is marked in the recording.
+- A step found by CSS alone gets candidates in its rescue brief, and of equal candidates the one beside the
+  element the last step acted on comes first. A candidate an earlier fix tried and that failed comes last.
+- Accepting a repair that is accepted already answers with the version it produced instead of an error.
+- A locator whose `within` matches several elements is still ambiguous, and `browser_find`, the brief and
+  `run_rescue` now say so and offer a locator that finds the element.
+- An http address whose https host has another name's certificate (the browser tries https first) loads.
 
 ## [0.6.0] - 2026-11-24
 

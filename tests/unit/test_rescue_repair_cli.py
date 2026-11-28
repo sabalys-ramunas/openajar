@@ -77,3 +77,40 @@ def test_list_apply_push_marks_merged_and_pull_changes_nothing(node, tmp_path):
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
     stats = flows(node, "stats")
     assert stats.exit_code == 0 and "1 rescues" in stats.output and "0 repairs waiting" in stats.output
+
+
+def test_the_owner_accepts_a_repair_at_the_node_in_person_and_a_second_accept_saves_nothing(tmp_path, monkeypatch):
+    """`openajar flows repair accept` on the node, as `openajar approvals approve` is: the owner's decision in
+    person, so a repair that changes a step that may publish is reused by later runs of the old version."""
+    from openajar.runner.fakes import Harness
+    from openajar.runner.flowfiles import load_flow
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("OPENAJAR_HOME", str(home))
+    h = Harness(home)  # the node's runner database at home/runner.db
+    example = Path(__file__).resolve().parents[2] / "examples" / "flows" / "acme" / "acme.linkedin.post.yaml"
+    fv = h.flows.save(load_flow(example).definition, by="agent")[0]
+    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin")
+    alt = {"op": "add_alternate", "path": "7", "locator": {"role": "button", "name": "Publish",
+                                                           "within": {"role": "dialog", "name": "Create post modal"}}}
+    rp = h.runtime.require("repairs").on_rescued(run, {"flow": fv.id, "base": fv.version, "ops": [alt]},
+                                                 RunStatus.SUCCEEDED_VERIFIED,
+                                                 {"step": {"path": "7", "type": "click"},
+                                                  "error": {"code": "element_not_found"}}, [])
+    assert rp["touches_publishing"] and rp["state"] == "proven"
+    h.runner.store.close()
+    out = runner.invoke(app, ["flows", "repair", "accept", rp["id"], "--json"])
+    assert out.exit_code == 0, out.output
+    import json
+
+    got = json.loads(out.output)
+    assert got["state"] == "accepted" and got["decided"]["person"] is True and got["version"] == got["patched"]
+    again = runner.invoke(app, ["flows", "repair", "accept", rp["id"]])
+    assert again.exit_code == 0 and "accepted already" in again.output, again.output
+    store = RunnerStore(home / "runner.db")
+    svc = RepairService(store, FlowService(store))
+    assert svc.reuse_for(fv.id, fv.version, "7", "element_not_found") is not None  # a person said yes
+    assert len(FlowService(store).versions(fv.id)) == 2  # the patched version, saved once
+    store.close()
+    refused = runner.invoke(app, ["flows", "repair", "reject", rp["id"], "--reason", "late"])
+    assert refused.exit_code == 1 and "accepted already" in refused.output

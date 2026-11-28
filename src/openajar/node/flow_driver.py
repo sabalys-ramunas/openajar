@@ -62,7 +62,14 @@ from openajar.core.driver import (
     ElementState,
     JsonResponse,
 )
-from openajar.core.errors import AgentPaused, HumanInControl, InvalidRequest, PolicyDenied, ServiceUnavailable
+from openajar.core.errors import (
+    AgentPaused,
+    EngineError,
+    HumanInControl,
+    InvalidRequest,
+    PolicyDenied,
+    ServiceUnavailable,
+)
 from openajar.core.locator import Locator
 from openajar.core.models import NavigateResult, Signal, parse_lane_id
 from openajar.core.text import first_line
@@ -351,8 +358,15 @@ class PlaywrightFlowDriver:
         return self.page.url
 
     async def outline(self) -> str:
+        """The page's outline. A page between two documents (a link's navigation that landed after the click
+        returned) is read once it has loaded, and once more when the first read met the old document going."""
         self._check_gate()
-        return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+        await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+        try:
+            return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+        except EngineError:
+            await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+            return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
 
     async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
         """What is on top at `locator`'s element (when it resolves to one) or at the page's centre: an overlay
@@ -377,6 +391,13 @@ class PlaywrightFlowDriver:
                 if await target.count() == 1 and await target.evaluate(PATH_JS, timeout=3000) == cover["path"]:
                     return n.ref
         return None
+
+    async def css_lines(self, outline: str, selectors: list[str]) -> dict[str, int]:
+        """For a rescued run's recording (runner.trail.mark_css): the outline's line of the one element each CSS
+        selector finds (openajar.node.flow_css). Read only."""
+        from openajar.node.flow_css import css_lines
+
+        return await css_lines(self.page, outline, selectors)
 
     async def _cover(self, locator: Locator | None) -> dict[str, Any] | None:
         from openajar.node.locate import CLOSE_WORDS

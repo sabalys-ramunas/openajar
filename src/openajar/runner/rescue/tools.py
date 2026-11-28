@@ -28,7 +28,7 @@ from openajar.core.errors import InvalidRequest, NotFound, RefNotFound, ServiceU
 from openajar.core.locator import Locator
 from openajar.core.models import Effect, RunStatus
 from openajar.core.tools import ToolContext, ToolSpec
-from openajar.node.locate import BLOCKING_ROLES
+from openajar.node.locate import BLOCKING_ROLES, explain
 from openajar.runner.records import Run
 from openajar.runner.rescue import fixes
 from openajar.runner.rescue.fixes import Fixing, FixRefused
@@ -104,7 +104,7 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
                 pass  # read_state says how many match
             st = await driver.read_state(rendered)
             if not st.found:
-                raise FixRefused(f"{loc.describe()} matches {st.count} elements on the page now, not exactly one")
+                raise FixRefused(await _not_one(runner, run, driver, loc, rendered, st.count))
             if i == 0:
                 text = _text_of(st)
         for loc in look or []:
@@ -122,6 +122,22 @@ async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locat
 
 def _text_of(st: Any) -> str | None:
     return clip_text(" ".join((st.text or "").split()), TEXT_CHARS) or None
+
+
+async def _not_one(runner: Any, run: Run, driver: Any, loc: Locator, rendered: Locator, count: int) -> str:
+    """Why a fix's locator is refused: a `within` that matches several elements is named as the cause (its
+    count of 0 says nothing), with a locator that finds the element alone when the page shows one."""
+    words = f"{loc.describe()} matches {count} elements on the page now, not exactly one"
+    if rendered.within is None or count:
+        return words
+    try:
+        expl = explain(rendered, await driver.outline())
+    except Exception:  # noqa: BLE001 - the reason stays the count
+        return words
+    if expl.status != "anchor_ambiguous":
+        return words
+    scrub = runner._scrubber(run) if callable(getattr(runner, "_scrubber", None)) else Scrubber()
+    return str(scrub(f"{loc.describe()} is refused: {expl.text}"))
 
 
 def _steps(raw: Any) -> list[dict[str, Any]]:

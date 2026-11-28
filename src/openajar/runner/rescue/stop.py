@@ -114,7 +114,10 @@ async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
         except Exception:
             log.info("run %s: no cover for the rescue brief", state.run.id, exc_info=True)
     needed = briefs.build(state, f, step, outline=outline or "", url=url, cover=cover)
+    from openajar.runner.trail import mark_css
+
+    kept = await mark_css(state, outline or "")  # the recording's first page: what the flow's CSS finds on it
     fallback.error, fallback.proof = state.scrub(fallback.error), state.scrub(fallback.proof)
     fallback.reason = state.scrub(fallback.reason)
     return Outcome("rescue", fallback.status, proof=fallback.proof, error=fallback.error, fallback=fallback,
-                   rescue={"path": f.path, "needed": needed, "pages": {"failure": state.scrub(outline or "")}})
+                   rescue={"path": f.path, "needed": needed, "pages": {"failure": state.scrub(kept)}})

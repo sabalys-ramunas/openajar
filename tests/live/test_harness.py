@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
-from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +17,7 @@ import pytest
 
 from live import features as feat
 from live import report, rescuer, stages
+from live.devnode import dev_node, dev_target
 from live.meter import Meter, ScreenshotTaken, screenshot_tokens, tokens
 from live.node import skip_reason
 from live.report import FAILED, PASSED, SKIPPED, XFAIL, FlowRow, QuestionRow
@@ -61,6 +60,21 @@ def test_a_flow_that_types_a_demo_password_takes_it_as_a_param_and_hides_it():
                 assert "param" in step and "text" not in step, f.name
 
 
+def test_every_written_flow_and_its_broken_copy_can_be_a_flow_file_that_flow_test_reads():
+    """Live finding (quotes/login on rescue/join): the site names its user name box "Username Password", so a
+    literal typed into it read as a password and `openajar flow test` refused the repaired file. A flow file
+    never holds what looks like a secret, so each written flow passes that check, broken or not."""
+    from openajar.runner.flowfiles import secret_problems
+    from openajar.runner.flows import parse_definition
+
+    for f in FLOWS:
+        if f.how != "yaml":
+            continue
+        d = stages.written(f, f.lane)
+        for definition in (d, *([stages.broken(d, f.drift)] if f.drift else [])):
+            assert secret_problems(parse_definition(definition)) == [], f.id
+
+
 # ---- report ------------------------------------------------------------------------------------
 
 
@@ -81,7 +95,7 @@ def test_a_skipped_stage_needs_its_reason():
 
 def test_a_row_passes_on_passed_skipped_with_a_reason_or_xfail_and_never_with_a_screenshot():
     good = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=SKIPPED, rescue=SKIPPED, repair=SKIPPED,
-               rerun=XFAIL)
+               rerun=XFAIL, accepted=SKIPPED)
     assert good.passed
     assert not row(author=PASSED, run=FAILED).passed
     assert not row(author=PASSED).passed  # stages never decided count as not run
@@ -99,7 +113,7 @@ def test_skip_rest_fills_only_what_is_not_decided():
 
 def test_the_table_has_one_line_per_flow_and_says_why_a_stage_did_not_pass(tmp_path):
     r1 = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=SKIPPED, rescue=PASSED, repair=PASSED,
-             rerun=PASSED)
+             rerun=PASSED, accepted=PASSED)
     r1.rescued, r1.tries, r1.brief_tokens, r1.rescuer_calls, r1.read_tokens, r1.seconds = True, 1, 180, 3, 420, 12.4
     r2 = row(author=PASSED, run=FAILED)
     r2.skip_rest("the flow did not run")
@@ -109,7 +123,7 @@ def test_the_table_has_one_line_per_flow_and_says_why_a_stage_did_not_pass(tmp_p
     text = report.render(rep)
     lines = text.splitlines()
     assert lines[0].startswith("live suite, 2026-11-27, commit abc1234: 2 flows on 1 sites, 1 passed")
-    assert "| books | poetry | renamed: \"Poems\" | ok | ok | ok | skip | ok | ok | ok | yes | 1 | 180 | 3 | 420 | 0 | 12 |" \
+    assert "| books | poetry | renamed: \"Poems\" | ok | ok | ok | skip | ok | ok | ok | ok | yes | 1 | 180 | 3 | 420 | 0 | 12 |" \
         in lines
     assert any(line.startswith("| books | poetry |") and "FAIL" in line for line in lines)
     assert "| books | is it there | browser_find | 225 | 7000 | 1366 | 97% |" in lines
@@ -122,6 +136,23 @@ def test_the_table_has_one_line_per_flow_and_says_why_a_stage_did_not_pass(tmp_p
     report.write(rep2, path)
     assert report.main([str(path)]) == 0
     assert report.main([]) == 2
+
+
+def test_run_again_that_waits_for_a_person_is_its_own_result_and_both_passes_are_counted():
+    waiting = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=PASSED, rescue=PASSED, repair=PASSED)
+    waiting.rescued = True
+    waiting.set("rerun", report.WAITS, "the repair waits for a person")
+    waiting.set("accepted", PASSED)
+    failed = row(author=PASSED, run=PASSED, drift=PASSED, data_fix=PASSED, rescue=PASSED, repair=PASSED,
+                 rerun=FAILED, accepted=FAILED)
+    failed.rescued = True
+    assert not waiting.passed and waiting.stages["rerun"].status != FAILED
+    built = report.build([waiting, failed], [], meta={"date": "d", "commit": "c"})
+    s = built["summary"]
+    assert (s["rescued"], s["repaired"], s["run_again"], s["run_again_waits"], s["after_accept"]) == (2, 2, 0, 1, 1)
+    text = report.render(built)
+    assert "| person | ok |" in text and "rescued 2, repaired 2, run again 0 (1 wait for a person)" in text
+    assert "person run again: the repair waits for a person" in text
 
 
 def test_tokens_and_the_screenshot_estimate():
@@ -320,49 +351,6 @@ def test_a_screenshot_call_fails_before_it_reaches_the_node():
 # ---- the whole harness on the dev node: no network, no browser ----------------------------------
 
 
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-@asynccontextmanager
-async def dev_node(home: Path):
-    from openajar.dev.node import run
-
-    announced: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-    stop = asyncio.Event()
-    task = asyncio.create_task(run(home=home, port=free_port(), seed_lanes=True,
-                                   announce=lambda n: announced.done() or announced.set_result(n), stop=stop))
-    try:
-        yield await asyncio.wait_for(announced, 30)
-    finally:
-        stop.set()
-        await asyncio.wait_for(task, 30)
-
-
-async def no_pause(seconds: float) -> None:
-    return None
-
-
-def approve_here(home: Path, approval_id: str) -> bool:
-    """What `openajar approvals approve` does (live.node.approve_in), in this process: the CLI's start
-    alone takes seconds on a Mac."""
-    from openajar.core.config import load_config
-    from openajar.policy.service import PolicyService
-
-    PolicyService(home, node_config=load_config(home)).approvals.decide(approval_id, "approve", by="owner:cli")
-    return True
-
-
-def dev_target(node: Any) -> stages.Target:
-    async def approve(approval_id: str) -> bool:
-        return await asyncio.to_thread(approve_here, node.home, approval_id)
-
-    return stages.Target(url=node.mcp_url, token=node.agent_token, approve=approve,
-                         lane_of=lambda site: "biz-a/social", pause=no_pause, poll_s=0.1)
-
-
 async def test_the_harness_runs_end_to_end_on_the_dev_node(tmp_path):
     async with dev_node(tmp_path / "home") as node:
         target = dev_target(node)
@@ -373,9 +361,12 @@ async def test_the_harness_runs_end_to_end_on_the_dev_node(tmp_path):
         assert r.stages["run"].status == PASSED, r.stages["run"]
         assert r.stages["drift"].status == PASSED, r.stages["drift"]
         assert "element_not_found" in r.stages["drift"].why or "waits" in r.stages["drift"].why
-        for stage in ("data_fix", "rescue", "repair", "rerun"):
+        for stage in ("data_fix", "rescue", "repair", "rerun", "accepted"):
             st = r.stages[stage]
             assert st.status in (PASSED, FAILED) or st.why, (stage, st)
+        if r.rescued:  # the second pass: the owner accepted the repair, and the flow ran with no rescue
+            assert r.stages["accepted"].status == PASSED, r.stages["accepted"]
+            assert r.stages["rerun"].status in (PASSED, report.WAITS), r.stages["rerun"]
         if r.stages["rescue"].status != SKIPPED:  # run_rescue is on this node: the rescuer read a brief
             assert r.tries >= 1 and r.brief_tokens > 0 and r.rescuer_calls >= 1
         assert r.screenshots == 0

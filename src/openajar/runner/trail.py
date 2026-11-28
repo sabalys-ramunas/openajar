@@ -19,6 +19,7 @@ the caller's context as a page read does.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -40,6 +41,8 @@ _REF = re.compile(r"\s*\[ref=[^\]]*\]")
 PATH_PREFIX = "trail."  # the private step_state rows that keep the deltas (never a step's path)
 SETTLING_TYPES = frozenset({"wait_for", "readback", "extract", "assert_identity", "scroll_to"})  # they only read
 AFTER_PREFIX = "rescue.after."  # the pages a rescued run saw after its fix (_rescued_page), for its repair
+FIX_KEY = "rescue.fixed"  # the page as the run met it right after its fix (_rescued_fix_page)
+FIX_REREAD_S = (0.5, 1.0, 1.5)  # reads again while what an interruption answers still shows
 
 
 def _lines(outline: str) -> list[str]:
@@ -93,31 +96,68 @@ class TrailMixin:
         """A run going on after a fix keeps each page a step led to (a navigation, a click or a press, a
         readback that loads its own address), so its repair's recording holds the pages after the fix too
         and the test case written from it can pass offline (runner.rescue.repair_files). Only a rescued run
-        reads these outlines: a run without a patch never does."""
-        if not (state.run.patch or {}).get("ops") or state.journal is None or state.driver is None:
+        reads these outlines: a run without a patch never does.
+
+        On a real browser a click's navigation lands after the click returns, so the read right after it may
+        be the old page or nothing at all (the page is between two documents). That page is read again, with
+        its address, once it has settled: after the next step that only reads, or else right before the next
+        action acts (_rescued_before_act), when that action has found its element on it."""
+        if not _keeps_pages(state):
             return
         after = _after_text(step, result)
         loads = step.type == "navigate" or (step.type == "readback" and getattr(step, "url", None))
         settles = step.type in SETTLING_TYPES and not loads
-        if after is None and not loads and not (settles and state.rescue_page):
+        if after is None and not loads:
+            if settles and state.rescue_page:  # the same state, read again now that it has loaded
+                await self._rescued_refresh(state)
+            elif settles:
+                await self._rescued_fix_page(state)
             return
-        outline = await self._trail_read(state)
-        if not outline:
-            return
-        url = result.get("url") or state.last_url or ""
-        if settles and after is None and not loads and state.rescue_page:
-            # a step that only reads, right after: the page the last action led to, now that it has loaded (a
-            # click's navigation may land after the click returns); the same state, read again
-            key, page = state.rescue_page
-            page = {**page, "url": url or page["url"], "outline": outline}
-            state.rescue_page = (key, page)
-            state.journal.store.put_step_state(state.run.id, key, page)
-            return
-        page = {"url": url, "outline": outline, "at": round(time.time(), 6)}
+        url, outline = await _page_now(state, result)
+        page: dict[str, Any] = {"url": url, "outline": outline, "at": round(time.time(), 6)}
         if after is not None:
             page["after"] = after
-        state.rescue_page = (AFTER_PREFIX + path, page)
-        state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)
+        state.rescue_page, state.rescue_fresh = (AFTER_PREFIX + path, page), bool(loads and outline)
+        state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)  # type: ignore[union-attr]
+
+    async def _rescued_before_act(self, state: ExecState, path: str = "") -> None:
+        """Right before an action acts, once it has found its element: the page the last action led to, if no
+        step that only reads has settled it since (the executor's _action calls this). Never the page right
+        after the fix on an interruption's own press: that press is what changes it (a dismiss the run makes)."""
+        if state.rescue_page is not None and not state.rescue_fresh and _keeps_pages(state):
+            await self._rescued_refresh(state)
+        elif state.rescue_page is None and _keeps_pages(state) and ".int" not in path:
+            await self._rescued_fix_page(state)
+
+    async def _rescued_fix_page(self, state: ExecState) -> None:
+        """The page as the run first meets it after a fix, before anything acts on it: what the fix (a dismiss's
+        press, through the interruption) left. It stands for the recording's page after the fix, which was read
+        when the fix was checked, before that press (rescue.waiting)."""
+        if state.rescue_fix_read or state.journal is None:
+            return
+        state.rescue_fix_read = True
+        url, outline = await _page_now(state, {})
+        for wait_s in FIX_REREAD_S:  # a dialog that is closing may still hide the page under it from the outline
+            if not outline or not _still_there(state, outline):
+                break
+            await asyncio.sleep(wait_s)
+            url, outline = await _page_now(state, {})
+        if outline:
+            state.journal.store.put_step_state(state.run.id, FIX_KEY, {"url": url, "outline": outline,
+                                                                        "at": round(time.time(), 6)})
+
+    async def _rescued_refresh(self, state: ExecState) -> None:
+        assert state.rescue_page is not None and state.journal is not None
+        url, outline = await _page_now(state, {})
+        key, page = state.rescue_page
+        if not outline:  # still between two documents: keep the address the browser is at, read it again later
+            if url and url != page["url"]:
+                state.rescue_page = (key, {**page, "url": url})
+                state.journal.store.put_step_state(state.run.id, key, state.rescue_page[1])
+            return
+        page = {**page, "url": url or page["url"], "outline": outline}
+        state.rescue_page, state.rescue_fresh = (key, page), True
+        state.journal.store.put_step_state(state.run.id, key, page)
 
     @staticmethod
     async def _trail_read(state: ExecState) -> str:
@@ -126,6 +166,105 @@ class TrailMixin:
         except Exception:
             log.debug("run %s: no outline for the trail", state.run.id, exc_info=True)
             return ""
+
+
+def _still_there(state: ExecState, outline: str) -> bool:
+    """Does an interruption's `when` (what a dismiss answered) still match on this outline?"""
+    from openajar.core.template import TemplateError
+    from openajar.node.locate import AnchorProblem, Outline, OutlineCannotTell, matches_in
+
+    page = Outline.parse(outline)
+    for interruption in state.flow.interruptions or []:
+        try:
+            if matches_in(page, interruption.when.render(state.scope)):
+                return True
+        except (TemplateError, AnchorProblem, OutlineCannotTell):
+            continue
+    return False
+
+
+def _keeps_pages(state: ExecState) -> bool:
+    return bool((state.run.patch or {}).get("ops")) and state.journal is not None and state.driver is not None
+
+
+async def _page_now(state: ExecState, result: dict[str, Any]) -> tuple[str, str]:
+    """(the page's address, its outline with the flow's css marked) as the browser has them now."""
+    url = ""
+    try:
+        url = str(await state.driver.current_url() or "")  # type: ignore[union-attr]
+    except Exception:
+        log.debug("run %s: no address for the recording", state.run.id, exc_info=True)
+    outline = await TrailMixin._trail_read(state)
+    if outline:
+        outline = await mark_css(state, outline)
+    return url or result.get("url") or state.last_url or "", outline
+
+
+def flow_css(state: ExecState) -> list[str]:
+    """The CSS selectors the flow's locators use (primary, alternates, anchors, an inline readback's, a branch's
+    condition, an interruption's `when`), as this run renders them: what a recording must mark for its replay to find."""
+    from openajar.core.template import TemplateError
+    from openajar.runner.steps import locators_of
+
+    roots: list[Any] = [i.when for i in state.flow.interruptions or []]
+    for _, step in state.flow.all_steps():
+        roots += locators_of(step)
+        for check in (getattr(step, "readback", None), getattr(step, "if_", None)):  # an inline readback, a branch
+            if check is not None and getattr(check, "locator", None) is not None:
+                roots.append(check.locator)
+    out: dict[str, None] = {}
+    for loc in roots:
+        while loc is not None:
+            if loc.css:
+                try:
+                    out[loc.render(state.scope).css or loc.css] = None
+                except TemplateError:
+                    pass
+            loc = loc.within
+    return list(out)
+
+
+async def mark_css(state: ExecState, outline: str) -> str:
+    """The outline with `[css=<selector>]` on the line of each element a flow's CSS selector finds on the page
+    now (FlowDriver.css_lines), so a replay of the recording finds it by that CSS as the run did
+    (flowtest.parse_outline). Unchanged when the flow uses no CSS or the driver cannot say."""
+    selectors = flow_css(state)
+    finder = getattr(state.driver, "css_lines", None)
+    if not selectors or finder is None or not outline:
+        return outline
+    try:
+        at: dict[str, int] = await finder(outline, selectors)
+    except Exception:
+        log.debug("run %s: no css lines for the recording", state.run.id, exc_info=True)
+        return outline
+    return css_marked(outline, at)
+
+
+def css_flag(selector: str) -> str:
+    """A selector as an outline attribute: `]` would end the brackets, so it and `%` are escaped."""
+    return "css=" + selector.replace("%", "%25").replace("]", "%5D")
+
+
+def css_marked(outline: str, at: dict[str, int]) -> str:
+    """The outline with each selector's flag on its line (a line index of outline.splitlines()), after the line's
+    other attributes."""
+    by_line: dict[int, list[str]] = {}
+    for selector, i in at.items():
+        by_line.setdefault(i, []).append(selector)
+    if not by_line:
+        return outline
+    from openajar.node.snapshot import parse_line
+
+    lines = outline.splitlines()
+    for i, selectors in by_line.items():
+        if not 0 <= i < len(lines):
+            continue
+        line = parse_line(lines[i])
+        end = line.attrs_span[1] if line.attrs_span is not None else None
+        if end is None:  # a text line: it becomes a text element that carries the flag
+            continue
+        lines[i] = lines[i][:end] + "".join(f" [{css_flag(c)}]" for c in selectors) + lines[i][end:]
+    return "\n".join(lines) + ("\n" if outline.endswith("\n") else "")
 
 
 def _after_text(step: Any, result: dict[str, Any]) -> str | None:
@@ -140,8 +279,14 @@ def _after_text(step: Any, result: dict[str, Any]) -> str | None:
     locs = locators_of(step)
     loc = locs[min(int(result.get("matched") or 0), len(locs) - 1)]
     if loc.role is None:
-        return None
+        return f"click css {loc.css}" if loc.css else None  # the replay finds it by the css its page marks
     return f'click {loc.role} "{loc.name}"' if loc.name else f"click {loc.role}"
+
+
+def fixed_page(private: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """The page as the run met it right after its last fix (_rescued_fix_page), or None."""
+    doc = private.get(FIX_KEY) or {}
+    return {k: v for k, v in doc.items() if k in ("url", "outline")} if doc.get("outline") else None
 
 
 def rescued_pages(private: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:

@@ -720,6 +720,7 @@ recording, plain runs and breaks working, and no rescue succeeding):
 - **A second accept.** The live harness calls `flow_repair_accept` on a repair the node accepted on its
   own (`rescue_accept`), and package 4 refuses that ("accepted already") on purpose, with a test. The two
   builders disagreed; the refusal was kept, as the honest answer, and the harness should read the state.
+  Changed in round 2 (R4 below).
 
 **The review (work package 7)** found 13 problems, each with a failing test
 (`tests/unit/test_rescue_review_*.py`), fixed on `rescue/round3`: R1 (an added click asked nobody on a
@@ -739,3 +740,82 @@ table's 24 rows, 17 rescued (from 0), 11 of them with a repair whose test case p
 with no rescue (the entry-ad popup; didomi.io, the second popup, did not load and is skipped). The rest, row by row, are in BENCH.md: "run again" is D4 working as decided for flows an agent
 saved; the open causes are a repair recording that misses a page no later reading step settled, a CSS
 locator with no candidate to name, and a wrong top candidate the readback caught.
+
+### Round 2 (`rescue/round2`)
+
+The gaps the join's live run left, each with a test that fails without its fix.
+
+**R1. A repair's recording holds every page the patched flow passes through.** Five repairs failed their
+offline case for two reasons. On a real browser a link's navigation lands after the click returns, and the
+outline read right after it came back empty (the page was between two documents), so the page was never
+kept and the replay stayed at the old address (books/next-page, quotes/tag, hn/new). A rescued run now reads
+that page again, with its address from the browser, once it has settled: after the next step that only
+reads, or right before the next action acts, when that action has found its element on it
+(`trail.TrailMixin._rescued_before_act`). And an outline has no CSS, so a step found by CSS could not be
+replayed (demoqa/text-box, demoqa/modal): the recorded outline marks `[css=<selector>]` on the line of the
+element each of the flow's selectors finds (`FlowDriver.css_refs`, the outline's ref of that element) and a
+click found by CSS is recorded `click css <selector>`; `openajar flow test` reads both. The masking is as
+before: the outline and its marks go through the run's scrubber when the repair is kept. Still not held:
+pages before the failure, other than the page at the failure. A run whose steps before the failure crossed
+to another page (a click that navigated) has no outline of the earlier page, since a run reads outlines only
+once it is rescued; its case replays from the failure page. Open as well: a dismiss of an aria-modal dialog
+that hides the page under it in the outline (consentmanager.net). The page after the fix is now the one the
+run met, read again while the dialog shows, and the fix check's page is dropped when the run's own
+interruption made the press, and unit tests hold each of those, but the live case still finds the page's
+link missing after the press. The row is an expected failure with that reason (`sites.py`, `repair_known`).
+
+**R2. quotes/login** typed a literal into a box the site names "Username Password", which a flow file
+refuses as a password (`flowfiles.secret_problems`): the live flow's fault, not the product's. It takes the
+user name as a shown param; the password was already a hidden one, and the harness now checks that no hidden
+param's value is in a repair's recording or definition.
+
+**R3. Candidates where a name gives nothing.** A locator with no role and name (CSS alone) is matched by the
+kind of element its step acts on, the words its CSS names (weighted by how rare each is on the page) and the
+item an element sits in (`locate.candidates(action=...)`). Of equal candidates the one beside the element the
+run's last input step acted on comes first (`near`), and a field's own clear button is not taken for a renamed
+action. A fix whose action ran and whose readback then failed **ends its run, as before**: the action may
+have published (on a flow an agent saved, every click may), and going back to the stop would run the steps
+before it again (typing, and on such a flow clicks that may publish), on a page the wrong action changed.
+Nothing tells the node that nothing was published, so it does not try. Instead the repairs service lists a
+step's failed and rejected locators (`RepairService.tried_for`) and the next stop at that step marks the
+candidates they find "tried before" and puts them last, so the next run's rescuer takes the next candidate.
+The live rescuer skips them, and the suite runs the broken copy once more after a readback failure while
+tries are left. The layout panel taken for an overlay (pst/category, 136daaf) was run live in round 2
+(docs/BENCH.md).
+
+**R4. A second accept** of an accepted repair answers with its state and the version that accept produced,
+and saves nothing (`RepairService.accepted_already`, the tool and the panel): an agent retrying after a
+timeout needs the same answer. A rejected, failed or merged repair is still refused. The owner can accept
+or reject at the node in person with `openajar flow repair accept | reject`, as `openajar approvals approve`
+decides an approval: the patched version is saved as the owner's.
+
+**R5. `within` stays the single element it resolves to.** The rule is the contract for saved flows, so a
+locator whose anchor matches several elements is still ambiguous at run time, even when one of them holds
+the target (21 headings on books.toscrape.com). The recorder never writes such an anchor (it verifies every
+anchor resolves to one, and a test pins it), and `explain` (browser_find, the brief, flow_probe) now says
+plainly that the anchor is ambiguous and offers a locator that finds the target alone: the anchor by its role
+and name when one of them holds it, else the target with no anchor, alone or by its place. run_rescue's
+refusal of such a locator says the same instead of "matches 0 elements". Live, on books.toscrape.com, the
+words hold but no offer comes: the offer is worked out from the outline, and there no link has exactly that
+name (the heading's link reads "A Light in the ..."); using the driver's own matches for it is open (an xfail
+finding, `test_findings.py`).
+
+**R6. The http-only site.** uitestingplayground.com serves only http, and its https host serves a certificate
+for `*.azurewebsites.net`. The browser tries https first (HTTPS-First), Playwright reports that try's
+failure, and the browser then falls back to the http address. navigate loads an http address once more when
+its first load failed on a certificate error; an https address with a certificate error is never retried.
+The site stays (in round 2's runs it loaded and recorded, then stopped answering the browser for minutes:
+the site's own hosting, recorded as a skip). www.didomi.io is the site's fault too: its pages never reached
+DOMContentLoaded in Camoufox within 45 s in two runs, though a plain request answers at once, so
+www.consentmanager.net (the vendor's own aria-modal dialog, robots.txt disallows only `/wp-admin/`) replaces
+it for the real consent dialog.
+
+**R7. The measure of section 10** is built: `tests/env_eval/rescue.py` (docs/EVALS.md, "The rescue
+measure"), in the free tier and in CI, with its limits in `tests/env_eval/budgets.toml`.
+
+**Run again and D4.** D4 is unchanged on this branch. The owner has since decided that no rescue fix needs a
+person (reuse and acceptance of a proven repair become automatic); that change is made on `rescue/round4`,
+which reworks what follows. The live table now
+separates its cause: "run again" reads `person` when the repair waits for a person's accept, and a second
+pass has the owner accept it at the node and runs the flow again, reported as "after accept".
+

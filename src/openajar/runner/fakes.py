@@ -393,6 +393,22 @@ class FakeDriver:
         self._hook("cover", locator)
         return self.site.cover(self.site, self) if self.site.cover is not None else None
 
+    async def css_lines(self, outline: str, selectors: list[str]) -> dict[str, int]:
+        """The outline's line of the one element each selector finds (FlowDriver.css_lines), by its ref."""
+        self._hook("css_lines", None)
+        lines = outline.splitlines()
+        out: dict[str, int] = {}
+        for css in selectors:
+            try:
+                found = resolve_all(self.root, Locator(css=css))
+            except (ElementNotFound, AmbiguousLocator, ValueError):
+                continue
+            ref = next((r for r, el in (self.refs or {}).items() if len(found) == 1 and el is found[0]), None)
+            at = next((i for i, line in enumerate(lines) if ref is not None and f"[ref={ref}]" in line), None)
+            if at is not None:
+                out[css] = at
+        return out
+
     async def outline(self) -> str:
         self._hook("outline", None)
         if not self.site.refs:

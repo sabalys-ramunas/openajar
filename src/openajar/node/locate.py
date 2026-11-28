@@ -37,6 +37,9 @@ TEXT_CHARS = 120         # a text line's text in a find result
 MAX_NAMES = 8            # names listed when none matched
 MAX_CANDIDATES = 8
 MAX_APART = 3            # ways to tell matches apart
+MAX_ITEM_NODES = 16      # an item of a list (a product card) has at most this many nodes
+LANDMARKS = frozenset({"document", "main", "banner", "navigation", "contentinfo", "complementary", "form",
+                       "region", "search", "dialog", "list", "table", "grid"})  # never an item
 BLOCKING_ROLES = frozenset({"dialog", "alertdialog"})
 # Roles whose text after the colon is what someone typed or picked, never shown (snapshot._INPUT_ROLES).
 INPUT_ROLES = frozenset({"textbox", "searchbox", "combobox", "spinbutton", "slider"})
@@ -240,6 +243,12 @@ def matches_in(outline: Outline, loc: Locator, *, own: bool | None = None, named
     is not exactly one element, OutlineCannotTell for css and attr."""
     _decidable(loc)
     anchor = one_in(outline, loc.within) if loc.within is not None else None
+    return _matches_at(outline, loc, anchor, own=own, named=named, leveled=leveled)
+
+
+def _matches_at(outline: Outline, loc: Locator, anchor: int | None, *, own: bool | None = None, named: bool = True,
+                leveled: bool = True) -> list[int]:
+    """matches_in with the anchor given (an index, or None for the whole page)."""
     scope: Iterable[int] = outline.descendants(anchor) if anchor is not None else range(len(outline.nodes))
     found = [i for i in scope if outline.nodes[i].role == loc.role
              and (not named or name_matches(outline.nodes[i].name, loc))
@@ -328,6 +337,7 @@ class Explanation:
     names: tuple[str, ...] = ()
     apart: tuple[str, ...] = ()
     anchor: Explanation | None = None
+    offer: Locator | None = None  # a locator that finds exactly the one element here (an ambiguous anchor's)
 
     @property
     def found(self) -> bool:
@@ -338,6 +348,8 @@ class Explanation:
         for key in ("refs", "names", "apart"):
             if getattr(self, key):
                 out[key] = list(getattr(self, key))
+        if self.offer is not None:
+            out["offer"] = self.offer.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
         return out
 
 
@@ -363,8 +375,10 @@ def explain(locator: Locator, outline: Outline | str, facts: Facts | None = None
     facts = facts if facts is not None else facts_from_outline(page, locator)
     if facts.anchor is not None and not facts.anchor.found and locator.within is not None:
         inner = explain(locator.within, page, facts.anchor)
-        status = "anchor_ambiguous" if inner.status == "ambiguous" else "anchor_not_found"
-        return Explanation(status, 0, f"the anchor {locator.within.describe()} stops it: {inner.text}", anchor=inner)
+        if inner.status == "ambiguous":
+            return _ambiguous_anchor(locator, page, inner)
+        return Explanation("anchor_not_found", 0, f"the anchor {locator.within.describe()} stops it: {inner.text}",
+                           anchor=inner)
     if locator.names is not None and locator.name is None:
         return Explanation("unknown", 0, f"{locator.describe()} has names per language and none was picked: "
                                          "it needs the account_language param")
@@ -374,6 +388,68 @@ def explain(locator: Locator, outline: Outline | str, facts: Facts | None = None
     if facts.count:
         return _matched(locator, page, facts)
     return _unmatched(locator, page, facts)
+
+
+def _ambiguous_anchor(loc: Locator, page: Outline, inner: Explanation) -> Explanation:
+    """An anchor that matches several elements stops a locator, even when only one of them holds the target:
+    the scope is the single element `within` resolves to, in a run as here (Locator's docstring). Said
+    plainly, with a locator that finds the target alone when the outline shows one (anchor_offer)."""
+    assert loc.within is not None
+    offer = anchor_offer(loc, page)
+    text = (f"the anchor {loc.within.describe()} matches {inner.count} elements, so it is ambiguous: a run needs "
+            "exactly one anchor and never picks the first")
+    if offer is not None and offer.within is not None:
+        text += f"; one of them holds it, so use {offer.describe()}"
+    elif offer is not None:
+        text += f"; use {offer.describe()}, which finds one element with no anchor"
+    return Explanation("anchor_ambiguous", 0, text, anchor=inner, apart=inner.apart, offer=offer)
+
+
+def anchor_offer(loc: Locator, page: Outline) -> Locator | None:
+    """For a locator whose `within` matches several elements of which exactly one holds the target: a locator
+    that resolves to that target alone on this page. Tried in order: the target with no anchor (unique on
+    the page), the anchor by its own role and name, and only then the anchor by its place (nth). None when
+    no single anchor holds it, or the outline cannot tell (css, attr)."""
+    within = loc.within
+    if within is None or within.nth is not None:
+        return None
+    try:
+        _decidable(loc)
+        anchors = matches_in(page, within)
+    except (OutlineCannotTell, AnchorProblem):
+        return None
+    holders = [(a, hits) for a in anchors if (hits := _matches_at(page, loc, a))]
+    if len(anchors) < 2:
+        return None
+    if len(holders) != 1:  # no single anchor holds it here: the target with no anchor, alone or by its place
+        return _unanchored(loc, page)
+    anchor, hits = holders[0]
+    if loc.nth is None and len(hits) != 1:
+        return None
+    target = hits[loc.nth or 0] if (loc.nth or 0) < len(hits) else None
+    node = page.nodes[anchor]
+    options = [loc.model_copy(update={"within": None})]
+    if node.name and node.role:
+        options.append(loc.model_copy(update={"within": Locator(role=node.role, name=node.name)}))
+    options.append(loc.model_copy(update={"within": within.model_copy(update={"nth": anchors.index(anchor)})}))
+    for option in options:
+        try:
+            if target is not None and one_in(page, option) == target:
+                return option
+        except (OutlineCannotTell, AnchorProblem):
+            continue
+    return None
+
+
+def _unanchored(loc: Locator, page: Outline) -> Locator | None:
+    bare = loc.model_copy(update={"within": None, "nth": None})
+    try:
+        hits = matches_in(page, bare)
+    except (OutlineCannotTell, AnchorProblem):
+        return None
+    if len(hits) == 1:
+        return bare
+    return bare.model_copy(update={"nth": 0}) if hits else None
 
 
 def _matched(loc: Locator, page: Outline, facts: Facts) -> Explanation:
@@ -538,23 +614,123 @@ def _score(loc: Locator, page: Outline, n: Node, anchor: int | None, want: str) 
     return score, why
 
 
-def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CANDIDATES,
-               publishing: bool = False) -> list[Candidate]:
+# the roles an action can be meant for, when the locator names none (a css locator): what a click, a typing
+# step or a choice acts on
+ACTION_ROLES = {
+    "click": frozenset({"button", "link", "menuitem", "tab", "checkbox", "radio", "switch", "option"}),
+    "press": frozenset({"button", "link", "textbox", "searchbox", "combobox"}),
+    "type": _FAMILIES[1], "fill": _FAMILIES[1],
+    "select": frozenset({"combobox", "listbox"}), "upload": frozenset({"button"}),
+}
+
+
+def css_words(css: str | None) -> str:
+    """The words a CSS selector names (`#add-to-cart-sauce-labs-backpack` is "add to cart sauce labs
+    backpack"): ids, classes and attribute values, split at dashes, underscores and case changes. Tag names,
+    combinators and pseudo classes are left out."""
+    if not css:
+        return ""
+    parts = re.findall(r"[#.]([\w-]+)|\[[\w-]+\s*[~|^$*]?=\s*[\"']?([^\"'\]]+)", css)
+    words: list[str] = []
+    for ident in (a or b for a, b in parts):
+        ident = re.sub(r"([a-z])([A-Z])", r"\1 \2", ident)
+        words += [w for w in re.split(r"[-_\s]+", ident) if w and not w.isdigit()]
+    return " ".join(w.lower() for w in words)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold()))
+
+
+def _item_words(page: Outline, n: Node, wanted: set[str]) -> tuple[set[str], str | None]:
+    """The CSS's words beside `n` (inside its parent, when that is a small item of the page such as a product
+    card, never a landmark), and the first name or text there that holds any: what a shop's button stands
+    next to."""
+    parent = page.nodes[n.parent] if n.parent is not None else None
+    if parent is None or parent.role in LANDMARKS or len(page.descendants(parent.index)) > MAX_ITEM_NODES:
+        return set(), None
+    words: set[str] = set()
+    first = None
+    for i in page.descendants(parent.index):
+        m = page.nodes[i]
+        if m.index == n.index or page.inside(n.index, m.index):
+            continue
+        have = _words(f"{m.name} {m.text}") & wanted
+        words |= have
+        first = first or (clip(m.name or m.text, 40) if have else None)
+    return words, first
+
+
+def _rarity(page: Outline, words: set[str]) -> dict[str, float]:
+    """Each word's weight: 1 over the square of the number of the page's lines that hold it, so a word every card
+    has ("sauce", "cart") counts for little and the one that names this item ("backpack") for much."""
+    counts = dict.fromkeys(words, 0)
+    for n in page.nodes:
+        for w in _words(f"{n.name} {n.text}") & words:
+            counts[w] += 1
+    return {w: 1.0 / max(1, c) ** 2 for w, c in counts.items()}
+
+
+def _no_role_score(page: Outline, n: Node, action: str | None, words: set[str],
+                   weight: dict[str, float]) -> tuple[float, list[str]]:
+    """For a locator with no role (css or attr alone): the kind of element its step acts on, and how much of
+    what its CSS names (rare words first) the element's name and the item it sits in say."""
+    score, why = 0.0, []
+    kinds = ACTION_ROLES.get(action or "", frozenset())
+    own = _words(n.name) & words
+    if n.role in kinds:
+        score, why = 2.0, [f"a {n.role}, what a {action} acts on"]
+    elif not own:
+        return 0.0, []  # neither what the step acts on nor named like its css
+    total = sum(weight.values())
+    if not total:
+        return score, why
+    beside, first = _item_words(page, n, words)
+    covered = sum(weight[w] for w in own | beside) / total
+    if own:
+        why.append("named like its css")
+    if beside - own and first:
+        why.append(f'beside "{first}", which its css names')
+    return score + 3.0 * covered, why
+
+
+def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CANDIDATES, action: str | None = None,
+               near: int | None = None, publishing: bool = False) -> list[Candidate]:
     """Elements with a ref that the locator may have meant, best first: same role, name
-    similarity, same anchor, nearness in the outline to the anchor. Pure and stable: the same
-    outline gives the same list. An element inside a frame says so in its text. For a step that may
-    publish (`publishing`), an element inside a frame (it may be another site's page) or one that shows
-    nothing (no size, off screen) is never offered: a page could put a Post button there to be picked."""
+    similarity, same anchor, nearness in the outline to the anchor. A locator with no role and name (css or
+    attr alone) is matched by what it does offer: the kind of element `action` (the step's type) acts on, the
+    words its CSS names, text near the element that its CSS names. `near`: the outline index of the element
+    the run's last step acted on, so of equal matches the one beside it comes first (a renamed Search
+    button next to the box the run just typed into). Pure and stable: the same outline gives the same list. An
+    element inside a frame says so in its text. For a step that may publish (`publishing`), an element inside a
+    frame (it may be another site's page) or one that shows nothing (no size, off screen) is never offered: a page
+    could put a Post button there to be picked."""
     page = Outline.parse(outline) if isinstance(outline, str) else outline
     anchor = one_in_quiet(page, locator.within)
     want = _plain_name(locator)
+    words = _words(css_words(locator.css)) if locator.role is None else set()
+    weight = _rarity(page, words) if words else {}
     scored: list[tuple[float, int, list[str]]] = []
     for n in page.nodes:
         if n.ref is None or n.role is None:
             continue
         if publishing and (unseen(n) or page.frame_of(n.index) is not None):
             continue
-        score, why = _score(locator, page, n, anchor, want)
+        if locator.role is None:
+            score, why = _no_role_score(page, n, action, words, weight)
+            if anchor is not None and page.inside(anchor, n.index):
+                score, why = score + 2.0, [*why, "same anchor"]
+        else:
+            score, why = _score(locator, page, n, anchor, want)
+        if near is not None and score >= 2.0 and why and n.index != near:
+            # what a form does next sits after the field it filled: an element before it counts as twice as far
+            gap = n.index - near if n.index > near else 2 * (near - n.index)
+            closeness = 1.5 / (1.0 + gap / 3.0)
+            if closes(n.name) and not closes(want):
+                closeness /= 3  # a field's own clear or close button is not what a renamed action became
+            score += closeness
+            if closeness >= 0.5:
+                why = [*why, "next to the last step's element"]
         if score >= 2.0 and why:
             scored.append((score, n.index, why))
     scored.sort(key=lambda t: (-t[0], t[1]))

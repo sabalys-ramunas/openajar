@@ -54,7 +54,7 @@ CREATE = {"role": "region", "name": "Create post"}
     (L(role="button", name="Post", within={"role": "region", "name": "Composer"}), "anchor_not_found",
      ['the anchor region "Composer" stops it', 'none named "Composer": "Create post"']),
     (L(role="button", name="Like", within={"role": "article"}), "anchor_ambiguous",
-     ["the anchor article stops it", "3 elements match article"]),
+     ["the anchor article matches 3 elements, so it is ambiguous"]),
     (L(role="link", name="Post", within=CREATE), "no_role", ['no link within region "Create post"']),
     (L(role="button", name="Post", within=CREATE), "no_name",
      ['3 buttons within region "Create post", none named "Post"', '"Post as Acme Bakery", "Publish", "Cancel"']),
@@ -74,6 +74,44 @@ def test_each_stage_has_its_explanation(loc: Locator, status: str, words: list[s
     for word in words:
         assert word in expl.text
     assert expl.found is (status == "found")
+
+
+def test_an_anchor_many_match_is_said_to_be_ambiguous_and_a_unique_locator_is_offered() -> None:
+    """The scope is the one element `within` resolves to, in a run as here: an anchor of 21 headings stays
+    ambiguous even when one of them holds the target. The explanation says so and offers what resolves."""
+    page = "- main [ref=m]:\n" + "".join(f'  - heading "Book {i}" [level=3] [ref=h{i}]:\n    - link "Book {i}" [ref=l{i}]\n'
+                                           for i in range(21))
+    loc = L(role="link", name="Book 7", within={"role": "heading"})
+    expl = explain(loc, page)
+    assert expl.status == "anchor_ambiguous" and not expl.found
+    assert "the anchor heading matches 21 elements, so it is ambiguous" in expl.text
+    assert expl.offer is not None and expl.offer.within is None  # the link alone is unique on the page
+    assert explain(expl.offer, page).status == "found" and expl.as_dict()["offer"] == {"role": "link", "name": "Book 7"}
+    assert 'use link "Book 7"' in expl.text
+
+
+def test_the_offer_names_the_holding_anchor_when_the_target_alone_repeats() -> None:
+    page = ("- main [ref=m]:\n" + "".join(f'  - heading "Shelf {i}" [ref=h{i}]:\n    - link "{"Buy" if i == 4 else "Read"}" '
+                                          f"[ref=l{i}]\n" for i in range(6))
+            + '  - link "Buy" [ref=x]\n')
+    expl = explain(L(role="link", name="Buy", within={"role": "heading"}), page)
+    assert expl.offer == L(role="link", name="Buy", within={"role": "heading", "name": "Shelf 4"})
+    unnamed = page.replace('heading "Shelf 4"', "heading")
+    by_place = explain(L(role="link", name="Buy", within={"role": "heading"}), unnamed).offer
+    assert by_place is not None and by_place.within is not None and by_place.within.nth is not None
+    assert explain(by_place, unnamed).status == "found"  # the place is the last resort, and it resolves
+
+
+def test_when_no_single_anchor_holds_it_the_offer_is_the_target_alone_or_by_its_place() -> None:
+    """books.toscrape.com, live: no heading holds a link of exactly that name (the image's link outside it does),
+    so the offer is the target with no anchor, by its place when it repeats."""
+    expl = explain(L(role="button", name="Like", within={"role": "article"}), PAGE)  # three articles hold one each
+    assert expl.status == "anchor_ambiguous" and expl.offer == L(role="button", name="Like", nth=0)
+    assert "use button \"Like\" #0, which finds one element with no anchor" in expl.text
+    page = ("- main [ref=m]:\n" + "".join(f'  - heading "Book {i}" [ref=h{i}]:\n    - link "Book {i}..." [ref=l{i}]\n'
+                                          for i in range(3)) + '  - link "Book 1" [ref=img]\n')
+    alone = explain(L(role="link", name="Book 1", within={"role": "heading"}), page)
+    assert alone.offer == L(role="link", name="Book 1") and explain(alone.offer, page).status == "found"
 
 
 def test_own_leaves_out_matches_in_a_nested_element_of_the_anchors_kind() -> None:
@@ -184,3 +222,58 @@ def test_a_renamed_name_that_keeps_its_stem_ranks_above_a_neighbour_with_none():
                '    - listitem [ref=e7]:\n      - link "Poetry" [ref=e8]')
     top = candidates(Locator(role="link", name="Poems", within=Locator(role="complementary")), outline)[0]
     assert top.ref == "e8" and "starts like" in top.why
+
+
+# ---------------------------------------------------------------- candidates for a css locator, and nearness
+
+# www.saucedemo.com after a run put the backpack in the cart: its button is Remove now, its id remove-...
+SHOP = """\
+- main [ref=e1]:
+  - generic [ref=e9]:
+    - link "Sauce Labs Backpack" [ref=e2]
+    - text: carry.allTheThings() with the sleek, streamlined Sly Pack
+    - button "Remove" [ref=e3]
+  - generic [ref=e10]:
+    - link "Sauce Labs Bike Light" [ref=e4]
+    - button "Add to cart" [ref=e5]
+  - generic [ref=e11]:
+    - link "Sauce Labs Bolt T-Shirt" [ref=e6]
+    - button "Add to cart" [ref=e7]
+  - textbox "Promo code" [ref=e8]
+"""
+
+
+def test_a_css_locator_gets_candidates_by_the_kind_of_element_and_what_its_css_names() -> None:
+    """Live finding (sauce/cart on rescue/join): a step found by CSS alone had no candidate in its brief, so
+    the rescuer had nothing to try. With no role and no name, what the CSS names and what the step acts on
+    still rank the page's elements, with no model."""
+    loc = L(css="#add-to-cart-sauce-labs-backpack")
+    found = candidates(loc, SHOP, action="click")
+    # the button in the item its css names, and that item's own link, whose name is what the css names
+    assert {found[0].ref, found[1].ref} == {"e2", "e3"}, [c.as_dict() for c in found]
+    assert 'beside "Sauce Labs Backpack", which its css names' in next(c.why for c in found if c.ref == "e3")
+    assert {"e5", "e7"} <= {c.ref for c in found}  # named like its css: add to cart, on other items
+    assert "e8" not in [c.ref for c in candidates(loc, SHOP, action="click")]  # a click is not meant for a box
+    assert [c.ref for c in candidates(L(css="#promo"), SHOP, action="type")] == ["e8"]
+    assert candidates(loc, SHOP) == candidates(loc, SHOP)  # pure and stable
+
+
+# practicesoftwaretesting.com: the search button renamed from "Find" to "Search", no word shared
+SEARCH = """\
+- banner [ref=e1]:
+  - button "Sign in" [ref=e2]
+  - button "Language" [ref=e3]
+- main [ref=e4]:
+  - textbox "Search" [ref=e5]
+  - button "X" [ref=e6]
+  - button "Search" [ref=e7]
+  - button "Filters" [ref=e8]
+"""
+
+
+def test_of_equal_candidates_the_one_beside_the_last_steps_element_comes_first() -> None:
+    loc = L(role="button", name="Find")
+    plain = [c.ref for c in candidates(loc, SEARCH)]
+    assert plain[0] == "e2"  # page order alone: the first button of the page
+    near = candidates(loc, SEARCH, near=Outline.parse(SEARCH).by_ref("e5").index)  # the box it typed into
+    assert near[0].ref == "e7" and "next to the last step's element" in near[0].why  # not the box's own X

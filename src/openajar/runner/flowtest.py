@@ -9,7 +9,11 @@ recorded page, and a changed locator fails here as it would on the site:
 
 - a navigate shows the next state loaded at that URL (else the latest one before it);
 - a click or a press shows the next state recorded `after` that action, before the next page load,
-  or, for a link with no such state, loads the link's URL; any other action stays on the page;
+  or, for a link with no such state, loads the link's URL; any other action stays on the page. A click
+  is named by the element's role and name (`click button "Post"`), or by the CSS a flow's step found it
+  with (`click css #close`);
+- an element marked `[css=<selector>]` in an outline is what a flow's CSS locator finds on that page
+  (`]` written `%5D`, `%` written `%25`), so a step that finds its element by CSS works on a replay;
 - typing goes into the page as on the dev web, so a value readback reads what the flow typed;
 - an element marked `[modal]` (a cookie banner, a dialog) covers the rest of its page: an action on an
   element outside it fails as a lane's does on a covered element (element_not_found), so a flow's
@@ -64,6 +68,7 @@ FORMAT: Literal[1] = 1
 OWNER = Principal(kind="human", id="owner", owner="owner")  # the test saves the flow as the owner would
 # outline attributes that are an ARIA state of the element (`[pressed]` is aria-pressed="true")
 STATES = frozenset({"pressed", "checked", "expanded", "selected", "disabled", "required", "busy", "invalid"})
+LIVE_STATES = frozenset({"disabled", "checked"})  # a lane reads these as attributes too: `checked`, `disabled`
 DROPPED = frozenset({"ref", "cursor", "box", "active"})  # where the element sits, not what it is
 VALUE_ROLES = frozenset({"textbox", "searchbox", "combobox", "spinbutton"})  # `: text` after these is the value
 # roles whose accessible name is their own text: a link's words are on the page, and in its parent's text
@@ -164,16 +169,22 @@ def _unquote(text: str) -> str:
     return text
 
 
+def _css_of(flags: tuple[str, ...]) -> tuple[str, ...]:
+    """The selectors a recording marked on an element (`[css=#output #name]`, `]` and `%` escaped): a flow's
+    CSS locator finds it in the replay as it did on the page (runner.trail.mark_css)."""
+    return tuple(f[4:].replace("%5D", "]").replace("%25", "%") for f in flags if f.startswith("css="))
+
+
 def _attrs(flags: tuple[str, ...]) -> dict[str, str]:
     out: dict[str, str] = {}
     for flag in flags:
         key, sep, value = flag.partition("=")
-        if key in DROPPED:
+        if key in DROPPED or key == "css":
             continue
         if key in STATES:
             out[f"aria-{key}"] = value if sep else "true"
-            if key == "disabled":
-                out["disabled"] = value if sep else "true"
+            if key in LIVE_STATES:  # what a lane reads as the element's live property (FlowDriver.read_state)
+                out[key] = value if sep else "true"
         else:
             out[key] = value if sep else "true"
     return out
@@ -201,7 +212,7 @@ def parse_outline(text: str, title: str = "") -> El:
             continue
         _start, end = line.attrs_span or (len(raw), len(raw))
         tail = raw[end:].strip()
-        el = El(line.role, line.name or "", attrs=_attrs(line.attrs))
+        el = El(line.role, line.name or "", attrs=_attrs(line.attrs), css=_css_of(line.attrs))
         if tail.startswith(":") and tail != ":":
             words = _unquote(tail[1:])
             if line.role in VALUE_ROLES:
@@ -304,6 +315,10 @@ class ReplayDriver(FakeDriver):
         what = describe(element)
         self._note_published(what)
         index = self._forward(f"click {what}")
+        for css in element.css if index is None else ():  # a step that found it by css: `click css #close`
+            index = self._forward(f"click css {css}")
+            if index is not None:
+                break
         if index is not None:
             self._show(index, self.recording.pages[index].url)
         elif element.attrs.get("href"):

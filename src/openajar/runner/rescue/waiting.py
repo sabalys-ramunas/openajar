@@ -204,16 +204,41 @@ class RescueMixin:
             return Outcome("rescue")
         mode = self.rescue_mode(run)
         expires = now + timedelta(seconds=self.rescue_timeout_s)
+        needed = self._tried_last(run, info)
         state.update({"mode": mode, "path": path, "expires_at": expires.isoformat(), "tries_left": MAX_TRIES,
                       "error": error, "status": str(fallback.status or RunStatus.FAILED), "refused": [],
-                      "needed": info.get("needed") or {}, "pending": None})
-        state["history"] = [*(state.get("history") or []), {"n": n, "path": path, "brief": info.get("needed") or {},
+                      "needed": needed, "pending": None})
+        state["history"] = [*(state.get("history") or []), {"n": n, "path": path, "brief": needed,
                                                             "at": now.isoformat()}]
         state["recording"] = self._start_recording(run)
         run.rescue, run.status, run.error, run.parked_at = state, RunStatus.WAITING_RESCUE, error, now
         run.proof = fallback.proof if fallback.proof is not None else run.proof
         self._pace_release(run)  # a waiting run holds no pace row; it claims one when it goes on
         return Outcome("rescue")
+
+    def _tried_last(self, run: Run, info: dict[str, Any]) -> dict[str, Any]:
+        """The brief, with each candidate an earlier fix of this step already tried and that did not hold (its
+        run's readback failed, or a person rejected it: RepairService.tried_for) marked as such and put last.
+        A run never goes back after a fix's action ran, since it may have published and the steps before it
+        would act again: the next run's rescuer gets the remaining candidates first instead."""
+        needed = dict(info.get("needed") or {})
+        cands = list(needed.get("candidates") or [])
+        outline = (info.get("pages") or {}).get("failure") or ""
+        tried = getattr(self._service("repairs"), "tried_for", None)
+        if not cands or not outline or tried is None:
+            return needed
+        try:
+            found = tried(run.flow_id or "", run.flow_version or "", static_path(info["path"]))
+        except Exception:
+            log.exception("run %s: the repairs that did not hold could not be read", run.id)
+            return needed
+        refs = tried_refs(outline, found, {**(run.params or {}), "vars": {}})
+        if not refs:
+            return needed
+        fresh = [c for c in cands if c.get("ref") not in refs]
+        stale = [{**c, "why": f"tried before: repair {refs[c['ref']]} did not hold"} for c in cands if c.get("ref") in refs]
+        needed["candidates"] = fresh + stale
+        return needed
 
     def _reuse(self, run: Run, state: dict[str, Any], info: dict[str, Any], now: datetime) -> bool:
         """A proven repair for this version, step and failure (package 4's provider): applied with no wait."""
@@ -510,16 +535,24 @@ class RescueMixin:
         private = self.store.step_states(run.id)
         stops = [h for h in state.get("history") or [] if h.get("n")]
         pages: list[dict[str, Any]] = []
-        for h in stops:  # the page at each failure, then the page when its fix was accepted (flowtest.RecordedPage)
+        from openajar.runner.trail import fixed_page, rescued_pages
+
+        met = fixed_page(private)  # the page as the run met it after its last fix: what that fix left
+        for h in stops:  # the page at each failure, then the page after its fix (flowtest.RecordedPage)
             url = (h.get("brief") or {}).get("url") or "about:blank"
             fix = h.get("fix") or {}
-            for which, after in (("failure", None), ("fix", f"the fix: {fix.get('kind', 'none')}")):
+            for which, after in (("failure", None), ("fix", fix_after(fix))):
                 outline = (private.get(page_key(h["n"], which)) or {}).get("outline")
+                page_url = url
+                if which == "fix" and h is stops[-1] and met is not None:
+                    outline, page_url = met["outline"], met.get("url") or url
                 if outline:
-                    pages.append({"url": url, "outline": outline, **({"after": after} if after else {})})
-        from openajar.runner.trail import rescued_pages
+                    pages.append({"url": page_url, "outline": outline, **({"after": after} if after else {})})
 
-        pages += rescued_pages(private)  # what the run saw after its fixes, so the repair's test case can pass
+        later = rescued_pages(private)  # what the run saw after its fixes, so the repair's test case can pass
+        if pages and later and pages[-1].get("after") and pages[-1].get("after") == later[0].get("after"):
+            pages.pop()  # the run's own interruption made the dismiss's press: its page is the one after it
+        pages += later
         first: dict[str, Any] = next((h.get("brief") for h in stops if h.get("brief")), {}) or {}
         last_fix: dict[str, Any] = next((h["fix"] for h in reversed(stops) if h.get("fix")), {})
         by = {"kind": "reuse" if last_fix.get("kind") == "reuse" else str(state.get("mode") or "caller"),
@@ -528,3 +561,40 @@ class RescueMixin:
         if state.get("approved"):  # what a person said yes to at the fix, for the repair to keep
             by["approved"] = state["approved"]
         self._background_call(lambda: hook(run, run.patch, run.status, first, pages, by=by))
+
+
+def tried_refs(outline: str, tried: list[dict[str, Any]], scope: dict[str, Any]) -> dict[str, str]:
+    """{ref: repair id} for the outline's elements a tried locator finds (rendered with the run's params)."""
+    from openajar.core.locator import Locator
+    from openajar.node.locate import AnchorProblem, Outline, OutlineCannotTell, matches_in
+
+    page = Outline.parse(outline)
+    out: dict[str, str] = {}
+    for t in tried:
+        try:
+            loc = Locator.model_validate(t.get("locator")).render(scope)
+            hits = matches_in(page, loc)
+        except (ValueError, AnchorProblem, OutlineCannotTell):  # a locator the outline cannot place says nothing
+            continue
+        for i in hits[:3]:
+            ref = page.nodes[i].ref
+            if ref:
+                out.setdefault(ref, str(t.get("id")))
+    return out
+
+
+def fix_after(fix: dict[str, Any]) -> str:
+    """What the recording says led to the page after a fix. A dismiss's press is named as the replay names the
+    click its interruption makes (`click button "Reject all"`), so a replay that meets the same dialog goes on to
+    that page (a modal dialog hides the page under it from the outline); any other fix is only a note."""
+    kind = str(fix.get("kind") or "none")
+    if kind == "dismiss":
+        for op in reversed(fix.get("ops") or []):
+            steps = (op.get("interruption") or {}).get("steps") or [] if op.get("op") == "add_interruption" else []
+            loc = next((s.get("locator") for s in steps if s.get("type") == "click" and s.get("locator")), None)
+            if loc and loc.get("role"):
+                return f'click {loc["role"]} "{loc["name"]}"' if loc.get("name") else f'click {loc["role"]}'
+            if loc and loc.get("css"):
+                return f"click css {loc['css']}"
+    return f"the fix: {kind}"
+

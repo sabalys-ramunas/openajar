@@ -81,6 +81,9 @@ def routes(runtime: Any) -> list[Route]:
     @handle
     async def accept_repair(request: Request) -> Response:
         by, person = _decider(request)
+        again = svc().accepted_already(request.path_params["id"])
+        if again is not None:  # a retry, or a repair the node accepted on its own: the same answer, no save
+            return JSONResponse(again)
         plan, defn = svc().plan_accept(request.path_params["id"])
         fv = None
         if defn is not None:

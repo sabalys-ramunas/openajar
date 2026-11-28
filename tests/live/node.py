@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib.util
+import json
 import os
 import secrets
 import shutil
@@ -168,6 +169,9 @@ class LiveNode:
         """The owner, present, approves one approval (`openajar approvals approve`)."""
         return await asyncio.to_thread(approve_in, self.home, approval_id)
 
+    async def accept(self, repair_id: str) -> dict[str, Any] | None:
+        return await asyncio.to_thread(accept_in, self.home, repair_id)
+
     def tail(self, n: int = 3000) -> str:
         path = self.home / "daemon.out"
         return path.read_text(errors="replace")[-n:] if path.exists() else ""
@@ -176,8 +180,22 @@ class LiveNode:
         from live.stages import Target
 
         return Target(url=self.url, token=self.agent_token, approve=self.approve, lane_of=lambda s: s.lane,
+                      accept=self.accept,
                       cli_env={"OPENAJAR_HOME": str(self.home), "OPENAJAR_TOKEN": self.agent_token,
                                "OPENAJAR_URL": f"http://127.0.0.1:{self.port}"})
+
+
+def accept_in(home: Path, repair_id: str) -> dict[str, Any] | None:
+    """The owner, present at the node, accepts a repair in person (`openajar flows repair accept`)."""
+    out = subprocess.run([sys.executable, "-m", "openajar.cli", "flow", "repair", "accept", repair_id, "--json"],
+                         env={**os.environ, "OPENAJAR_HOME": str(home)}, capture_output=True, text=True,
+                         timeout=120, check=False)
+    if out.returncode != 0:
+        return {"error": (out.stderr or out.stdout)[-300:]}
+    try:
+        return json.loads(out.stdout)
+    except ValueError:
+        return {"error": out.stdout[-300:]}
 
 
 def approve_in(home: Path, approval_id: str) -> bool:
