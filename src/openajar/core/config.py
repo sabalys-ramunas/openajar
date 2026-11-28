@@ -58,6 +58,9 @@ class NodeConfig(BaseModel):
     queue_timeout: float = 60.0      # a call waits this long in a lane's queue before it fails with busy
     claim_max_seconds: int = 900     # while others wait, a lane claim is not renewed past this
     self_check: bool = True
+    # Every account lane leaves through a proxy of its own (docs/design/many-accounts.md): a lane with none,
+    # or one on another account's exit, does not start (openajar.node.lanes.own_exit).
+    own_proxy_per_account: bool = False
     control_idle_seconds: int = 600  # a human's control returns to agents after this idle time
     memory_floor_mb: int = 800       # no new lane warms below this much available memory
     disk_floor_bytes: int = 2 * 1024**3  # no lane warms with less free disk under its profile

@@ -119,6 +119,7 @@ from openajar.node.camoufox.pin import (
 from openajar.node.camoufox.prefs import (
     CACHE_PREFS,
     LINUX_HOST_PREFS,
+    OWN_EXIT_PREFS,
     PRIVATE_NET_PAC,
     STEADY_CHROME_PREFS,
     WEBRTC_PROXY_PREFS,
@@ -293,7 +294,7 @@ class CamoufoxEngine:
 
 
     def _network_guard_prefs(self, *, proxied: bool, pac_dir: Path) -> dict[str, Any]:
-        webrtc = dict(WEBRTC_PROXY_PREFS) if proxied else {}
+        webrtc = {**WEBRTC_PROXY_PREFS, **OWN_EXIT_PREFS} if proxied else {}
         if getattr(self, "allow_private_network", False):
             return webrtc
         prefs: dict[str, Any] = {

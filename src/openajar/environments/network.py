@@ -29,6 +29,7 @@ import shlex
 from typing import Literal
 
 from openajar.core.errors import OpenajarError
+from openajar.node.camoufox.prefs import PROXIED_QUIET_PREFS  # the quiet prefs live beside the account lanes'
 
 NetworkLevel = Literal["full", "limited", "none"]
 LEVELS: tuple[str, ...] = ("full", "limited", "none")   # widest first
@@ -295,23 +296,3 @@ def vm_browser_prefs(level: str, *, proxied: bool = False) -> dict[str, object]:
     return prefs
 
 
-# A proxied browser makes no request of its own, beside the pages': each of these would either leave without
-# the proxy or show the exit as a browser whose background traffic no person's browsing makes. Camoufox's build
-# sets most of them as its defaults (camoufox.cfg); as prefs of the launch they hold whatever a build ships.
-# Not in its defaults, and Firefox's own are the risky way: failover_direct (true) and the DoH mode.
-PROXIED_QUIET_PREFS: dict[str, object] = {
-    # a proxy that fails is never skipped for a direct connection from the machine's datacenter address
-    "network.proxy.failover_direct": False,
-    # the connectivity and captive portal checks (detectportal.firefox.com on a timer): a failed one marks
-    # the browser offline or behind a portal, and they run whatever the page does
-    "network.connectivity-service.enabled": False, "network.captive-portal-service.enabled": False,
-    # DNS over HTTPS off by choice (5): names are the proxy's to look up, never a resolver of the browser's
-    "network.trr.mode": 5,
-    # telemetry, health reports, studies (Normandy) and the region lookup: uploads and polls to Mozilla
-    "toolkit.telemetry.enabled": False, "datareporting.healthreport.uploadEnabled": False,
-    "datareporting.policy.dataSubmissionEnabled": False, "app.normandy.enabled": False,
-    "app.shield.optoutstudies.enabled": False, "browser.region.update.enabled": False,
-    "browser.region.network.url": "",
-    # Safe Browsing: its lists are polled from Google every half hour while it is on
-    "browser.safebrowsing.malware.enabled": False, "browser.safebrowsing.phishing.enabled": False,
-}
