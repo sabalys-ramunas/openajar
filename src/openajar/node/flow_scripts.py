@@ -202,7 +202,8 @@ _STABLE_ATTRS_JS = """
 
 
 # What is on top at the failed target's centre (or at the page's centre when the target is not there): the
-# outermost positioned layer above that point which does not hold the target, at least 5% of the view, with
+# outermost positioned layer above that point which does not hold the target, at least 5% of the view (with
+# no target: fixed, raised by z-index and a quarter of the view, so a layout panel is never named), with
 # the close-like elements inside it (own text, aria-label or title matching `words`, any tag: a page's
 # "Close" is often a paragraph). Each as a CSS path the page itself checked unique. None when nothing
 # positioned covers the point. Read only; for the rescue brief (openajar.node.locate.cover_blocker).
@@ -226,14 +227,14 @@ COVER_JS = """
   let hit = document.elementFromPoint(x, y);
   while (hit && hit.shadowRoot) { const d = hit.shadowRoot.elementFromPoint(x, y); if (!d || d === hit) break; hit = d; }
   if (!hit || (target && holds(target, hit))) return null;
+  // with the target on the page, anything positioned that sits over it; with no target, only what floats
+  // over the whole page (fixed, raised, a quarter of the view), never a layout panel at the centre
+  const floats = (s, r) => target ? ['fixed', 'absolute', 'sticky'].includes(s.position) && r.width * r.height >= 0.05 * vw * vh
+    : s.position === 'fixed' && (parseInt(s.zIndex, 10) || 0) > 0 && r.width * r.height >= 0.25 * vw * vh;
   let layer = null;
   for (let n = hit; n && n !== document.body && n !== document.documentElement; n = up(n)) {
     if (target && holds(n, target)) break;
-    const s = getComputedStyle(n);
-    if (['fixed', 'absolute', 'sticky'].includes(s.position)) {
-      const r = n.getBoundingClientRect();
-      if (r.width * r.height >= 0.05 * vw * vh) layer = n;
-    }
+    if (floats(getComputedStyle(n), n.getBoundingClientRect())) layer = n;
   }
   if (!layer) return null;
   const unique = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } };
