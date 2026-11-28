@@ -96,6 +96,8 @@ def skip_reason(task: AgentTask, args: argparse.Namespace, cfg: dict[str, Any]) 
 
         reason = reachable(site(task.public).base)
         return f"{site(task.public).base} is down: {reason}" if reason else None
+    if task.node == "env" and args.no_env:
+        return "the environment tasks run the local node's docker provider, and this run has no Docker (--no-env)"
     if task.node == "env":
         from env_eval.tasks import all_tasks
 
@@ -388,7 +390,12 @@ def free_port() -> int:
 
 async def lane_worker(args: argparse.Namespace, queue: asyncio.Queue, results: list[dict[str, Any]], out: Path,
                       n: int) -> None:
-    from env_eval.lanenode import LaneNode
+    from env_eval.lanenode import LaneNode, RemoteLaneNode
+
+    def new_node() -> LaneNode:
+        if args.remote:   # a VM of its own per worker (an openajar environment), no Docker here
+            return RemoteLaneNode(args.remote[n - 1])
+        return LaneNode(name=f"openajar-agenttasks-{n}-{int(time.time())}")
 
     node = None
     try:
@@ -402,7 +409,7 @@ async def lane_worker(args: argparse.Namespace, queue: asyncio.Queue, results: l
             print(f"  [{n}] {model}: {task.id} ...", flush=True)
             for attempt in (1, 2):   # a harness failure (the machine, Docker) is retried once on a new lane node
                 if node is None:
-                    node = LaneNode(name=f"openajar-agenttasks-{n}-{int(time.time())}")
+                    node = new_node()
                     await asyncio.to_thread(node.__enter__)
                 try:
                     async with McpProxy(node.mcp_url, free_port(), Recorder()) as proxy:
@@ -482,7 +489,7 @@ async def run_round(args: argparse.Namespace, lane_items: list[tuple], env_items
     for item in lane_items:
         queue.put_nowait(item)
     workers = [asyncio.create_task(lane_worker(args, queue, results, out, n + 1))
-               for n in range(min(args.parallel, len(lane_items)))]
+               for n in range(min(len(args.remote) if args.remote else args.parallel, len(lane_items)))]
     for _ in workers:
         queue.put_nowait(None)
 
@@ -547,6 +554,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--host-shell", action="store_true")
     p.add_argument("--env-port", type=int, default=7487)
     p.add_argument("--out", type=Path)
+    p.add_argument("--remote", action="append", default=[],
+                   help="a lane node on a Linux VM with Camoufox, instead of Docker: ssh-host,mcp-url,hooks-url "
+                        "(once per worker)")
+    p.add_argument("--no-env", action="store_true", help="skip the environment tasks (they need Docker here)")
     p.add_argument("--resume", action="store_true", help="keep --out's results.json and run only what it lacks")
     p.add_argument("--failures", type=Path, help="report: write each failure's transcript moments here")
     return p.parse_args(argv)
@@ -588,7 +599,8 @@ def main(argv: list[str]) -> int:
             args.failures.write_text(json.dumps(entries, indent=1))
             print(f"{len(entries)} failures or runs with wrong turns: {args.failures}")
         return 0
-    est, lines = plan_budget([t for t in tasks if t.node != "owner"], args.models, args.budget_usd)
+    will_run = [t for t in tasks if t.node != "owner" and not (t.node == "env" and args.no_env)]
+    est, lines = plan_budget(will_run, args.models, args.budget_usd)
     cheap = sum(v for m, v in est.items() if m != "claude-opus-5-5")
     print("agent tasks: the estimate before any spend (priced high: a long session at list prices)", flush=True)
     print("\n".join(lines))

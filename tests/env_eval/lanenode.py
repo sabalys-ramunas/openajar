@@ -32,6 +32,8 @@ REPO = Path(__file__).resolve().parents[2]
 IMAGE = os.environ.get("OPENAJAR_TASKS_IMAGE", "agentos-env:latest")
 CACHE = "/opt/agentos-browser/cache"     # where the image's browser.sh fetched Camoufox's browser
 VENV_VOLUME = "openajar-agenttasks-venv"
+STOP_INNER = ("test -f /run/lanenode-inner.pid && kill $(cat /run/lanenode-inner.pid) 2>/dev/null; "
+              "fuser -k 7600/tcp 7601/tcp >/dev/null 2>&1; sleep 2")   # and whatever still holds its ports
 
 
 class LaneNodeFailed(RuntimeError):
@@ -195,6 +197,88 @@ class LaneNode:
         if answer and not deny:
             args += ["--answer", answer]
         return self.cli(*args).get("rc") == 0
+
+
+class RemoteLaneNode(LaneNode):
+    """The same lane node on a Linux machine that has Camoufox and Xvfb (an openajar environment's VM), with no
+    Docker: the checkout is streamed over ssh, lanenode_inner.py runs there as root, and its two ports are
+    reached through links the caller already has (environment_port gives http://127.0.0.1:<p>/ for a VM port,
+    since the VM's ssh forwards nothing). `spec` is `ssh-host,mcp-url,hooks-url`."""
+
+    def __init__(self, spec: str, *, keep: bool = False) -> None:
+        host, mcp, hooks = (part.strip() for part in spec.split(","))
+        super().__init__(name=host, keep=keep)
+        self.host, self._mcp, self._hooks = host, mcp.rstrip("/"), hooks.rstrip("/")
+
+    @property
+    def mcp_url(self) -> str:
+        return self._mcp
+
+    def _ssh(self, cmd: str, *, input_bytes: bytes | None = None, timeout: float = 900) -> str:
+        done = subprocess.run(["ssh", "-o", "ConnectTimeout=30", *([] if input_bytes else ["-n"]), self.host, cmd],
+                              input=input_bytes,
+                              capture_output=True, timeout=timeout, check=False)
+        if done.returncode != 0:
+            raise LaneNodeFailed(f"ssh {self.host} {cmd[:60]}: {done.stderr.decode(errors='replace')[-800:]}")
+        return done.stdout.decode(errors="replace")
+
+    def __enter__(self) -> Self:
+        files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=REPO, capture_output=True,
+                               check=True).stdout
+        tar = subprocess.run(["tar", "--null", "-T", "-", "-czf", "-"], cwd=REPO, input=files, capture_output=True,
+                             check=True, env={**os.environ, "COPYFILE_DISABLE": "1"}).stdout
+        self._ssh("mkdir -p /work/openajar && tar -xzf - -C /work/openajar 2>/dev/null; true", input_bytes=tar)
+        env = f"XDG_CACHE_HOME={CACHE} UV_LINK_MODE=copy"
+        self._ssh(f"cd /work/openajar && {env} uv sync --frozen --extra node --quiet", timeout=1200)
+        self._ssh("umask 077 && cat > /run/hooks.token", input_bytes=self.token.encode())
+        # by its pid file: a pattern would match this ssh command's own shell, which holds the same path
+        self._ssh(f"{STOP_INNER}; true", timeout=60)
+        # this host's ssh keeps the session while anything it started lives: let the local ssh go after a while
+        # (the remote process is in its own session, setsid, and outlives it)
+        starter = subprocess.Popen(["ssh", "-n", "-o", "ConnectTimeout=30", self.host,
+                                    (f"cd /work/openajar && {env} setsid nohup .venv/bin/python "
+                                    "tests/env_eval/lanenode_inner.py --token-file /run/hooks.token > /work/inner.log "
+                                    "2>&1 < /dev/null & echo $! > /run/lanenode-inner.pid")],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(15)
+        starter.terminate()
+        self._wait_hooks()
+        return self
+
+    def _wait_hooks(self, timeout: float = 120) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with contextlib.suppress(OSError, LaneNodeFailed):
+                self.hook("GET", "/files")
+                return
+            time.sleep(1)
+        raise LaneNodeFailed(f"the lane node's hooks did not answer: {self.inner_log()}")
+
+    def __exit__(self, *exc: object) -> None:
+        with contextlib.suppress(Exception):
+            self.stop_task()
+        if not self.keep:
+            with contextlib.suppress(Exception):
+                self._ssh(f"{STOP_INNER}; true", timeout=60)
+
+    def inner_log(self) -> str:
+        with contextlib.suppress(Exception):
+            return self._ssh("tail -60 /work/inner.log", timeout=60)
+        return ""
+
+    def hook(self, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 300) -> dict[str, Any]:
+        data = json.dumps(body).encode() if body is not None else (b"{}" if method == "POST" else None)
+        req = urllib.request.Request(f"{self._hooks}{path}", data=data, method=method,
+                                     headers={"authorization": f"Bearer {self.token}",
+                                              "content-type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            raise LaneNodeFailed(f"{path}: {e.code} {e.read().decode(errors='replace')[-1500:]}; "
+                                 f"inner log: {self.inner_log()[-2500:]}") from e
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            raise OSError(f"{path}: {e}") from e
 
 
 def main() -> int:

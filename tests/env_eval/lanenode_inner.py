@@ -162,7 +162,8 @@ class Node:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(self.proc.pid, signal.SIGKILL)
         self.proc = None
-        await asyncio.to_thread(subprocess.run, ["pkill", "-9", "-f", "camoufox"], check=False, capture_output=True)
+        # only this node's browsers (their profiles are under ROOT): on a VM the environment's own browser stays
+        await asyncio.to_thread(subprocess.run, ["pkill", "-9", "-f", f"{ROOT}/"], check=False, capture_output=True)
         if wipe and self.home is not None:
             shutil.rmtree(self.home, ignore_errors=True)
             self.home = None
