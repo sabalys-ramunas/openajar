@@ -42,9 +42,11 @@ class Agent:
             return {"text": text}
 
     async def run(self, panel: Any, caption: str, **kw: Any) -> dict[str, Any]:
-        """flow_run, with a person's yes through the panel when the run asks for one before it starts."""
+        """flow_run, with the owner's yes through the panel when the run's own start asks for one (the node's
+        policy for an agent's commit after it read a page: never a rescue's)."""
         out = await self.call("flow_run", name=FLOW, params={"caption": caption}, wait_seconds=20, **kw)
-        if out.get("status") == "waiting_approval" and not out.get("rescue"):
+        assert not (out.get("status") == "waiting_approval" and out.get("rescue")), out  # a rescue never waits
+        if out.get("status") == "waiting_approval":
             await panel.approve(out["approval_id"])
             out = await self.wait(out["id"])
         return out
@@ -72,6 +74,7 @@ class Panel:
     def __init__(self, http: Any):
         self.http = http
         self.csrf: dict[str, str] = {}
+        self.approved: list[dict[str, Any]] = []  # every approval the owner gave: a run's own start, never a rescue
 
     async def sign_in(self, link: str) -> None:
         code = parse_qs(urlsplit(link).fragment)["code"][0]
@@ -79,6 +82,8 @@ class Panel:
         self.csrf = {"X-Agentos-CSRF": (await self.http.get("/api/status")).json()["csrf"]}
 
     async def approve(self, approval_id: str) -> None:
+        card = next((a for a in await self.pending() if a.get("id") == approval_id), {})
+        self.approved.append(card)
         got = await self.http.post(f"/api/approvals/{approval_id}/approve", json={}, headers=self.csrf)
         assert got.status_code == 200, got.text
 
@@ -106,6 +111,10 @@ async def node_agent_panel():
         panel = Panel(panel_http)
         await panel.sign_in(node.panel_link)
         yield node, Agent(client), panel
+        # no approval step comes from a rescue: what the owner approved is a run's own start (the node's policy for
+        # an agent's commit after it read a page), never a fix's card
+        assert not [a for a in panel.approved if "run_rescue" in json.dumps(a) or "rescue" in str(a.get("tool"))], \
+            panel.approved
 
 
 def site(node: Any) -> Any:
