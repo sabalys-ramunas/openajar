@@ -442,7 +442,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
                         plain: bool = False) -> dict[str, Any]:
         """One step. In a flow with interruptions, a step about to fail because something stands in the
         way gets past it first (runner.interruptions); `plain` is that one attempt."""
-        if state.flow.interruptions and not plain:
+        if getattr(state.flow, "interruptions", None) and not plain:
             return await self._interruptible(step, path, state, control)
         d = state.driver
         t = step.type
@@ -510,7 +510,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
     async def _readback_step(self, step: Any, path: str, state: ExecState) -> dict[str, Any]:
         """A readback step on its own: it fails when what it reads is not so."""
         d = state.driver
-        locs = self._locs(step, state) if step.alternates else []
+        locs = self._locs(step, state) if getattr(step, "alternates", None) else []
         matched = await self._present(locs, state) if locs else 0
         if matched:  # the readback reads the element that is there
             step = step.model_copy(update={"locator": locators_of(step)[matched]})
