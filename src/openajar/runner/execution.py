@@ -37,7 +37,9 @@ from openajar.runner.proof import ResolvedCheck
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.steps import (
     ACTION_TYPES,
+    iter_steps,
     may_publish,
+    static_path,
 )
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, Scrubber, clip
@@ -205,6 +207,11 @@ class ExecState:
     # runner.interruptions: the name of the interruption whose steps run now, and how many this run handled
     interrupting: str | None = None
     interruptions_run: int | None = None  # None: not counted from the journal yet
+    # the flow's commit acted (rescue.stop: a run past it is never rescued): a step with writes: true, the
+    # connector's commit step, or any step after one of those in the run's order (commit_side)
+    committed: bool = False
+    _order: dict[str, int] | None = field(default=None, repr=False)
+    _first_commit: int | None = field(default=None, repr=False)
 
     @property
     def meta(self) -> dict[str, Any]:
@@ -220,6 +227,29 @@ class ExecState:
         saved = {k: _texts(v) for k, v in self.scope["vars"].items()} if self.flow.connector is not None else {}
         reads = Scrubber({k: v for k, v in saved.items() if v})
         return {**failure, **{k: reads(failure[k]) for k in TOLD if failure.get(k) is not None}} if reads else failure
+
+    def commit_side(self, step: Any, path: str) -> bool:
+        """Is this step the flow's commit, or after it? A step with writes: true, the connector's commit step,
+        and every step after the first of those in the order a run takes them (iter_steps). An interruption's
+        step ('7.int0.0') sits right before the step that met it; a for_each's iteration ('6.each2.1') at its
+        body's step."""
+        if step.type in ACTION_TYPES and (getattr(step, "writes", False) or (
+                self.commit_label and getattr(step, "label", None) == self.commit_label)):
+            return True
+        if self._order is None:
+            self._order = {}
+            for i, (p, s) in enumerate(iter_steps(self.flow.steps)):
+                self._order[p] = i
+                if self._first_commit is None and s.type in ACTION_TYPES and (getattr(s, "writes", False) or (
+                        self.commit_label and getattr(s, "label", None) == self.commit_label)):
+                    self._first_commit = i
+        if self._first_commit is None:
+            return False
+        met = _INT_RE.sub("", path)
+        at = self._order.get(static_path(met))
+        if at is None:
+            return False
+        return at > self._first_commit  # an interruption met at the commit step itself is before it
 
     def publishes(self, step: Any) -> bool:
         """An input step that may publish; a connector's commit step always does."""
@@ -270,6 +300,7 @@ async def guarded(coro: Any, phase: str, locator: Locator | None = None) -> Any:
         raise f from e
 
 
+_INT_RE = re.compile(r"\.int\d+\.\d+$")  # an interruption's step, as runner.interruptions names it
 _MATCH_PARAM = re.compile(r"\$\{([a-z][a-z0-9_]{0,40})\}")
 
 

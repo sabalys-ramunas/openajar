@@ -5,8 +5,13 @@ A step failure is rescuable when all of these hold:
 
 - the code is element_not_found, ambiguous_locator, or a timeout of a wait_for (state visible) or of
   an input step that did not act;
-- it did not act, and nothing that may publish acted in this run (what it would end in is `failed`,
-  never `partial`);
+- the failed step did not act (`acted` is False: not True, not unknown), and the flow's commit has not
+  acted: no step with `writes: true`, no connector's commit step, and no step after one of those
+  (ExecState.committed, ExecState.commit_side). Inputs before the commit (opening the composer, filling
+  the text) do not block a rescue, so the main case (the Post button was renamed after the text was
+  filled) can wait for a fix. This changes only whether the run may wait: its fallback is what it would
+  have ended in without rescue, `partial` when an input step that may publish acted, and an expired,
+  refused or given up rescue ends in exactly that;
 - no signal, no hold, no person holding the lane, no approval: those outcomes are never offered;
 - the alternates and interruptions were tried (`tried`: package 2 marks a failure it did not try them
   on with `StepFailure.tried = False`);
@@ -69,9 +74,9 @@ def rescuable(f: StepFailure, state: ExecState, outcome: Outcome) -> bool:
     """The facts of 4.1 a failure carries (the module's docstring). The run's own switch is the runner's."""
     if state.journal is None or state.driver is None or state.run.source == TRY_SOURCE:
         return False
-    if outcome.action not in ("finish", "retry") or outcome.status != RunStatus.FAILED:
-        return False  # partial, a decision, a park or a defer: never rescued
-    if f.signal is not None or f.hold or f.code in HOLDS or f.acted is not False or state.acted or state.writes_done:
+    if outcome.action not in ("finish", "retry") or outcome.status not in (RunStatus.FAILED, RunStatus.PARTIAL):
+        return False  # a decision, a park or a defer: never rescued
+    if f.signal is not None or f.hold or f.code in HOLDS or f.acted is not False or state.committed:
         return False
     if not f.path or f.path.startswith("interruptions") or not tried(f):
         return False

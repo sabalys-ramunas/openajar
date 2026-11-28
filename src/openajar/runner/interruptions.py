@@ -32,10 +32,11 @@ journaled pending, not started: it has not acted, and only the interruption's ow
 Resume (the executor's rules, applied to these records):
 
 - a crash before the interruption: as today (the step is `started`);
-- a crash inside one: its step is `started` with a path no flow step has, so the runner's restart
-  (`RunnerService.recover`) cannot call it safe to repeat and asks a person (in_flight_unknown, its
-  path), even for a pause. Retry runs that step again, skip counts it done; the run then goes on with
-  the interruption's next step, without reading `when` again, and then the step that met it;
+- a crash inside one: its step is `started` at its `.int` path, and `journal_step` finds it there, so
+  the normal rule applies (the runner's restart, `RunnerService.recover`, and the executor's load): a
+  pause or a wait_for is safe to repeat and runs again on its own; a click or a press asks a person
+  (in_flight_unknown, its path). Retry runs that step again, skip counts it done; the run then goes on
+  with the interruption's next step, without reading `when` again, and then the step that met it;
 - a crash between two of its steps, or after its last one: the step that met it is pending, and the
   run goes on from the first step of the interruption not journaled, so a click runs once and none is
   skipped;
@@ -62,13 +63,26 @@ from typing import Any
 from openajar.runner.alternates import tried_note
 from openajar.runner.execution import HOLDS, ExecState, RunControl, StepFailure, guarded
 from openajar.runner.records import StepRecord, StepStatus
-from openajar.runner.steps import ACTION_TYPES, Interruption, may_publish
+from openajar.runner.steps import ACTION_TYPES, Interruption, may_publish, step_at
 
 MAX_PER_STEP = 3
 MAX_PER_RUN = 10
 INT_PATH = re.compile(r"^(?P<step>.+)\.int(?P<k>\d+)\.(?P<i>\d+)$")
 ENDED = (StepStatus.DONE, StepStatus.SKIPPED)
 FIND_TYPES = ACTION_TYPES | {"scroll_to"}
+
+
+def journal_step(flow: Any, path: str) -> Any:
+    """The step a journal path names: a flow step ('7', '6.each2.1', '7.before.0', steps_at handles each),
+    or step i of the flow's interruption k for '<path>.int<k>.<i>'. KeyError when the flow has no such step."""
+    m = INT_PATH.match(path)
+    if m is None:
+        return step_at(flow.steps, path)
+    interruptions = flow.interruptions or []
+    k, i = int(m["k"]), int(m["i"])
+    if k >= len(interruptions) or i >= len(interruptions[k].steps):
+        raise KeyError(path)
+    return interruptions[k].steps[i]
 
 
 def in_the_way(step: Any, f: StepFailure) -> bool:

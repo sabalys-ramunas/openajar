@@ -45,7 +45,8 @@ FAILED = Outcome("finish", RunStatus.FAILED, error={"code": "x"})
     (_failure("human_in_control"), FAILED, "a person holds the lane"),
     (_failure("readback_failed"), FAILED, "a readback said no"),
     (_failure(acted=None), FAILED, "it may have acted"),
-    (_failure(), Outcome("finish", RunStatus.PARTIAL), "something may have published"),
+    # partial because an input before the commit acted (the text was filled): still rescued (rescue.md 4.1, D1)
+    (_failure(), Outcome("finish", RunStatus.PARTIAL), None),
     (_failure(), Outcome("decide", RunStatus.PARTIAL), "a decision"),
     (_failure(), Outcome("park"), "an approval"),
     (_failure(path="interruptions.0.steps.0"), FAILED, "inside an interruption"),
@@ -56,11 +57,13 @@ def test_what_a_rescue_may_answer(tmp_path, failure, outcome, why):
     assert rescuable(failure, _state(h, fv), outcome) is (why is None), why
 
 
-def test_never_after_something_that_may_publish_acted(tmp_path):
+def test_never_after_the_commit_acted_but_inputs_before_it_do_not_block(tmp_path):
     h = harness(tmp_path)
     fv = owner_flow(h, read_flow())
-    assert not rescuable(_failure(), _state(h, fv, acted=1), FAILED)
-    assert not rescuable(_failure(), _state(h, fv, writes_done=1), FAILED)
+    partial = Outcome("finish", RunStatus.PARTIAL)
+    assert not rescuable(_failure(), _state(h, fv, acted=1, writes_done=1, committed=True), partial)
+    assert not rescuable(_failure(), _state(h, fv, committed=True), FAILED)
+    assert rescuable(_failure(), _state(h, fv, acted=1), partial)  # a fill before the commit acted
 
 
 def test_alternates_and_interruptions_must_have_been_tried(tmp_path):

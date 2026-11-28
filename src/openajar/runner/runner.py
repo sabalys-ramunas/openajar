@@ -45,13 +45,14 @@ from openajar.runner.execution import Outcome
 from openajar.runner.executor import FlowExecutor
 from openajar.runner.flows import FlowService
 from openajar.runner.gate import GateMixin
+from openajar.runner.interruptions import journal_step
 from openajar.runner.memory_summary import write_summary
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepStatus
 from openajar.runner.rescue.stop import patched
 from openajar.runner.rescue.waiting import DEFAULT_TIMEOUT_S, RescueMixin
 from openajar.runner.run_rules import RunExecutor, with_fix
-from openajar.runner.steps import is_idempotent, step_at
+from openajar.runner.steps import is_idempotent
 from openajar.runner.store import RunnerStore
 from openajar.runner.submit import SubmitMixin
 from openajar.runner.util import Clock, Scrubber, clip
@@ -385,9 +386,9 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin, Rescue
             unsafe = None
             if run.kind == RunKind.FLOW and inflight:
                 try:
-                    steps = patched(self.flows.get(run.flow_id or "", run.flow_version).definition, run).steps
+                    flow = patched(self.flows.get(run.flow_id or "", run.flow_version).definition, run)
                     for rec in inflight:
-                        step = step_at(steps, rec.path)
+                        step = journal_step(flow, rec.path)  # '7.before.0' and an interruption's '7.int0.1' too
                         if not is_idempotent(step):
                             unsafe = (rec.path, step.type)
                             break

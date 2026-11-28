@@ -87,7 +87,7 @@ from openajar.runner.execution import (
     public_readback,
 )
 from openajar.runner.flows import FlowService
-from openajar.runner.interruptions import InterruptionsMixin
+from openajar.runner.interruptions import InterruptionsMixin, journal_step
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
@@ -139,7 +139,10 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         records = journal.load()
         for rec in records.values():
             if rec.status == StepStatus.STARTED:
-                step = step_at(flow.steps, rec.path)
+                try:
+                    step = journal_step(flow, rec.path)  # an interruption's step too ('7.int0.1')
+                except (KeyError, IndexError, ValueError):
+                    return self.in_flight_outcome(rec.path, rec.type or "step")
                 if is_idempotent(step):
                     journal.reset(rec.path)
                 else:
@@ -321,13 +324,15 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
         """Count what a failed step may have done and journal it: a step that waits for an approval or
         for a person holding the lane did not happen, so it goes back to pending and runs on resume."""
         f.path, f.index, f.step_type = path, int(path.split(".")[0]), step.type
+        paused = f.code == "approval_pending" or (f.code in HOLDS and f.acted is not True)
+        if f.acted is not False and not paused and state.commit_side(step, path):
+            state.committed = True  # it may have published: no rescue from here on (rescue.stop)
         if f.acted and getattr(step, "writes", False):
             state.writes_done += 1
         if f.acted and state.publishes(step):
             state.acted += 1
         if f.readback:
             state.readbacks.append(state.unread(state.scrub(f.readback)))
-        paused = f.code == "approval_pending" or (f.code in HOLDS and f.acted is not True)
         if not paused:
             f.screenshot = await self._screenshot(state, path)
         if paused:
@@ -380,6 +385,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin):
             state.truncated.add(name)
         if result.get("readback"):
             state.readbacks.append(result["readback"])
+        if result.get("acted") and state.commit_side(step, path):
+            state.committed = True
         if result.get("acted") and getattr(step, "writes", False):
             state.writes_done += 1
         if result.get("acted") and state.publishes(step):

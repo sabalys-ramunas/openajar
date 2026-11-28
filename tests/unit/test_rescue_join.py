@@ -1,0 +1,235 @@
+"""The decisions taken when the rescue packages were joined (docs/design/rescue.md 4.1 and 13): what blocks a
+rescue (an input before the commit does not), a crash inside an interruption's step resumes by the normal
+rule, and an interruption's click is still a click that may publish (the guard holds a plain flow run to
+nothing at the request level, so a person is the guard)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from rescue_support import ctx_for, harness, new_approvals, post_flow, read_flow
+from test_flow_rescue_runtime import COOKIES, clicks, crash, crash_on, flow, journal, press, restart, shop
+from test_flow_rescue_runtime import harness as runtime_harness
+
+from openajar.core.models import Effect, RunStatus
+from openajar.runner.flowdoc import FlowDefinition
+from openajar.runner.interruptions import journal_step
+from openajar.runner.rescue.tools import run_rescue
+
+TEXT = {"text": "hello"}
+
+
+async def fix(h, run_id, **kw):
+    kw.setdefault("wait_seconds", 0)
+    out = await run_rescue(ctx_for(h), id=run_id, **kw)
+    await h.runner.run_until_idle()
+    return out
+
+
+def agent_post_flow(**over):
+    """post_flow as an agent saved it: the fill counts as an input that may publish (no publishes: false)."""
+    definition = post_flow(**over)
+    definition["steps"][1] = {k: v for k, v in definition["steps"][1].items() if k != "publishes"}
+    return definition
+
+
+# ---------------------------------------------------------------- D1: what blocks a rescue
+
+
+async def test_on_an_agent_saved_flow_a_renamed_commit_after_the_fill_waits_and_a_yes_posts_once(tmp_path):
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
+    fv = h.save(agent_post_flow())
+    assert not fv.owner_saved
+    h.site.state["commit"] = "Publish"
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE, (run.status, run.error)
+    assert run.rescue["status"] == "partial"  # what it ends in without a fix: the fill acted, as before
+    brief = h.runner.describe(run)["rescue"]
+    assert brief["asks_person"] is True and brief["step"]["path"] == "2"
+    ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
+    out = await fix(h, run.id, kind="relocate", ref=ref)
+    assert out["status"] == "waiting_approval" and "may publish" in out["message"]
+    assert h.site.state["posts"] == []
+    approvals.set(out["approval_id"], "approved")
+    await h.runner.poll_approvals()
+    await h.runner.run_until_idle()
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.SUCCEEDED_VERIFIED, done.error
+    assert h.site.state["posts"] == ["hello"]
+
+
+async def test_a_refused_or_expired_rescue_after_the_fill_ends_partial_as_it_did_before(tmp_path):
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
+    fv = h.save(agent_post_flow())
+    h.site.state["commit"] = "Publish"
+    run = await h.run(fv.id, TEXT)
+    brief = h.runner.describe(run)["rescue"]
+    out = await fix(h, run.id, kind="relocate", ref=next(c["ref"] for c in brief["candidates"]
+                                                          if "Publish" in c["text"]))
+    approvals.set(out["approval_id"], "denied")
+    await h.runner.poll_approvals()
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.PARTIAL and done.error["rescue_denied"] is True
+    assert done.error["code"] == "element_not_found" and h.site.state["posts"] == []
+    # nobody answers: the same status the run had before rescue existed
+    again = await h.run(fv.id, TEXT)
+    assert again.status == RunStatus.WAITING_RESCUE
+    h.clock.advance(h.runner.rescue_timeout_s + 1)
+    await h.runner.poll_rescues()
+    ended = h.runner.get(again.id)
+    assert ended.status == RunStatus.PARTIAL and ended.error["rescue_expired"] is True
+
+
+async def test_rescue_off_gives_the_same_partial_with_no_wait(tmp_path):
+    h = harness(tmp_path, mode="off")
+    fv = h.save(agent_post_flow())
+    h.site.state["commit"] = "Publish"
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.PARTIAL and not run.rescue and run.error["code"] == "element_not_found"
+
+
+async def test_a_step_after_a_writes_step_is_never_rescued_on_an_agent_saved_flow(tmp_path):
+    h = harness(tmp_path)
+    definition = agent_post_flow()
+    definition["steps"].append({"type": "click", "locator": {"role": "button", "name": "Gone"}})
+    fv = h.save(definition)
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.PARTIAL and not run.rescue and h.site.state["posts"] == ["hello"]
+
+
+async def test_the_commit_step_that_may_have_acted_is_never_rescued(tmp_path):
+    from openajar.core.driver import DriverError
+
+    h = harness(tmp_path)
+    fv = h.save(agent_post_flow())
+
+    def broken(op, target, d):
+        if op == "click" and getattr(target, "name", "") == "Post":
+            raise DriverError("the page went away during the click")
+    h.driver.hooks.append(broken)
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.PARTIAL and run.needs_decision and not (run.rescue or {}).get("needed")
+
+
+def test_commit_side_names_the_commit_and_every_step_after_it(tmp_path):
+    from openajar.runner.execution import ExecState
+
+    definition = FlowDefinition.model_validate(post_flow(steps=[
+        {"type": "navigate", "url": "https://site.example/compose"},
+        {"type": "click", "locator": {"role": "button", "name": "Open"}},
+        {"type": "click", "locator": {"role": "button", "name": "Post"}, "writes": True},
+        {"type": "readback", "locator": {"role": "status"}, "condition": {"kind": "count", "equals": 1}},
+        {"type": "click", "locator": {"role": "button", "name": "Done"}},
+    ]))
+    state = ExecState(run=None, flow=definition, records={}, scope={})  # type: ignore[arg-type]
+    steps = definition.steps
+    assert not state.commit_side(steps[1], "1") and state.commit_side(steps[2], "2")
+    assert state.commit_side(steps[4], "4") and state.commit_side(steps[1], "4.int0.0")
+    assert not state.commit_side(steps[1], "2.int0.0")  # an interruption met at the commit runs before it
+
+
+# ---------------------------------------------------------------- D3: a crash inside an interruption
+
+
+def test_journal_step_finds_an_interruptions_step_and_an_inserted_one():
+    definition = FlowDefinition.model_validate(flow(press("Post"), interruptions=[
+        {**COOKIES, "steps": [COOKIES["steps"][0], {"type": "pause", "min_ms": 10, "max_ms": 20}]}]))
+    assert journal_step(definition, "1.int0.1").type == "pause"
+    assert journal_step(definition, "1.int0.0").type == "click"
+    assert journal_step(definition, "1").type == "click"
+    for missing in ("1.int1.0", "1.int0.2", "9"):
+        try:
+            journal_step(definition, missing)
+        except (KeyError, IndexError):
+            continue
+        raise AssertionError(missing)
+
+
+async def test_a_crash_in_an_interruptions_wait_resumes_on_its_own(tmp_path):
+    two = {**COOKIES, "steps": [COOKIES["steps"][0],
+                                {"type": "wait_for", "state": "gone", "locator": {"role": "dialog"}}]}
+    h = runtime_harness(tmp_path, shop("Post", dialogs=("Cookies",)))
+    h.save(flow(press("Post"), interruptions=[two]))
+    crash_on(h, "read_state", "dialog")  # the wait_for's first read: started, not done
+    run = await crash(h, "acme.shop.press")
+    assert journal(h, run)["1.int0.1"].status == "started"
+    h2 = restart(h)
+    assert h2.runner.recover() == {"requeued": 1, "needs_decision": 0}  # a wait is safe to repeat
+    await h2.runner.run_until_idle()
+    done = h2.runner.get(run.id)
+    assert done.status == RunStatus.SUCCEEDED_UNVERIFIED, done.error
+    assert clicks(h, "Reject all") == 1 and clicks(h2, "Reject all") == 0 and h.site.state["pressed"] == 1
+
+
+async def test_the_executor_load_applies_the_same_rule_to_an_interruptions_step(tmp_path):
+    """A run dispatched again with an interruption's step journaled started (no restart in between, so recover
+    did not look): a pause runs again on its own, a click stops the run for a person, and neither raises."""
+    from openajar.runner.execution import Journal
+    from openajar.runner.records import StepStatus
+
+    for last, expect in (({"type": "pause", "min_ms": 0, "max_ms": 0}, "go"), (None, "decide")):
+        steps = [COOKIES["steps"][0], *([last] if last else [])]
+        h = runtime_harness(tmp_path / expect, shop("Post", dialogs=("Cookies",)))
+        h.save(flow(press("Post"), interruptions=[{**COOKIES, "steps": steps}]))
+        crash_on(h, "read_state", "Cookies")
+        run = await crash(h, "acme.shop.press")
+        h.store.step_set(run.id, "1", StepStatus.PENDING)  # as _handle leaves it while the interruption runs
+        journal_ = Journal(h.store, run.id, h.clock)
+        if last:
+            journal_.start("1.int0.0", 0, "click")
+            journal_.done("1.int0.0", {"acted": True})
+            journal_.start("1.int0.1", 1, "pause")
+        else:
+            journal_.start("1.int0.0", 0, "click")
+        executor = h.runner.executors[next(iter(h.runner.executors))]
+        outcome = await executor.execute(h.runner.get(run.id), Journal(h.store, run.id, h.clock), _Control())
+        if expect == "decide":
+            assert outcome.action == "decide" and outcome.path == "1.int0.0", outcome
+        else:  # the pause ran again; the banner was never really pressed here, so the step itself then fails
+            assert outcome.action == "finish" and journal(h, run)["1.int0.1"].status == "done", outcome
+
+
+class _Control:
+    def check(self) -> None:
+        return None
+
+
+# ---------------------------------------------------------------- D2: an interruption's click may publish
+
+
+def test_an_interruptions_click_raises_a_read_flow_to_commit():
+    definition = FlowDefinition.model_validate(read_flow(effect="read", steps=read_flow()["steps"][::2], interruptions=[{
+        "name": "cookie banner", "when": {"role": "dialog", "name": "Cookies"},
+        "steps": [{"type": "click", "locator": {"role": "button", "name": "Reject all"}}]}]))
+    effect, why = definition.effective_effect(owner_saved=False)
+    assert effect == Effect.COMMIT and why.startswith("step interruptions.0.steps.0")
+
+
+async def test_a_dismiss_whose_press_would_publish_waits_for_a_person_and_a_no_presses_nothing(tmp_path):
+    """The press a dismiss makes on a flow that only drafts: no request-level guard holds a plain flow run
+    to its effect, so it asks a person first; refused, the button that would have posted is never pressed."""
+    approvals = new_approvals()
+    h = harness(tmp_path, approvals=approvals)
+    site = h.site
+    fv = h.save(read_flow(), by=_owner())
+    site.state["popup"] = True
+    run = await h.run(fv.id, {"topic": "autumn"})
+    assert run.status == RunStatus.WAITING_RESCUE
+    brief = h.runner.describe(run)["rescue"]
+    out = await fix(h, run.id, kind="dismiss", ref=brief["blocking"]["close"]["ref"])
+    assert out["status"] == "waiting_approval" and "raises what the run may do to commit" in out["message"]
+    approvals.set(out["approval_id"], "denied")
+    await h.runner.poll_approvals()
+    await asyncio.sleep(0)
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.FAILED and done.error["rescue_denied"] is True
+    assert site.state["popup"] is True  # "Reject all" was never pressed
+    assert not [op for op, what in h.driver.log if op == "click" and "Reject all" in what]
+
+
+def _owner():
+    from openajar.runner.fakes import OWNER
+
+    return OWNER
