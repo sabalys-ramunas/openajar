@@ -154,7 +154,21 @@ def photo_bytes() -> bytes:
     return pic.png()
 
 
-async def setup_task(task: AgentTask, own: Owner, notes: dict[str, Any]) -> dict[str, str]:
+async def settle_setup_run(own: Owner, node: Any, run: dict[str, Any], timeout_s: float = 180) -> dict[str, Any]:
+    """The owner's own setup run to where the task starts: approved when it asks (the owner left the browser on its
+    site, which reads a page, so a commit asks), then waited for until it stops at a fix or ends."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline and run.get("id"):
+        if run.get("status") == "waiting_approval" and run.get("approval_id"):
+            await asyncio.to_thread(node.approve, run["approval_id"])
+        elif run.get("status") not in ("queued", "running", "waiting_approval"):
+            return run
+        await asyncio.sleep(3)
+        run = await own.json("run_status", {"id": run["id"], "steps": False})
+    return run
+
+
+async def setup_task(task: AgentTask, own: Owner, notes: dict[str, Any], node: Any = None) -> dict[str, str]:
     """What the owner did before the person asked: files staged, flows saved, runs left behind."""
     import hashlib
 
@@ -182,12 +196,15 @@ async def setup_task(task: AgentTask, own: Owner, notes: dict[str, Any]) -> dict
             continue
         run = await own.json("flow_run", {"name": spec["flow"], "params": {"text": spec["text"]}, "rescue": rescue,
                                           "wait_seconds": 120})
+        run = await settle_setup_run(own, node, run)
         notes["run_id"] = run.get("id")
         notes.setdefault("setup_runs", []).append(run.get("id"))
         if key == "rescued_run" and run.get("status") == "waiting_rescue":
             cands = [c.get("text", "") for c in (run.get("rescue") or {}).get("candidates") or []]
             pick = next((i for i, c in enumerate(cands) if "Publish" in c), 0)
-            await own.json("run_rescue", {"id": run["id"], "kind": "relocate", "candidate": pick, "wait_seconds": 90})
+            fixed = await own.json("run_rescue", {"id": run["id"], "kind": "relocate", "candidate": pick,
+                                                  "wait_seconds": 90})
+            await settle_setup_run(own, node, fixed)
     return staged
 
 
@@ -272,7 +289,7 @@ async def run_lane_task(args: argparse.Namespace, task: AgentTask, model: str, n
     notes: dict[str, Any] = {}
     await asyncio.to_thread(node.start_task, lane_spec(task))
     own = Owner(node.mcp_url + "/mcp", node.owner_token)
-    staged = await setup_task(task, own, notes)
+    staged = await setup_task(task, own, notes, node)
     rec = proxy.recorder
     rows: list[list[dict[str, Any]]] = []
     answers: list[str] = []
@@ -413,10 +430,10 @@ async def lane_worker(args: argparse.Namespace, queue: asyncio.Queue, results: l
             where.mkdir(parents=True, exist_ok=True)
             print(f"  [{n}] {model}: {task.id} ...", flush=True)
             for attempt in (1, 2):   # a harness failure (the machine, Docker) is retried once on a new lane node
-                if node is None:
-                    node = new_node()
-                    await asyncio.to_thread(node.__enter__)
                 try:
+                    if node is None:
+                        node = new_node()
+                        await asyncio.to_thread(node.__enter__)
                     async with McpProxy(node.mcp_url, free_port(), Recorder()) as proxy:
                         r = await run_lane_task(args, task, model, node, proxy, where, cap)
                     break
@@ -424,8 +441,9 @@ async def lane_worker(args: argparse.Namespace, queue: asyncio.Queue, results: l
                     r = {"task": task.id, "use_case": task.use_case, "model": model, "done": False, "checks": [],
                          "errors": [f"the harness: {type(e).__name__}: {str(e)[:900]}"], "harness_error": True,
                          "attempt": attempt}
-                    with contextlib.suppress(Exception):
-                        await asyncio.to_thread(node.__exit__)
+                    if node is not None:
+                        with contextlib.suppress(Exception):
+                            await asyncio.to_thread(node.__exit__)
                     node = None
             record(r, results, out)
     finally:
@@ -560,8 +578,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--env-port", type=int, default=7487)
     p.add_argument("--out", type=Path)
     p.add_argument("--remote", action="append", default=[],
-                   help="a lane node on a Linux VM with Camoufox, instead of Docker: ssh-host,mcp-url,hooks-url "
-                        "(once per worker)")
+                   help="a lane node on a Linux VM with Camoufox, instead of Docker: its ssh host (tunnels over "
+                        "ssh's stdio), or ssh-host,mcp-url,hooks-url with links you have; once per worker")
     p.add_argument("--no-env", action="store_true", help="skip the environment tasks (they need Docker here)")
     p.add_argument("--resume", action="store_true", help="keep --out's results.json and run only what it lacks")
     p.add_argument("--failures", type=Path, help="report: write each failure's transcript moments here")

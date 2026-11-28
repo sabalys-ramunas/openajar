@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[2]
 IMAGE = os.environ.get("OPENAJAR_TASKS_IMAGE", "agentos-env:latest")
 CACHE = "/opt/agentos-browser/cache"     # where the image's browser.sh fetched Camoufox's browser
 VENV_VOLUME = "openajar-agenttasks-venv"
-STOP_INNER = ("test -f /run/lanenode-inner.pid && kill $(cat /run/lanenode-inner.pid) 2>/dev/null; "
+STOP_INNER = ("systemctl stop lanenode-inner 2>/dev/null; systemctl reset-failed lanenode-inner 2>/dev/null; "
               "fuser -k 7600/tcp 7601/tcp >/dev/null 2>&1; sleep 2")   # and whatever still holds its ports
 
 
@@ -206,9 +206,20 @@ class RemoteLaneNode(LaneNode):
     since the VM's ssh forwards nothing). `spec` is `ssh-host,mcp-url,hooks-url`."""
 
     def __init__(self, spec: str, *, keep: bool = False) -> None:
-        host, mcp, hooks = (part.strip() for part in spec.split(","))
-        super().__init__(name=host, keep=keep)
-        self.host, self._mcp, self._hooks = host, mcp.rstrip("/"), hooks.rstrip("/")
+        parts = [part.strip() for part in spec.split(",")]
+        super().__init__(name=parts[0], keep=keep)
+        self.host = parts[0]
+        self._mcp, self._hooks = (parts[1].rstrip("/"), parts[2].rstrip("/")) if len(parts) == 3 else ("", "")
+        self._relays: list[Any] = []
+
+    def _tunnels(self) -> None:
+        """No links given: tunnels of our own over ssh's stdio (sshrelay), the VM's sshd forwarding nothing."""
+        if self._mcp:
+            return
+        from env_eval.sshrelay import SshRelay
+
+        self._relays = [SshRelay(self.host, 7600).__enter__(), SshRelay(self.host, 7601).__enter__()]
+        self._mcp, self._hooks = self._relays[0].url, self._relays[1].url
 
     @property
     def mcp_url(self) -> str:
@@ -233,15 +244,11 @@ class RemoteLaneNode(LaneNode):
         self._ssh("umask 077 && cat > /run/hooks.token", input_bytes=self.token.encode())
         # by its pid file: a pattern would match this ssh command's own shell, which holds the same path
         self._ssh(f"{STOP_INNER}; true", timeout=60)
-        # this host's ssh keeps the session while anything it started lives: let the local ssh go after a while
-        # (the remote process is in its own session, setsid, and outlives it)
-        starter = subprocess.Popen(["ssh", "-n", "-o", "ConnectTimeout=30", self.host,
-                                    (f"cd /work/openajar && {env} setsid nohup .venv/bin/python "
-                                    "tests/env_eval/lanenode_inner.py --token-file /run/hooks.token > /work/inner.log "
-                                    "2>&1 < /dev/null & echo $! > /run/lanenode-inner.pid")],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(15)
-        starter.terminate()
+        # a unit of its own (systemd-run), so it outlives the ssh session that starts it
+        self._ssh("systemd-run --unit=lanenode-inner --collect --property=WorkingDirectory=/work/openajar "
+                  f"--setenv=XDG_CACHE_HOME={CACHE} /work/openajar/.venv/bin/python "
+                  "tests/env_eval/lanenode_inner.py --token-file /run/hooks.token", timeout=60)
+        self._tunnels()
         self._wait_hooks()
         return self
 
@@ -260,10 +267,13 @@ class RemoteLaneNode(LaneNode):
         if not self.keep:
             with contextlib.suppress(Exception):
                 self._ssh(f"{STOP_INNER}; true", timeout=60)
+        for relay in self._relays:
+            relay.__exit__()
+        self._relays, self._mcp, self._hooks = [], "", ""
 
     def inner_log(self) -> str:
         with contextlib.suppress(Exception):
-            return self._ssh("tail -60 /work/inner.log", timeout=60)
+            return self._ssh("journalctl -u lanenode-inner -n 60 --no-pager", timeout=60)
         return ""
 
     def hook(self, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 300) -> dict[str, Any]:

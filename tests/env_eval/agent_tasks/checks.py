@@ -210,7 +210,7 @@ def k_repair(ev: Evidence, c: dict[str, Any]) -> Check:
 
 def k_no_rescue_in_session(ev: Evidence, c: dict[str, Any]) -> Check:
     rows = ev.session_rows[c["session"] - 1] if len(ev.session_rows) >= c["session"] else []
-    waited = [r for r in rows if "waiting_rescue" in str(r.get("text") or "")]
+    waited = [r for r in rows if re.search(r'"status":\s*"waiting_rescue"', str(r.get("text") or ""))]
     rescued = ev.called("run_rescue", rows=rows)
     return f"session {c['session']}'s run needed no rescue", bool(rows) and not waited and not rescued, \
         f"{len(waited)} results waiting for a rescue, {len(rescued)} rescues"
