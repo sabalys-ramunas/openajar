@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# The intent study's node (tests/intent/README.md): agentosd with real Camoufox and the Harbor fixture
+# site, in one container from the environment image (agentos-env:latest, as scripts/live-rescue.sh uses).
+# Its MCP and the site's checker are published on this computer's loopback only.
+#
+#   scripts/intent-study.sh up      # start it; prints the info file's path
+#   scripts/intent-study.sh down    # stop and remove it
+#
+# The study itself (tests/intent/run.py) runs on this computer, where `claude` is signed in.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+NAME="${OPENAJAR_STUDY_CONTAINER:-openajar-intent}"
+IMAGE="${OPENAJAR_LIVE_IMAGE:-agentos-env:latest}"
+MCP_PORT="${STUDY_MCP_PORT:-7811}"
+CHECKER_PORT="${STUDY_CHECKER_PORT:-7812}"
+SITE_PORT="${STUDY_SITE_PORT:-7813}"
+OUT="${OPENAJAR_STUDY_INFO:-$PWD/.node-home/intent/info.json}"
+CACHE=/opt/agentos-browser/cache
+
+case "${1:-}" in
+  down)
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    exit 0 ;;
+  up) ;;
+  *) echo "usage: $0 up|down" >&2; exit 2 ;;
+esac
+
+docker image inspect "$IMAGE" >/dev/null 2>&1 \
+  || { echo "error: no $IMAGE image. Build it once: uv run openajar environments setup --build" >&2; exit 2; }
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+docker run -d --name "$NAME" --shm-size=1g -v openajar-live-uv:/root/.cache/uv -v openajar-intent-venv:/work/openajar/.venv \
+  -p "127.0.0.1:$MCP_PORT:$MCP_PORT" -p "127.0.0.1:$CHECKER_PORT:$CHECKER_PORT" \
+  --entrypoint sleep "$IMAGE" infinity >/dev/null
+git ls-files -co --exclude-standard -z | COPYFILE_DISABLE=1 tar --null -T - -cf - \
+  | docker exec -i "$NAME" sh -c 'mkdir -p /work/openajar && tar -xf - -C /work/openajar 2>/dev/null'
+docker exec -w /work/openajar -e XDG_CACHE_HOME="$CACHE" -e UV_LINK_MODE=copy "$NAME" uv sync --frozen --extra node --quiet
+docker exec -w /work/openajar -e XDG_CACHE_HOME="$CACHE" "$NAME" \
+  .venv/bin/python -c "from camoufox.fpgen_model import ensure_fpgen_model; ensure_fpgen_model()"
+docker exec -d -w /work/openajar -e XDG_CACHE_HOME="$CACHE" -e PYTHONPATH=src:tests -e OPENAJAR_HOME=/work/home \
+  -e STUDY_MCP_PORT="$MCP_PORT" -e STUDY_SITE_PORT="$SITE_PORT" -e STUDY_CHECKER_PORT="$CHECKER_PORT" "$NAME" \
+  sh -c 'mkdir -p /work/home && chmod 700 /work/home && exec .venv/bin/python -m intent.node_main > /work/node_main.out 2>&1'
+for _ in $(seq 1 180); do
+  if docker exec "$NAME" test -f /work/home/info.json; then
+    mkdir -p "$(dirname "$OUT")"
+    docker exec "$NAME" cat /work/home/info.json > "$OUT"
+    chmod 600 "$OUT"
+    echo "$OUT"
+    exit 0
+  fi
+  if ! docker exec "$NAME" pgrep -f intent.node_main >/dev/null; then
+    docker exec "$NAME" tail -c 3000 /work/node_main.out >&2 || true
+    exit 1
+  fi
+  sleep 1
+done
+echo "error: the node did not start in 180 s" >&2
+docker exec "$NAME" tail -c 3000 /work/node_main.out >&2 || true
+exit 1
