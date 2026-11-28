@@ -93,31 +93,43 @@ class TrailMixin:
         """A run going on after a fix keeps each page a step led to (a navigation, a click or a press, a
         readback that loads its own address), so its repair's recording holds the pages after the fix too
         and the test case written from it can pass offline (runner.rescue.repair_files). Only a rescued run
-        reads these outlines: a run without a patch never does."""
-        if not (state.run.patch or {}).get("ops") or state.journal is None or state.driver is None:
+        reads these outlines: a run without a patch never does.
+
+        On a real browser a click's navigation lands after the click returns, so the read right after it may
+        be the old page or nothing at all (the page is between two documents). That page is read again, with
+        its address, once it has settled: after the next step that only reads, or else right before the next
+        action acts (_rescued_before_act), when that action has found its element on it."""
+        if not _keeps_pages(state):
             return
         after = _after_text(step, result)
         loads = step.type == "navigate" or (step.type == "readback" and getattr(step, "url", None))
         settles = step.type in SETTLING_TYPES and not loads
-        if after is None and not loads and not (settles and state.rescue_page):
+        if after is None and not loads:
+            if settles and state.rescue_page:  # the same state, read again now that it has loaded
+                await self._rescued_refresh(state)
             return
-        outline = await self._trail_read(state)
-        if not outline:
-            return
-        url = result.get("url") or state.last_url or ""
-        if settles and after is None and not loads and state.rescue_page:
-            # a step that only reads, right after: the page the last action led to, now that it has loaded (a
-            # click's navigation may land after the click returns); the same state, read again
-            key, page = state.rescue_page
-            page = {**page, "url": url or page["url"], "outline": outline}
-            state.rescue_page = (key, page)
-            state.journal.store.put_step_state(state.run.id, key, page)
-            return
-        page = {"url": url, "outline": outline, "at": round(time.time(), 6)}
+        url, outline = await _page_now(state, result)
+        page: dict[str, Any] = {"url": url, "outline": outline, "at": round(time.time(), 6)}
         if after is not None:
             page["after"] = after
-        state.rescue_page = (AFTER_PREFIX + path, page)
-        state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)
+        state.rescue_page, state.rescue_fresh = (AFTER_PREFIX + path, page), bool(loads and outline)
+        state.journal.store.put_step_state(state.run.id, AFTER_PREFIX + path, page)  # type: ignore[union-attr]
+
+    async def _rescued_before_act(self, state: ExecState) -> None:
+        """Right before an action acts, once it has found its element: the page the last action led to, if no
+        step that only reads has settled it since (the executor's _action calls this)."""
+        if state.rescue_page is not None and not state.rescue_fresh and _keeps_pages(state):
+            await self._rescued_refresh(state)
+
+    async def _rescued_refresh(self, state: ExecState) -> None:
+        assert state.rescue_page is not None and state.journal is not None
+        url, outline = await _page_now(state, {})
+        if not outline:
+            return
+        key, page = state.rescue_page
+        page = {**page, "url": url or page["url"], "outline": outline}
+        state.rescue_page, state.rescue_fresh = (key, page), True
+        state.journal.store.put_step_state(state.run.id, key, page)
 
     @staticmethod
     async def _trail_read(state: ExecState) -> str:
@@ -126,6 +138,85 @@ class TrailMixin:
         except Exception:
             log.debug("run %s: no outline for the trail", state.run.id, exc_info=True)
             return ""
+
+
+def _keeps_pages(state: ExecState) -> bool:
+    return bool((state.run.patch or {}).get("ops")) and state.journal is not None and state.driver is not None
+
+
+async def _page_now(state: ExecState, result: dict[str, Any]) -> tuple[str, str]:
+    """(the page's address, its outline with the flow's css marked) as the browser has them now."""
+    url = ""
+    try:
+        url = str(await state.driver.current_url() or "")  # type: ignore[union-attr]
+    except Exception:
+        log.debug("run %s: no address for the recording", state.run.id, exc_info=True)
+    outline = await TrailMixin._trail_read(state)
+    if outline:
+        outline = await mark_css(state, outline)
+    return url or result.get("url") or state.last_url or "", outline
+
+
+def flow_css(state: ExecState) -> list[str]:
+    """The CSS selectors the flow's locators use (primary, alternates, anchors, an inline readback's, an
+    interruption's `when`), as this run renders them: what a recording must mark for its replay to find."""
+    from openajar.core.template import TemplateError
+    from openajar.runner.steps import locators_of
+
+    roots: list[Any] = [i.when for i in state.flow.interruptions or []]
+    for _, step in state.flow.all_steps():
+        roots += locators_of(step)
+        rb = getattr(step, "readback", None)
+        if rb is not None and getattr(rb, "locator", None) is not None:
+            roots.append(rb.locator)
+    out: dict[str, None] = {}
+    for loc in roots:
+        while loc is not None:
+            if loc.css:
+                try:
+                    out[loc.render(state.scope).css or loc.css] = None
+                except TemplateError:
+                    pass
+            loc = loc.within
+    return list(out)
+
+
+async def mark_css(state: ExecState, outline: str) -> str:
+    """The outline with `[css=<selector>]` on the line of each element a flow's CSS selector finds on the page
+    now (FlowDriver.css_refs: the outline's ref for it), so a replay of the recording finds it by that CSS as
+    the run did (flowtest.parse_outline). Unchanged when the flow uses no CSS or the driver cannot say."""
+    selectors = flow_css(state)
+    finder = getattr(state.driver, "css_refs", None)
+    if not selectors or finder is None:
+        return outline
+    try:
+        refs: dict[str, str] = await finder(outline, selectors)
+    except Exception:
+        log.debug("run %s: no css refs for the recording", state.run.id, exc_info=True)
+        return outline
+    return css_marked(outline, refs)
+
+
+def css_flag(selector: str) -> str:
+    """A selector as an outline attribute: `]` would end the brackets, so it and `%` are escaped."""
+    return "css=" + selector.replace("%", "%25").replace("]", "%5D")
+
+
+def css_marked(outline: str, refs: dict[str, str]) -> str:
+    by_ref: dict[str, list[str]] = {}
+    for selector, ref in refs.items():
+        by_ref.setdefault(ref, []).append(selector)
+    if not by_ref:
+        return outline
+    lines = []
+    for line in outline.splitlines():
+        m = _REF.search(line)
+        ref = m.group(0).strip()[5:-1] if m else None
+        if ref in by_ref:
+            end = m.end()  # type: ignore[union-attr]
+            line = line[:end] + "".join(f" [{css_flag(c)}]" for c in by_ref[ref]) + line[end:]
+        lines.append(line)
+    return "\n".join(lines) + ("\n" if outline.endswith("\n") else "")
 
 
 def _after_text(step: Any, result: dict[str, Any]) -> str | None:
@@ -140,7 +231,7 @@ def _after_text(step: Any, result: dict[str, Any]) -> str | None:
     locs = locators_of(step)
     loc = locs[min(int(result.get("matched") or 0), len(locs) - 1)]
     if loc.role is None:
-        return None
+        return f"click css {loc.css}" if loc.css else None  # the replay finds it by the css its page marks
     return f'click {loc.role} "{loc.name}"' if loc.name else f"click {loc.role}"
 
 

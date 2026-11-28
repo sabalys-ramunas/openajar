@@ -393,6 +393,20 @@ class FakeDriver:
         self._hook("cover", locator)
         return self.site.cover(self.site, self) if self.site.cover is not None else None
 
+    async def css_refs(self, outline: str, selectors: list[str]) -> dict[str, str]:
+        """The last outline's ref of the one element each selector finds (FlowDriver.css_refs)."""
+        self._hook("css_refs", None)
+        out: dict[str, str] = {}
+        for css in selectors:
+            try:
+                found = resolve_all(self.root, Locator(css=css))
+            except (ElementNotFound, AmbiguousLocator, ValueError):
+                continue
+            ref = next((r for r, el in (self.refs or {}).items() if len(found) == 1 and el is found[0]), None)
+            if ref is not None and f"[ref={ref}]" in outline:
+                out[css] = ref
+        return out
+
     async def outline(self) -> str:
         self._hook("outline", None)
         if not self.site.refs:

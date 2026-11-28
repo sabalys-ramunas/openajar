@@ -551,10 +551,12 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         loc = locs[0] if locs else None
         check = self._resolve(step.readback, loc, path, state) if step.readback is not None else None
         el, matched = await self._find(locs, step.timeout_ms, state) if locs else (None, 0)
+        await self._rescued_before_act(state)  # a rescued run's recording: the page this acts on (runner.trail)
         if matched:
             loc = locs[matched]
             if check is not None and step.readback.locator is None:  # it reads the element that matched
                 check = self._resolve(step.readback, loc, path, state)
+        state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
         if t == "click":
             await guarded(d.click(el), "act", loc)
         elif t == "type":

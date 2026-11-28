@@ -130,6 +130,7 @@ MAX_ATTRS = 80
 DWELL_MS = (600, 1500)       # a look at a freshly loaded page before acting on it
 OUTLINE_MAX_CHARS = 400_000  # a site API's discovery reads a whole page; no model reads this
 MAX_ANCHOR_DEPTH = 3
+MAX_CSS_MARKS = 12          # selectors a rescued run's recording marks on one page (css_refs)
 # what an extract looks at, far above any max_items: past this a page only costs the node time
 MAX_EXTRACT_MATCHES = 5000
 MAX_EXTRACT_CHARS = 1_000_000  # of paths and attribute values, because a deep page has long paths
@@ -377,6 +378,28 @@ class PlaywrightFlowDriver:
                 if await target.count() == 1 and await target.evaluate(PATH_JS, timeout=3000) == cover["path"]:
                     return n.ref
         return None
+
+    async def css_refs(self, outline: str, selectors: list[str]) -> dict[str, str]:
+        """For a rescued run's recording (runner.trail.mark_css): the outline's ref of the one element each CSS
+        selector finds, among the outline's nodes of that element's role, reading at most 8 a selector."""
+        from openajar.node.locate import Outline
+
+        page = Outline.parse(outline)
+        out: dict[str, str] = {}
+        for css in selectors[:MAX_CSS_MARKS]:
+            with suppress(Exception):
+                target = self.page.locator("css=" + css)
+                if await target.count() != 1:
+                    continue
+                path = await target.evaluate(PATH_JS, timeout=3000)
+                role = str(await target.evaluate(ROLE_JS, timeout=3000) or "")
+                text = " ".join(str(await target.text_content(timeout=3000) or "").split())[:200]
+                for n in _likely_nodes(page, role, text):
+                    node = self.page.locator(f"aria-ref={n.ref}")
+                    if await node.count() == 1 and await node.evaluate(PATH_JS, timeout=3000) == path:
+                        out[css] = n.ref
+                        break
+        return out
 
     async def _cover(self, locator: Locator | None) -> dict[str, Any] | None:
         from openajar.node.locate import CLOSE_WORDS
@@ -795,6 +818,17 @@ def inbox_dir(runtime: Any, lane_id: str) -> Path:
     if cfg is not None and hasattr(cfg, "lane_dir"):
         return cfg.lane_dir(lane_id) / "files" / "inbox"
     return default_inbox(lane_id)
+
+
+def _likely_nodes(page: Any, role: str, text: str) -> list[Any]:
+    """The outline's nodes most likely to be an element of this role and text, at most 8: the same role and
+    words first, then the same role, then the same words."""
+    def score(n: Any) -> int:
+        words = " ".join(x for x in (n.name, n.text) if x)
+        return (2 if role and n.role == role else 0) + (1 if words and text and (words in text or text in words) else 0)
+
+    ranked = sorted((n for n in page.nodes if n.ref and score(n)), key=lambda n: (-score(n), n.index))
+    return ranked[:8]
 
 
 _REF_PREFIXES = ("files:", "file:", "inbox:", "inbox/")
