@@ -354,9 +354,31 @@ class PlaywrightFlowDriver:
         self._check_gate()
         return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
 
-    async def cover(self, locator: Locator | None = None) -> dict[str, Any] | None:
+    async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
         """What is on top at `locator`'s element (when it resolves to one) or at the page's centre: an overlay
-        no dialog role names, with what closes it (flow_scripts.COVER_JS). Read only; the rescue brief's."""
+        no dialog role names, with what closes it (flow_scripts.COVER_JS). With `outline` (the read the brief
+        is built from), the overlay's own ref there when one of its nodes is that element. Read only."""
+        found = await self._cover(locator)
+        if found and outline and found.get("path"):
+            found["ref"] = await self._ref_at(outline, found)
+        return found
+
+    async def _ref_at(self, outline: str, cover: dict[str, Any]) -> str | None:
+        """The outline's ref for the cover: among the nodes of its role that hold something named like a
+        close (or all of its role), the one whose element is at the cover's path, reading at most 8."""
+        from openajar.node.locate import Outline, closes
+
+        page = Outline.parse(outline)
+        same = [n for n in page.nodes if n.ref and n.role == (cover.get("role") or "generic")]
+        same.sort(key=lambda n: not any(closes(page.nodes[i].name) for i in page.descendants(n.index)))
+        for n in same[:8]:
+            with suppress(Exception):
+                target = self.page.locator(f"aria-ref={n.ref}")
+                if await target.count() == 1 and await target.evaluate(PATH_JS, timeout=3000) == cover["path"]:
+                    return n.ref
+        return None
+
+    async def _cover(self, locator: Locator | None) -> dict[str, Any] | None:
         from openajar.node.locate import CLOSE_WORDS
 
         target = None

@@ -104,7 +104,7 @@ async def offer(f: StepFailure, state: ExecState, fallback: Outcome) -> Outcome:
     read_cover = getattr(driver, "cover", None)
     if callable(read_cover):  # what is on top at the target, or at the page's centre (an overlay with no role)
         try:
-            cover = await read_cover(f.locator)
+            cover = await read_cover(f.locator, outline or "")
         except Exception:
             log.info("run %s: no cover for the rescue brief", state.run.id, exc_info=True)
     needed = briefs.build(state, f, step, outline=outline or "", url=url, cover=cover)

@@ -389,7 +389,7 @@ class FakeDriver:
         self._hook("account", site)
         return dict(self.site.identity) if self.site.identity else None
 
-    async def cover(self, locator: Locator | None = None) -> dict[str, Any] | None:
+    async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
         self._hook("cover", locator)
         return self.site.cover(self.site, self) if self.site.cover is not None else None
 

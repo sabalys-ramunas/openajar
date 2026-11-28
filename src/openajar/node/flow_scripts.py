@@ -208,6 +208,7 @@ _STABLE_ATTRS_JS = """
 # positioned covers the point. Read only; for the rescue brief (openajar.node.locate.cover_blocker).
 COVER_JS = """
 ([target, words]) => {
+  """ + _PATH_FN + """
   const re = new RegExp(words, 'i');
   const vw = window.innerWidth, vh = window.innerHeight;
   const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
@@ -259,6 +260,6 @@ COVER_JS = """
   const css = cssOf(layer);
   if (!css) return null;
   return {role: roleOf(layer), name: clean(layer.getAttribute('aria-label') || '').slice(0, 80), tag: layer.localName,
-          text: clean(layer.innerText || layer.textContent).slice(0, 80), css, close};
+          text: clean(layer.innerText || layer.textContent).slice(0, 80), css, path: pathOf(layer), close};
 }
 """

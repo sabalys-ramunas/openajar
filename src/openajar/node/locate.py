@@ -608,8 +608,10 @@ def cover_blocker(outline: Outline | str, cover: dict[str, Any] | None) -> Block
     label = f'{role or cover.get("tag") or "element"}' + (f' "{name}"' if name else "")
     text = clip(_norm(str(cover.get("text") or "")), 60)
     shown = label if name or not text else f'{label} with "{text}"'
-    own = [n for n in page.nodes if n.ref and role and n.role == role and name and n.name == name]
-    node = own[0] if len(own) == 1 else None
+    node = page.by_ref(str(cover["ref"])) if cover.get("ref") else None  # the driver placed it (FlowDriver.cover)
+    if node is None:
+        own = [n for n in page.nodes if n.ref and role and n.role == role and name and n.name == name]
+        node = own[0] if len(own) == 1 else None
     close = closer(page, node) if node is not None else None
     close_locator = close_text = None
     if close is None:
