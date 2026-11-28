@@ -901,6 +901,12 @@ or before its commit unless the node's `rescue_pay` is on (off by default): it f
 existed. This is not an ask; it is a kind of flow that is not fixed on its own by default. The declared effect
 decides, so a click raising a flow to commit is no payment.
 
+**The measure in round 4** (the live suite on commit 53bf02a, docs/BENCH.md "Round 4"): of 25 rows, 23 rescued,
+22 with a repair whose test case passes offline, 22 run again with no rescue and nobody accepting anything, and
+0 approvals opened by a rescue (the suite fails otherwise). Two rows skipped (uitestingplayground.com did not
+load); the open causes are consentmanager's offline case and internet/challenging's labels that change on every
+load (both expected failures with their reasons).
+
 **What the live suite found in round 4, and what was done** (docs/BENCH.md "Round 4"):
 
 - Round 3's D1 kept every form flow an agent saved from being rescued (six rows: three logins, a cart, a text
