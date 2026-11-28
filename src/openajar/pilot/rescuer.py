@@ -137,11 +137,16 @@ class PilotRescuer:
             return await repairer.run(run.id, run.lane, self.service._redact()(brief))
         finally:
             try:
-                await tools.call("browser_release", on=run.lane)
-            except ToolFailed:
-                pass
-            for grant_id in {child.grant_id, getattr(child, "fix_grant_id", None)} - {None}:
-                self.service._revoke(grant_id)
+                try:
+                    await tools.call("browser_release", on=run.lane)
+                except ToolFailed:
+                    pass
+            finally:  # the child grants end on every way out, a release that raised anything included (R8)
+                for grant_id in {child.grant_id, getattr(child, "fix_grant_id", None)} - {None}:
+                    try:
+                        self.service._revoke(grant_id)
+                    except Exception:  # one grant that cannot be revoked never keeps the other alive
+                        log.exception("the rescuer's child grant %s could not be revoked", grant_id)
 
     def _open(self, run: Any, brain: str, limits: RepairLimits) -> tuple[RescueGrants, RescueTools, BrainRepair]:
         """The two child grants (looking at draft, the fix at the run's own effect), their tools, and the model."""

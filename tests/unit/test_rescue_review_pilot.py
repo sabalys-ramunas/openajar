@@ -13,8 +13,6 @@ from testkit.pilot import ScriptedRepairModel
 from openajar.core.models import RunStatus
 
 
-@pytest.mark.xfail(strict=True, reason="R8: the rescuer revokes its two child grants only after browser_release, and "
-                                       "an error from the release that is not a ToolFailed skips the revoke")
 async def test_r8_the_child_grants_are_revoked_when_the_release_raises(tmp_path: Any) -> None:
     h = harness(tmp_path, mode="pilot")
     quiet_hook(h)
@@ -56,9 +54,6 @@ async def test_r1_the_pilot_cannot_post_again_without_a_person(tmp_path: Any) ->
     assert h.runner.get(run.id).status != RunStatus.QUEUED
 
 
-@pytest.mark.xfail(strict=True, reason="R9: the pilot hook (or the owner's notification) fires only when a run starts "
-                                       "waiting; a run in pilot mode that waits across a node restart is never handed "
-                                       "to the pilot again and nobody is told before it expires")
 async def test_r9_a_pilot_runs_wait_survives_a_restart_with_its_rescuer(tmp_path: Any) -> None:
     from openajar.pilot.repair_port import register
 

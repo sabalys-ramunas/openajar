@@ -138,4 +138,7 @@ def register(runner: Any, rescuer: Rescuer) -> bool:
         log.info("this runner has no rescue stop, so the pilot's rescuer is not registered")
         return False
     hooks.pilot = rescuer
+    rehand = getattr(runner, "rehand_waiting", None)
+    if callable(rehand):  # a run that waited for the pilot across a restart is handed over now (once)
+        rehand()
     return True

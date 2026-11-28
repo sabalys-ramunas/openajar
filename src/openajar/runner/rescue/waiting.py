@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
@@ -252,6 +253,39 @@ class RescueMixin:
             from openajar.runner.rescue.notice import notify_once
 
             notify_once(self.store, self._notify, brief, "no rescuer is registered", ended=False)
+
+    def rehand_waiting(self) -> int:
+        """After a restart (recover) and when the pilot registers (pilot.repair_port.register): each run in
+        `pilot` mode still waiting for a fix is handed to the pilot once more, since the process whose pilot
+        had it is gone (review R9). With no pilot registered the owner hears once (per flow per breakage),
+        and the run is handed over when one registers. Each run is handed again at most once."""
+        from openajar.runner.rescue.notice import notify_once
+
+        n = 0
+        for run in self.store.list_runs(status=RunStatus.WAITING_RESCUE, limit=500, oldest_first=True):
+            state = dict(run.rescue or {})
+            if state.get("mode") != "pilot" or state.get("handed_again") or self.expired(run):
+                continue
+            if self.rescue_hooks.pilot is None:
+                notify_once(self.store, self._notify, self.rescue_brief(run), "no rescuer is registered", ended=False)
+                continue
+            run.rescue = {**state, "handed_again": True}
+            if not self.store.save_run(run, expect={RunStatus.WAITING_RESCUE}):
+                continue
+            self._hand(self.rescue_hooks.pilot, run, self.rescue_brief(run))
+            n += 1
+        return n
+
+    def _hand(self, fn: Callable[..., Any], *args: Any) -> None:
+        """Call a hook now (the pilot's rescuer only starts a coroutine), and await what it returns in the
+        background."""
+        try:
+            got = fn(*args)
+        except Exception:
+            log.exception("rescue hook failed")
+            return
+        if inspect.isawaitable(got):
+            self._background_call(lambda: got)
 
     def _background_call(self, fn: Callable[..., Any], *args: Any) -> None:
         async def call() -> None:

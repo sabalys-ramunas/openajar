@@ -409,6 +409,7 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin, Rescue
                 if self.store.save_run(run, expect={RunStatus.RUNNING}):
                     stats["requeued"] += 1
                     self._emit(run)
+        self.rehand_waiting()  # a run the pilot was rescuing when the node stopped goes to the pilot again
         return stats
 
     async def run_until_idle(self, *, rechecks: bool = False, max_rounds: int = 500) -> None:
