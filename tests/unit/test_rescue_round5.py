@@ -129,3 +129,55 @@ async def test_an_added_click_whose_attributes_say_delete_is_stopped_right_befor
     done = h.runner.get(run.id)
     assert h.site.state["deleted"] == 0 and h.site.state["posts"] == [], (done.status, done.error)
     assert done.error["code"] == "fix_check_failed" and "destructive" in done.error["message"], done.error
+
+
+async def test_s6_a_readback_step_that_held_before_the_relocated_step_acted_proves_nothing(tmp_path):
+    """S6 with the proof in a readback step of its own right after the commit: it already held before the relocated
+    step acted (the page says Shared from an earlier post), so the run ends unverified and its repair stays
+    unproven, never reused: the next run stops at the step again instead of archiving."""
+    from test_rescue_review2_reuse import archive_site, share_flow
+    from test_rescue_withdraw_and_pay import settle
+
+    h = harness(tmp_path, approvals=new_approvals())
+    archive_site(h)
+    h.site.state["posts"] = []
+    flow = share_flow()
+    readback = flow["steps"][2].pop("readback")
+    flow["steps"].append({"type": "readback", **readback})
+    fv = h.save(flow)
+    run = await h.run(fv.id, TEXT)
+    archive = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Archive" in c["text"])
+    await fix(h, run.id, kind="relocate", ref=archive, keep_old=False)
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.SUCCEEDED_UNVERIFIED, (done.status, done.error)
+    await settle()
+    (repair,) = h.runtime.require("repairs").list(flow=fv.id)
+    assert repair["state"] == "unproven"
+    later = await h.run(fv.id, TEXT)
+    assert later.status == RunStatus.WAITING_RESCUE and h.site.state["archived"] == 1, later.status
+
+
+async def test_a_reused_relocate_whose_element_says_delete_in_its_attributes_presses_nothing(tmp_path):
+    """The review's unreproduced item, for a relocate: a proven repair is reused with its element checked on the
+    page at the stop, where only the outline is read. Right before the step presses through the repair's locator,
+    the relocate checks run again with the element's attributes, so a Publish whose data-action says it deletes
+    the account fails fix_check_failed and nothing is pressed."""
+    from test_rescue_withdraw_and_pay import rescued_and_accepted, settle
+
+    h, _notifier, fv, _repair = await rescued_and_accepted(tmp_path)
+    h.site.state["deleted"] = 0
+
+    def compose(s, d):
+        def delete(s, el, d):
+            s.state["deleted"] += 1
+
+        return El("document", "Compose").add(El("dialog", "Create post").add(
+            El("textbox", "Text", key="text"),
+            El("button", "Publish", attrs={"data-action": "delete-account"}, on_click=delete)))
+
+    h.site.route(f"{SITE}/compose", compose)
+    run = await h.run(fv.id, TEXT, version=fv.version)  # the version the repair was made for: it is reused
+    assert run.rescue["history"][0]["fix"]["kind"] == "reuse", run.rescue
+    assert run.error["code"] == "fix_check_failed" and "destructive" in run.error["message"], run.error
+    assert h.site.state["deleted"] == 0
+    await settle()

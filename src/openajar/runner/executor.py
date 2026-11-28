@@ -94,7 +94,13 @@ from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.rescue import stop as rescue_stop
-from openajar.runner.rescue.goes_on import RescueGoesOnMixin, added_steps, is_added
+from openajar.runner.rescue.goes_on import (
+    RescueGoesOnMixin,
+    added_steps,
+    is_added,
+    proves_nothing,
+    relocated_from,
+)
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -131,6 +137,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         self.poll_s = poll_s
         # set by the runner (openajar.runner.rescue.stop): may this run wait at a broken step for a fix? None: never
         self.rescue_gate: Callable[[Run], bool] | None = None
+        # set by the runner: the definition a repair the node accepted was made on, for a version that accept
+        # produced (RepairService.origin_of), so the head remembers which of its steps came from a repair
+        self.repaired_from: Callable[[str, str], Any] | None = None
 
     # ------------------------------------------------------------ entry
 
@@ -157,8 +166,13 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                        scope={**run.params, "vars": {}, "trigger": run.trigger or {}},
                        owner_saved=fv.owner_saved, scrub=self.flows.scrubber(fv, run.params), journal=journal,
                        strict_scope=learned_flow(fv))
-        if (run.patch or {}).get("ops"):  # what the patch added is checked on the page before it presses
-            state.added_before, state.added_ints = added_steps(fv.definition, flow)
+        # what the patch added, or the repair the node accepted as this version, is checked on the page before it
+        # presses, and a relocated step's proof is read before it acts (rescue.goes_on)
+        origin = self._origin(fv)
+        if (run.patch or {}).get("ops") or origin is not fv.definition:
+            state.added_before, state.added_ints = added_steps(origin, flow)
+            state.relocated = relocated_from(origin, flow)
+            state.origin = origin
             state.base_publishes = (fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0)
         factory = self._factory()
         if factory is None:
@@ -573,6 +587,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             raise StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
                               locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
                               readback=public_readback(rb))
+        rb = proves_nothing(rb) if path in state.held_before else rb  # it held before a relocated step acted
         out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
                **self._matched(locs, matched)}
         if step.save_as and step.locator is not None:
@@ -600,6 +615,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             loc = locs[matched]
             if check is not None and step.readback.locator is None:  # it reads the element that matched
                 check = self._resolve(step.readback, loc, path, state)
+        held = await self._relocated_gate(state, step, path, matched, loc, check)  # rescue.goes_on
         state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
         if t == "click":
             await guarded(d.click(el), "act", loc)
@@ -626,6 +642,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                 raise StepFailure("readback_failed", f"the action ran, but its readback failed: {rb['check_text']}",
                                   acted=True, locator=rb["_locator"], expected=rb["expected"],
                                   found=rb["found"], readback=public_readback(rb))
+            rb = proves_nothing(rb) if held else rb
             out["readback"] = public_readback(rb)
             out["_check"] = rb["_check"]
         return out

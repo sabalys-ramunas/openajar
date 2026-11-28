@@ -70,9 +70,6 @@ def share_flow():
     }
 
 
-@pytest.mark.xfail(strict=True, reason="S6: a readback that already held before the fixed step acted proves the fix, "
-                                       "so a wrong element (Archive) is proven, saved as the flow's version on its "
-                                       "own and pressed on every later run")
 async def test_s6_a_proof_that_held_before_the_fixed_step_acted_proves_nothing(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     archive_site(h)

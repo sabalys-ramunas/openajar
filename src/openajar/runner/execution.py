@@ -231,6 +231,12 @@ class ExecState:
     # a step a fix added acted since it was last read, so it is read again right before the commit
     reads_back: bool = False
     inputs_dirty: bool = False
+    # rescue.goes_on: the definition before this run's fixes or the repair this version is (its origin), and per
+    # relocated step (static path) the first of its locators a fix gave it; the readback steps whose check held
+    # already before a relocated step acted, so they prove nothing
+    origin: Any = None
+    relocated: dict[str, int] = field(default_factory=dict)
+    held_before: set[str] = field(default_factory=set)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

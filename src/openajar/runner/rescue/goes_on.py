@@ -34,7 +34,7 @@ from openajar.runner.interruptions import INT_PATH, journal_step
 from openajar.runner.records import StepRecord, StepStatus
 from openajar.runner.rescue.element_checks import CheckFailed
 from openajar.runner.rescue.stop import fixed
-from openajar.runner.steps import ACTION_TYPES, iter_steps, may_publish, static_path, step_at
+from openajar.runner.steps import ACTION_TYPES, iter_steps, locators_of, may_publish, static_path, step_at
 
 log = logging.getLogger("openajar.runner")
 
@@ -47,6 +47,32 @@ def added_steps(base: Any, patched: Any) -> tuple[frozenset[str], frozenset[int]
     now = {p for p, _ in iter_steps(patched.steps) if ".before." in p}
     ints = range(len(base.interruptions or []), len(patched.interruptions or []))
     return frozenset(now - had), frozenset(ints)
+
+
+def relocated_from(base: Any, patched: Any) -> dict[str, int]:
+    """{static path: the index (in locators_of order) of the first locator a fix gave that step}: 0 for a step a
+    fix set a new locator on, the count of its own for one a fix gave an alternate."""
+    had = {p: [loc.model_dump(exclude_none=True) for loc in locators_of(s)] for p, s in iter_steps(base.steps)}
+    out: dict[str, int] = {}
+    for p, step in iter_steps(patched.steps):
+        if p not in had:
+            continue
+        now = [loc.model_dump(exclude_none=True) for loc in locators_of(step)]
+        first = next((i for i, (a, b) in enumerate(zip(had[p], now, strict=False)) if a != b), None)
+        if first is None and len(now) > len(had[p]):
+            first = len(had[p])
+        if first is not None:
+            out[p] = first
+    return out
+
+
+def proves_nothing(rb: dict[str, Any]) -> dict[str, Any]:
+    """A readback that held before the relocated step acted: it cannot tell the right element from a wrong one,
+    so it proves nothing (the run ends unverified, and its repair stays unproven: never reused or accepted)."""
+    if rb.get("passed") is not True:
+        return rb
+    return {**rb, "passed": None, "note": "it held already before the step a fix relocated acted, so it cannot "
+                                          "tell whether that step did what the flow does"}
 
 
 def is_added(state: ExecState, path: str) -> bool:
@@ -115,6 +141,66 @@ class RescueGoesOnMixin:
             if st.found:
                 attrs[_loc_key(loc)] = dict(st.attributes or {})
         return page, attrs
+
+    def _origin(self, fv: Any) -> Any:
+        """The definition the run's version came from before a repair the node accepted (its head remembers which
+        of its steps a repair added or moved: RepairService.origin_of), else the version's own."""
+        hook = getattr(self, "repaired_from", None)
+        if hook is None:
+            return fv.definition
+        try:
+            found = hook(fv.id, fv.version)
+        except Exception:
+            log.debug("no origin for %s at %s", fv.id, fv.version, exc_info=True)
+            found = None
+        return found if found is not None else fv.definition
+
+    async def _relocated_gate(self, state: ExecState, step: Any, path: str, matched: int, loc: Any,
+                              check: Any) -> bool:
+        """Before a step acts through a locator a fix gave it (this run's patch, a reused repair, or the repair
+        this version is): its element held to the relocate checks on the page now, its attributes read (a reused
+        repair was checked on the outline alone), and its proof read before it acts. True when the step's own
+        readback held already (it proves nothing); later readback steps that hold already go in
+        state.held_before."""
+        first = state.relocated.get(static_path(path))
+        if first is None or matched < first or loc is None:
+            return False
+        from openajar.runner.rescue.element_checks import check_relocate
+
+        met = static_path(path)
+        page, attrs = await self._live_page(state, path, met, [loc])
+        old = _origin_locator(state, met)
+        try:
+            check_relocate(page, old, loc, step_type=step.type, attributes=attrs.get(_loc_key(loc)))
+        except CheckFailed as e:
+            raise StepFailure("fix_check_failed", f"step {path} finds its element with a locator a fix gave it, and "
+                              f"before it acted it was {e.words()}; nothing was pressed", acted=False) from e
+        held = check is not None and check.url is None and await self._holds_now(check, state)
+        after = False
+        for p, later in iter_steps(state.flow.steps):  # the readback steps right after it, up to the next action
+            if after and later.type in ACTION_TYPES and ".before." not in p:
+                break
+            after = after or p == met
+            if p == met or later.type != "readback" or later.url or ".steps." in p or ".before." in p:
+                continue
+            try:
+                resolved = self._resolve(later, None, p, state)  # type: ignore[attr-defined]
+            except StepFailure:
+                continue
+            if await self._holds_now(resolved, state):
+                state.held_before.add(p)
+        return held
+
+    async def _holds_now(self, check: Any, state: ExecState) -> bool:
+        """Does this check (on the page the run is on) hold now, read once?"""
+        from openajar.runner.proof import run_check
+
+        try:
+            got = await run_check(state.driver, check.model_copy(update={"timeout_ms": 0}),  # type: ignore[arg-type]
+                                  self.clock)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - a check that cannot run now proved nothing either way
+            return False
+        return got.passed is True
 
     def _reads_back(self, state: ExecState) -> bool:
         """Is what the flow entered read back on this run (runner.inputs)? When a fix is in its patch, or rescue is
@@ -190,6 +276,15 @@ class RescueGoesOnMixin:
         result = {"skipped": "a step a fix added, not on the page when the run replayed: the page it was for is gone"}
         journal.skip(path, result=result)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.SKIPPED, result=result)
+
+
+def _origin_locator(state: ExecState, met: str) -> Any:
+    """The step's own locator before any fix (rendered), the relocate checks' old locator."""
+    try:
+        loc = step_at((state.origin or state.flow).steps, met).locator
+        return loc.render(state.scope) if loc is not None else None
+    except Exception:  # noqa: BLE001 - a step the origin lacks, or a locator that cannot render: role by kind
+        return None
 
 
 def _container(flow: Any, path: str) -> tuple[list[Any], int, str]:
