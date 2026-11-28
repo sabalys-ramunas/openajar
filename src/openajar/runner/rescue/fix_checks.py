@@ -76,15 +76,28 @@ def flow_locators(definition: Any, path: str, scope: dict[str, Any]) -> list[Loc
     return out
 
 
-def publishes_ahead(definition: Any, path: str, *, owner_saved: bool) -> bool:
-    """Does a step from `path` (static) on, the commit included, may publish?"""
-    seen = False
+def publishing_ahead(definition: Any, path: str, *, owner_saved: bool) -> list[Any]:
+    """The flow's own steps from `path` (static) on, the commit included, that may publish."""
+    seen, out = False, []
     for p, step in iter_steps(definition.steps):
         seen = seen or p == path or p.startswith(f"{path}.before.")
         if seen and step.type in ACTION_TYPES and ".before." not in p and \
                 publishing(definition, step, owner_saved=owner_saved):
-            return True
-    return False
+            out.append(step)
+    return out
+
+
+def _names(steps: list[Any], scope: dict[str, Any]) -> frozenset[str]:
+    """The exact names those steps find their elements by (rendered), as words.normal leaves them."""
+    from openajar.runner.rescue.words import normal
+
+    out: set[str] = set()
+    for step in steps:
+        for loc in locators_of(step):
+            r = _rendered(loc, scope)
+            if r is not None and r.name and r.match == "exact":
+                out.add(normal(r.name))
+    return frozenset(out)
 
 
 def run_scope(store: Any, run: Any) -> dict[str, Any]:
@@ -153,8 +166,9 @@ def page_for(outline: str, definition: Any, path: str, *, scope: dict[str, Any],
     """`publishes`: the flow, as the run was authorized for it (its version's effect), may publish; a fix added to
     one that does not may only add a click that closes something (the `raise` check). `placed`: where the browser
     placed the fix's elements and own_locators' (placed_refs), None when no browser was asked."""
+    ahead = publishing_ahead(definition, path, owner_saved=owner_saved)
     page = Page.of(outline, domain=definition.domain, own_dialogs=own_dialogs(definition, scope), publishes=publishes,
-                   placed=placed, ahead_publishes=publishes_ahead(definition, path, owner_saved=owner_saved))
+                   placed=placed, ahead_publishes=bool(ahead), publish_names=_names(ahead, scope))
     page.flow_elements, page.unplaced = own_hits(page, flow_locators(definition, path, scope))
     page.acted_added = locators_hit(page, acted_added(definition, records, scope))
     return page

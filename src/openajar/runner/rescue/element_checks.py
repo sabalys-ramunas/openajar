@@ -28,8 +28,9 @@ A click a fix **adds** (an insert, a dismiss, an interruption) is held to `one_e
 - `flow_element`: it is not the element any of the flow's own steps (the earlier ones, the commit and the later
   ones, with their alternates) finds on the page now, where the browser places it (a commit found by CSS is
   still the commit), so a fix never presses the commit early or does a step's work out of order; before a step
-  that may publish, an Enter in a text field (it submits the form the commit submits) is refused, and so is any
-  click while one of the flow's own elements could not be placed at all;
+  that may publish, an Enter in a text field (it submits the form the commit submits) is refused, and so are a
+  click on another element named as that step (a twin of Post) and any click while one of the flow's own
+  elements could not be placed at all;
 - `raise`: on a flow that publishes nothing (its effect, as the run was authorized, is read or draft), a click a
   fix adds must say it closes something without agreeing to it (Close, Reject all, Not now: words.CLOSES; never
   Continue, OK, Accept, Agree or Allow, the names of many submit buttons), so a fix never turns a flow that
@@ -60,7 +61,7 @@ from openajar.node.locate import (
     candidates,
     matches_in,
 )
-from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words
+from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words, normal
 
 __all__ = ["DESTRUCTIVE", "destructive_words"]  # the words' module's, read here by the checks and their tests
 
@@ -108,6 +109,9 @@ class Page:
     # locator with no browser to ask, or one the outline finds more than a few of): a click a fix adds before a
     # step that may publish could be on one of them, so it is refused (`flow_element`)
     unplaced: tuple[str, ...] = ()
+    # the names (words.normal) of the flow's own steps from the failed one on that may publish: an added click on
+    # another element of the same name (a twin of Post the page planted, found by CSS) may do what that step does
+    publish_names: frozenset[str] = frozenset()
     # {locator: ref}: the outline's ref of the one element a locator resolves to, as the browser placed it by the
     # run's own rules (FlowDriver.locator_lines, keyed by `key`); None when no browser was asked (a reuse at the
     # stop: checked again when it presses). A name the outline spells otherwise than the browser cannot hide it
@@ -301,7 +305,11 @@ def _not_the_flows(page: Page, i: int, key: str | None) -> None:
                                           "another of its steps): a fix never presses it out of the flow's order")
     if not page.ahead_publishes:
         return
-    if key in SUBMIT_KEYS and page.outline.nodes[i].role in TEXT_ROLES:
+    node = page.outline.nodes[i]
+    if normal(node.name or node.text) in page.publish_names:
+        raise CheckFailed("flow_element", f"{line} is named as a step of the flow's own that may publish and comes "
+                                          "later: another element of that name may do what that step does")
+    if key in SUBMIT_KEYS and node.role in TEXT_ROLES:
         raise CheckFailed("flow_element", f"an Enter in {line} submits the form it is in, which a step of the "
                                           "flow's own that may publish submits later: a fix never presses it")
     if page.unplaced:

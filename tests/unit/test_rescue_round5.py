@@ -297,3 +297,18 @@ async def test_s2_a_commit_whose_locator_names_a_saved_value_is_still_the_flows_
     assert "refused by the flow_element check" in out.get("refused", ""), out
     await fix(h, run.id, kind="remove")
     assert h.site.state["posts"] == ["hello"], h.site.state["posts"]
+
+
+def test_an_added_click_on_another_element_named_as_a_later_step_that_may_publish_is_refused():
+    """A twin of Post the page planted (a div found by CSS, a second button) is not the flow's element, yet it may
+    post as the commit does: before a step that may publish, a click on anything of that name is refused."""
+    from openajar.core.locator import Locator
+    from openajar.runner.rescue.element_checks import CheckFailed, Page, check_added_click
+
+    outline = ('- dialog "Create post" [ref=e1]:\n  - textbox "Text" [ref=e2]\n  - button "Post" [ref=e3]\n'
+               '  - generic [ref=e4]: Post\n  - button "Not now" [ref=e5]\n')
+    page = Page.of(outline, ahead_publishes=True, publish_names=frozenset({"post"}),
+                   placed={'{"css":"div.twin"}': "e4"})
+    with pytest.raises(CheckFailed, match="flow_element"):
+        check_added_click(page, Locator(css="div.twin"))
+    assert check_added_click(page, Locator(role="button", name="Not now")) == page.outline.by_ref("e5").index
