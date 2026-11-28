@@ -892,8 +892,11 @@ page read does. Refs are the browser's refs at that moment.
 | `remove` | none | The step (a wait_for, scroll_to or pause that saves nothing) no longer does anything. |
 | `give_up` | `reason` | The run ends with its original error. |
 
-A ref becomes a durable locator on the page, checked to resolve to exactly that element, with a
-hidden param's value written back as `${name}`. A fix only changes where a step finds its element and
+A `dismiss` with nothing named presses the brief's `blocking.close` and stands on `blocking`. What
+stands in the way is a dialog, alertdialog or modal region when the page says so, else what is on top
+at the failed element or the page's centre (an overlay `div`, say), with its ref or, when the outline
+has none, its CSS under `locator`. A ref becomes a durable locator on the page, checked to resolve to
+exactly that element, with a hidden param's value written back as `${name}`. A fix only changes where a step finds its element and
 what stands in the way: never a param, a typed value, a URL, the browser, the vault entry, the effect,
 a preflight, a readback or an identity check. It is applied to a copy of the flow, which is parsed and
 linted as a save is. A refused fix says why and spends a try; after three, the run ends with its
@@ -906,7 +909,9 @@ applied and the run goes on; refused, nothing is pressed and the run ends with i
 
 **Going on.** The run's fixes are a patch kept on the run (`run.patch`) and applied to its pinned
 version every time it loads, so a new version saved meanwhile changes nothing for it. Steps done
-before the fix keep their journal, the page is not put back first, and steps a fix inserted are
+before the fix keep their journal, the page is not put back first (nor reloaded: reading the page with
+`browser_snapshot`, `browser_find` or `browser_inspect` while the run waits keeps it as it is; a press
+or a navigation of yours makes the run load it again before it goes on), and steps a fix inserted are
 journaled as `7.before.0`, `7.before.1` (no path moves). A restart resumes by the journal's own rules,
 inside an interruption or an inserted step too: a pause or a wait_for that was running runs again on
 its own, a click or a press asks a person. A later failure in the same run can be rescued too (at most

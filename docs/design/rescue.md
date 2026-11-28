@@ -208,6 +208,16 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
 - refs are the lane's snapshot refs at that moment, so the rescuer can pass one straight back, or
   look further with the ordinary `browser_snapshot` and `browser_act` on the lane (the run holds no
   claim while it waits).
+- the page stays where it is for a lane the agent has used too (section 13, L1): a flow taking the lane
+  during the agent's drive reloads the page only when the agent acted on it (pressed, typed, navigated)
+  since a flow last reloaded it. Reads (a snapshot, `browser_find`, `browser_inspect`, a wait) do not
+  count, so the brief, the check of a fix and the run going on all see the page the failure left.
+- `blocking` is not only a dialog role (L3): when no dialog, alertdialog or modal region stands in the
+  way, the flow driver reports what is on top at the failed target (or at the page's centre), the
+  outermost positioned layer there, with the close-like elements inside it (`FlowDriver.cover`,
+  `openajar.node.locate.cover_blocker`). The brief gives its ref when the outline has one, else its CSS
+  as `locator`, and its `close` the same way. `run_rescue(kind="dismiss")` with nothing named presses
+  that close and stands on that overlay.
 
 ### 4.4 The fix: one tool, five kinds
 
@@ -546,6 +556,17 @@ A second tier is by hand, with the owner present, on the owner's own throwaway a
 flow, one read flow per site the owner picks). It is a checklist in the same document, never
 automated.
 
+Corrections the live suite found (package 9):
+
+- EU news sites disallow AI agents in their robots.txt, so consent dialogs are tested on the consent
+  vendors' own sites (didomi.io, onetrust.com) instead of news pages.
+- A login cannot be recorded: the recorder drops what is typed into a password field, by design. Login
+  flows are written by hand, with the password as a hidden param.
+- A real consent popup shows once per lane (its cookie remembers the answer), so "run again with no
+  rescue" for a popup needs the lane's state cleared first, or the popup is simply not there.
+- The screenshot column is an estimate: the suite never takes a screenshot, so it prices one as the
+  same page would cost.
+
 ## 12. Not in this plan
 
 Starting a machine with an account's identity when a run is due, video and replay from step N,
@@ -623,3 +644,37 @@ so. A schedule the owner made cannot give the rescuer a child grant (section 6);
   reads the outline its snapshot reads, with the same refs, so that test passes as a plain test. The dev
   node's `run_rescue` turns a ref into a locator through the rescue stop's `ref_locator` hook, and a
   `dismiss` on a dialog with no ref of its own stands on the dialog the pressed button is in.
+
+**What the live suite found, and what was done** (package 9's first full run: 25 flows on 12 sites,
+recording, plain runs and breaks working, and no rescue succeeding):
+
+- **L1, the page did not stay where it was.** Every real agent opens the page itself before it runs a
+  flow, and that act starts its drive under the commit gate. During a drive `LaneGuard.flow()` reloaded
+  the page each time a flow took the lane: the run that built the brief, `run_rescue`'s check of the fix,
+  and the run going on after it. What had been typed was lost (on the dev node an empty caption was
+  posted and read back as verified), the brief's refs went stale, and the check read a page still
+  loading and found "0 elements". Fixed in the guard: a page a flow reloaded since the agent's last act
+  is not reloaded again (an act clears that, so a timer a press armed still dies before a flow's window,
+  and another tab is still reloaded or gated), and the check of a fix waits for its element as a step
+  does (tests: `test_dev_rescue::test_the_page_stays_where_it_is_after_the_agent_opened_it_itself`,
+  `test_commit_gate_drive::test_a_page_a_flow_reloaded_is_not_reloaded_again_until_the_agent_acts`, the
+  live `test_a_rescue_works_after_the_agent_opened_the_page_itself`).
+- **L2, form flows.** A typed field counted as an input that may publish, so a broken step after it was
+  never rescued. D1 above.
+- **L3, plain overlays.** The entry ad on the-internet.herokuapp.com is a `div` whose Close is a
+  paragraph: section 4.3's `blocking` now names it (`test_rescue_join::test_l3_...`).
+- **L4, the dev node's empty brief.** A dev tab's run reads the outline its snapshot reads.
+- **L5.** The recorder no longer anchors a unique element within an anchor that needs its own position
+  (`within listitem #24`; `test_recorder_position`). Still open, kept as expected failures with their
+  reason: a `within` anchor must be unique even when the target inside it is (21 headings on
+  books.toscrape.com); an http-only site's first load in a fresh profile fails on the certificate of its
+  https host. A searchbox that becomes a combobox once it holds text (Wikipedia) is a case for
+  alternates, and docs/WORKFLOWS.md says so.
+- **Repairs from live rescues.** A repair's recording held only the page at the failure and at the fix,
+  so its test case could not pass offline; a rescued run now keeps each page a step led to after its fix.
+- **Run again with no rescue** is expected to fail for a flow an agent saved whose fix is on a click: on
+  such a flow every click may publish, so D4 never reuses its repair without a person (the owner accepts
+  it as a new version, after which the patched flow runs with no rescue).
+- **A second accept.** The live harness calls `flow_repair_accept` on a repair the node accepted on its
+  own (`rescue_accept`), and package 4 refuses that ("accepted already") on purpose, with a test. The two
+  builders disagreed; the refusal was kept, as the honest answer, and the harness should read the state.
