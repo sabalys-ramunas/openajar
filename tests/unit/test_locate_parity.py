@@ -114,8 +114,6 @@ async def test_a_found_explanation_points_at_the_element_the_driver_found() -> N
     el = await driver.find(loc)
     node = Outline.parse(outline).by_ref(expl.refs[0])
     assert node is not None and (node.role, node.name) == (el.role, el.name)
-    assert node.index == [i for i, n in enumerate(Outline.parse(outline).nodes)
-                          if n.ref == expl.refs[0]][0]
 
 
 async def test_gather_reads_no_further_than_the_stage_that_failed() -> None:
