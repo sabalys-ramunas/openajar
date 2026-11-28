@@ -264,3 +264,36 @@ async def test_s5_the_accepted_version_remembers_its_repairs_steps_and_checks_th
     assert h.site.state.get("deleted", 0) == 0 and h.site.state["posts"] == []
     await settle()
     assert h.flows.get(fv.id).version == fv.version  # withdrawn and rolled back
+
+
+async def test_s2_a_commit_whose_locator_names_a_saved_value_is_still_the_flows_own_element(tmp_path):
+    """S2's sibling: the fix's checks rendered the flow's locators with no saved values, so a commit that names one
+    (`${vars.label.text}`, the button's name the run read on its way) rendered to nothing and was nobody's element.
+    Rendered with the run's own saved values, an inserted click on it is refused and the run posts once."""
+    from test_rescue_review2_never_twice import composer_with_status
+
+    h = harness(tmp_path, approvals=new_approvals())
+    composer_with_status(h)
+    compose = h.site.routes[f"{SITE}/compose"]
+
+    def page(s, d):
+        doc = compose(s, d)
+        doc.children[0].add(El("heading", "Post", text="Post"))  # the label the flow reads for its button's name
+        return doc
+
+    h.site.route(f"{SITE}/compose", page)
+    flow = post_flow()
+    dialog = {"role": "dialog", "name": "Create post"}
+    flow["steps"][2]["locator"] = {"role": "button", "name": "${vars.label.text}", "within": dialog}
+    flow["steps"].insert(1, {"type": "wait_for", "locator": {"role": "heading", "within": dialog}, "state": "visible",
+                             "save_as": "label"})
+    flow["steps"].insert(3, {"type": "wait_for", "locator": {"role": "status", "name": "Draft saved"},
+                             "state": "visible", "timeout_ms": 1000})
+    fv = owner_flow(h, flow)
+    run = await h.run(fv.id, TEXT)
+    assert run.status == RunStatus.WAITING_RESCUE and run.rescue["path"] == "3", (run.status, run.error)
+    out = await fix(h, run.id, kind="insert", steps=[{"type": "click", "locator": {"role": "button", "name": "Post",
+                                                                                    "within": dialog}}])
+    assert "refused by the flow_element check" in out.get("refused", ""), out
+    await fix(h, run.id, kind="remove")
+    assert h.site.state["posts"] == ["hello"], h.site.state["posts"]
