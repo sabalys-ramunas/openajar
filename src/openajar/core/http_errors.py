@@ -42,6 +42,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "cancelled": 409,
     "source_retired": 409,  # a run from the removed engagement engine: cancelled, nothing sent
     "form_changed": 409,
+    "browser_restarted": 409,
     "publish_changed": 409,
     "too_large": 413,
     "clipboard_too_large": 413,  # what the lane copied is over the live view's limit
