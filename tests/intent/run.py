@@ -74,6 +74,19 @@ def spent() -> float:
     return sum(float(json.loads(line).get("usd") or 0) for line in RESULTS.read_text().splitlines() if line.strip())
 
 
+def invalid(row: dict[str, Any]) -> bool:
+    """A row the harness broke, not the way: kept apart and run again (`plan` skips the valid ones)."""
+    claimed = str(row.get("claimed") or "")
+    return "decider_unavailable" in claimed or claimed.startswith("harness error")
+
+
+def done_keys() -> set[tuple[str, str, str, str]]:
+    if not RESULTS.exists():
+        return set()
+    rows = [json.loads(line) for line in RESULTS.read_text().splitlines() if line.strip()]
+    return {(r["way"], r["task"], str(r.get("model")), r["variant"]) for r in rows if not invalid(r)}
+
+
 def record(row: dict[str, Any]) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     with RESULTS.open("a") as f:
@@ -179,18 +192,56 @@ async def claude(prompt: str, model: str, *, timeout: float = 150) -> tuple[str,
             "--system-prompt", HELPER_SYSTEM]
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="intent-claude-") as cwd:
-        proc = await asyncio.create_subprocess_exec(*argv, cwd=cwd, stdin=asyncio.subprocess.PIPE,
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout)
-        except TimeoutError:
-            proc.kill()
-            raise
+        lines = await until_result(argv, cwd=cwd, stdin=prompt.encode(), timeout=timeout,
+                                   done=lambda e: "result" in e or e.get("type") == "result")
+    out = (lines[-1] if lines else "{}").encode()
     data = json.loads(out.decode() or "{}")
     usage = data.get("usage") or {}
     tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
                                                    "cache_creation_input_tokens"))
     return str(data.get("result") or ""), float(data.get("total_cost_usd") or 0), tokens, round((time.monotonic() - t0) * 1000)
+
+
+CLI_ENV = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
+           "DISABLE_ERROR_REPORTING": "1"}  # as the brains run it; without them one call took 67 s on 2026-11-28
+
+
+async def until_result(argv: list[str], *, cwd: str, timeout: float, done: Any, stdin: bytes | None = None,
+                       env: dict[str, str] | None = None) -> list[str]:
+    """Run `claude -p` and read its stdout line by line until the line `done` says is the result, then end it:
+    under load on 2026-11-28 the CLI printed its result in a second or two and then did not exit for minutes."""
+    proc = await asyncio.create_subprocess_exec(*argv, cwd=cwd, env={**os.environ, **CLI_ENV, **(env or {})},
+                                                stdin=asyncio.subprocess.PIPE,
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                start_new_session=True, limit=2**24)
+    if stdin is not None and proc.stdin is not None:
+        proc.stdin.write(stdin)
+        await proc.stdin.drain()
+        proc.stdin.close()
+    lines: list[str] = []
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            raw = await asyncio.wait_for(proc.stdout.readline(), left)  # type: ignore[union-attr]
+            if not raw:
+                break
+            line = raw.decode(errors="replace").strip()
+            if not line:
+                continue
+            lines.append(line)
+            with contextlib.suppress(ValueError):
+                event = json.loads(line)
+                if isinstance(event, dict) and done(event):
+                    break
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, 9)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), 10)
+    return lines
 
 
 def decide_prompt(state: Any, questions: dict[str, Any]) -> str:
@@ -404,14 +455,11 @@ async def run_agent(node: Node, task: T.Task, model: str, variant: str, *, cap_u
                 "--append-system-prompt-file", str(SKILL), "--setting-sources", "project", "--disable-slash-commands",
                 "--permission-mode", "dontAsk", "--no-session-persistence", "--max-turns", "60",
                 "--output-format", "stream-json", "--verbose", "--max-budget-usd", f"{cap_usd:.2f}"]
-        proc = await asyncio.create_subprocess_exec(*argv, cwd=work, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.PIPE, start_new_session=True)
         try:
-            out, _ = await asyncio.wait_for(proc.communicate(), 900)
+            lines = await until_result(argv, cwd=work, timeout=900, done=lambda e: e.get("type") == "result")
         except TimeoutError:
-            proc.kill()
-            out = b""
-    text = out.decode(errors="replace")
+            lines = []
+    text = "\n".join(lines)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     transcript.write_text(text)
     m = claude_metrics(text)
@@ -648,10 +696,11 @@ async def plan(args: argparse.Namespace) -> None:
     print(f"estimated spend: ${est:.2f} for {len(rows)} runs; spent so far ${spent():.2f}; cap ${args.cap:.2f}", flush=True)
     if args.dry:
         return
+    done = done_keys()
     async with node_session() as node:
         if not args.ways or set(args.ways) & {"pilot", "agent"}:
             for way, task, model, variant in rows:
-                if way not in ("pilot", "agent"):
+                if way not in ("pilot", "agent") or (way, task.id, str(model), variant) in done:
                     continue
                 if spent() + ESTIMATE_USD[(way, model or "haiku")] > args.cap:
                     print(f"stopping: the next run would pass the cap (${spent():.2f} spent)")
@@ -668,6 +717,8 @@ async def plan(args: argparse.Namespace) -> None:
                 await judged(node, way, task, model, variant, out)
         if not args.ways or "flow" in args.ways:
             for task in tasks:
+                if ("record", task.id, args.record_model, "base") in done:
+                    continue
                 if spent() + 0.5 > args.cap:
                     print(f"stopping: the cap is near (${spent():.2f} spent)")
                     return
