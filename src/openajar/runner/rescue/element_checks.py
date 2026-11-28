@@ -2,10 +2,13 @@
 names the right one, with no person and no model? Pure: every check reads the page's outline and the element's
 own attributes (as the driver read them), so the same page gives the same answer, and a refusal names the check.
 
-A fix that **relocates a step that may publish** (the commit above all) is held to every one of these:
+A fix that **relocates a step** (any step: an owner's `publishes: false` vouches for the element the step had, not
+for whatever a fix moves it onto, so "Load more" is never relocated onto "Delete account") is held to every one
+of these:
 
 - `one_element`: its locator resolves to exactly one element on the page now;
-- `visible`: that element shows (it has a box of some size on screen, and a ref in the outline);
+- `visible`: that element shows (it has a box of some size on screen, not far right of or below the rest of the
+  page, and a ref in the outline);
 - `enabled`: it is not disabled;
 - `frame`: it is in the top document, or in a frame of the flow's own site that the step's old element was in
   too (a frame may be another site's page inside this one);
@@ -22,24 +25,26 @@ A fix that **relocates a step that may publish** (the commit above all) is held 
 A click a fix **adds** (an insert, a dismiss, an interruption) is held to `one_element`, `visible`, `enabled`,
 `frame`, `destructive` and `once`, and to:
 
-- `flow_element`: it is not the element any of the flow's steps from the failed one on (their alternates and
-  the commit included) finds on the page now, so a fix never presses the commit early or does a later step's
-  work out of order;
+- `flow_element`: it is not the element any of the flow's own steps (the earlier ones, the commit and the later
+  ones, with their alternates) finds on the page now, where the browser places it (a commit found by CSS is
+  still the commit), so a fix never presses the commit early or does a step's work out of order; before a step
+  that may publish, an Enter in a text field (it submits the form the commit submits) is refused, and so is any
+  click while one of the flow's own elements could not be placed at all;
 - `raise`: on a flow that publishes nothing (its effect, as the run was authorized, is read or draft), a click a
-  fix adds must say it closes something (Close, Reject all, Not now, Got it...), so a fix never turns a flow
-  that reads or drafts into one that posts: the click that would make it commit is never one that, say, posts;
+  fix adds must say it closes something without agreeing to it (Close, Reject all, Not now: words.CLOSES; never
+  Continue, OK, Accept, Agree or Allow, the names of many submit buttons), so a fix never turns a flow that
+  reads or drafts into one that posts;
 - `cover` (a dismiss): it sits inside what stands in the way (the `when` element), or it is the node's own
   close candidate for it, or, for an overlay the outline cannot place (found by CSS), its name says it closes
   (Close, Reject all, Not now); and what stands in the way is not one of the flow's own dialogs (the composer
   is not a popup).
 
-The pilot is held to one more (`candidate`, pilot/repair.py): on a step that may publish it may only pick one of
-the brief's ranked candidates, by index, and an added click only the brief's own close.
+The pilot is held to one more (`candidate`, pilot/repair.py): on every step it may only pick one of the brief's
+ranked candidates, by index, and an added click only the brief's own close.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -53,34 +58,20 @@ from openajar.node.locate import (
     Outline,
     OutlineCannotTell,
     candidates,
-    closes,
     matches_in,
-    unseen,
 )
+from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words
 
-# Words that mark an element as destructive or as leaving the flow, per language, matched as whole words
-# (casefolded) in its name, its text and its attributes (DESTRUCTIVE_ATTRS). Small on purpose: each is a word a
-# site puts on a button that loses work, ends a session or spends money. A dismiss's "Close", "Reject all", "Not
-# now" and "Got it" hold none of them. docs/WORKFLOWS.md ("Rescue and repairs") prints the same list.
-DESTRUCTIVE: dict[str, tuple[str, ...]] = {
-    "en": ("delete", "remove", "discard", "cancel", "log out", "logout", "log off", "sign out", "signout",
-           "deactivate", "close account", "erase", "wipe", "pay", "buy", "purchase", "checkout", "check out",
-           "place order", "order now", "subscribe", "unsubscribe", "leave", "trash", "destroy", "revoke", "reset"),
-    "lt": ("ištrinti", "pašalinti", "atmesti juodraštį", "atšaukti", "atsijungti", "deaktyvuoti", "mokėti",
-           "apmokėti", "pirkti", "užsakyti", "prenumeruoti", "išeiti"),
-    "de": ("löschen", "entfernen", "verwerfen", "abbrechen", "abmelden", "ausloggen", "deaktivieren", "bezahlen",
-           "kaufen", "bestellen", "abonnieren", "verlassen"),
-    "fr": ("supprimer", "retirer", "annuler", "déconnexion", "se déconnecter", "désactiver", "payer", "acheter",
-           "commander", "s'abonner", "quitter"),
-    "es": ("eliminar", "borrar", "descartar", "cancelar", "cerrar sesión", "desactivar", "pagar", "comprar",
-           "suscribirse", "salir"),
-}
+__all__ = ["DESTRUCTIVE", "destructive_words"]  # the words' module's, read here by the checks and their tests
+
+# The words (DESTRUCTIVE: delete, discard, log out, pay... in each of its languages; CLOSES: what a click a fix
+# adds to a flow that publishes nothing may say) are data in rescue/words.py, normalised there (look-alike
+# letters, invisible characters, full-width forms). A dismiss's "Close", "Reject all" and "Not now" hold none
+# of the destructive ones. docs/WORKFLOWS.md ("Rescue and repairs") prints the same lists.
 DESTRUCTIVE_TYPES = frozenset({"reset"})  # an <input type=reset> or <button type=reset> empties the form
 # the attributes read for those words: what labels an element without being its visible name
 DESTRUCTIVE_ATTRS = ("aria-label", "aria-description", "aria-roledescription", "title", "value", "name", "id",
                      "data-testid", "data-test", "data-qa", "data-action")
-_WORDS_RE = re.compile("|".join(sorted((re.escape(w) for ws in DESTRUCTIVE.values() for w in ws), key=len,
-                                       reverse=True)))
 
 RELOCATE_CHECKS = ("one_element", "visible", "enabled", "frame", "role", "anchor", "destructive", "once")
 ADDED_CHECKS = ("one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once")
@@ -109,6 +100,14 @@ class Page:
     own_dialogs: Sequence[str] = ()
     flow_elements: frozenset[int] = field(default_factory=frozenset)
     publishes: bool = True  # the flow, as the run was authorized for it, may publish (commit or above)
+    # a step from the failed one on may publish (its commit, or an unmarked click): an Enter pressed in one of the
+    # flow's text fields would submit its form before that step does, and so would a click on an element of the
+    # flow's own that nobody could place
+    ahead_publishes: bool = False
+    # the flow's own locators (rendered) neither the browser nor the outline could place on this page (a CSS
+    # locator with no browser to ask, or one the outline finds more than a few of): a click a fix adds before a
+    # step that may publish could be on one of them, so it is refused (`flow_element`)
+    unplaced: tuple[str, ...] = ()
     # {locator: ref}: the outline's ref of the one element a locator resolves to, as the browser placed it by the
     # run's own rules (FlowDriver.locator_lines, keyed by `key`); None when no browser was asked (a reuse at the
     # stop: checked again when it presses). A name the outline spells otherwise than the browser cannot hide it
@@ -117,19 +116,6 @@ class Page:
     @classmethod
     def of(cls, outline: Outline | str, **kw: Any) -> Page:
         return cls(Outline.parse(outline) if isinstance(outline, str) else outline, **kw)
-
-
-def destructive_words(*texts: str | None) -> list[str]:
-    """The DESTRUCTIVE words in these texts, whole words only, casefolded."""
-    found: list[str] = []
-    for text in texts:
-        low = " ".join(str(text or "").casefold().split())
-        for m in _WORDS_RE.finditer(low):
-            before = low[m.start() - 1] if m.start() else " "
-            after = low[m.end()] if m.end() < len(low) else " "
-            if not (before.isalnum() or after.isalnum()) and m.group(0) not in found:
-                found.append(m.group(0))
-    return found
 
 
 def css_only(loc: Locator) -> bool:
@@ -194,7 +180,7 @@ def _same_site(host: str | None, domain: str | None) -> bool:
 
 def _shows(page: Page, i: int) -> None:
     n = page.outline.nodes[i]
-    if n.ref is None or unseen(n):
+    if n.ref is None or page.outline.hidden(i):
         raise CheckFailed("visible", f"{page.outline.line(i, ref=False)} shows nothing on the page (no size, off "
                                      "screen, or no box at all), so a person could not see what it is")
     if "disabled" in n.flags:
@@ -281,22 +267,47 @@ def check_relocate(page: Page, old: Locator | None, new: Locator, *, step_type: 
 
 
 def check_added_click(page: Page, loc: Locator, *, attributes: dict[str, str] | None = None,
-                      when: Locator | None = None, close_ref: str | None = None, dismiss: bool = False) -> int:
-    """A click a fix adds (the module's docstring). Returns the element's outline index."""
+                      when: Locator | None = None, close_ref: str | None = None, dismiss: bool = False,
+                      key: str | None = None) -> int:
+    """A click a fix adds, or a press of `key` on an element (the module's docstring). Returns the element's
+    outline index."""
     i = place(page, loc, "the element to click")
     _shows(page, i)
     _framed(page, i, ())
     if dismiss:
         _covers(page, i, when, close_ref)
-    if i in page.flow_elements:
-        raise CheckFailed("flow_element", f"{page.outline.line(i, ref=False)} is what one of the flow's own steps "
-                                          "acts on (its commit, or a later step): a fix never presses it early")
-    if not page.publishes and not closes(page.outline.nodes[i].name or page.outline.nodes[i].text):
+    _not_the_flows(page, i, key)
+    n = page.outline.nodes[i]
+    if not page.publishes and not closes_only(n.name or n.text):
         raise CheckFailed("raise", f"the flow publishes nothing, and {page.outline.line(i, ref=False)} does not say "
-                                   "it closes something (Close, Reject all, Not now...): a fix never makes it post")
+                                   "it closes something without agreeing to it (Close, Reject all, Not now...): a "
+                                   "fix never makes it post")
     _destructive(page, i, attributes)
     _once(page, i)
     return i
+
+
+SUBMIT_KEYS = frozenset({"Enter"})
+TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox"})  # an Enter in one submits the form it is in
+
+
+def _not_the_flows(page: Page, i: int, key: str | None) -> None:
+    """`flow_element`: never an element of the flow's own steps (any of them, earlier ones included), never an
+    Enter in a text field before a step that may publish (it submits the form that step submits), and, before
+    such a step, nothing at all while one of the flow's own elements could not be placed."""
+    line = page.outline.line(i, ref=False)
+    if i in page.flow_elements:
+        raise CheckFailed("flow_element", f"{line} is what one of the flow's own steps acts on (its commit, or "
+                                          "another of its steps): a fix never presses it out of the flow's order")
+    if not page.ahead_publishes:
+        return
+    if key in SUBMIT_KEYS and page.outline.nodes[i].role in TEXT_ROLES:
+        raise CheckFailed("flow_element", f"an Enter in {line} submits the form it is in, which a step of the "
+                                          "flow's own that may publish submits later: a fix never presses it")
+    if page.unplaced:
+        raise CheckFailed("flow_element", f"the flow's own element ({page.unplaced[0]}) could not be placed on the "
+                                          "page now, so nothing says the element to click is not it, and a step "
+                                          "that may publish comes after")
 
 
 def _covers(page: Page, i: int, when: Locator | None, close_ref: str | None) -> None:
@@ -312,7 +323,7 @@ def _covers(page: Page, i: int, when: Locator | None, close_ref: str | None) -> 
                                        "so it is the flow's page, not something that stands in its way")
     if close_ref and node.ref == close_ref:
         return
-    if not cover and when is not None and closes(node.name or node.text):
+    if not cover and when is not None and closes_only(node.name or node.text):
         return  # an overlay the outline cannot place (css): the element must say it closes (Close, Reject all...)
     if not any(page.outline.inside(c, i) for c in cover):
         raise CheckFailed("cover", f"{page.outline.line(i, ref=False)} is not inside what stands in the way"
@@ -320,22 +331,47 @@ def _covers(page: Page, i: int, when: Locator | None, close_ref: str | None) -> 
                                    + ", and it is not the close the node found for it")
 
 
-def checks_for(*, publishing: bool) -> dict[str, str]:
-    """What the node will check per fix kind for this step (the brief's `checks`), compact: each value lists the
-    checks past `one_element`, which every fix's element must pass. A relocate of a step that publishes nothing
-    is held to `one_element` alone, so it has no entry."""
+def checks_for() -> dict[str, str]:
+    """What the node will check per fix kind (the brief's `checks`), compact: each value lists the checks past
+    `one_element`, which every fix's element must pass. A relocate is held to all of them whatever the step
+    publishes: an owner's `publishes: false` vouches for the element the step had, not for another."""
     added = " ".join(c for c in ADDED_CHECKS if c != "one_element")
-    out = {"insert": added, "dismiss": "as insert, and cover"}
-    if publishing:
-        out = {"relocate": " ".join(c for c in RELOCATE_CHECKS if c != "one_element"), **out}
-    return out
+    return {"relocate": " ".join(c for c in RELOCATE_CHECKS if c != "one_element"), "insert": added,
+            "dismiss": "as insert, and cover"}
 
 
 def locators_hit(page: Page, locs: Iterable[Locator]) -> frozenset[int]:
-    """The outline indexes these locators (rendered) find on the page now, each that finds one or a few."""
+    """The outline indexes these locators (rendered) find on the page now: where the browser placed each
+    (Page.placed), and what matches it on the outline when it finds one or a few."""
+    return frozenset(i for loc in locs for i in _hits(page, loc)[0])
+
+
+def own_hits(page: Page, locs: Iterable[Locator]) -> tuple[frozenset[int], tuple[str, ...]]:
+    """(the outline indexes of the flow's own elements, the locators of them nothing could place): as
+    locators_hit, and a locator the outline cannot tell (CSS) or finds more than a few of, that the browser did
+    not place, is unplaced when no browser was asked (Page.placed is None). One the browser was asked about
+    and did not place is not on the page as one element, so no click can press it as the flow's."""
     out: set[int] = set()
+    unplaced: list[str] = []
     for loc in locs:
-        hits = quiet_hits(page, loc)
-        if 0 < len(hits) <= 3:
-            out.update(hits)
-    return frozenset(out)
+        hits, told = _hits(page, loc)
+        out.update(hits)
+        if not told and page.placed is None:
+            unplaced.append(loc.describe())
+    return frozenset(out), tuple(unplaced)
+
+
+def _hits(page: Page, loc: Locator) -> tuple[list[int], bool]:
+    """(what `loc` finds, did anything say so): the browser's placement, else the outline's one to three."""
+    ref = (page.placed or {}).get(key(loc))
+    node = page.outline.by_ref(ref) if ref else None
+    found = [node.index] if node is not None else []
+    try:
+        hits = matches_in(page.outline, loc)
+    except (AnchorProblem, OutlineCannotTell, ValueError):
+        return found, node is not None
+    if loc.nth is not None:
+        hits = [hits[loc.nth]] if loc.nth < len(hits) else []
+    if len(hits) <= 3:
+        return list(dict.fromkeys([*found, *hits])), True
+    return found, node is not None

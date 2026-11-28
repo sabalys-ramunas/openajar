@@ -112,9 +112,6 @@ def test_r11_an_inserted_press_cannot_type_or_paste(key):
         fixes.check(fx, fixes.ops_for("insert", fx, steps=steps))
 
 
-@pytest.mark.xfail(strict=True, reason="S11: the raise check takes any name its close words start (Continue, OK, "
-                                       "Accept, Agree, Allow) as a click that closes something, and those are the "
-                                       "names of many submit buttons: a fix turns the owner's draft flow into a post")
 @pytest.mark.parametrize("name", ["Continue", "OK", "Accept"])
 async def test_s11_a_fix_never_turns_an_owners_draft_flow_into_a_post_through_a_submit_named_like_a_close(
         tmp_path, name):

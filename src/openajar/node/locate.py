@@ -89,9 +89,12 @@ class Node:
 FRAME_ROLES = frozenset({"iframe", "frame"})
 
 
+FAR_PX = 2000  # past the end of everything else on the page by more than this: put there to be out of sight
+
+
 def unseen(n: Node) -> bool:
     """A box that shows nothing: zero size, or wholly above or left of the page (off screen). A line with no
-    box says nothing either way."""
+    box says nothing either way. Outline.hidden also reads one far right of or below the page's extent."""
     if n.box is None:
         return False
     x, y, w, h = n.box
@@ -104,6 +107,26 @@ class Outline:
     def __init__(self, nodes: list[Node]):
         self.nodes = nodes
         self._ends: list[int] = self._subtree_ends(nodes)
+        self._edges: tuple[list[tuple[float, int]], list[tuple[float, int]]] | None = None
+
+    def hidden(self, i: int) -> bool:
+        """Node i shows nothing: `unseen`, or its box starts far (FAR_PX) right of or below the extent of every
+        other box on the page, where a page puts what it wants out of sight (left: 9999px)."""
+        n = self.nodes[i]
+        if unseen(n):
+            return True
+        if n.box is None:
+            return False
+        if self._edges is None:  # every box's right and bottom edge, farthest first
+            boxed = [m for m in self.nodes if m.box is not None and not unseen(m)]
+            self._edges = (sorted(((m.box[0] + m.box[2], m.index) for m in boxed), reverse=True),  # type: ignore[index]
+                           sorted(((m.box[1] + m.box[3], m.index) for m in boxed), reverse=True))  # type: ignore[index]
+        for edges, start in zip(self._edges, (n.box[0], n.box[1]), strict=True):
+            # the farthest edge of a box that is neither this one nor holds it nor sits in it
+            edge = next((e for e, j in edges if j != i and not self.inside(i, j) and not self.inside(j, i)), None)
+            if edge is not None and start >= edge + FAR_PX:
+                return True
+        return False
 
     @staticmethod
     def _subtree_ends(nodes: list[Node]) -> list[int]:
@@ -181,7 +204,7 @@ class Outline:
         frame = self.frame_of(i) if n.role not in FRAME_ROLES else None
         if frame is not None:  # never mistaken for the page's own: it may be another site's
             out += f' (inside a frame{f" {clip(frame.name, NAME_CHARS)!r}" if frame.name else ""})'
-        if unseen(n):
+        if self.hidden(i):
             out += " (not visible: no size, or off screen)"
         return out
 
@@ -715,7 +738,7 @@ def candidates(locator: Locator, outline: Outline | str, *, limit: int = MAX_CAN
     for n in page.nodes:
         if n.ref is None or n.role is None:
             continue
-        if publishing and (unseen(n) or page.frame_of(n.index) is not None):
+        if publishing and (page.hidden(n.index) or page.frame_of(n.index) is not None):
             continue
         if publishing and anchor is not None and not page.inside(anchor, n.index):
             continue  # the element checks refuse anything outside the step's anchor: never offer it

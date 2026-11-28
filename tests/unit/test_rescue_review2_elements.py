@@ -69,8 +69,6 @@ PAGE = """- dialog "Create post" [ref=e1]:
 """
 
 
-@pytest.mark.xfail(strict=True, reason="S14: the visible check reads only a box with no size or wholly above or left "
-                                       "of the page; one far right or far below shows nothing too, and passes")
 def test_s14_an_element_far_off_screen_to_the_right_or_below_is_not_visible():
     page = Page.of(Outline.parse(PAGE), domain="site.example")
     old = lp(role="button", name="Share", within={"role": "dialog", "name": "Create post"})
@@ -79,8 +77,6 @@ def test_s14_an_element_far_off_screen_to_the_right_or_below_is_not_visible():
                                      within={"role": "dialog", "name": "Create post"}), step_type="click")
 
 
-@pytest.mark.xfail(strict=True, reason="S15: the destructive words miss look-alike letters, invisible characters, "
-                                       "full-width forms and every language outside en, lt, de, fr, es")
 @pytest.mark.parametrize("name", [
     "D\u0435lete",          # a Cyrillic e
     "De\u200blete",         # a zero-width space
