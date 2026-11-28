@@ -193,3 +193,48 @@ def test_bench_tools_turn_a_node_error_into_a_tool_failure() -> None:
     with pytest.raises(ToolFailed) as err:
         asyncio.run(tools.call("browser_act"))
     assert err.value.code == "denied"
+
+
+FOLLOW = {"role": "button", "name": "Follow", "within": {"role": "article", "name": "@lina.*trail", "match": "regex"}}
+
+
+class RepairBench:
+    """The bench's repair tools, offline: a snapshot, and run_rescue keeping a relocate's locator."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.patch: dict[str, Any] | None = None
+
+    async def look(self) -> None:
+        return None
+
+    async def call(self, name: str, /, **arguments: Any) -> Any:
+        self.calls.append((name, arguments))
+        if name == "run_rescue":
+            self.patch = arguments.get("locator")
+            return {"accepted": True}
+        return OUTLINE
+
+
+def test_a_repair_task_runs_the_products_repair_loop_and_its_relocate_is_the_patch() -> None:
+    from testkit.pilot import ScriptedRepairModel
+
+    from lanebench.executors.pilot_repair import brief_for, run_repair
+
+    model = ScriptedRepairModel({"look": "browser_snapshot", "args": {}}, {"fix": "relocate", "locator": FOLLOW})
+    tools = RepairBench()
+    result = asyncio.run(run_repair(task("repair-follow-renamed"), ctx(), model, tools))
+    assert result.status == "done" and result.patch == FOLLOW
+    assert result.metrics["turns"] == 2 and result.metrics["outcome"] == "fixed"
+    assert [name for name, _ in tools.calls] == ["browser_snapshot", "browser_release", "run_rescue"]
+    assert brief_for(task("repair-follow-renamed"))["step"]["locator_text"].startswith('{"css": ".follow-btn"')
+
+
+def test_the_executor_hands_a_repair_task_to_the_repair_model_when_one_is_set() -> None:
+    from testkit.pilot import ScriptedRepairModel
+
+    executor = PilotExecutor(Script())  # type: ignore[arg-type]
+    executor.repair_model = ScriptedRepairModel({"fix": "give_up", "reason": "not the feed"})
+    out = asyncio.run(executor.run(task("repair-like-lt"), SimpleNamespace(lane_id="w/l", lane_sites=[],
+                                                                           runtime=None, page=None)))
+    assert out.status == "gave_up" and "not the feed" in out.metrics["stopped_by"]

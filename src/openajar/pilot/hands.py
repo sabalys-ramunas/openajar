@@ -26,7 +26,7 @@ class ToolFailed(RuntimeError):
 
 
 class Tools(Protocol):
-    async def call(self, name: str, **arguments: Any) -> Any:
+    async def call(self, name: str, /, **arguments: Any) -> Any:
         """Run one tool. Raises ToolFailed; an approval comes back as a result, as over MCP."""
 
     async def look(self) -> None:
@@ -49,7 +49,7 @@ class NodeTools:
         self.bind, self.redact = bind, redact
         self.calls = {name: wrap(specs[name], runtime) for name in allowed if name in specs}
 
-    async def call(self, name: str, **arguments: Any) -> Any:
+    async def call(self, name: str, /, **arguments: Any) -> Any:
         fn = self.calls.get(name)
         if fn is None:
             raise ToolFailed("denied", f"{name} is not one of this run's tools")
