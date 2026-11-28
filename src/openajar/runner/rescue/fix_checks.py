@@ -18,6 +18,7 @@ from openajar.runner.rescue.element_checks import (
     CheckFailed,
     Page,
     check_added_click,
+    check_page,
     check_relocate,
     css_only,
     key,
@@ -122,7 +123,9 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
               scope: dict[str, Any], attributes: Callable[[Locator], dict[str, str] | None] = lambda _loc: None,
               close_ref: str | None = None) -> None:
     """Every operation's element held to its checks; CheckFailed names the first that fails. `definition` is the
-    run's flow as patched before these operations, `path` the failed step's static path."""
+    run's flow as patched before these operations, `path` the failed step's static path. A page that asks whether
+    a person is there refuses every operation, whatever it is (`verification`)."""
+    check_page(page)
     try:
         step = step_at(definition.steps, path)
     except (KeyError, IndexError, ValueError):

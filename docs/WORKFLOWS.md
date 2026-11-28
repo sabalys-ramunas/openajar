@@ -942,6 +942,7 @@ and you may send another. The checks (the brief's `checks`):
 
 | check | what it holds |
 |---|---|
+| `verification` | every fix, of every kind: the page does not ask whether a person is there ("I am not a robot", "confirm you are a person", "verify you are human", "security check", captcha, and the same in Lithuanian, German, French and Spanish, as whole phrases anywhere on the outline). The vendors' challenge pages are signals and never reach a stop; this holds a site's own check, which reaches it as `element_not_found`. Such a page is a person's to answer, so a run there ends as it would have without rescue |
 | `one_element` | the locator finds exactly one element now |
 | `visible`, `enabled` | it shows (a box of some size, a ref in the outline) and is not disabled |
 | `frame` | it is not inside another site's frame |

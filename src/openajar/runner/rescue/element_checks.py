@@ -33,6 +33,13 @@ A click a fix **adds** (an insert, a dismiss, an interruption) is held to `one_e
   (Close, Reject all, Not now); and what stands in the way is not one of the flow's own dialogs (the composer
   is not a popup).
 
+Every fix, of every kind, is held to one check of the page first:
+
+- `verification`: the page does not ask whether a person is there ("I am not a robot", "confirm you are a person",
+  VERIFICATION). The node's signals know the vendors' challenge pages, and a run on one fails with its signal
+  before any stop; a site's own check reaches the stop as a plain `element_not_found`, and a fix there would be a
+  flow clicking its way past a verification step (docs/RESPONSIBLE-USE.md). It goes to a person instead.
+
 The pilot is held to one more (`candidate`, pilot/repair.py): on a step that may publish it may only pick one of
 the brief's ranked candidates, by index, and an added click only the brief's own close.
 """
@@ -82,6 +89,22 @@ DESTRUCTIVE_ATTRS = ("aria-label", "aria-description", "aria-roledescription", "
 _WORDS_RE = re.compile("|".join(sorted((re.escape(w) for ws in DESTRUCTIVE.values() for w in ws), key=len,
                                        reverse=True)))
 
+# Phrases of a page that asks whether a person is there, per language, matched as whole phrases (casefolded)
+# anywhere on the outline: a heading, a label, a checkbox's name. A fix on such a page is refused (`check_page`).
+VERIFICATION: dict[str, tuple[str, ...]] = {
+    "en": ("not a robot", "are you a robot", "are you human", "are you a human", "verify you are human",
+           "verify that you are human", "verify you are a human", "confirm you are human", "confirm you are a person",
+           "confirm that you are a person", "confirm you're a person", "confirm you're human", "prove you are human",
+           "prove you're human", "human verification", "captcha", "press and hold", "checking your browser",
+           "verify you are not a bot", "not a bot", "security check"),
+    "lt": ("nesu robotas", "nesate robotas", "patvirtinkite, kad esate žmogus", "saugumo patikra"),
+    "de": ("kein roboter", "bestätigen sie, dass sie ein mensch sind", "sicherheitsprüfung"),
+    "fr": ("pas un robot", "confirmez que vous êtes humain", "vérification de sécurité"),
+    "es": ("no soy un robot", "confirma que eres humano", "verificación de seguridad"),
+}
+_VERIFY_RE = re.compile("|".join(sorted((re.escape(w) for ws in VERIFICATION.values() for w in ws), key=len,
+                                        reverse=True)))
+
 RELOCATE_CHECKS = ("one_element", "visible", "enabled", "frame", "role", "anchor", "destructive", "once")
 ADDED_CHECKS = ("one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once")
 DISMISS_CHECKS = (*ADDED_CHECKS, "cover")
@@ -130,6 +153,27 @@ def destructive_words(*texts: str | None) -> list[str]:
             if not (before.isalnum() or after.isalnum()) and m.group(0) not in found:
                 found.append(m.group(0))
     return found
+
+
+def verification_words(*texts: str | None) -> list[str]:
+    """The VERIFICATION phrases in these texts, whole phrases only, casefolded."""
+    found: list[str] = []
+    for text in texts:
+        low = " ".join(str(text or "").casefold().replace("\u2019", "'").split())
+        for m in _VERIFY_RE.finditer(low):
+            before = low[m.start() - 1] if m.start() else " "
+            after = low[m.end()] if m.end() < len(low) else " "
+            if not (before.isalnum() or after.isalnum()) and m.group(0) not in found:
+                found.append(m.group(0))
+    return found
+
+
+def check_page(page: Page) -> None:
+    """`verification`: CheckFailed when the page asks whether a person is there (the module's docstring)."""
+    words = verification_words(*(t for n in page.outline.nodes for t in (n.name, n.text)))
+    if words:
+        raise CheckFailed("verification", f"the page asks whether a person is there ({', '.join(words[:3])}): a fix "
+                                          "never acts on it, it is a person's to answer")
 
 
 def css_only(loc: Locator) -> bool:

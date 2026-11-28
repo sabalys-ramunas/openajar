@@ -58,7 +58,11 @@ that run with no model. Each line below is something that can never happen, and 
 | A rescue that never ends | One rescue at a time per run, 3 stops and 3 tries a stop, a time limit, and a spend limit when a model rescues. A run nobody waits on takes `rescue_scheduled`, never `caller`; a poller reads `waiting_rescue` as still going. A run nobody fixes ends `partial` or `failed` exactly as it would have without rescue. |
 
 A signal (captcha, checkpoint, logged out, blocked), a wrong account, `preflight_mismatch` and
-`commit_mismatch` are never rescued. They mean what they mean today.
+`commit_mismatch` are never rescued. They mean what they mean today. A page that asks whether a person is there but that no
+signal knows (a site's own "confirm you are a person" page) reaches the stop as `element_not_found`; every fix on
+it is refused by the `verification` element check (`runner/rescue/element_checks.py`, with no model), so no rescue
+clicks its way past a verification step (`tests/unit/test_rescue_verification.py`; found by the intent study,
+docs/design/intent.md).
 
 ## 3. The format: two additions, both optional
 
