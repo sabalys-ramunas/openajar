@@ -19,6 +19,7 @@ the caller's context as a page read does.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -41,6 +42,7 @@ PATH_PREFIX = "trail."  # the private step_state rows that keep the deltas (neve
 SETTLING_TYPES = frozenset({"wait_for", "readback", "extract", "assert_identity", "scroll_to"})  # they only read
 AFTER_PREFIX = "rescue.after."  # the pages a rescued run saw after its fix (_rescued_page), for its repair
 FIX_KEY = "rescue.fixed"  # the page as the run met it right after its fix (_rescued_fix_page)
+FIX_REREAD_S = (0.5, 1.0, 1.5)  # reads again while what an interruption answers still shows
 
 
 def _lines(outline: str) -> list[str]:
@@ -134,6 +136,11 @@ class TrailMixin:
             return
         state.rescue_fix_read = True
         url, outline = await _page_now(state, {})
+        for wait_s in FIX_REREAD_S:  # a dialog that is closing may still hide the page under it from the outline
+            if not outline or not _still_there(state, outline):
+                break
+            await asyncio.sleep(wait_s)
+            url, outline = await _page_now(state, {})
         if outline:
             state.journal.store.put_step_state(state.run.id, FIX_KEY, {"url": url, "outline": outline,
                                                                         "at": round(time.time(), 6)})
@@ -158,6 +165,21 @@ class TrailMixin:
         except Exception:
             log.debug("run %s: no outline for the trail", state.run.id, exc_info=True)
             return ""
+
+
+def _still_there(state: ExecState, outline: str) -> bool:
+    """Does an interruption's `when` (what a dismiss answered) still match on this outline?"""
+    from openajar.core.template import TemplateError
+    from openajar.node.locate import AnchorProblem, Outline, OutlineCannotTell, matches_in
+
+    page = Outline.parse(outline)
+    for interruption in state.flow.interruptions or []:
+        try:
+            if matches_in(page, interruption.when.render(state.scope)):
+                return True
+        except (TemplateError, AnchorProblem, OutlineCannotTell):
+            continue
+    return False
 
 
 def _keeps_pages(state: ExecState) -> bool:

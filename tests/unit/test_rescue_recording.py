@@ -255,15 +255,44 @@ def consent_site() -> FakeSite:
     return site
 
 
+class Closing(FakeDriver):
+    """A dialog that is closing: for `reads` outline reads after a press, the outline still shows the page as it
+    was (an aria-modal dialog that is fading out still hides the page under it)."""
+
+    def __init__(self, site: FakeSite, reads: int):
+        super().__init__(site)
+        self.reads, self.left, self.before = reads, 0, ""
+
+    async def outline(self) -> str:
+        now = await super().outline()
+        if self.left:
+            self.left -= 1
+            return self.before
+        return now
+
+    async def click(self, el: El) -> None:
+        self.before = await super().outline()
+        await super().click(el)
+        self.left = self.reads
+
+
 async def test_a_dismiss_of_a_dialog_that_hides_the_page_replays_to_the_page_under_it(tmp_path):
+    await _dismiss_case(tmp_path, FakeDriver)
+
+
+async def test_the_page_after_a_dismiss_is_read_again_while_the_dialog_is_still_closing(tmp_path):
+    await _dismiss_case(tmp_path, lambda site: Closing(site, reads=2))
+
+
+async def _dismiss_case(tmp_path, make_driver):
     """Live finding (consentmanager.net, rescue/round2): its aria-modal dialog hides the page from the outline, so
     the replay's interruption pressed Reject all and stayed on the page at the failure, where the link is not.
     The page after a dismiss is recorded after that press, as the replay names it."""
     from rescue_support import new_approvals
 
     site, approvals = consent_site(), new_approvals()
-    h = Harness(tmp_path, site=site, services={"approvals": approvals}, rescue_default="caller",
-                rescue_scheduled="caller")
+    h = Harness(tmp_path, site=site, driver=make_driver(site), services={"approvals": approvals},
+                rescue_default="caller", rescue_scheduled="caller")
     h.runner.rescue_hooks.ref_locator = lambda ctx, lane, ref: _ref(h, ref)
     flow = {"id": "biz-a.site.consent", "lane": LANE, "effect": "read", "domain": "site.example",
             "params": {"type": "object", "properties": {}},
