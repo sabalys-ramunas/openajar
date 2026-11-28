@@ -41,6 +41,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit, urlunsplit
 from openajar.core.errors import InvalidRequest, NotFound
 from openajar.core.locator import Locator
 from openajar.core.models import Effect, parse_lane_id
+from openajar.runner.recordlists import ListDrafting, apply_params
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, clip_text
 
@@ -238,7 +239,8 @@ class Recorder:
     def build_checked(self, events: list[dict[str, Any]], *, lane: str, flow_id: str | None = None,
                       effect: Effect | str | None = None, title: str | None = None,
                       started_at: datetime | None = None, purpose: str | None = None,
-                      steps: list[str] | None = None) -> tuple[dict[str, Any], list[str], str | None]:
+                      steps: list[str] | None = None,
+                      params: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str], str | None]:
         """build, plus why the draft must not be saved (None when it may): every action the recording
         saw was dropped, so the flow would only navigate, or an input it saw before an action that sends
         (a click or a key press) was dropped, so the replay would send without it (QA-2 #15). `purpose`
@@ -266,11 +268,21 @@ class Recorder:
             "params": {"type": "object", "properties": d.props, "required": d.required, "additionalProperties": False},
             "steps": d.steps,
         }
+        if d.outputs:  # what a run returns: the records the marked lists read (runner.recordlists)
+            draft["outputs"] = dict(d.outputs)
+            host = urlsplit(next((ev.get("url") for ev in kept if ev.get("url")), "") or "").hostname
+            if host:
+                draft["domain"] = host
+        if params:
+            apply_params(draft, params, d.notes)
+        if d.skipped_in_loop:
+            d.notes.append(f"left out {d.skipped_in_loop} page load(s) and act(s) after the item's page was marked: the "
+                           "loop visits each item itself")
         return draft, d.notes, d.problem()
 
 
 @dataclass
-class _Draft:
+class _Draft(ListDrafting):
     """What build_checked collects while it reads a recording, event by event."""
     steps: list[dict[str, Any]] = field(default_factory=list)
     props: dict[str, Any] = field(default_factory=dict)
@@ -283,6 +295,9 @@ class _Draft:
     lost_inputs: list[str] = field(default_factory=list)   # inputs among them (typing, a choice, a file)
     sent_without: list[str] = field(default_factory=list)  # those lost before an action that sends was recorded
     last_send: dict[str, Any] | None = None  # the click or key press the last step came from, if it sent something
+
+    def __post_init__(self) -> None:
+        self._lists_init()
 
     def drop(self, action: Any, note: str) -> None:
         self.notes.append(note)
@@ -303,6 +318,18 @@ class _Draft:
     def _add(self, ev: dict[str, Any]) -> None:
         action = ev.get("action")
         loc_data = ev.get("locator")
+        if action == "list":
+            self.add_list(ev)
+            return
+        if action == "list_field":
+            self.add_list_field(ev)
+            return
+        if self.in_loop() and action in ("navigate", *ACTIONS):
+            self.skipped_in_loop += 1  # the loop visits each item: what the agent did after it is not a step
+            return
+        if action == "click" and _visit(ev, loc_data):
+            ev = {"action": "navigate", "url": ev["url"], "ok": True}  # a link that only took the page somewhere
+            action = "navigate"
         if action == "navigate":
             self._navigate(ev)
             return
@@ -401,6 +428,15 @@ class _Draft:
                     "so the flow would send without them and nothing was saved. Record again (see the notes), "
                     "or save it with flow_save once the steps are whole")
         return None
+
+
+def _visit(ev: dict[str, Any], loc: Any) -> bool:
+    """A click on a link that sent nothing but the page's own navigation (a GET) to another address: on a replay a
+    visit to that address does the same, and only reads (runner.recordlists, docs/WORKFLOWS.md "Lists")."""
+    if not isinstance(loc, dict) or loc.get("role") != "link" or ev.get("wrote") is not False:
+        return False
+    url, came = _address(ev.get("url")), _address(ev.get("from"))
+    return bool(url) and url != came and urlsplit(url).scheme in ("http", "https")
 
 
 def _click_step(ev: dict[str, Any], loc: Any) -> dict[str, Any]:

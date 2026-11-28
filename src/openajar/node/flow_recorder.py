@@ -222,7 +222,7 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         after = await _handle_state(handle)
     event: dict[str, Any] = {
         "action": _RECORDED[kind], "url": getattr(result, "url", page.url), "ok": bool(getattr(result, "ok", True)),
-        "from": url_before, "sent": bool(sent.seen),
+        "from": url_before, "sent": bool(sent.seen), "wrote": bool(sent.writes),
         "locator": locator.model_dump(exclude_none=True, exclude_defaults=True) if locator else None,
         "sensitive": bool((before or {}).get("sensitive")),
         "state_before": before, "state_after": after,

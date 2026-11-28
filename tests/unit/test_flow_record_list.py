@@ -1,0 +1,140 @@
+"""flow_record_list and the recorder's lists (runner.record_tools, runner.listpropose, runner.recordlists) on the
+dev node's fake tab over a news site: point at one item, get the list and its fields in a few lines, open one
+item and mark its page for each item, make literals params at the stop, and read only."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from test_flow_lists import NEWS, news_site
+from test_policy_support import Clock
+
+from openajar.core.errors import InvalidRequest, NotFound
+from openajar.core.models import AccountRef, Effect, LaneSpec
+from openajar.core.runtime import Runtime
+from openajar.dev.lanes import DevLaneManager, FakePage
+from openajar.dev.web import DevDriver, DevInteraction
+from openajar.node import tools as node_tools
+from openajar.policy.service import PolicyService
+from openajar.runner import record_tools
+from openajar.runner.flows import FlowService, parse_definition
+from openajar.runner.recorder import Recorder
+from openajar.runner.store import RunnerStore
+
+LANE = "biz-a/news"
+
+
+def tab(lane_id: str) -> FakePage:
+    driver = DevDriver(news_site({}))
+    page = FakePage(lane_id, driver=driver)
+    driver.page = page
+    return page
+
+
+@pytest.fixture
+async def node(tmp_path: Any) -> Any:
+    lanes = DevLaneManager(make_page=tab)
+    runtime = Runtime(interaction=DevInteraction())
+    runtime.register("lanes", lanes)
+    flows = FlowService(RunnerStore(tmp_path / "runner.db"))
+    flows.recorder = Recorder(flows.store)
+    runtime.register("flows", flows)
+    policy = PolicyService(tmp_path / "policy", runtime=runtime, clock=Clock())
+    runtime.register("policy", policy)
+    await lanes.create(LaneSpec(id=LANE, account=AccountRef(site="news", handle="@reader")))
+    _, token = policy.issue(subject={"id": "reader"}, workspaces=["biz-a"], ceiling=Effect.DRAFT)
+    yield lanes, policy, token, flows
+    await lanes.shutdown()
+
+
+def ctx(policy: Any, token: str, tool: str) -> Any:
+    return policy.context_for_token(token, tool=tool, lane_id=LANE)
+
+
+async def snapshot(policy: Any, token: str) -> str:
+    return await node_tools.browser_snapshot(ctx(policy, token, "browser_snapshot"), on=LANE)
+
+
+def ref_of(text: str, words: str) -> str:
+    line = next(line for line in text.splitlines() if words in line and "[ref=" in line)
+    return line.split("[ref=")[1].split("]")[0]
+
+
+async def open_page(policy: Any, token: str, url: str) -> str:
+    await node_tools.browser_navigate(ctx(policy, token, "browser_navigate"), on=LANE, url=url)
+    return await snapshot(policy, token)
+
+
+async def test_marking_a_list_finds_its_items_and_fields(node: Any) -> None:
+    lanes, policy, token, flows = node
+    flows.recorder.start(LANE)
+    shot = await open_page(policy, token, f"{NEWS}/")
+    out = await record_tools.flow_record_list(ctx(policy, token, "flow_record_list"), on=LANE,
+                                              ref=ref_of(shot, '"Story 2"'), name="articles")
+    assert out["list"] == "articles" and out["items"] == 6
+    assert set(out["fields"]) >= {"title", "url"} and out["first"]["title"] == "Story 2"  # the item pointed at
+    assert len(json.dumps(out)) < 900  # a few lines, for a small model
+    events = flows.recorder.store.get_recording(LANE)["events"]
+    assert [e["action"] for e in events][-1] == "list"
+
+
+async def test_each_item_becomes_a_for_each_and_params_come_from_literals(node: Any) -> None:
+    lanes, policy, token, flows = node
+    flows.recorder.start(LANE)
+    shot = await open_page(policy, token, f"{NEWS}/")
+    rl = ctx(policy, token, "flow_record_list")
+    await record_tools.flow_record_list(rl, on=LANE, ref=ref_of(shot, '"Story 1"'), name="articles")
+    flows.recorder.observe(LANE, {"action": "click", "url": f"{NEWS}/a/1", "from": f"{NEWS}/", "ok": True,
+                                  "wrote": False, "locator": {"role": "link", "name": "Story 1"}})
+    item = await open_page(policy, token, f"{NEWS}/a/1")
+    out = await record_tools.flow_record_list(rl, on=LANE, ref=ref_of(item, '"Writer 1"'), each=True)
+    assert out["list"] == "article" and "title" in out["fields"]
+    rec = flows.recorder.stop(LANE)
+    draft, notes, problem = flows.recorder.build_checked(rec["events"], lane=LANE, flow_id="biz-a.news.read",
+                                                         params={"count": 3})
+    assert problem is None, problem
+    defn = parse_definition(draft)
+    loop = defn.steps[-1]
+    assert loop.type == "for_each" and loop.count == "count" and loop.steps[0].url == "${vars.item.url}"
+    assert defn.outputs == {"articles": "article"} and defn.effective_effect(owner_saved=False)[0] == Effect.READ
+    assert defn.steps[1].type == "extract" and defn.steps[1].checked
+
+
+async def test_a_field_is_added_by_pointing_and_renamed_or_dropped(node: Any) -> None:
+    lanes, policy, token, flows = node
+    flows.recorder.start(LANE)
+    shot = await open_page(policy, token, f"{NEWS}/")
+    rl = ctx(policy, token, "flow_record_list")
+    await record_tools.flow_record_list(rl, on=LANE, ref=ref_of(shot, '"Story 0"'), name="articles")
+    out = await record_tools.flow_record_list(rl, on=LANE, name="articles", fields={"title": "headline"})
+    assert "headline" in out["fields"] and "title" not in out["fields"]
+    with pytest.raises(InvalidRequest):
+        await record_tools.flow_record_list(rl, on=LANE, name="articles", fields={"nothing": "x"})
+
+
+async def test_it_needs_a_recording_and_reads_only(node: Any) -> None:
+    lanes, policy, token, flows = node
+    shot = await open_page(policy, token, f"{NEWS}/")
+    with pytest.raises(NotFound, match="flow_record_start"):
+        await record_tools.flow_record_list(ctx(policy, token, "flow_record_list"), on=LANE, ref=ref_of(shot, "Story 0"))
+    flows.recorder.start(LANE)
+    async with lanes.using(LANE, principal_kind="human") as page:
+        before = (page.driver.url, page.driver.version)
+    await record_tools.flow_record_list(ctx(policy, token, "flow_record_list"), on=LANE, ref=ref_of(shot, "Story 0"))
+    async with lanes.using(LANE, principal_kind="human") as page:
+        assert (page.driver.url, page.driver.version) == before
+
+
+def test_a_link_that_only_went_somewhere_is_recorded_as_a_visit(tmp_path: Any) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [{"action": "navigate", "url": f"{NEWS}/", "ok": True},
+              {"action": "click", "url": f"{NEWS}/c/world", "from": f"{NEWS}/", "ok": True, "wrote": False,
+               "locator": {"role": "link", "name": "World"}},
+              {"action": "click", "url": f"{NEWS}/c/world", "from": f"{NEWS}/c/world", "ok": True, "wrote": True,
+               "locator": {"role": "button", "name": "Follow"}}]
+    draft, notes, _ = rec.build_checked(events, lane=LANE, params={"category": "world"})
+    assert draft["steps"][0] == {"type": "navigate", "url": f"{NEWS}/c/${{category}}"}  # the home page's load merged
+    assert draft["steps"][-1]["type"] == "click"  # a button that sent a write stays a click
+    assert draft["params"]["properties"]["category"]["examples"] == ["world"]

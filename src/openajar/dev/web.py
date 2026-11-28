@@ -318,7 +318,10 @@ def outline(driver: DevDriver) -> tuple[str, dict[str, El]]:
         if el.role in ACTIONABLE:
             ref = f"e{len(refs) + 1}"
             refs[ref] = el
-            lines.append(f'{pad}- {el.role} "{el.name or el.text}" [ref={ref}]{_attrs(driver, el)}')
+            href = el.attrs.get("href") if el.role == "link" else None
+            lines.append(f'{pad}- {el.role} "{el.name or el.text}" [ref={ref}]{_attrs(driver, el)}' + (":" if href else ""))
+            if href:  # a link's address, as a real outline writes it
+                lines.append(f"{pad}  - /url: {href}")
         elif el.role == "heading":
             lines.append(f'{pad}- heading "{el.name}"')
         elif el.role == "text":

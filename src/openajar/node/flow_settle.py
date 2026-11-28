@@ -32,6 +32,13 @@ READS = frozenset({"GET", "HEAD", "OPTIONS"})
 EVENTS = ("request", "requestfinished", "requestfailed", "framenavigated")
 
 
+def _method(req: Request) -> str:
+    try:
+        return str(req.method).upper()
+    except Exception:  # noqa: BLE001 - a request the page no longer describes counts as one that may write
+        return "POST"
+
+
 class Sent:
     """The requests one action started, as the page reports them. Use as a context manager around the action,
     then `await settle()`."""
@@ -41,6 +48,7 @@ class Sent:
         self.pending: set[Request] = set()
         self.seen = 0
         self.navigations = 0
+        self.writes = 0  # of those, the ones that may change something: a write, or a navigation that is not a GET
         self.committed = False
         self.changed = asyncio.Event()
         self._handlers = {"request": self._request, "requestfinished": self._done, "requestfailed": self._done,
@@ -77,6 +85,8 @@ class Sent:
             self.seen += 1
             if self._main_navigation(req):
                 self.navigations += 1
+            if _method(req) not in READS:
+                self.writes += 1
             self.changed.set()
 
     def _done(self, req: Request) -> None:
