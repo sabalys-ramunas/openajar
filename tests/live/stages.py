@@ -20,7 +20,9 @@ rescue    the waiting run is rescued over run_rescue by the scripted rescuer (re
 repair    the repair holds the patch operations expected, `openajar flow repair apply` on a copy of
           the YAML changes only that step, and `openajar flow test` passes offline (package 4)
 rerun     the broken copy runs again with no rescue (the proven repair is reused), and the accepted
-          patched version runs verified
+          patched version runs verified; `waits` (not a pass) when the repair waits for a person (D4)
+accepted  the second pass: the owner accepts the repair in person (`openajar flows repair accept`), and the
+          flow then runs again verified with no rescue
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ from typing import Any
 from live import features as feat
 from live import rescuer
 from live.meter import Meter, Result, screenshot_tokens, tokens
-from live.report import FAILED, NOT_BUILT, PASSED, SKIPPED, XFAIL, FlowRow, QuestionRow
+from live.report import FAILED, NOT_BUILT, PASSED, SKIPPED, WAITS, XFAIL, FlowRow, QuestionRow
 from live.sites import Drift, LiveFlow, Site
 
 DONE = frozenset({"succeeded_verified", "succeeded_unverified", "partial", "failed", "cancelled"})
@@ -64,6 +66,8 @@ class Target:
     cli_env: dict[str, str] = field(default_factory=dict)  # env for `openajar flow ...` against this node
     client: Callable[[], Any] | None = None         # an async context manager giving an MCP session
     poll_s: float = POLL_S                          # how often a waiting run is read again
+    # the owner, present, accepts one repair in person (`openajar flows repair accept`): its answer, or None
+    accept: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None
 
 
 def flow_id(flow: LiveFlow, lane: str) -> str:
@@ -454,7 +458,7 @@ class FlowRun:
             return
         got = await self.call("flow_repair_get", {"id": listed[0]["id"]})
         rep = got.data if isinstance(got.data, dict) else {}
-        self.repair_id = rep.get("id")
+        self.repair_id, self.repair_doc = rep.get("id"), rep
         kinds = sorted({op.get("op") for op in rep.get("ops") or [] if isinstance(op, dict)})
         assert self.flow.drift is not None
         if kinds != sorted(self.flow.drift.ops):
@@ -464,6 +468,12 @@ class FlowRun:
             self.row.set("repair", FAILED, f"the repair is {rep.get('state')}, not proven")
             return
         self.row.notes.append(f"repair {rep.get('id')}: {'; '.join(rep.get('changes') or [])}"[:300])
+        if self.flow.secret_params:  # nothing kept holds a hidden param's value (docs/design/rescue.md 2)
+            full = await self.call("flow_repair_get", {"id": rep.get("id"), "recording": True, "definition": True})
+            leaked = [p for p in self.flow.secret_params if self.params.get(p) and self.params[p] in full.text]
+            if leaked:
+                self.row.set("repair", FAILED, f"the repair's recording or definition shows the hidden param {leaked[0]}")
+                return
         problem = await asyncio.to_thread(self.apply_in_git, rep)
         if problem == NOT_BUILT:
             self.row.set("repair", PASSED, f"ops {kinds}; `openajar flow repair apply` {NOT_BUILT}")
@@ -518,6 +528,14 @@ class FlowRun:
         again = await self.run(name, rescue=True)
         await self.page_load()
         if run_status(again) != "succeeded_verified":
+            await self.end_waiting(again, "run again: the repair was not reused")
+            doc = getattr(self, "repair_doc", None) or {}
+            decided = doc.get("decided") or {}
+            if doc.get("touches_publishing") and not (doc.get("state") == "accepted" and decided.get("person")):
+                step = (doc.get("failure") or {}).get("path", "?")
+                self.row.set("rerun", WAITS, f"the repair waits for a person: it changes step {step}, which may "
+                                             "publish on a flow an agent saved (docs/design/rescue.md D4)")
+                return
             self.row.set("rerun", FAILED, f"the broken copy ran {run_status(again)} after its rescue "
                                           "(the proven repair was not reused)")
             return
@@ -535,6 +553,36 @@ class FlowRun:
             self.row.set("rerun", PASSED, "reused, then the patched version ran verified")
         else:
             self.row.set("rerun", FAILED, f"the patched version ran {run_status(patched)}")
+
+    async def end_waiting(self, run: dict[str, Any], why: str) -> None:
+        """A run left waiting for a rescue is ended now, so nothing waits for its expiry."""
+        if run_status(run) == WAITING_RESCUE and run.get("id"):
+            await self.call("run_rescue", {"id": run["id"], "kind": "give_up", "reason": why}, role="runner")
+
+    async def accept_pass(self) -> None:
+        """The second pass: the owner accepts the repair in person (`openajar flows repair accept`, as a waiting fix
+        is approved), and the flow then runs again with no rescue: its head is the patched version."""
+        if not self.row.rescued or not getattr(self, "repair_id", None):
+            self.row.set("accepted", SKIPPED, "no repair to accept")
+            return
+        if self.target.accept is None:
+            self.row.set("accepted", SKIPPED, "no owner at this node to accept a repair")
+            return
+        assert self.flow.drift is not None
+        got = await self.target.accept(str(self.repair_id))
+        if not got or got.get("state") != "accepted":
+            self.row.set("accepted", FAILED, f"the owner's accept answered {json.dumps(got)[:200]}")
+            return
+        name = broken(self.definition or {}, self.flow.drift)["id"]
+        run = await self.run(name, rescue=True)
+        await self.page_load()
+        if run_status(run) == "succeeded_verified" and not run.get("rescue"):
+            self.row.set("accepted", PASSED, f"accepted as version {str(got.get('version'))[:20]}, then ran verified "
+                                             "with no rescue")
+            return
+        await self.end_waiting(run, "after accept: the patched version still broke")
+        self.row.set("accepted", FAILED, f"after the owner accepted it, the flow ran {run_status(run)} "
+                                         f"{error_of(run).get('code', '')}".strip())
 
     # ---- the whole flow ------------------------------------------------------------------------
 
@@ -583,6 +631,7 @@ class FlowRun:
             await self.rescue()
             await self.repair()
             await self.rerun()
+            await self.accept_pass()
         if popup:
             await self.run_plain()
         await self.data_fix()
@@ -641,7 +690,8 @@ async def questions(target: Target, meter: Meter, features: feat.Features, site:
             ok = bool(els) and not res.error and "clickable" in (res.data or {})
             why = "" if ok else f"could not inspect today's element: {res.text[:160]}"
         else:
-            res = await meter.call("flow_probe", {"name": bad["id"], "on": lane}, role="question")
+            # the broken copy as written: by name it is the head, which the owner's accept has made the patched one
+            res = await meter.call("flow_probe", {"definition": bad, "on": lane}, role="question")
             rows_ = res.get("steps") or []
             stale = next((r for r in rows_ if r.get("step") == str(at)), None)
             ok = not res.error and stale is not None and stale.get("status") in ("not_found", "ambiguous")

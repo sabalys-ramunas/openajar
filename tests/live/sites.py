@@ -199,11 +199,13 @@ FLOWS: tuple[LiveFlow, ...] = (
              drift=Drift("stale", "relocate", STALE, name="Love", of="love")),
     LiveFlow("quotes", "login", "Log in with any name and password (the site takes any)", "yaml",
              "https://quotes.toscrape.com/login",
-             # the password box has no accessible name, and the username box is named "Username Password"
-             steps=({"type": "type", "locator": loc("textbox", "Username Password"), "text": "live-suite"},
+             # the password box has no accessible name, and the username box is named "Username Password", so a
+             # literal typed into it reads as a password in a flow file (flowfiles.secret_problems): the user name
+             # is a param shown in the clear, as a login flow takes it, and the password a hidden one
+             steps=({"type": "type", "locator": loc("textbox", "Username Password"), "param": "username"},
                     {"type": "type", "locator": {"css": "#password"}, "param": "password"},
                     click(loc("button", "Login")), readback(loc("link", "Logout"))),
-             params={"password": "any-password"}, secret_params=("password",),
+             params={"username": "live-suite", "password": "any-password"}, secret_params=("password",),
              drift=Drift("stale", "relocate", STALE, step=3, name="Sign in")),
     LiveFlow("quotes", "delayed", "Wait for the delayed quotes", "yaml", "https://quotes.toscrape.com/js-delayed/",
              steps=({"type": "wait_for", "locator": loc("link", "change"), "timeout_ms": 20000},
@@ -281,6 +283,9 @@ FLOWS: tuple[LiveFlow, ...] = (
              steps=({"type": "type", "locator": loc("textbox", "Username"), "text": "standard_user"},
                     {"type": "type", "locator": loc("textbox", "Password"), "param": "password"},
                     click(loc("button", "Login")), url_is("/inventory.html"),
+                    # the lane keeps the site's cart between runs, so an earlier run's backpack is taken out first
+                    # (on rescue/join its Add button read Remove, and the step after the rescued one broke)
+                    if_there({"css": "#remove-sauce-labs-backpack"}, click({"css": "#remove-sauce-labs-backpack"})),
                     click({"css": "#add-to-cart-sauce-labs-backpack"}),
                     readback({"css": ".shopping_cart_badge"}, kind="text", equals="1")),
              params={"password": "secret_sauce"}, secret_params=("password",),

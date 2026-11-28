@@ -4,6 +4,7 @@
 #
 #   scripts/live-rescue.sh                  # every site
 #   scripts/live-rescue.sh books,quotes     # only these sites (tests/live/sites.py ids)
+#   OPENAJAR_LIVE_TESTS=tests/live/test_findings.py scripts/live-rescue.sh   # the findings, one test each
 #
 # On Linux with Camoufox and Xvfb (a node: uv sync --extra node) it runs pytest here. Anywhere else
 # (a Mac) it runs the same pytest inside the repo's environment image on Docker (agentos-env:latest,
@@ -22,7 +23,10 @@ OUT="${OPENAJAR_LIVE_REPORT:-$PWD/live-$(date -u +%F).json}"
 COMMIT="$(git rev-parse --short HEAD)"
 DIRTY=0
 [ -z "$(git status --porcelain)" ] || DIRTY=1
-PYTEST=(pytest -m "live and network" tests/live/test_live.py -q -rs -p no:cacheprovider)
+# OPENAJAR_LIVE_TESTS: which live tests (default the suite; tests/live/test_findings.py holds the findings)
+read -r -a TESTS <<< "${OPENAJAR_LIVE_TESTS:-tests/live/test_live.py}"
+for t in "${TESTS[@]}"; do [[ "$t" =~ ^tests/live/[a-z_]+\.py(::[A-Za-z0-9_]+)?$ ]] || { echo "error: $t is not a live test" >&2; exit 2; }; done
+PYTEST=(pytest -m "live and network" "${TESTS[@]}" -q -rs -p no:cacheprovider)
 rm -f "$OUT"
 
 if [ "$(uname -s)" = Linux ] && command -v Xvfb >/dev/null && uv run --no-sync python -c "import camoufox" 2>/dev/null; then

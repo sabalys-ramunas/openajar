@@ -28,10 +28,10 @@ def on_node(live_node: Any, body: Any) -> Any:
     return asyncio.run(go())
 
 
-@pytest.mark.xfail(reason="uitestingplayground.com serves only http, and its https host gives a certificate for "
-                   "another name: the first load of an http URL in a fresh profile fails with "
-                   "SSL_ERROR_BAD_CERT_DOMAIN (the browser tries https first), the second works. A flow's first "
-                   "navigate on a new lane fails the same way.", strict=False)
+# uitestingplayground.com serves only http, and its https host gives a certificate for another name
+# (*.azurewebsites.net): the browser tries https first (HTTPS-First) and Playwright reported that failed try, so
+# the first load in a fresh profile failed with SSL_ERROR_BAD_CERT_DOMAIN. navigate loads it once more over http
+# (tests/unit/test_interaction.py).
 def test_the_first_load_of_an_http_only_site_works(live_node):
     async def body(meter, features):
         return await meter.call("browser_navigate", {"on": FRESH_LANE, "url": "http://uitestingplayground.com/home"})
@@ -55,19 +55,24 @@ def test_the_recorder_does_not_anchor_a_unique_link_by_position(live_node):
     assert "nth" not in json.dumps(locator.get("within") or {}), locator
 
 
-@pytest.mark.xfail(reason="books.toscrape.com: a locator `link \"A Light in the Attic\" within heading` is refused "
-                   "as ambiguous (21 headings match the anchor) although exactly one heading holds that link; "
-                   "`within` needs a unique anchor even when the target inside it is unique.", strict=False)
-def test_within_an_anchor_that_many_match_finds_the_one_that_holds_the_target(live_node):
+def test_an_anchor_many_match_is_said_to_be_ambiguous_and_a_unique_locator_is_offered(live_node):
+    """books.toscrape.com: `link "A Light in the Attic" within heading` has 21 headings for its anchor, of which
+    one holds the link. The scope is the single element `within` resolves to (core/locator.py), in a run as in
+    browser_find, so it stays ambiguous; the answer says so plainly and offers a locator that finds it."""
     async def body(meter, features):
         lane = "live/books"
         await meter.call("browser_navigate", {"on": lane, "url": "https://books.toscrape.com/"})
-        return await meter.call("browser_find", {"on": lane, "locator": {
+        stale = await meter.call("browser_find", {"on": lane, "locator": {
             "role": "link", "name": "A Light in the Attic", "within": {"role": "heading"}}})
+        offer = ((stale.data or {}).get("explain") or {}).get("offer")
+        again = await meter.call("browser_find", {"on": lane, "locator": offer}) if offer else None
+        return stale, again
 
-    res = on_node(live_node, body)
-    assert res.get("count") == 1, res.text[:400]
-
+    stale, again = on_node(live_node, body)
+    explain = (stale.data or {}).get("explain") or {}
+    assert stale.get("count") == 0 and explain.get("status") == "anchor_ambiguous", stale.text[:400]
+    assert "ambiguous" in explain.get("text", "") and explain.get("offer"), stale.text[:400]
+    assert again is not None and again.get("count") == 1, (again.text[:400] if again else None)
 
 
 def test_the_brief_names_the_entry_ad_that_covers_the_page(live_node):

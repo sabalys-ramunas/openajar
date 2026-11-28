@@ -16,11 +16,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-STAGES = ("author", "run", "drift", "data_fix", "rescue", "repair", "rerun")
+STAGES = ("author", "run", "drift", "data_fix", "rescue", "repair", "rerun", "accepted")
 STAGE_TITLES = {"author": "author", "run": "run", "drift": "break", "data_fix": "fix as data",
-                "rescue": "rescue", "repair": "repair", "rerun": "run again"}
-PASSED, FAILED, SKIPPED, XFAIL = "passed", "failed", "skipped", "xfail"
-CELL = {PASSED: "ok", FAILED: "FAIL", SKIPPED: "skip", XFAIL: "xfail"}
+                "rescue": "rescue", "repair": "repair", "rerun": "run again", "accepted": "after accept"}
+# WAITS: run again did not run on its own because the repair waits for a person (docs/design/rescue.md D4: a
+# repair that changes a step that may publish is reused only once a person accepted it). Not a pass, and not a
+# failure of the product either: the second pass (`accepted`) has the owner accept it and runs again.
+PASSED, FAILED, SKIPPED, XFAIL, WAITS = "passed", "failed", "skipped", "xfail", "waits"
+CELL = {PASSED: "ok", FAILED: "FAIL", SKIPPED: "skip", XFAIL: "xfail", WAITS: "person"}
 NOT_BUILT = "not built yet"
 
 
@@ -116,7 +119,13 @@ def summary(flows: list[dict[str, Any]], asked: list[dict[str, Any]]) -> dict[st
         for s in STAGES:
             st = (r["stages"].get(s) or {}).get("status", SKIPPED)
             stages[s][st] = stages[s].get(st, 0) + 1
+    def count(stage: str, status: str = PASSED) -> int:
+        return stages[stage].get(status, 0)
+
     return {"flows": len(flows), "sites": len({r["site"] for r in flows}),
+            # the three numbers, in both passes: repair waiting for a person, and after the owner accepts it
+            "rescued": sum(1 for r in flows if r.get("rescued")), "repaired": count("repair"),
+            "run_again": count("rerun"), "run_again_waits": count("rerun", WAITS), "after_accept": count("accepted"),
             "flows_passed": sum(1 for r in flows if r["passed"]), "questions": len(asked),
             "questions_passed": sum(1 for q in asked if q["passed"]),
             "screenshots": sum(r["screenshots"] for r in flows), "stages": stages,
@@ -160,7 +169,7 @@ def reasons(flows: list[dict[str, Any]]) -> list[str]:
     for r in flows:
         for s in STAGES:
             st = r["stages"].get(s) or {}
-            if st.get("status") in (SKIPPED, XFAIL, FAILED) and st.get("why"):
+            if st.get("status") in (SKIPPED, XFAIL, FAILED, WAITS) and st.get("why"):
                 key = f"{CELL[st['status']]} {STAGE_TITLES[s]}: {st['why']}"
                 seen.setdefault(key, []).append(f"{r['site']}/{r['flow']}")
     return [f"- {k} ({len(v)}: {', '.join(v[:6])}{', ...' if len(v) > 6 else ''})" for k, v in seen.items()]
@@ -170,7 +179,10 @@ def render(report: dict[str, Any]) -> str:
     s = report["summary"]
     out = [(f"live suite, {report.get('date', '?')}, commit {report.get('commit', '?')}"
            f"{' (dirty)' if report.get('dirty') else ''}: {s['flows']} flows on {s['sites']} sites, "
-           f"{s['flows_passed']} passed or skipped with a reason; {s['screenshots']} screenshots"), ""]
+           f"{s['flows_passed']} passed or skipped with a reason; {s['screenshots']} screenshots"),
+           (f"rescued {s.get('rescued', 0)}, repaired {s.get('repaired', 0)}, run again {s.get('run_again', 0)} "
+            f"({s.get('run_again_waits', 0)} wait for a person), after the owner accepts {s.get('after_accept', 0)}"),
+           ""]
     out += flow_table(report["rows"])
     if report["questions"]:
         out += ["", *question_table(report["questions"])]
