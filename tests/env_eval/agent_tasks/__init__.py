@@ -61,6 +61,7 @@ class AgentTask:
     checks: tuple[dict[str, Any], ...] = ()
     limits: Limits = Limits()
     wrong_turns: tuple[str, ...] = ("screenshot", "retry_denied", "guessed_ref", "typed_secret", "snapshot_poll")
+    same_chat: bool = False                                   # later sessions answer in the same chat
     approvals: str = "approve"                                # the owner: approve, deny, or ignore what asks
     env_task: str | None = None                               # node=env: the env_eval task whose checker it uses
     public: str | None = None                                 # node=public: the tests/live/sites.py site id

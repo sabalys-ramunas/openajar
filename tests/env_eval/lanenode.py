@@ -139,9 +139,14 @@ class LaneNode:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as e:
-            raise LaneNodeFailed(f"{path}: {e.code} {e.read().decode(errors='replace')[-1500:]}") from e
+            raise LaneNodeFailed(f"{path}: {e.code} {e.read().decode(errors='replace')[-1500:]}; "
+                                 f"inner log: {self.inner_log()[-2500:]}") from e
         except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
             raise OSError(f"{path}: {e}") from e
+
+    def inner_log(self) -> str:
+        return subprocess.run(["docker", "exec", self.name, "tail", "-60", "/work/inner.log"], capture_output=True,
+                              text=True, check=False).stdout
 
     def start_task(self, spec: dict[str, Any]) -> str:
         out = self.hook("POST", "/task/start", spec, timeout=300)
@@ -184,8 +189,12 @@ class LaneNode:
             return data if isinstance(data, list) else list(data.get("approvals") or [])
         return []
 
-    def approve(self, approval_id: str, *, deny: bool = False) -> bool:
-        return self.cli("approvals", "deny" if deny else "approve", approval_id).get("rc") == 0
+    def approve(self, approval_id: str, *, deny: bool = False, answer: str | None = None) -> bool:
+        """The owner decides one card; a question is answered (`--answer`)."""
+        args = ["approvals", "deny" if deny else "approve", approval_id]
+        if answer and not deny:
+            args += ["--answer", answer]
+        return self.cli(*args).get("rc") == 0
 
 
 def main() -> int:

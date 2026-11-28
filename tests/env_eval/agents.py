@@ -153,11 +153,13 @@ def install_skills(work: Path, skills_dir: Path) -> list[str]:
 
 async def claude(prompt: str, *, url: str, token: str, model: str, skill: Path, transcript: Path,
                  timeout_s: float, cap_usd: float, cwd: Path | None = None, host_tools: tuple[str, ...] = (),
-                 max_turns: int = MAX_TURNS, server: str = SERVER, skills_dir: Path | None = None
-                 ) -> tuple[str, dict[str, Any], str | None]:
+                 max_turns: int = MAX_TURNS, server: str = SERVER, skills_dir: Path | None = None,
+                 chat: str | None = None, resume: bool = False) -> tuple[str, dict[str, Any], str | None]:
     """One `claude -p` session. With `skills_dir` the skills are installed as a person's are (install_skills)
     and the Skill tool is on; without it the environment skill is appended to the system prompt, as the
-    environments eval has always run (its history stays comparable)."""
+    environments eval has always run (its history stays comparable). `chat` (a session id) keeps the session so
+    a later call with `resume` goes on in the same chat, as a person answers in the chat they are in; it needs
+    the same `cwd` every time."""
     if shutil.which("claude") is None:
         return "", {}, "the claude command is not installed"
     with tempfile.TemporaryDirectory(prefix="env-eval-claude-") as tmp:
@@ -172,11 +174,16 @@ async def claude(prompt: str, *, url: str, token: str, model: str, skill: Path, 
         argv = ["claude", "-p", prompt + FOOTER, "--model", model, "--mcp-config", str(config),
                 "--strict-mcp-config", "--tools", ",".join(builtin),
                 "--allowedTools", ",".join([f"mcp__{server}", *(["Skill"] if skills_dir else []), *host_tools]),
-                *skills, "--setting-sources", "project", "--permission-mode", "dontAsk", "--no-session-persistence",
+                *skills, "--setting-sources", "project", "--permission-mode", "dontAsk",
+                *(["--resume", chat] if chat and resume else ["--session-id", chat] if chat
+                  else ["--no-session-persistence"]),
                 "--max-turns", str(max_turns), "--output-format", "stream-json", "--verbose"]
         if cap_usd > 0:
             argv += ["--max-budget-usd", f"{cap_usd:.2f}"]
-        out, error = await _run(argv, cwd=work, env=_env(), timeout_s=timeout_s, transcript=transcript)
+        # a node under load can take longer than Claude Code's 30 s to answer `initialize`
+        env = {**_env(), "MCP_TIMEOUT": os.environ.get("MCP_TIMEOUT", "120000"),
+               "MCP_TOOL_TIMEOUT": os.environ.get("MCP_TOOL_TIMEOUT", "900000")}
+        out, error = await _run(argv, cwd=work, env=env, timeout_s=timeout_s, transcript=transcript)
     metrics = claude_metrics(out)
     return metrics.pop("answer_text", ""), metrics, error
 

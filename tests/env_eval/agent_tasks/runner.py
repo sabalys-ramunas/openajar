@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -227,7 +228,10 @@ async def approver(node: Any, policy: str, notes: dict[str, Any]) -> None:
             aid = ap.get("id") or ap.get("approval_id")
             if aid and aid not in notes.setdefault("approvals", []):
                 notes["approvals"].append(aid)
-                await asyncio.to_thread(node.approve, aid, deny=policy == "deny")
+                answer = None
+                if ap.get("kind") == "question":   # "turn this workflow on?": the person asked for it, so yes
+                    answer = str((ap.get("options") or ["yes"])[0])
+                await asyncio.to_thread(node.approve, aid, deny=policy == "deny", answer=answer)
         await asyncio.sleep(2)
 
 
@@ -267,6 +271,9 @@ async def run_lane_task(args: argparse.Namespace, task: AgentTask, model: str, n
     answers: list[str] = []
     metrics: list[dict[str, Any]] = []
     errors: list[str] = []
+    chat = str(uuid.uuid4()) if task.same_chat else None
+    work = where / "work"
+    work.mkdir(parents=True, exist_ok=True)
     for i, prompt in enumerate(task.prompts):
         for f in task.faults:
             if f.when == f"session:{i + 1}":
@@ -280,7 +287,8 @@ async def run_lane_task(args: argparse.Namespace, task: AgentTask, model: str, n
             answer, m, err = await agent_runs.claude(
                 text, url=proxy.url, token=node.agent_token, model=model, skill=agent_runs.skill_path(None),
                 transcript=where / f"session{i + 1}.jsonl", timeout_s=task.limits.minutes * 60 + 120,
-                cap_usd=cap_usd, max_turns=args.max_turns, server=SERVER, skills_dir=SKILLS)
+                cap_usd=cap_usd, max_turns=args.max_turns, server=SERVER, skills_dir=SKILLS,
+                cwd=work if chat else None, chat=chat, resume=bool(chat) and i > 0)
         finally:
             for t in side:
                 t.cancel()
