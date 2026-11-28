@@ -225,7 +225,7 @@ async def test_t11_a_removed_wait_for_an_upload_never_makes_later_runs_post_with
 async def test_t13_a_readback_that_failed_because_the_site_was_down_never_ranks_the_right_element_last(tmp_path):
     from test_rescue_withdraw_and_pay import rescued_and_accepted
 
-    h, _notifier, fv, repair = await rescued_and_accepted(tmp_path)
+    h, _notifier, fv, _repair = await rescued_and_accepted(tmp_path)
     compose = h.site.routes[f"{SITE}/compose"]
 
     def with_schedule(s, d):  # a Schedule beside Publish in the composer: same role, same anchor, no word

@@ -14,9 +14,10 @@ from openajar.runner.rescue.tools import run_rescue
 TEXT = {"text": "hello"}
 
 
-@pytest.mark.xfail(strict=True, reason="S5: once the node accepted a repair (the default), runs use the new version "
-                                       "and are no reuse, so a repair that stops proving itself on them is never "
-                                       "withdrawn and its version never rolled back")
+@pytest.mark.xfail(strict=True, reason="S5, superseded (review 3): it expects a second run of the accepted version "
+                                       "to fail its readback again, but round 5 withdraws the repair after the first, "
+                                       "so the second stops for a fix; the outcome is held by test_rescue_round5::"
+                                       "test_s5_a_run_of_the_accepted_version_that_fails_its_proof_withdraws_the_repair_at_once")
 async def test_s5_an_accepted_repair_that_stops_proving_itself_on_the_head_is_withdrawn(tmp_path):
     h, _notifier, fv, repair = await rescued_and_accepted(tmp_path)
     assert h.flows.get(fv.id).version == repair["patched"]

@@ -33,9 +33,10 @@ def feed_with_delete_account():
     return site
 
 
-@pytest.mark.xfail(strict=True, reason="S13: a relocate of a step the owner marked publishes: false is held to "
-                                       "one_element alone (no role, anchor, destructive or visible check), so the "
-                                       "owner's vouch for the old element carries any element, Delete account here")
+@pytest.mark.xfail(strict=True, reason="S13, superseded (review 3): it asserts the brief lists no relocate checks "
+                                       "and the pilot's rules let a ref through, both reversed by round 5; the "
+                                       "outcome, nothing deleted, is held by test_rescue_round5::test_s13_a_relocate_"
+                                       "of_a_step_the_owner_vouched_is_held_to_every_check")
 @pytest.mark.parametrize("who", ["agent", "pilot"])
 async def test_s13_a_relocate_of_a_step_the_owner_vouched_never_presses_a_destructive_element(tmp_path, who):
     from openajar.pilot.repair import Fix, fix_call, fix_problem, shown_brief

@@ -45,9 +45,10 @@ def composer_with_status(h):
     h.site.route(f"{SITE}/compose", page)
 
 
-@pytest.mark.xfail(strict=True, reason="S1: an inserted Enter on the flow's own text field (a step before the "
-                                       "failed one) passes every element check and submits the form, then the "
-                                       "commit posts again")
+@pytest.mark.xfail(strict=True, reason="S1, superseded (review 3): it asserts the Enter passes every check at the "
+                                       "fix, which round 5 reversed (refused by flow_element); the outcome, one post, "
+                                       "is held by test_rescue_round5::test_s1_an_added_enter_on_the_flows_own_field_"
+                                       "is_refused_and_the_run_posts_once")
 async def test_s1_an_added_enter_on_the_flows_own_field_never_posts_before_the_commit(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     composer_with_status(h)
