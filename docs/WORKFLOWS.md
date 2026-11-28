@@ -637,6 +637,60 @@ sets up a mailbox on the node, asking for its password hidden (docs/EMAIL.md).
 and switches read it the same way. Its password is in the node's vault. Nothing about it but its id,
 address and state crosses the channel. The cloud never holds it.
 
+## Lists: playbooks that read
+
+A flow that reads a list ("the 5 newest stories in a section, and each story's byline and first paragraph")
+returns what it read, runs with no model, and is held to checks that prove the data, as a readback proves a post.
+
+**The extract's checks.** On an `extract` step, `min_items` (fewer records fail), a field's `required` (a
+record without it fails) and its `pattern`, `format` and `capture` (a value of another kind fails). A step with
+`min_items` of at least 1 and a required field is **checked** (`ExtractStep.checked`). `timeout_ms` reads the
+page again until the records pass or the time is up (at most 60 s), for a list a script renders late. A run whose
+records do not pass fails `extract_check_failed`, naming records and fields, never a value. A connector's extract
+fails `output_contract_violation` as before.
+
+**Other shapes and further pages.** `alternates` on an extract are other shapes of the same list
+(`runner/listshape.py`): where the items and each field are, never what a record must be, so a shape cannot
+change a check. They are tried in order when the step's own shape does not pass. `more` reads past the first
+screen: `{"next": <link>, "max_pages": 3}` follows the next link's address (a navigation on the flow's own site,
+a read), `{"scroll": 3}` scrolls the last record into view for the page to load more.
+
+**Outputs.** `outputs: {"stories": "story"}` names the extracts a run returns (an extract inside a for_each
+collects over the iterations). The run's `output` is `{data, untrusted_fields, private_fields, truncated,
+checked, source}`, as a connector's: only declared fields, typed and capped. Every field a page wrote is
+untrusted unless its `format` holds it to a shape (date-time, integer, number), and `flow_run`, `run_status` and
+the flow's tool label the caller with it, as a snapshot of the same page would. A flow that only reads and
+whose every returned list is checked ends `succeeded_verified` when they pass: the data is the proof.
+
+**For each item.** A `for_each` over a list visits each item's address (`navigate ${vars.item.url}`: a whole-URL
+value must stay inside the flow's `domain`) and reads there. `count` names an integer param that takes fewer
+items in a run (never more than `max_items`). A for_each still holds no input step, so a loop over a site's rows
+only reads (below). A **download in a loop** is a visit to the file's address: `navigate` is a read in the
+code (`steps.py`: it is not an input step, and an input step inside a for_each is refused), the browser files
+it in the lane's outbox (its caps apply), and the page stays where it was. A click that downloads is an input
+step and never runs inside a loop.
+
+**Recording one** (`flow_record_list`, runner/record_tools.py):
+
+1. `flow_record_start(on)`, then do the job once by hand.
+2. On the list: `flow_record_list(on, ref)` with the ref of any element inside one item. The node finds the
+   repeating items around it (runner/siteapis/discover.py, the reading site_api_discover does, in pure Python
+   on the outline), proposes the fields and answers in a few lines: the list, how many items, each field and the
+   item's values (page text, labelled). `fields={"old": "new", "old2": ""}` renames or drops, `field="author"`
+   with a ref inside an item adds one.
+3. To read each item's page: open one item (a click on its link), then `flow_record_list(on, ref, each=true)`
+   there. The steps that opened the one item become a for_each that visits every item's address.
+4. `flow_record_stop(on, purpose, steps, params={"section": "tech", "count": 5})`: each name becomes a param
+   whose value was that literal in the recording (a whole path segment or query value of an address, a link's
+   whole name, a typed text); a whole number becomes the for_each's `count`. Without params the result lists
+   `suggested_params`. A flow that only reads and returns lists then runs once, staged (no head, no tool) with
+   rescue off, and is saved only when its data passes its checks; `test` shows the first records.
+
+The recorder also writes what it saw as checks: `min_items` (the items seen, at most 3), `required` on a field
+every item had, a loose pattern on a field named like a date or a price, and `timeout_ms` 10 s. A click on a link
+that sent nothing but its own navigation (a GET, `wrote: false` on its event, from `flow_settle.Sent`) is
+recorded as a visit to the address it led to: a read, and steadier than finding the link again.
+
 ## Flows in git
 
 The flows a workflow's action steps run (and the routines that post on their own) can live in a
@@ -1175,6 +1229,30 @@ node's line ("40 flows, 1200 runs, 97% with no model, 11 rescues at 4.0 cents ea
 the new one, an added interruption), `GET /api/repairs/{id}` (with the recording), and the owner's
 optional `POST /api/repairs/{id}/accept` and `POST /api/repairs/{id}/reject` (`{"reason": ...}`: withdraw
 it and roll its version back).
+
+### List fixes, with no model
+
+A list has its own proof, so the node fixes it itself (runner/rescue/lists.py). When a checked extract of a
+flow that publishes nothing (its effective effect is read: no input step anywhere, an interruption's included)
+does not pass, and the run's rescue is not `off`, in this order:
+
+1. **A slower page**: when no shape read a record, the shapes are read again for up to 12 s more (never past
+   60 s in all). When they pass, the lesson is `set_extract_wait`: `timeout_ms` raised to what the page took,
+   half as much again, rounded up to a second.
+2. **A list that changed**: the outline is read once, the shapes it repeats are found (discover), each field of
+   the step is matched to one of a shape's by name, role, kind and its values fitting the field's own checks,
+   and up to 6 shapes are read through the driver as the step reads. The first that passes is the lesson
+   `add_list_alternate`. One record (an article's page) is found again inside its element, field by field. A
+   step with `more.next` also tries the page's own next link ("Older", "More", a ›).
+
+Each lesson is used for the rest of the run (an extract inside a for_each, on every later item too), goes into
+the run's patch and becomes a repair when the run ends, `proven` only when the run ended `succeeded_verified`:
+every list it returns passed its checks. A proven one is accepted as a new version on its own, as any repair is
+(`rescue_accept`). What holds: a lesson is a shape or a wait, never a check (`check_fix_scope` refuses any other
+change to an extract: fields, `min_items`, `max_items`, `save_as`, `more`), it is added next to the old shapes
+(at most 4), a step with no checks is never fixed (nothing would prove it), a run on a challenge page or a try
+learns nothing, and a run learns at most 3 lessons, one per step. `flow_repairs` and the flow's git file show
+each, in words ("step 1 also reads its list as article within main").
 
 ### Debugging with words, not pictures
 

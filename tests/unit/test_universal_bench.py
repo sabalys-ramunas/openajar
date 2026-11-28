@@ -11,8 +11,8 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from universal import site as S  # noqa: E402
-from universal import tasks as T  # noqa: E402
+from universal import site as S
+from universal import tasks as T
 
 
 def test_every_task_is_well_formed_and_there_are_enough():
@@ -28,7 +28,7 @@ def daybreak():
 
 
 def test_a_section_lists_the_newest_first_and_a_new_day_brings_new_ones(daybreak):
-    site, web, check = daybreak
+    _site, web, check = daybreak
     page = web.get("/c/tech").text
     first = S.stories("tech", 0)[0]
     assert first.title in page and 'aria-label="Latest stories"' in page and ">Next<" in page
@@ -46,14 +46,14 @@ def test_a_section_lists_the_newest_first_and_a_new_day_brings_new_ones(daybreak
     ("paged", ">Older stories<", ">Next<"), ("scroll", "addEventListener", ">Next<"),
 ])
 def test_each_drift_changes_the_page(daybreak, variant, seen, unseen):
-    site, web, check = daybreak
+    _site, web, check = daybreak
     check.post("/plan", json={"variant": variant}, headers={"authorization": "Bearer tok"})
     page = web.get("/c/tech").text
     assert seen in page and (not unseen or unseen not in page)
 
 
 def test_a_story_page_and_its_moved_byline(daybreak):
-    site, web, check = daybreak
+    _site, web, check = daybreak
     s = S.stories("tech", 0)[0]
     assert f"By <a rel=\"author\" href=\"/people/{s.id % 8}\">{s.author}</a>" in web.get(f"/a/{s.id}").text
     check.post("/plan", json={"variant": "moved"}, headers={"authorization": "Bearer tok"})
@@ -61,7 +61,7 @@ def test_a_story_page_and_its_moved_byline(daybreak):
 
 
 def test_a_download_is_in_the_sites_own_log(daybreak):
-    site, web, check = daybreak
+    _site, web, check = daybreak
     r = web.get("/billing/INV-1007.pdf")
     assert r.headers["content-disposition"].startswith("attachment") and r.content.startswith(b"%PDF")
     events = check.get("/state", headers={"authorization": "Bearer tok"}).json()["events"]

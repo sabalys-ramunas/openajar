@@ -155,7 +155,7 @@ def problems(task: UniversalTask) -> list[str]:
         out.append("a public task says what the site's robots.txt allows")
     if task.kind == "make" and not task.truth:
         out.append("a make task says where its truth comes from")
-    if "—" in " ".join(task.prompts) + task.title:
+    if "\u2014" in " ".join(task.prompts) + task.title:
         out.append("an em dash in text a person reads")
     return out
 

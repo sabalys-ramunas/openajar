@@ -209,7 +209,7 @@ async def learn(ex: Any, step: ExtractStep, path: str, state: ExecState, failed:
     """A passing read with a lesson kept in `state`, or None (the step fails as it did)."""
     if not may_learn(ex, step, path, state):
         return None
-    d = state.driver
+    d: Any = state.driver
     try:
         if await d.signal() != Signal.OK:
             return None  # a challenge stops the work: nothing is learned past it
@@ -246,7 +246,7 @@ async def _wait_longer(ex: Any, step: ExtractStep, path: str, state: ExecState, 
 
 async def _new_shape(ex: Any, step: ExtractStep, path: str, state: ExecState, failed: ListRead,
                      start: str) -> ListRead | None:
-    d = state.driver
+    d: Any = state.driver
     try:
         outline = await d.outline()
         url = await d.current_url()

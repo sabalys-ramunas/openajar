@@ -160,6 +160,11 @@ meaning = "This connector operation is broken on this site (the site changed), s
 agent = "Do not fall back to clicking through the page. Tell the user the connector needs a repair."
 fix = "Install a repaired version of the connector; `openajar connector` shows which operation broke."
 
+[extract_check_failed]
+meaning = "The records a flow read from a list do not pass the step's checks (too few, an empty field that must be there, a wrong kind of value): the page probably changed."
+agent = "Do not retry the same run. Read the error's found lines, check the page with flow_probe (flows toolset), then record the list again with flow_record_list or fix the extract with flow_save."
+fix = "Check the page in the browser's live view; if the list moved, record the flow again or fix its extract step's items and fields."
+
 [fix_check_failed]
 meaning = "A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have."
 agent = "Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user."
