@@ -394,7 +394,7 @@ def test_the_ref_states_agents_see_are_the_ones_the_wait_knows():
 
 def all_tool_names() -> set[str]:
     from openajar.agenda import tools as agenda_tools
-    from openajar.node import vault_tools
+    from openajar.node import debug_tools, vault_tools
     from openajar.policy import tools as policy_tools
     from openajar.profiles import tools as profiles_tools
     from openajar.runner import tools as runner_tools
@@ -403,7 +403,7 @@ def all_tool_names() -> set[str]:
     runtime = Runtime()
     names = set()
     for provider in (tool_specs, io_tools.tool_specs, control_tools.tool_specs, devtools_tools.tool_specs,
-                     vault_tools.tool_specs, runner_tools.tool_specs, policy_tools.tool_specs,
+                     debug_tools.tool_specs, vault_tools.tool_specs, runner_tools.tool_specs, policy_tools.tool_specs,
                      agenda_tools.tool_specs, profiles_tools.tool_specs, studio_tools.tool_specs):
         names |= {spec.name for spec in provider(runtime) if not isinstance(spec, PromptSpec)}
     return names
