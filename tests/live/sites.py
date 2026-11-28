@@ -160,9 +160,9 @@ SITES: tuple[Site, ...] = (
     Site("mdn", "public", "https://developer.mozilla.org/", ("developer.mozilla.org",),
          "a long reference page, a search dialog built from web components",
          "/api/, /*/files/ and /media disallowed", "read only, MDN content is CC-BY-SA", (3,)),
-    Site("didomi", "consent", "https://www.didomi.io/", ("www.didomi.io", "didomi.io"),
-         "a real consent dialog (the vendor's own) on every new visit",
-         "no Disallow for any agent", "a public marketing page, read only", (1, 2)),
+    Site("consentmanager", "consent", "https://www.consentmanager.net/", ("www.consentmanager.net", "consentmanager.net"),
+         "a real consent dialog (the vendor's own, aria-modal, Reject all) on every new visit",
+         "\"User-agent: *\" with only /wp-admin/ disallowed", "a public marketing page, read only", (1, 2)),
     Site("onetrust", "consent", "https://www.onetrust.com/", ("www.onetrust.com", "onetrust.com"),
          "a real consent dialog (the vendor's own) with Accept only necessary",
          "no Disallow for any agent", "a public marketing page, read only", (1, 2)),
@@ -179,6 +179,11 @@ DROPPED: dict[str, str] = {
     "www.usercentrics.com": "answers 403 to a plain request",
     "www.osano.com": "its banner is an animation in the page, not a real consent dialog",
     "www.uitestingplayground.com": "https does not answer; the plain http host is used",
+    # checked 2026-11-28 (rescue/round2)
+    "www.didomi.io": "its pages never reached DOMContentLoaded in Camoufox within 45 s in two runs, though a plain "
+                     "request answers at once; consentmanager.net serves the same scenario",
+    "termly.io": "its consent prompt is a region at the foot of the page that covers nothing, so a flow never breaks",
+    "www.cookieyes.com": "robots.txt disallows ClaudeBot, Claude-User, Claude-SearchBot and ChatGPT-User",
 }
 
 FLOWS: tuple[LiveFlow, ...] = (
@@ -319,14 +324,14 @@ FLOWS: tuple[LiveFlow, ...] = (
              steps=(click(loc("button", "Search the site")), readback(loc("combobox", "Search", within=loc("dialog")))),
              drift=Drift("stale", "relocate", STALE, step=1, name="Search")),
     # ---- consent dialogs, the vendors' own
-    LiveFlow("didomi", "consent", "Answer the consent dialog when it shows, then open a page", "yaml",
-             "https://www.didomi.io/",
+    LiveFlow("consentmanager", "consent", "Reject the consent dialog when it shows, then open a page", "yaml",
+             "https://www.consentmanager.net/",
              steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000},
-                    if_there(loc("dialog", "Welcome to Didomi", match="contains"),
-                             click(loc("button", "Disagree", match="contains",
-                                       within=loc("dialog", "Welcome to Didomi", match="contains")))),
-                    click(loc("link", "Consent Management", match="contains", nth=0)),
-                    url_is("consent-management")),
+                    if_there(loc("dialog", "Consent to Cookies", match="contains"),
+                             click(loc("button", "Reject all",
+                                       within=loc("dialog", "Consent to Cookies", match="contains")))),
+                    click(loc("link", "See all solutions", nth=0)),
+                    url_is("/features")),
              drift=Drift("popup", "dismiss", POPUP)),
     LiveFlow("onetrust", "consent", "Accept only necessary cookies when asked, then open a page", "yaml",
              "https://www.onetrust.com/",

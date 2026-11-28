@@ -119,13 +119,15 @@ the plan's scenarios it serves. Checked on 2026-11-27:
 | en.wikipedia.org | public, read only | `/wiki/` allowed | search |
 | news.ycombinator.com | public, read only | Crawl-delay 30 | new (recorded) |
 | developer.mozilla.org | public, read only | `/api/` and files disallowed | search |
-| www.didomi.io | a real consent dialog, the vendor's own | nothing disallowed | consent |
+| www.consentmanager.net | a real consent dialog, the vendor's own (aria-modal) | `/wp-admin/` only | consent |
 | www.onetrust.com | a real consent dialog, the vendor's own | nothing disallowed | consent |
 
 Dropped, with why (`sites.DROPPED`): the news sites the plan suggested for an EU consent dialog
 (Spiegel, Le Monde, BBC, LRT) disallow AI agents in robots.txt (Claude-User, Claude-Web, ClaudeBot,
 anthropic-ai, ChatGPT-User), so the two consent rows use the consent vendors' own sites, which show
-their real dialog and disallow nothing. The Guardian, Cookiebot and Usercentrics answer 403. Osano's
+their real dialog and disallow nothing for agents. www.didomi.io was dropped on 2026-11-28 (its pages
+never reached DOMContentLoaded in Camoufox within 45 s, though a plain request answers) for
+www.consentmanager.net; termly.io's prompt covers nothing, and cookieyes.com disallows AI agents. The Guardian, Cookiebot and Usercentrics answer 403. Osano's
 banner is an animation in the page, not a dialog. uitestingplayground.com's https host does not
 answer, so the plain http host is used.
 

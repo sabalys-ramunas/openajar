@@ -618,8 +618,11 @@ class FlowRun:
                                              "with no rescue")
             return
         await self.end_waiting(run, "after accept: the patched version still broke")
-        self.row.set("accepted", FAILED, f"after the owner accepted it, the flow ran {run_status(run)} "
-                                         f"{error_of(run).get('code', '')}".strip())
+        ran = f"after the owner accepted it, the flow ran {run_status(run)} {error_of(run).get('code', '')}".strip()
+        if self.flow.varies:  # the page renamed the element again on this load: what the row's flow is about
+            self.row.set("accepted", XFAIL, f"{ran}: {self.flow.varies}")
+        else:
+            self.row.set("accepted", FAILED, ran)
 
     # ---- the whole flow ------------------------------------------------------------------------
 
