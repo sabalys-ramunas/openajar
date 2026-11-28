@@ -980,7 +980,8 @@ readbacks say verified.
 a restart) left the browser to others meanwhile: you may have typed into the composer, or acted on the
 page so that the run's next session reloads it and empties it. So before a run goes on to a step at or
 before its commit, every value the flow itself entered since the last navigate, on the page it is on,
-is read back and compared (a hidden param is compared, never shown). A `fill` or `select` that no
+is read back and compared (a hidden param is compared, never shown; a password box, whose value the
+node never reads, by its length). A `fill` or `select` that no
 longer holds is entered again in its place; a `type` that no longer holds (it adds to what is there), or
 a field that is gone, stops the run with `inputs_changed` and nothing more is posted. A connector's
 preflight still checks the composer again right before the commit. So the commit posts the flow's text,

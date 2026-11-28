@@ -69,6 +69,10 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
   what the rescuer did; the commit then posts the flow's own text.
 - The page after a dismiss's press is read again while the dialog it closed is still closing, so the
   repair's recording replays offline.
+- A rescued login no longer stops with `inputs_changed`: a password box the flow typed into is read back by its
+  length, since its value is never read.
+- A fix naming an element by CSS alone, or one whose dialog the page's outline names otherwise than the browser,
+  is no longer refused as matching nothing: the browser places it for the checks.
 
 ## [0.6.0] - 2026-11-24
 

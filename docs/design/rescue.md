@@ -901,6 +901,20 @@ or before its commit unless the node's `rescue_pay` is on (off by default): it f
 existed. This is not an ask; it is a kind of flow that is not fixed on its own by default. The declared effect
 decides, so a click raising a flow to commit is no payment.
 
+**What the live suite found in round 4, and what was done** (docs/BENCH.md "Round 4"):
+
+- Round 3's D1 kept every form flow an agent saved from being rescued (six rows: three logins, a cart, a text
+  box, a search): their typed text counted as an input that may have published. Text typed into a field no
+  longer blocks (A1 above).
+- R4's read-back of what the flow typed stopped every rescued login with `inputs_changed`: the driver never reads
+  a password box's value, only its length. Such a field is compared by its length (`runner/inputs.py`).
+- The element checks matched a fix's locator on the outline, which cannot place a CSS locator (the entry ad's
+  close) and missed a button whose dialog the outline names otherwise than the browser (consentmanager.net):
+  the right element was refused three times. The browser now places each element a fix names on the outline
+  (`FlowDriver.locator_lines`), and the checks read that element.
+- The brief offered candidates the checks then refuse (Wikipedia's `link "Search"` for a searchbox step); for a
+  step that may publish it offers none of another role, as none outside the anchor.
+
 **What the owner gives up** compared with approving each fix: a person's eye on an element the checks cannot
 tell from the right one (a button with a harmless name and the same role in the same composer that does
 something else), on a page that changed in meaning rather than in markup, and on a repair the node now saves as
