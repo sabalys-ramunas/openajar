@@ -374,6 +374,84 @@ Password"; then `#password` not marked on the failure page), pst/category (live 
 replay), sauce/cart's rescue (an earlier run's cart), pst/search's rescue (the candidate beside the box the
 run typed into now ranks first), quotes/delayed's run again (a second accept is no longer refused).
 
+### Round 4 (2026-11-28, commit 53bf02a)
+
+The same suite on `rescue/round4`, where nobody is asked about a rescue (docs/design/rescue.md, section 13,
+D6): the "after accept" pass and the `person` result are gone, "run again" passes only with no rescue stop
+(the node saved the proven repair as a version on its own, or the run reused it), and a new column counts the
+approvals a rescue opened, which must be 0 or the suite fails. The table holds 25 rows: 23 are rescued, 22 of
+those repair with a test case that passes offline, and 22 run again with no rescue. Approvals a rescue opened:
+0. Approvals a run's own start waited on (the node's policy for an agent's commit after it read a page, not a
+rescue's): 91, every one before any fix.
+
+| | the join (0e09297) | round 2 (329b47e) | round 4 (53bf02a) |
+|---|---|---|---|
+| rescued | 17 of 24 | 24 of 25 | 23 of 25 |
+| repaired (offline case passes) | 11 | 23 | 22 |
+| run again with no rescue | 1 | 4 (20 waited for a person; 24 after the owner accepted) | 22, with nobody accepting |
+| approvals a rescue opened | – | 20 accepts | 0 |
+| skipped (site did not load) | 4 | 1 | 2 |
+
+```
+live suite, 2026-11-28, commit 53bf02a: 25 flows on 12 sites, 23 passed or skipped with a reason; 0 screenshots
+rescued 23, repaired 22, run again with no rescue 22; approvals a rescue opened: 0 (must be 0); approvals a run's own start waited on (the node's policy, not a rescue's): 91
+```
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | rescue appr | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 432 | 2 | 1008 | 0 | 0 | 23 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 407 | 2 | 961 | 0 | 0 | 28 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 478 | 2 | 1071 | 0 | 0 | 25 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 396 | 2 | 949 | 0 | 0 | 24 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 274 | 2 | 836 | 0 | 0 | 30 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | ok | ok | ok | yes | 1 | 320 | 2 | 876 | 0 | 0 | 27 |
+| internet | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 292 | 2 | 846 | 0 | 0 | 34 |
+| internet | entry-ad | popup | ok | FAIL | ok | skip | ok | ok | ok | yes | 1 | 348 | 1 | 764 | 0 | 0 | 20 |
+| internet | dynamic | renamed: "Begin" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 254 | 2 | 816 | 0 | 0 | 28 |
+| internet | challenging | renamed: "quux" | ok | ok | ok | ok | ok | ok | xfail | yes | 1 | 402 | 2 | 984 | 0 | 0 | 27 |
+| internet | add-remove | renamed: "Add" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 263 | 2 | 839 | 0 | 0 | 25 |
+| playground | dynamic-id | renamed: "Button with Static ID" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 276 | 2 | 855 | 0 | 0 | 23 |
+| playground | client-delay | renamed: "Button Triggering Server Side Logic" | ok | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 0 | 738 |
+| playground | text-input | renamed: "Button That Changes Its Name" | skip | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 0 | 126 |
+| demoqa | text-box | renamed: "Send" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 272 | 2 | 819 | 0 | 0 | 34 |
+| demoqa | modal | renamed: "Small dialog" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 283 | 2 | 938 | 0 | 0 | 27 |
+| sauce | login | renamed: "Log in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 288 | 2 | 886 | 0 | 0 | 32 |
+| sauce | cart | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 285 | 2 | 1004 | 0 | 0 | 32 |
+| pst | search | renamed: "Find" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 424 | 2 | 1000 | 0 | 0 | 27 |
+| pst | category | renamed: "Hand tools" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 486 | 2 | 1121 | 0 | 0 | 23 |
+| wiki | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 263 | 2 | 908 | 0 | 0 | 36 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 386 | 2 | 902 | 0 | 0 | 54 |
+| mdn | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 405 | 2 | 1021 | 0 | 0 | 41 |
+| consentmanager | consent | popup | ok | ok | ok | skip | ok | xfail | ok | yes | 1 | 440 | 1 | 846 | 0 | 0 | 27 |
+| onetrust | consent | popup | ok | ok | ok | skip | ok | ok | ok | yes | 1 | 516 | 1 | 920 | 0 | 0 | 32 |
+
+Why the other rows did not pass:
+
+- **playground/client-delay and playground/text-input, skipped**: uitestingplayground.com did not answer the
+  browser within 45 s (`Page.goto` timeouts) after its first row loaded, as in round 2. Its first row
+  (dynamic-id) rescued, repaired and ran again. The site's hosting, not the product.
+- **consentmanager/consent, repair (xfail, open since round 2)**: rescued and run again, but the repair's
+  offline case fails at step 2: the recording's page after the dismiss does not hold the page under the
+  aria-modal dialog. Round 4's re-read of the page after the interruption's press settled it in the unit
+  tests, not live.
+- **internet/challenging, run again (xfail)**: the site gives its three buttons new labels on every load, so
+  the next run of the broken copy meets a label no repair has seen; that is what the row is about.
+- **quotes/delayed, run and fix as data**: the 10 s delayed quotes were not there within the step's 20 s
+  wait, as in every run of round 2; the rescue then finds them, and the repair and run again pass.
+- **internet/entry-ad, run**: the ad's Close is not yet in the viewport when the flow's branch clicks it (the
+  ad animates in); rescue, repair and run again pass.
+
+Against round 2's 24 and 23, round 4 has one fewer rescued and repaired row because uitestingplayground.com
+loaded one row fewer. What round 4's own first two runs found, and what was fixed before this one (commits
+e8824c2 and c373ae1, same suite): six form rows (three logins, a cart, a text box, a search) were never
+rescued under round 3's D1, since their typed text counted as an input that may have published; rescued logins
+then stopped with `inputs_changed`, since a password box's value is never read back; the entry ad's CSS close
+and consentmanager's button within a dialog the outline names otherwise were refused as matching nothing by
+the element checks; and Wikipedia's brief offered a link for a searchbox step. Each is fixed with a unit test
+(docs/design/rescue.md 13, "What the live suite found in round 4"). The first run had rescued 14, the second 15
+(Wikipedia and practicesoftwaretesting.com did not show their search boxes as recorded that time); each of the
+14 and 15 then ran again with no rescue.
+
 ### What the real pages found
 
 | Where | What happened | Reproduction |
