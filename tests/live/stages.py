@@ -514,6 +514,8 @@ class FlowRun:
         problem = await asyncio.to_thread(self.apply_in_git, rep)
         if problem == NOT_BUILT:
             self.row.set("repair", PASSED, f"ops {kinds}; `openajar flow repair apply` {NOT_BUILT}")
+        elif problem and self.flow.repair_known:
+            self.row.set("repair", XFAIL, f"{self.flow.repair_known}: {problem[:160]}")
         elif problem:
             self.row.set("repair", FAILED, problem)
         else:

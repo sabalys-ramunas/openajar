@@ -703,7 +703,11 @@ click found by CSS is recorded `click css <selector>`; `openajar flow test` read
 before: the outline and its marks go through the run's scrubber when the repair is kept. Still not held:
 pages before the failure, other than the page at the failure. A run whose steps before the failure crossed
 to another page (a click that navigated) has no outline of the earlier page, since a run reads outlines only
-once it is rescued; its case replays from the failure page.
+once it is rescued; its case replays from the failure page. Open as well: a dismiss of an aria-modal dialog
+that hides the page under it in the outline (consentmanager.net). The page after the fix is now the one the
+run met, read again while the dialog shows, and the fix check's page is dropped when the run's own
+interruption made the press, and unit tests hold each of those, but the live case still finds the page's
+link missing after the press. The row is an expected failure with that reason (`sites.py`, `repair_known`).
 
 **R2. quotes/login** typed a literal into a box the site names "Username Password", which a flow file
 refuses as a password (`flowfiles.secret_problems`): the live flow's fault, not the product's. It takes the
@@ -734,9 +738,12 @@ decides an approval: the patched version is saved as the owner's.
 locator whose anchor matches several elements is still ambiguous at run time, even when one of them holds
 the target (21 headings on books.toscrape.com). The recorder never writes such an anchor (it verifies every
 anchor resolves to one, and a test pins it), and `explain` (browser_find, the brief, flow_probe) now says
-plainly that the anchor is ambiguous and offers a locator that finds the target alone: the target with no
-anchor when it is unique, else the anchor by its role and name, else by its place. run_rescue's refusal of
-such a locator says the same instead of "matches 0 elements".
+plainly that the anchor is ambiguous and offers a locator that finds the target alone: the anchor by its role
+and name when one of them holds it, else the target with no anchor, alone or by its place. run_rescue's
+refusal of such a locator says the same instead of "matches 0 elements". Live, on books.toscrape.com, the
+words hold but no offer comes: the offer is worked out from the outline, and there no link has exactly that
+name (the heading's link reads "A Light in the ..."); using the driver's own matches for it is open (an xfail
+finding, `test_findings.py`).
 
 **R6. The http-only site.** uitestingplayground.com serves only http, and its https host serves a certificate
 for `*.azurewebsites.net`. The browser tries https first (HTTPS-First), Playwright reports that try's
@@ -751,7 +758,9 @@ it for the real consent dialog.
 **R7. The measure of section 10** is built: `tests/env_eval/rescue.py` (docs/EVALS.md, "The rescue
 measure"), in the free tier and in CI, with its limits in `tests/env_eval/budgets.toml`.
 
-**Run again and D4.** D4 is unchanged (a decision on it is pending with the owner). The live table now
+**Run again and D4.** D4 is unchanged on this branch. The owner has since decided that no rescue fix needs a
+person (reuse and acceptance of a proven repair become automatic); that change is made on `rescue/round4`,
+which reworks what follows. The live table now
 separates its cause: "run again" reads `person` when the repair waits for a person's accept, and a second
 pass has the owner accept it at the node and runs the flow again, reported as "after accept".
 

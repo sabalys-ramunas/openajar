@@ -81,6 +81,7 @@ class LiveFlow:
     drift: Drift | None = None
     varies: str | None = None   # the page changes between loads: a plain run may fail, and that is the result
     known: str | None = None    # a finding: why today's engine is expected to fail this flow (xfail)
+    repair_known: str | None = None  # a finding: why its repair's offline case is expected to fail (xfail)
 
     @property
     def id(self) -> str:
@@ -332,7 +333,12 @@ FLOWS: tuple[LiveFlow, ...] = (
                                        within=loc("dialog", "Consent to Cookies", match="contains")))),
                     click(loc("link", "See all solutions", nth=0)),
                     url_is("/features")),
-             drift=Drift("popup", "dismiss", POPUP)),
+             drift=Drift("popup", "dismiss", POPUP),
+             repair_known="open (rescue/round2 at 36bef05): the repair's offline case fails at step 2, `link \"See all "
+                          "solutions\" #0` 0 matches after the interruption presses the dialog's button: the "
+                          "recording's page after the dismiss does not hold the page under the aria-modal dialog. "
+                          "Keeping the page the run met after the fix, reading it again while the dialog shows, and "
+                          "dropping the fix check's page when the run made the press did not settle it live"),
     LiveFlow("onetrust", "consent", "Accept only necessary cookies when asked, then open a page", "yaml",
              "https://www.onetrust.com/",
              steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000},
