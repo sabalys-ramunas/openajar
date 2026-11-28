@@ -191,8 +191,7 @@ async def test_commit_step_relocate_goes_on_with_nobody_asked_and_posts_once(tmp
     h.site.state["commit"] = "Publish"
     run, brief = await stopped(h, fv.id, {"text": "hello"})
     assert brief["step"]["may_publish"] is True and "asks_person" not in brief
-    assert brief["checks"]["relocate"] == ["one_element", "visible", "enabled", "frame", "role", "anchor",
-                                           "destructive", "once"]
+    assert brief["checks"]["relocate"] == "visible enabled frame role anchor destructive once"
     ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
     out = no_card(approvals, await fix(h, run.id, kind="relocate", ref=ref, keep_old=False))
     done = h.runner.get(run.id)

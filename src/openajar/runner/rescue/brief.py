@@ -61,8 +61,8 @@ def fixes_for(step: Any, path: str) -> list[str]:
     return [*out, "give_up"]
 
 
-def checks_of(step: Any, path: str, *, publishing: bool) -> dict[str, list[str]]:
-    """Per fix kind this step takes, the element checks a fix of that kind is held to (A3)."""
+def checks_of(step: Any, path: str, *, publishing: bool) -> dict[str, str]:
+    """Per fix kind this step takes, the element checks a fix of that kind is held to past one_element (A3)."""
     from openajar.runner.rescue.element_checks import checks_for
 
     per = checks_for(publishing=publishing)

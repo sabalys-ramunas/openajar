@@ -196,9 +196,8 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
     {"ref": "e12", "text": "button \"Post as Acme Bakery\" within dialog \"Create post modal\"", "why": "name contains \"Post\""}
   ],
   "fixes": ["relocate", "dismiss", "insert", "remove", "give_up"],
-  "checks": {"relocate": ["one_element", "visible", "enabled", "frame", "role", "anchor", "destructive", "once"],
-             "dismiss": ["one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once", "cover"],
-             "insert": ["one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once"]},
+  "checks": {"relocate": "visible enabled frame role anchor destructive once",
+             "insert": "visible enabled frame flow_element raise destructive once", "dismiss": "as insert, and cover"},
   "tries_left": 3, "expires_at": "2026-11-27T10:15:00Z",
   "untrusted": ["blocking.text", "candidates[].text"]
 }
@@ -209,8 +208,10 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
   of the failure.
 - `blocking`: the topmost dialog, alertdialog or modal region that the flow's steps never name, when
   there is one.
-- `checks`: per fix kind this step takes, what the node checks of the element the fix names (section 13,
-  A3), so a rescuer knows why a fix would be refused before it sends it. Nobody is asked (D6).
+- `checks`: per fix kind this step takes, what the node checks of the element the fix names past
+  `one_element`, which every fix's element must pass (section 13, A3), so a rescuer knows why a fix would
+  be refused before it sends it; a relocate of a step that publishes nothing has no entry. Nobody is asked
+  (D6).
 - refs are the lane's snapshot refs at that moment, so the rescuer can pass one straight back, or
   look further with the ordinary `browser_snapshot` and `browser_act` on the lane (the run holds no
   claim while it waits).

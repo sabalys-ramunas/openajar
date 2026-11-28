@@ -880,9 +880,8 @@ you can look at the page), the failed step goes back to pending, and the run car
  "candidates": [{"ref": "e44", "text": "button \"Publish\" within dialog \"Create post modal\"", "why": "same role, similar name, same anchor"}],
  "acted": [{"path": "5", "type": "fill", "may_publish": true}],
  "fixes": ["relocate", "dismiss", "insert", "give_up"],
- "checks": {"relocate": ["one_element", "visible", "enabled", "frame", "role", "anchor", "destructive", "once"],
-            "dismiss": ["one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once", "cover"],
-            "insert": ["one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once"]},
+ "checks": {"relocate": "visible enabled frame role anchor destructive once",
+            "insert": "visible enabled frame flow_element raise destructive once", "dismiss": "as insert, and cover"},
  "untrusted": ["error.explain", "blocking.text", "blocking.locator", "blocking.close.text",
                "blocking.close.locator", "candidates[].text"],
  "tries_left": 3, "expires_at": "2026-11-27T10:15:00+00:00", "rescuer": "caller"}
@@ -905,7 +904,8 @@ acted in this run (path, type, whether it may publish): what the run may have do
 For a step that may publish, no candidate inside a frame (it may be another site's page), none that
 shows nothing (no size, off screen) and none outside the step's own anchor (the composer) is offered;
 elsewhere such a candidate says so in its text. `checks` says, per fix kind, what the node will check of
-the element your fix names (below), so you know why a fix would be refused before you send it.
+the element your fix names past `one_element` (below), so you know why a fix would be refused before you
+send it.
 
 ### The fix: `run_rescue(id, kind, ...)`
 
