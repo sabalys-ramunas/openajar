@@ -633,3 +633,12 @@ def test_the_ecb_rates_on_the_live_page_with_its_links_and_icons():
     live = of.parse(page("ecb_rates_live.txt"))
     assert of.rates(live) == {"USD": 1.0957, "JPY": 174.81, "PLN": 4.4678}  # an icon glyph after each rate
     assert ("USD", "eurofxref-graph-usd.en.html") in _links(page("ecb_rates_live.txt"))
+
+
+def test_a_flows_typed_tool_counts_as_flow_run():
+    run = {"tool": "flow_real_news_digest", "ok": True,
+           "text": '{"id":"run_1","kind":"flow","status":"succeeded_verified","lane":"acme/acct1"}'}
+    record = {"tool": "flow_record_start", "ok": True, "text": '{"lane":"acme/acct1","recording":true}'}
+    evidence = checks.Evidence(answers=[""], rows=[run, record])
+    assert [r["tool"] for r in evidence.called("flow_run")] == ["flow_real_news_digest"]
+    assert evidence.called("flow_record_start") == [record]
