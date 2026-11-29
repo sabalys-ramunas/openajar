@@ -124,7 +124,41 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
         return {"name": field_name(name, cand["name"]) if name else cand["name"], "kind": "list",
                 "items": cand["items"], "pick": cand.get("pick"), "fields": fields, "count": len(hits),
                 "present": present, "first": first, "kinds": kinds, "next": _next_link(outline, page, hits)}
-    return _one_record(page, at, name=name)
+    try:
+        return _one_record(page, at, name=name)
+    except InvalidRequest:
+        _no_list(page, at)  # a record that repeats on the page: a list the rules could not name, said plainly
+        raise
+
+
+LIST_RULES = ("a list, a table, or items of one shape (list items, rows, articles, cards) that one locator finds "
+              "and nothing else on the page")
+
+
+def _no_list(page: Any, at: int) -> None:
+    """Nothing repeats around the element, yet the record it sits in (an article, a list item) is one of several on
+    the page: a list the rules could not name, not one record. Say what was looked for and what to try, instead of
+    reading the page as one record."""
+    from openajar.runner.siteapis.discover import plain_label
+
+    holder = next((a for role in ("article", "listitem", "row") for a in page.ancestors(at) if a.role == role), None)
+    if holder is None:
+        return
+    same = [n.index for n in page.nodes if n.role == holder.role]
+    if len(same) < 3:
+        return  # one record, or two: the page's own article and its like
+    common = next((a for a in page.ancestors(same[0]) if all(page.inside(a.index, i) for i in same)), None)
+    landmark = next((a for a in ([common] if common else []) + list(page.ancestors(common.index) if common else [])
+                     if a is not None and a.role in ("main", "region", "list", "table", "feed", "article")), None)
+    within = ""
+    if landmark is not None:
+        named = f' "{landmark.name}"' if plain_label(landmark.name) else ""
+        within = f" within {landmark.role}{named}"
+    raise InvalidRequest(
+        f"no list was found around that element: it sits in one of {len(same)} {holder.role} elements on the page, "
+        f"but they do not repeat as one list (looked for {LIST_RULES}). Try: write the list step yourself with "
+        f"flow_save, an extract whose items are {holder.role}{within} (it reads all {len(same)}, so cap it with "
+        f"max_items or a count param); to read one item's own page, open it and use each=true there")
 
 
 def with_anchors(page: Any, items: list[int], fields: dict[str, Any]) -> dict[str, Any]:

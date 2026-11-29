@@ -5,6 +5,7 @@ item and mark its page for each item, make literals params at the stop, and read
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -329,3 +330,43 @@ def test_a_menu_that_opens_its_own_filtered_address_is_a_visit(tmp_path: Any) ->
     draft, _notes, problem = rec.build_checked(events, lane=LANE)
     assert problem is None and [s["type"] for s in draft["steps"]] == ["navigate", "extract"]
     assert draft["steps"][0]["url"] == f"{SHOP}?cat=lamp" and draft["effect"] == "read"
+
+
+DELFI = Path(__file__).resolve().parents[1] / "fixtures" / "outlines" / "delfi_en_business.txt"
+DELFI_URL = "https://www.delfi.lt/en/business/"
+
+
+def test_a_section_split_into_unnamed_blocks_is_one_list():
+    """The real-site task w10: Delfi's English section lists its stories as articles in blocks of five that nothing
+    names (a saved copy of the page's outline, three of its ten blocks). Each block alone was refused, as `article
+    within main` reads more than the block, so no list was found and the agent was told the article "is not the only
+    one on the page". The blocks are siblings of one shape: one list of all of them."""
+    from openajar.runner.listpropose import propose
+    from openajar.runner.siteapis.discover import discover
+
+    outline = DELFI.read_text()
+    cands = discover(outline.replace("-> /", "-> https://www.delfi.lt/"), DELFI_URL)["candidates"]
+    assert [(c["items"], c["count"]) for c in cands] == [({"role": "article", "within": {"role": "main"}}, 15)]
+    got = propose(outline, DELFI_URL, "e215")  # the third story's headline link
+    assert got["kind"] == "list" and got["count"] == 15
+    assert got["fields"]["title"]["locator"] == {"role": "heading"}  # not the "Business" label every story shows
+    assert got["first"]["title"].startswith("Rising fuel prices expected")  # the story pointed at
+    assert got["fields"]["url"] == {"locator": {"role": "link", "nth": 0}, "attr": "href", "format": "uri"}
+    assert not any(f.get("read") and f["locator"] == {"role": "link", "nth": 0} for f in got["fields"].values())
+
+
+def test_a_record_that_repeats_but_forms_no_list_is_refused_plainly():
+    """When the blocks are not one list (one sits elsewhere), the refusal says that no list was found, what was looked
+    for, and what to try, instead of reading the page as one article that "is not the only one on the page"."""
+    from openajar.runner.listpropose import propose
+
+    lines = DELFI.read_text().splitlines()
+    third = [i for i, ln in enumerate(lines) if ln == "          - generic:"][2]
+    block_end = next(i for i in range(third + 1, len(lines)) if not lines[i].startswith("           "))
+    moved = lines[:third] + ["          - generic:"] + ["  " + ln for ln in lines[third:block_end]] + lines[block_end:]
+    with pytest.raises(InvalidRequest) as e:
+        propose("\n".join(moved), DELFI_URL, "e215")
+    msg = e.value.message
+    assert msg.startswith("no list was found around that element") and "15 article elements" in msg
+    assert "looked for a list, a table, or items of one shape" in msg and "article within main" in msg
+    assert "not the only one" not in msg and "—" not in msg
