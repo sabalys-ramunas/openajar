@@ -145,6 +145,15 @@ Without learning 4 of 16 right (the rehearsal: 6 of 24), with learning 9 of 16 (
 **Spend.** Models $0.60 for these 31 Haiku sessions (15 `new`, 16 `baseline` with a smoke test), against a cap of
 $5. VM: one cx33 at EUR 0.016 an hour, about 1.5 hours for phase 1.
 
+**On the integrated branch** (`verify/universal-integrated`: integrate/0.9-all at a542d21e with this run's fixes
+merged; one pass of the Daybreak rows on the same machine, after phase 1's): make 6 of 6 right and 3 of 3 the next
+day, as on `flows/universal` with the fixes (pass 2); a median of 7,244 tokens read against 11,722 (38 % fewer:
+0.9.0's compact tool results), 17 calls against 15.5, and $0.010 a session against $0.016. Drift was the same row
+for row: 2 of 8 right without learning, 5 of 8 with. The owner was asked on every run of u03 (Haiku chose the
+category and the sort in their menus before the visit to the filtered address, and the recorder kept both choices
+as steps, which count as input) and on no run of u04 (Haiku marked the list first, so the downloads became a loop
+of visits). Raw rows: `tests/universal/results/2026-11-29-real-integrated.jsonl`.
+
 ### The rehearsal on the fake tab (28 to 29 Nov 2026)
 
 **What these numbers are, and are not.** The VM pool (2 machines, shared with other builders) stayed full for the
@@ -244,6 +253,9 @@ measure); cost is the stream's `total_cost_usd`.
   a fix never changes `more`. A shape alternate that carries its own way to load more would hold it to the rules.
 - **Cards of plain boxes** (d01) fail on the real browser too, and, everywhere, a list fix for a page that needs a
   click first (a tab, a "Load more" button): a list fix never clicks.
+- **Menu choices a visit's address already carries** (u03 on the integrated branch): the recorder drops the typing a
+  search's address carries, but not a `select` whose choice the next visit's query holds, so such a flow asks the
+  owner on every run. Matching an option to its query value needs the option's value in the recorded event.
 - **Agents that click each download** (u04): Haiku clicked the three Download links and did not mark the list in
   both real sessions, so the flow asks the owner on every run and fetches three fixed rows. The stop now names
   this and the fix; whether agents take it is not measured yet.
