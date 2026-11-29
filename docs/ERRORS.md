@@ -754,7 +754,7 @@ A click a rescue's fix added was about to act, and its element failed one of the
 - **Agent:** Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user.
 - **You:** Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.rescue.goes_on`
+- **Runs fail with it in:** `openajar.runner.rescue.form_guard`, `openajar.runner.rescue.goes_on`
 
 ## form_changed
 
@@ -871,7 +871,7 @@ After the run waited (for a fix, an approval of its own, a retry or a restart), 
 - **Agent:** Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited.
 - **You:** Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.inputs`
+- **Runs fail with it in:** `openajar.runner.inputs`, `openajar.runner.rescue.form_guard`
 
 ## internal
 
