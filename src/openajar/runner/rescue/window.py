@@ -157,12 +157,13 @@ class RescueWindowMixin:
 
     def _run_scope(self, state: ExecState, step: Any, path: str) -> WriteScope | None:
         """A step of the flow's own: after a rescue's step acted, in the run's window (the module's docstring); on a
-        run no rescue touched, the commit in a record window while no shape of it is kept; else none."""
+        run no rescue touched, the commit in a record window (it keeps the shape of the commit's request the first time,
+        and lets the submission leave before the next step loads another page); else none."""
         if step.type not in ACTION_TYPES and step.type not in ("navigate", "scroll_to"):
             return None
         commit = _is_commit(state, step) and ".before." not in path and not INT_PATH.match(path)
-        if not state.rescue_acted:
-            if commit and static_path(path) not in state.commit_shapes and not state.committed:
+        if not state.rescue_acted:  # the commit's own record window, recorded once and settled every time
+            if commit and not state.committed:
                 return WriteScope(why="record", site=_site(state), path=path, carry=self._carried(state, path))
             return None
         if commit and not state.committed:

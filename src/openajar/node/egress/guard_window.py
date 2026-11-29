@@ -65,8 +65,10 @@ class GuardWindow:
         self_._window_last = time.monotonic()
         try:
             yield wlog
-            if not scope.record:  # a record window holds nothing: no settle
-                await self._window_settle()
+            # every window settles, a record window too: on a real browser a form's submission leaves after the click
+            # returned, so a window closed at once never sees it (no shape is kept), and a readback that loads
+            # another page next cancels it (the commit posts nothing)
+            await self._window_settle()
         finally:
             self_._write_log = previous
             with contextlib.suppress(Exception):

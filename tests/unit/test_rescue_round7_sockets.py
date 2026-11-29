@@ -315,3 +315,49 @@ async def test_a_lane_keeps_only_the_unheld_sockets_still_open(tmp_path):
         open_socket(page).closed = True
     open_socket(page)
     assert len(guard._ws_unheld) == 1 and guard.unheld_sockets() == [WS_URL]
+
+
+# ---- the record window on a real browser: the commit's submission leaves after the click returned ----------------
+
+
+async def test_a_record_window_waits_for_the_commits_submission_that_leaves_after_the_click_returned(tmp_path):
+    """Found with Quay on a real Camoufox: a form's submission left 45 ms after the Post click returned. The record
+    window closed at once, so it kept no shape (R7.1 never recorded one), and the readback's load of /posts cancelled
+    the submission: the flow's own commit posted nothing. Every window settles now, the record window too."""
+    import asyncio
+
+    from test_egress import FakeRequest, FakeRoute
+
+    ctx = CamoufoxContext()
+    guard = guard_on(tmp_path, ctx)
+    guard.window_grace_s, guard.window_quiet_s = 0.2, 0.1
+    page = adopted(ctx, "https://site.example/compose")
+    async with guard.flow(page):
+        sc = WriteScope(why="record", site=SITE, path="3", carry=("hello there",))
+        async with guard.write_window(sc) as log:
+            handler = next(h for p, h in ctx.routes if p == "**/*")
+
+            async def submits_later() -> None:
+                await asyncio.sleep(0.05)
+                await handler(FakeRoute(), FakeRequest(
+                    "https://site.example/act", "POST", frame=page.main_frame, body=b"text=hello+there&act=post",
+                    headers={"content-type": "application/x-www-form-urlencoded"}))
+
+            later = asyncio.create_task(submits_later())
+        await later
+    assert log.committed and log.shape is not None and log.shape["path"] == "/act", log.shape
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["no-shape-kept", "shape-kept"])
+def test_the_flows_own_commit_runs_in_a_record_window_on_every_run_no_rescue_touched(monkeypatch, kept):
+    from types import SimpleNamespace
+
+    import openajar.runner.rescue.window as rw
+
+    monkeypatch.setattr(rw, "_is_commit", lambda *_a: True)
+    state = SimpleNamespace(rescue_acted=False, committed=False, commit_shapes={"3": {}} if kept else {},
+                            flow=SimpleNamespace(domain="site.example", steps=[]), last_url="")
+    mixin = rw.RescueWindowMixin()
+    monkeypatch.setattr(mixin, "_carried", lambda *_a: ("hello there",), raising=False)
+    sc = mixin._run_scope(state, SimpleNamespace(type="click"), "3")
+    assert sc is not None and sc.record and sc.carry == ("hello there",), sc
