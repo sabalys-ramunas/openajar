@@ -118,3 +118,18 @@ async def test_a_relocated_commits_one_submission_is_never_a_write_the_sites_rul
                            body=linkedin("com.linkedin.sdui.reactions.create"))
         await handler(route := FakeRoute(), like)
     assert route.aborted and not log.committed and "no commit" in log.failure()["why"]
+
+
+async def test_what_a_runs_window_held_is_never_reported_to_the_agents_next_act(tmp_path):
+    """On a real browser (Quay, round 6): during an agent's drive the guard reports what it held between two acts to
+    the next one, so a window's block of a run's step came back as the agent's next navigation refused. A window's
+    block is the run's; a pilot look's is the look's own act, reported as before."""
+    guard, ctx, _, _ = make_guard(tmp_path, sites=(), driver=AGENT)
+    guard.window_grace_s = guard.window_quiet_s = 0
+    page = FakePage("https://site.example/compose")
+    for why, reported in (("relocated", False), ("look", True)):
+        mark = guard._seq
+        async with guard.flow(page), guard.write_window(scope(why=why)):
+            handler = next(h for p, h in ctx.routes if p == "**/*")
+            await handler(FakeRoute(), FakeRequest(POST_URL, "POST", nav=True, frame=page.main_frame, body=b"x"))
+        assert bool(guard.blocks_since(mark)) is reported, why

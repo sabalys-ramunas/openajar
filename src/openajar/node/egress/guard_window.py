@@ -102,7 +102,7 @@ class GuardWindow:
             return None
         why = wlog.blocked[-1]["why"] if wlog.blocked else "a rescue's step may not write"
         self_._record(url, method, Refusal("rescue_would_write", why), kind=self_._kind_of(request, nav),
-                      prevented=True, rule=rule)
+                      prevented=True, rule=rule, flow=wlog.scope.why != "look")  # a look is the agent's own act
         await self_._abort(route, request, "aborted" if nav else "blockedbyclient")
         return True
 

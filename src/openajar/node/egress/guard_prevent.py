@@ -388,4 +388,5 @@ class GuardPrevention:
             await asyncio.sleep(0.05)
 
     def blocks_since(self, mark: int) -> list[Block]:
-        return [b for b in self._notes if b.seq > mark]
+        """The blocks after `mark` an agent's act reports: never a flow run's own (a rescue's window held it)."""
+        return [b for b in self._notes if b.seq > mark and not b.flow]
