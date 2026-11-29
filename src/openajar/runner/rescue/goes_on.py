@@ -241,7 +241,7 @@ class RescueGoesOnMixin:
         again = [r for r in done if _key(order, r.path) >= start]
         for r in again:  # D7.4: what acted and may have published is never done again
             step = _step(state, r.path)
-            if (r.result or {}).get("acted") and not _enters_again(step, state, r):
+            if _load_acts(step, state, r) or ((r.result or {}).get("acted") and not _enters_again(step, state, r)):
                 raise self._replay_unsafe(state, r.path, step)
         for r in again:
             journal.reset(r.path)
@@ -276,6 +276,19 @@ class RescueGoesOnMixin:
         result = {"skipped": "a step a fix added, not on the page when the run replayed: the page it was for is gone"}
         journal.skip(path, result=result)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.SKIPPED, result=result)
+
+
+def _load_acts(step: Any, state: ExecState, rec: StepRecord) -> bool:
+    """A navigate whose URL carries a query may have acted when it loaded (a vote, a join, an accept link: round 7's
+    R7.6, review 4's P5), unless the owner marked it safe to repeat (`idempotent: true`)."""
+    from urllib.parse import urlsplit
+
+    if getattr(step, "type", None) != "navigate":
+        return False
+    if state.owner_saved and getattr(step, "idempotent", None) is True:
+        return False
+    urls = [str(getattr(step, "url", "") or ""), str((rec.result or {}).get("url") or "")]
+    return any(urlsplit(u).query for u in urls if u)
 
 
 def _enters_again(step: Any, state: ExecState, rec: StepRecord) -> bool:

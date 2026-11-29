@@ -8,8 +8,10 @@ one's marks). So what reads them never walks a history of accepts: a run of any 
 alone, which of its steps are a rescue's (they act in the write-proof window, and an added click is checked on the
 page before it presses), and a run that fails at such a step names the repair to withdraw.
 
-A version a person saves from its source (a push from git that holds the change, without the marks) has none: the
-steps are the flow's own from then on, as the source says.
+Marks survive every save but a person's (round 7's R7.5, review 4's P3): an agent's flow_save, a push from git (an
+agent's save) and a connector export keep the previous version's marks on each step and interruption they leave
+unchanged (`carry_marks`), so leaving a mark out of a saved document never makes a rescue's step the flow's own. Only
+a person's save may drop them, and the node's repair service when it withdraws its own repair (`unmark`).
 """
 
 from __future__ import annotations
@@ -116,3 +118,36 @@ def _at(steps: list[dict[str, Any]], path: str) -> dict[str, Any]:
     for key, idx in zip(parts[1::2], parts[2::2], strict=False):
         node = node[key][int(idx)]
     return node
+
+
+def _plain(value: Any) -> Any:
+    """A step's document with every `repair` mark taken out, at any depth (its `before` steps too)."""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items() if k != "repair"}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
+def carry_marks(head: FlowDefinition, new: FlowDefinition) -> FlowDefinition:
+    """`new` with the marks `head` holds put back on each step and interruption `new` leaves unchanged but for them
+    (R7.5). `new` as it is when it drops none."""
+    had = {p: s for p, s in iter_steps(head.steps)}
+    doc = new.canonical()
+    changed = False
+    for path, step in iter_steps(new.steps):
+        old = had.get(path)
+        mark_ = getattr(old, "repair", None) if old is not None else None
+        if old is None or mark_ is None or getattr(step, "repair", None) is not None:
+            continue
+        if _plain(step.model_dump(exclude_none=True, by_alias=True)) == _plain(
+                old.model_dump(exclude_none=True, by_alias=True)):
+            _at(doc["steps"], path)["repair"] = mark_.model_dump(exclude_none=True, by_alias=True)
+            changed = True
+    olds, news = head.interruptions or [], doc.get("interruptions") or []
+    for k, interruption in enumerate(news):
+        if k < len(olds) and olds[k].repair and not interruption.get("repair") and \
+                _plain(olds[k].model_dump(exclude_none=True, by_alias=True)) == _plain(interruption):
+            interruption["repair"] = olds[k].repair
+            changed = True
+    return parse_definition(doc) if changed else new

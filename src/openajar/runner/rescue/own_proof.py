@@ -14,6 +14,11 @@ the step (`changed_by` with `baseline`, `changed_from`). The run's proof says `o
 this run's own; any other readback leaves its repair unproven (never reused, never accepted), though the run may
 still finish verified, as before.
 
+Round 7's R7.4 keeps these reads honest: the side tab waits for its page to settle before it reads (FlowDriver
+`settle`); a read that did not happen (no side tab, a page that did not load, an HTTP status of 400 or more, a read
+that failed) counts as "it held before", so it proves nothing (P2, P9); and a readback read in a side tab that did
+not hold there proves the run only when it holds there too after the step, read the same way (P1).
+
 A readback whose page did not load (its page answered with an HTTP error, or could not be loaded) is marked so on
 its failure (`page_missing`): it says nothing of the repair, so it never withdraws one (T13). A repair proven before
 it was withdrawn is not ranked last at the next stop either (RepairService.tried_for).
@@ -83,21 +88,54 @@ class OwnProofMixin:
     async def _read_now(self, check: Any, state: ExecState, loaded: bool) -> bool | None:
         if check.url is None:
             return None if loaded else await self._holds_now(check, state)  # type: ignore[attr-defined]
+        got = await self._read_side(check, state)
+        if got is None:  # R7.4: a read that did not happen, or a page that did not load, proves nothing
+            return True
+        if got is False:
+            state.side_read.add(check.path)  # read in a side tab: a pass after the step must hold there too (P1)
+        return got
+
+    async def _read_side(self, check: Any, state: ExecState) -> bool | None:
+        """Does `check` hold on its page, read in a page of its own (a side tab) once the page settled (R7.4, P1)?
+        None when it could not be read: no side tab, an HTTP status of 400 or more, a page that did not load, a
+        signal that hides the page, or a read that failed (P2, P9)."""
         side = getattr(state.driver, "elsewhere", None)
         if side is None:
             return None
         from openajar.node.egress.write_window import WriteScope
-        from openajar.runner.proof import run_check
+        from openajar.runner.proof import BAD_SIGNALS, run_check
 
         try:
             async with self._window(WriteScope(why="read", site=str(state.flow.domain or ""), quiet=True),  # type: ignore[attr-defined]
                                     state), side() as other:
-                got = await run_check(other, check.model_copy(update={"timeout_ms": 0}), self.clock)  # type: ignore[attr-defined]
+                nav = await other.navigate(check.url)
+                if (isinstance(nav.status, int) and nav.status >= 400) or nav.signal in BAD_SIGNALS:
+                    return None
+                settle = getattr(other, "settle", None)
+                if settle is not None:
+                    await settle()
+                got = await run_check(other, check.model_copy(update={"url": None, "timeout_ms": 0}), self.clock)  # type: ignore[attr-defined]
         except Exception:
-            log.debug("run %s: the readback on %s could not be read before the step", state.run.id, check.url,
+            log.debug("run %s: the readback on %s could not be read in a page of its own", state.run.id, check.url,
                       exc_info=True)
             return None
         return None if got.passed is None else bool(got.passed)
+
+    async def _own_after(self, spec: Any, path: str, state: ExecState) -> bool:
+        """_own, and for a readback first read in a side tab, that it holds there too now (R7.4, P1): the proof's
+        before and after are read the same way, so a list the side tab read before the page rendered it never proves
+        a repair by what was on the page already."""
+        if not self._own(spec, path, state):
+            return False
+        if static_path(path) not in state.side_read or names_entered(spec, state):
+            return True
+        try:
+            check = self._resolve(spec, None, path, state)  # type: ignore[attr-defined]
+        except StepFailure:
+            return False
+        if check.url is None:
+            return True
+        return await self._read_side(check, state) is True
 
     def _own(self, spec: Any, path: str, state: ExecState) -> bool:
         """Is this readback, once it passed, this run's own proof (the docstring)?"""

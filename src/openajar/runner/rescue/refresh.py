@@ -116,8 +116,9 @@ async def refresh(runner: Any, run: Run) -> Run:
 def moved(before: dict[str, Any], after: dict[str, Any], *, ref: str | None, candidate: int | None,
           steps: list[dict] | None, dismiss: bool) -> bool:
     """Does what a fix names from the stale brief (`before`) name another element, or none, in the rebuilt one?"""
-    def texts(needed: dict[str, Any]) -> dict[str, str]:
-        return {str(c.get("ref")): str(c.get("text")) for c in needed.get("candidates") or []}
+    def texts(needed: dict[str, Any]) -> dict[str, tuple[str, str]]:  # its role and name, and where it is (P4)
+        return {str(c.get("ref")): (str(c.get("text")), str(c.get("within") or "")) for c in needed.get("candidates")
+                or []}
 
     old, new = texts(before), texts(after)
     refs = [ref] if ref else []
@@ -126,8 +127,8 @@ def moved(before: dict[str, Any], after: dict[str, Any], *, ref: str | None, can
         return True
     if candidate is not None:
         was, now = list(before.get("candidates") or []), list(after.get("candidates") or [])
-        if not (0 <= candidate < len(was)) or candidate >= len(now) or was[candidate].get("text") != now[candidate].get(
-                "text"):
+        if not (0 <= candidate < len(was)) or candidate >= len(now) or any(
+                was[candidate].get(k) != now[candidate].get(k) for k in ("text", "within")):
             return True
     close = any(isinstance(s, dict) and s.get("close") for s in steps or [])
     if dismiss or close:

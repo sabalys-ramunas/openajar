@@ -197,8 +197,9 @@ class FlowService:
         with `publishes: false` (a bare id string counts as not the owner). `agent`: an agent saves
         it (by default when `by` says so; a bearer token says so whatever its principal)."""
         defn = self.parse(definition)
-        version = defn.content_hash()
         saved_by = _saved_by(by)
+        defn = self._keep_marks(defn, saved_by, agent)
+        version = defn.content_hash()
         installed = isinstance(by, NodeInstall)
         if is_connector_id(defn.id) != installed:  # only ConnectorService and SiteApiService install connector.* ids
             raise PolicyDenied(CONNECTOR_RESERVED if not installed else
@@ -224,6 +225,16 @@ class FlowService:
         created = self.store.put_flow(fv)
         self._changed(defn.id, fv)
         return fv, created
+
+    def _keep_marks(self, defn: FlowDefinition, saved_by: dict[str, Any] | None, agent: bool | None) -> FlowDefinition:
+        """A save that is not a person's keeps the head's `repair` marks on what it leaves unchanged (R7.5,
+        rescue.provenance.carry_marks); the node's repair service withdrawing its own repair may drop them."""
+        head = self.store.get_flow(defn.id)
+        if head is None or (is_owner(saved_by) and not agent) or (saved_by or {}).get("via") == "repair":
+            return defn
+        from openajar.runner.rescue.provenance import carry_marks
+
+        return carry_marks(head.definition, defn)
 
     def _check_tool_name(self, defn: FlowDefinition, head: FlowVersion | None) -> None:
         """A flow that starts serving a tool (a new id, or one that served none) never takes a name in
