@@ -91,7 +91,8 @@ async def _locator(ctx: Any, runner: Any, run: Run, fv: Any, ref: str | None, ra
 
 async def _on_lane(runner: Any, run: Run, check: list[Locator], look: list[Locator] | None = None,
                    own: list[Locator] | None = None, scope: dict[str, Any] | None = None
-                   ) -> tuple[str, dict[str, dict[str, str]], dict[str, str] | None, frozenset[str]]:
+                   ) -> tuple[str, dict[str, dict[str, str]], dict[str, str] | None, frozenset[str],
+                              frozenset[str]]:
     """The page now (its outline: the element checks read it, and the repair's recording keeps it), after
     checking each locator of `check` resolves to exactly one element as the run renders it, the attributes the
     driver reads of each locator of `check` and `look` (the steps an insert adds), by locator, rendered, and where
