@@ -15,7 +15,8 @@ and the recorder (runner.recorder) turns it into steps here:
 - **For each item** (`each`: the agent opened one item and marked its page): what the agent did between the
   list and that page (the click on the item's link) becomes a `for_each` over the list that visits each item's
   address (`navigate ${vars.item.url}`) and reads the item page's fields there. A for_each only reads, so this
-  needs the list's link field; without one, the recorder says so and adds nothing.
+  needs the list's link field; without one, the recorder says so and adds nothing. The list then requires only
+  what the visits need (its link and title): the item pages' checks are the flow's proof.
 - **A download from each item**: a click on a link in an item that downloaded (the page stayed) becomes a
   `for_each` over the list that visits that link of every item, each a read. Either order: the list marked and
   then one link clicked, or the links clicked (the real browser says each loaded no document) and then the list
@@ -231,6 +232,7 @@ class ListDrafting:
             self.notes.append(f"list {outer!r} has no field with each item's address, so its items cannot be visited "
                               "one by one: add one with flow_record_list(field='url') on an item's link")
             return
+        _loop_needs(lst, url)
         dropped = len(self.steps) - at - 1
         del self.steps[at + 1:]  # opening the one item by hand: the loop visits each item instead
         if dropped:
@@ -280,6 +282,19 @@ class ListDrafting:
                 fspec.pop("past", None)
                 if isinstance(anchored.get(fname), dict) and anchored[fname]:
                     fspec["past"] = dict(anchored[fname])
+
+
+TITLES = ("title", "headline", "heading", "name", "subject")
+
+
+def _loop_needs(lst: dict[str, Any], url: str) -> None:
+    """A list read only to visit its items (their pages are what the flow returns) is checked by what the visits
+    need: each item's address, and its title. Its other fields stay, no longer required: none of them is returned,
+    and a field the page lost or moved (a card of plain boxes with no paragraph) would fail a list that still holds
+    every item to visit, while each item's page keeps its own checks."""
+    for name, spec in lst["fields"].items():
+        if name != url and name.rstrip("_0123456789") not in TITLES:
+            spec.pop("required", None)
 
 
 def _inside(loc: dict[str, Any], items: dict[str, Any]) -> bool:

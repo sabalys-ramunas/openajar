@@ -183,3 +183,44 @@ async def test_a_first_paragraph_the_drift_shifted_is_noticed_and_found_again(tm
     shape = r.patch["ops"][0]["shape"]["fields"]
     assert shape["text"]["locator"]["role"] == "paragraph" and not shape["text"]["locator"].get("nth")
     assert shape["author"]["locator"]["role"] == "strong" and "past" not in shape["text"]
+
+
+# ---------------------------------------------------------------- d01: cards of plain boxes
+
+MARKUP = """- main:
+  - heading "Tech" [level=1]
+  - generic:
+""" + "".join(f"""    - generic:
+      - heading [level=3]:
+        - link "Story {i} in tech" [ref=e{20 + i}] -> /a/{i}
+      - generic: {28 - i // 2} Nov 2026 Writer {i}
+      - generic: The report number {i} opens with what happened
+""" for i in range(6))
+
+
+def test_a_cards_plain_box_text_is_read_out_of_the_card_so_a_date_with_its_capture_is_found_again():
+    """The real browser's d01 (the outline as headless Chromium writes Daybreak's cards): the date sits in a plain
+    box's own text. discover made no column of it, as a plain box inside a plain box counted as a nested repeat, so
+    the list's date had nothing to match and no shape was tried; now the card's text holds it."""
+    from openajar.runner.recordlists import DATE_CAPTURE
+    from openajar.runner.rescue.lists import proposals
+    from openajar.runner.siteapis.discover import discover
+    from openajar.runner.steps import ExtractStep
+
+    cards = [c for c in discover(MARKUP.replace("-> /", "-> https://news.example/"), "https://news.example/c/tech")[
+        "candidates"] if c.get("pick") == "card"]
+    assert cards and "28 Nov 2026" in cards[0]["sample"]["rows"][0]["text"]
+    step = ExtractStep.model_validate({
+        "type": "extract", "save_as": "stories", "max_items": 20, "min_items": 3,
+        "items": {"role": "listitem", "within": {"role": "list", "name": "Latest stories"}},
+        "fields": {"title": {"locator": {"role": "heading"}, "read": "text", "required": True},
+                   "url": {"locator": {"role": "link"}, "attr": "href", "format": "uri", "required": True},
+                   "date": {"locator": {"role": "time"}, "read": "text", "capture": DATE_CAPTURE},
+                   "text_2": {"locator": {"role": "paragraph", "nth": 1}, "read": "text", "past": {"date": 0}}}})
+    shape = next(s for s in proposals(step, MARKUP, "http://news.example/c/tech") if s.pick == "card")
+    assert shape.items.role == "heading" and shape.items.level == 3
+    assert shape.fields["date"].locator is None and shape.fields["title"].locator.role == "heading"
+    # a required paragraph has no element in a card of plain boxes: no shape is guessed for it
+    hard = step.model_copy(update={"fields": {**step.fields, "text_2": step.fields["text_2"].model_copy(
+        update={"required": True})}})
+    assert not any(s.pick == "card" for s in proposals(hard, MARKUP, "http://news.example/c/tech"))

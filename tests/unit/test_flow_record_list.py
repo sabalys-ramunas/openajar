@@ -111,6 +111,8 @@ async def test_each_item_becomes_a_for_each_and_params_come_from_literals(node: 
     assert loop.type == "for_each" and loop.count == "count" and loop.steps[0].url == "${vars.item.url}"
     assert defn.outputs == {"articles": "article"} and defn.effective_effect(owner_saved=False)[0] == Effect.READ
     assert defn.steps[1].type == "extract" and defn.steps[1].checked
+    required = sorted(n for n, f in defn.steps[1].fields.items() if f.required)
+    assert required == ["title", "url"]  # what the visits need: the other fields are not what the flow returns
 
 
 async def test_a_field_is_added_by_pointing_and_renamed_or_dropped(node: Any) -> None:

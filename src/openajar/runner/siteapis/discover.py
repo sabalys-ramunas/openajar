@@ -330,7 +330,8 @@ def _own_nodes(item: Node) -> list[Node]:
 
     def visit(n: Node) -> None:
         for c in n.children:
-            if len(out) >= MAX_NODES_READ or c.role == item.role or c.role in ACTIONS or c.role in INPUTS:
+            if len(out) >= MAX_NODES_READ or (c.role == item.role and c.role not in WRAPPERS) or c.role in ACTIONS \
+                    or c.role in INPUTS:  # a nested repeat is not its own; a plain box inside a plain box is
                 continue
             if c.role in ("region", "list", "group", "feed") and c.name:
                 continue
@@ -403,8 +404,10 @@ def _key_columns(columns: _Columns, role: str, locator: dict[str, Any], rows: li
         words = [r.name if r else "" for r in rows]
         if any(words):
             columns.add("image", _text_field(locator, words), list(words))
-    elif role == "text":  # loose text has no element of its own: read it out of the item
-        words = [r.text if r else "" for r in rows]
+    elif role == "text" or role in WRAPPERS:  # loose text, or a plain box's own (a card's "28 Nov 2026 Mira
+        words = [r.text if r else "" for r in rows]  # Kalne"): no element a role names, so read out of the item
+        if role != "text" and not any(words):
+            return None
         if _value_name(words) != "price":
             return words
         found = [re.search(_MONEY_IN_RE, w) for w in words]

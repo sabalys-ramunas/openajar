@@ -408,6 +408,8 @@ def _score(name: str, f: ExtractField, cname: str, spec: dict[str, Any], values:
     ckind = "link" if spec.get("attr") == "href" else ("attr" if spec.get("attr") else "text")
     if ckind != _kind(f):
         return 0.0
+    if spec.get("locator") is None and f.locator is not None and not f.capture:
+        return 0.0  # the item's whole text: only for a field that keeps its own part of it (a date by its capture)
     if not _fits(f, values):
         return 0.0
     s = 1.0
