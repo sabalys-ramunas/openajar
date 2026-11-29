@@ -46,8 +46,8 @@ def mount_features(app: typer.Typer) -> None:
         ("openajar.pilot.cli", None, "pilot"),  # which model does each pilot job
         ("openajar.env.cli", None, "env"),
         ("openajar.vms.cli", None, "vm"),  # setup, types, list, destroy, status, image build (cloud VMs)
-        # list, show, close, allow, setup (a computer per chat); prepared_cli adds prepare and prepared to its
-        # app, resume_cli (which imports prepared_cli) resume, and logins_cli (which imports resume_cli) login
+        # list, show, allow, setup (a computer per chat); prepared_cli adds prepare and prepared to its app,
+        # close_cli close, resume_cli (which imports both) resume, and logins_cli (which imports resume_cli) login
         ("openajar.environments.logins_cli", None, "environments"),
         ("openajar.environments.logins_cli", None, "envs"),  # the same group, shorter
         ("openajar.controller.cli", None, "controller"),  # controller serve | join-token | login | nodes

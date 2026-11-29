@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -36,6 +37,9 @@ from openajar.environments.picking import is_let_go, same_title
 CLOSE_WAIT_S = 0.5           # an agent's close of a keep "save" one answers after this at most
 OPEN_WAITS_FOR_SAVE_S = 150.0  # an open of a title whose save runs waits this long for it at most
 POLL_S = 1.0
+OWNER_CLOSE_WAIT_S = 90.0      # `openajar environments close` waits this long for the close, then it goes on
+
+log = logging.getLogger("openajar.environments")
 
 
 class Closing:
@@ -84,10 +88,15 @@ class Closing:
             self._bg_steps()[env_id] = (p, self._clock())  # type: ignore[attr-defined]
             try:
                 return await work()
-            except OpenajarError as e:
+            except Exception as e:  # past the call's wait nobody reads it: logged, and one of its last calls
+                code = e.code if isinstance(e, OpenajarError) else "internal"
+                if isinstance(e, OpenajarError):
+                    log.warning("environment %s: %s failed: %s", env_id, tool, e.message)
+                else:
+                    log.exception("environment %s: %s failed", env_id, tool)
                 with contextlib.suppress(Exception):
                     env = self.store.get(env_id)  # type: ignore[attr-defined]
-                    self.record_call(env.terminal_lane, tool, ok=False, error=e.code,  # type: ignore[attr-defined]
+                    self.record_call(env.terminal_lane, tool, ok=False, error=code,  # type: ignore[attr-defined]
                                      summary=summary)
                 raise
             finally:
@@ -126,6 +135,34 @@ class Closing:
                        "Call environment() in a minute or two: it shows `background` until it is done, then the "
                        "save or the error. Do not call it again with discard=true.")
         return out
+
+    # ================================================================ the owner's close (`openajar environments close`)
+    async def owner_close(self, env_id: str, *, discard: bool) -> dict:
+        """The owner's close, done now by the node that holds the environment's tunnel, browser and machine,
+        rather than left to a later pass (which a close that already runs holds off: field report 2026-11-29).
+        One marked closing before, whose close saves (a CLI of an older node, a node stopped during its save), is
+        saved first as the reaper would. Waits OWNER_CLOSE_WAIT_S at most; past it the close goes on, and the
+        answer says so. A refusal (unsaved_work) or a machine it could not delete (machine_left) raises."""
+        env = self.store.get(env_id)  # type: ignore[attr-defined]
+        if not env.open:
+            return owner_outcome(self, env, already=True)
+        reason = "closed by the owner (openajar environments close)" + (" (discarded)" if discard else "")
+
+        async def close() -> Any:
+            e = self.store.get(env_id)  # type: ignore[attr-defined]
+            if e.state == "closing" and not discard and _saves_at_close(e):
+                return await self._closing(e, self._clock(), {})  # type: ignore[attr-defined]  (Reaping)
+            return await self.close(env_id, discard=discard, final=True, reason=reason)  # type: ignore[attr-defined]
+
+        try:
+            await self.background().run(f"close:{env_id}", self._tracked(env_id, "environment_close", close, "owner"),
+                                        budget_s=OWNER_CLOSE_WAIT_S, still=lambda: self._still(env_id, "closing"))
+        except progress.StillWorking:
+            env = self.store.get(env_id)  # type: ignore[attr-defined]
+            return {**owner_outcome(self, env), "state": "closing", "background": True,
+                    "next": "it is still being closed (a save takes minutes): the node goes on with it and deletes the "
+                            "machine once it is done. `openajar environments show " + env.id + "` shows when it ends"}
+        return owner_outcome(self, self.store.get(env_id))  # type: ignore[attr-defined]
 
     # ================================================================ the close on the record
     def _mark_closing(self, env_id: str, reason: str) -> Environment:
@@ -255,6 +292,34 @@ async def refuse_unsaved(mgr: Any, env: Environment, why: str) -> None:
         raise UnsavedWork(f"environment {env.id} has work that is not pushed: {mgr.unsaved_words(unsaved)}. "
                           f"{why}: push it first, or pass discard=true as well if the user agreed to lose it",
                           unsaved)
+
+
+def owner_outcome(mgr: Any, env: Environment, *, already: bool = False) -> dict:
+    """What the owner's close answers: the record's state, what became of its machine, and what is next."""
+    vm = env.vm_id
+    machine = env.vm_state or ("none" if not vm else "unknown")
+    saved = env.last_save_id if "saved as" in (env.closed_reason or "") else None
+    out = {"id": env.id, "title": env.title, "state": env.state, "keep": env.keep, "vm_id": vm, "machine": machine,
+           "saved": saved, "already": already}
+    if env.open and env.save_error:
+        out["next"] = (f"its save failed ({env.save_error[:300]}), so the machine is kept as it was. `openajar "
+                       f"environments close {env.id} --discard` deletes it without a save")
+    elif env.open:
+        out["next"] = f"it is {env.state}"
+    elif machine in ("deleted", "none", "paused"):
+        out["next"] = f"closed: {machine_words(mgr, env)}" + (f", saved as {saved}" if saved else "")
+    else:
+        out["next"] = (f"closed, but its machine {vm} is {machine} at the provider: the node keeps deleting it, and "
+                       f"`openajar vm destroy {vm}` deletes it now")
+    return out
+
+
+def left_words(env: Any, why: str) -> str:
+    """A close that could not delete its machine: which machine, why, and how the owner deletes it now."""
+    vm = env.vm_id or "its machine"
+    return (f"environment {env.id} ({env.title}) is not closed: its machine {vm} could not be deleted ({why[:300]}), "
+            "so it may still run and bill. The node tries the delete again on its next pass; to delete it now, "
+            f"run `openajar vm destroy {vm}`, then `openajar environments close {env.id} --discard` closes the record")
 
 
 def machine_words(mgr: Any, env: Any) -> str:

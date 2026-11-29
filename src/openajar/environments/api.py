@@ -19,6 +19,10 @@
     POST /api/environments/resume           {"ref"}: resume a save (its title or save id) held by no chat
                                             (openajar.environments.waking), for `openajar environments resume`. The
                                             owner
+    POST /api/environments/{id}/close       {"discard"}: close it now (Closing.owner_close): its browser, tunnel and
+                                            machine go, a keep "save" one saved first unless discard; the answer
+                                            says what became of the machine. For `openajar environments close`.
+                                            The owner in person
     POST /api/environments/login            {"title", "site"}: sign that environment's browser in now with the
                                             login the owner bound to it (openajar.environments.logins), for
                                             `openajar environments login <title> <site>`. The owner
@@ -57,6 +61,11 @@ FRESH_CHECK = "Confirm with your passkey first: a token opens your code to this 
 class DownloadBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str
+
+
+class CloseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    discard: bool = False
 
 
 class ResumeBody(BaseModel):
@@ -156,6 +165,26 @@ def routes(api: Api) -> list[Route]:
         access_of(request).trace("environment.prepare", summary=f"started the prepared machine build of {out['repo']}")
         return out
 
+    async def close(request: Request) -> dict:
+        """Close an environment now for the owner (`openajar environments close`), and say what became of its
+        machine. The owner in person."""
+        body = await read_body(request, CloseBody)
+        m = mgr()
+        try:
+            env = m.get(path_id(request))
+        except (NotFound, ValueError, KeyError):
+            raise NotFound(f"No environment {request.path_params['id']!r}.") from None
+        try:
+            out = await m.owner_close(env.id, discard=body.discard)
+        except OpenajarError as e:
+            access_of(request).trace("environment.close", status="error", lane=env.terminal_lane,
+                                     summary=f"closing {env.id}: {e.code}")
+            raise
+        access_of(request).trace("environment.close", lane=env.terminal_lane,
+                                 summary=f"closed {env.id}" + (" (discarded)" if body.discard else "")
+                                 + f": {out['state']}, its machine {out['machine']}")
+        return out
+
     async def resume(request: Request) -> dict:
         """Resume a saved environment held by no chat (`openajar environments resume`). The owner."""
         body = await read_body(request, ResumeBody)
@@ -192,6 +221,8 @@ def routes(api: Api) -> list[Route]:
         Route("/api/environments/prepare", endpoint(api, prepare, action="environment.prepare", **in_person),
               methods=["POST"]),
         Route("/api/environments/resume", endpoint(api, resume, action="environment.resume", **in_person),
+              methods=["POST"]),
+        Route("/api/environments/{id}/close", endpoint(api, close, action="environment.close", **in_person),
               methods=["POST"]),
         Route("/api/environments/login", endpoint(api, sign_in, action="environment.login", **in_person),
               methods=["POST"]),

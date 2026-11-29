@@ -101,6 +101,7 @@ carries one of these codes:
 | [`login_closed`](#login_closed) | No assisted login is running on this browser: it finished, was cancelled, sat untouched too long, or never started. | no |
 | [`login_step_changed`](#login_step_changed) | The sign-in page moved on (or changed) since the login form was shown, so nothing was typed or pressed. | yes, once the cause is fixed |
 | [`machine_gone`](#machine_gone) | The environment's machine stopped for good (its provider says its container or server is off or gone), so nothing ran. Unsaved, unpushed work on it is lost. | no |
+| [`machine_left`](#machine_left) | A close could not delete the environment's machine (the cloud did not answer, or refused), so it still runs and may bill. The environment stays closing, and the node tries the delete again on its next pass. | no |
 | [`mail_confirm_hosts`](#mail_confirm_hosts) | These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet. | no |
 | [`mail_connect_failed`](#mail_connect_failed) | A sign-in to the mailbox failed, so nothing was saved. The message says which of the two, and why. | no |
 | [`mail_daily_limit`](#mail_daily_limit) | The mailbox's daily limit is used up, across every way of sending. | no |
@@ -1077,6 +1078,15 @@ The environment's machine stopped for good (its provider says its container or s
 - **You:** Nothing to do for a one-off stop. If machines stop often, check the provider (`docker ps -a` for the docker provider, the Hetzner console) and `openajar logs --level warn --since 30m`.
 - **Retry:** no
 - **Raised by:** `openajar.core.errors.MachineGone`
+
+## machine_left
+
+A close could not delete the environment's machine (the cloud did not answer, or refused), so it still runs and may bill. The environment stays closing, and the node tries the delete again on its next pass.
+
+- **Agent:** Do not open another machine for this. Tell the user the close could not delete the machine and give them the command the message names.
+- **You:** Delete it now with `openajar vm destroy <vm id>` (the message names it), then `openajar environments close ID --discard` closes the record; check the provider's console if that fails too.
+- **Retry:** no
+- **Raised by:** `openajar.environments.errors.MachineLeft`
 
 ## mail_confirm_hosts
 
