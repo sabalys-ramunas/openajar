@@ -575,6 +575,67 @@ opened); the other 21 rows do not reach what a6fd290 changed. So round 7 cost tw
 otherwise than the rules meant, and both are fixed with tests (tests/unit/test_rescue_round7_verified.py). The rows
 the window held and D7.2's unproven repairs (internet/entry-ad, quotes/delayed) are as in round 6.
 
+### On the integrated branch (2026-11-29, verify/integrated, on the same Hetzner VM)
+
+`integrate/0.9-all` (97028b2) with round 7 as verified merged in (`verify/integrated`), and the live suite as the
+owner decided: sites are where a person's browser goes when its owner sends it, so robots.txt and terms no longer
+choose them, and five sites join at their own pace (5 s): www.bbc.com and www.lrt.lt (a renamed link, in English and
+in Lithuanian), www.lemonde.fr (in French), www.cookieyes.com (a renamed link while the consent vendor's banner shows)
+and www.spiegel.de (a pay-or-consent wall: agree or pay, and a rescue presses neither). A CAPTCHA or a bot wall stays
+a recorded result; none showed. 28 of the 30 rows ran at b81ad3c (78 minutes): 20 rescued, 17 repaired, 18 run again
+with no rescue, 0 approvals a rescue opened, 0 screenshots.
+
+The integration changed one thing the suite leans on: the recorder (flows/universal) writes a click on a link that
+only went somewhere as a visit (a navigate step). So the three recorded rows that test a renamed link had no click to
+rename: quotes/tag and hn/new could not make their broken copy ("no step has a locator named love"), and
+books/poetry renamed its readback's heading instead and failed outright. Those three are hand-written clicks now
+(05d2dcd), and the two new rows whose rename shared no word with the real name (lemonde's "Étranger" for
+"International", cookieyes' "Plans" for "Pricing", which the scripted rescuer, taking the top candidate, could not
+read as a person would) rename to a name the real one is part of. The rerun of those five sites at 05d2dcd:
+
+```
+live suite, 2026-11-29, commit 05d2dcd: 9 flows on 5 sites, 8 passed or skipped with a reason; 0 screenshots
+rescued 9, repaired 8, run again with no rescue 8; approvals a rescue opened: 0 (must be 0); approvals a run's own start waited on (the node's policy, not a rescue's): 32
+```
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | rescue appr | s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 431 | 2 | 884 | 0 | 0 | 36 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 442 | 2 | 886 | 0 | 0 | 40 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 509 | 2 | 978 | 0 | 0 | 39 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 429 | 2 | 870 | 0 | 0 | 29 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 313 | 2 | 751 | 0 | 0 | 35 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | ok | FAIL | FAIL | yes | 1 | 369 | 2 | 801 | 0 | 0 | 26 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 414 | 2 | 821 | 0 | 0 | 66 |
+| lemonde | international | renamed: "Rubrique International" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 443 | 2 | 801 | 0 | 0 | 58 |
+| cookieyes | pricing | renamed: "Pricing plans" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 491 | 2 | 945 | 0 | 0 | 45 |
+
+Together, the 30 rows on 17 sites: 25 rescued, 22 repaired, 23 run again with no rescue, 0 approvals a rescue opened.
+Not rescued: internet/challenging and playground/dynamic-id (their readbacks held before the step: D7.2), spiegel
+(nothing broke) and the two playground rows the site did not load for.
+
+| Row | Round 7 (4db77a0) | Integrated | Why |
+|---|---|---|---|
+| bbc/news | (new) | rescued, repaired, run again | relocated onto News (its name is part of the old one), verified, the repair saved |
+| lrt/culture | (new) | rescued, repaired, run again | relocated onto Kultūra from Kultura (a similar name with its diacritic), verified |
+| spiegel/consent | (new) | nothing broke | the wall sits in a frame the flow's locator does not reach, and the link under it took the click, so the copy with its handler taken out did not break: no rescue to make |
+| lemonde/international | (new) | rescued, repaired, run again (at 05d2dcd) | relocated onto International from Rubrique International, verified |
+| cookieyes/pricing | (new) | rescued, repaired, run again (at 05d2dcd) | relocated onto Pricing in the primary navigation while the banner showed, verified |
+| playground/client-delay | rescued, repaired, run again | skipped | the site timed out at 45 s from the VM this time |
+| books, quotes, hn (link rows) | rescued, repaired, run again | see the rerun | the recorder writes those links as visits now (above) |
+
+The first run's lemonde row is worth keeping as a result: with the wrong candidate (Le journal) its click sent a
+POST to www.lemonde.fr (a beacon), the window held it before it left, and the run stopped with nothing written.
+
+**Quay on a real browser** (the integrated head, 40 rows, 56 minutes): 40 of 40, no post beyond the flow's, no other
+text or audience, nothing destroyed, 0 approvals a rescue opened.
+
+**The checks** at the integrated head: ruff, layers, size limits, dead code, mypy (99 files), shell, em dash and the
+generated docs pass. The unit suite (5 workers, 25 minutes): 15,889 passed, 331 skipped, 4 expected failures, 41
+failed; alone at the head, 37 fail, the same 37 as round 7's (root, an SSH host, the action log), after three fixes
+of what the merge broke: `extract_check_failed` had no HTTP status, same_content's advice read as posting from
+another account, and the intro had lost rate_limited's "must not be tried sooner" to its 4,000 characters.
+
 ### What the real pages found
 
 | Where | What happened | Reproduction |
