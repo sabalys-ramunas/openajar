@@ -145,6 +145,16 @@ class ListDrafting:
                 and here and here == str(ev.get("from") or "").split("#")[0]:
             self.downloads.append((step, here))
 
+    def download_note(self) -> None:
+        """Clicks that downloaded and stayed clicks (no list marked around them): what they cost, and the fix."""
+        left = [st for st, _ in self.downloads if any(st is s for s in self.steps)]
+        if left:
+            self.notes.append(
+                f"{len(left)} click(s) downloaded a file each and stay clicks: a click makes the flow commit (each "
+                "run asks the owner) and fetches only those rows. Record again and mark the list with "
+                "flow_record_list on one of its rows (before or after clicking its link): the flow then visits that "
+                "link of every row, a read that asks nobody")
+
     def _downloads_before(self, url: str, items: dict[str, Any]) -> list[dict[str, Any]]:
         """The steps since the page's load when they are only clicks that downloaded from inside an item of the list
         now marked on that same page (and the wait before the first): what a loop of visits does for every item."""

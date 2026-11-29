@@ -248,3 +248,15 @@ def test_a_click_before_a_list_stays_a_click_unless_it_downloaded_from_an_item(t
     events = [{"action": "navigate", "url": f"{NEWS}/billing", "ok": True}, click, _invoices()]
     draft, _notes, _problem = rec.build_checked(events, lane=LANE)
     assert [s["type"] for s in draft["steps"]][-2:] == ["click", "extract"], why
+
+
+def test_clicks_that_downloaded_with_no_list_marked_say_what_they_cost_and_the_fix(tmp_path: Any) -> None:
+    """The real browser's u04, pass 2: three Download clicks, no list marked; the stop's notes said nothing."""
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [{"action": "navigate", "url": f"{NEWS}/billing", "ok": True}, _download(1), _download(2), _download(3)]
+    draft, notes, _problem = rec.build_checked(events, lane=LANE)
+    assert [s["type"] for s in draft["steps"]].count("click") == 3
+    assert any("3 click(s) downloaded" in n and "flow_record_list" in n for n in notes)
+    marked = [*events, _invoices()]
+    _draft, notes, _problem = rec.build_checked(marked, lane=LANE)
+    assert not any("stay clicks" in n for n in notes)  # made a loop of visits: nothing to say

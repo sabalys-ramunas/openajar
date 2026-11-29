@@ -281,6 +281,7 @@ class Recorder:
         if d.skipped_in_loop:
             d.notes.append(f"left out {d.skipped_in_loop} page load(s) and act(s) after the item's page was marked: the "
                            "loop visits each item itself")
+        d.download_note()
         return draft, d.notes, d.problem()
 
 
