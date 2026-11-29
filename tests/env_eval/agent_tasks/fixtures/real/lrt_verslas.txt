@@ -1,0 +1,11 @@
+{"on": "acme/acct3", "url": "https://www.lrt.lt/naujienos/verslas", "title": "Verslas | LRT", "status": 200, "signal": "ok"}
+
+- main:
+  - link "Taršos mokestis jūrinių vėjo parkų vystytojams – tik po faktinės statybos darbų pradžios" [ref=e20]:
+    - /url: /naujienos/verslas/4/3129035/tarsos-mokestis-juriniu-vejo-parku-vystytojams-tik-po-faktines-statybos-darbu-pra
+  - link "Sysas: jei verslas pasitrauktų į šešėlį, didesnis lošimų mokestis mažintų biudžeto pajamas" [ref=e21]:
+    - /url: /naujienos/verslas/4/3128097/sysas-jei-verslas-pasitrauktu-i-seseli-didesnis-losimu-mokestis-mazintu-biudzeto-
+  - link "Lietuvoje – viena didžiausių pajamų nelygybių ES: ką tai reiškia?" [ref=e22]:
+    - /url: /naujienos/verslas/4/3111194/lietuvoje-viena-didziausiu-pajamu-nelygybiu-es-ka-tai-reiskia
+  - link "Verslas" [ref=e23]:
+    - /url: /naujienos/verslas
