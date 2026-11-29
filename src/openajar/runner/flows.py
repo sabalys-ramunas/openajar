@@ -112,6 +112,14 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
             warnings.append(f"{who} uses a css-only locator; prefer role and name (or attr), which survive redesigns")
         if loc.nth is not None and loc.within is None:
             warnings.append(f"{who} picks by nth without an anchor (within), so it depends on page order")
+    if defn.outputs:
+        hidden = sorted(n for n, p in (defn.params.get("properties") or {}).items()
+                        if isinstance(p, dict) and not p.get("show") and p.get("type") != "integer")
+        if hidden:
+            warnings.append(f"a run shows no value of a param not marked show, so where the returned data holds "
+                            f"{', '.join(hidden)} it reads ${{name}}: mark a search word or a section \"show\": true")
+    if defn.effect == Effect.READ and not defn.outputs and any(s.type == "extract" for _, s in defn.iter_steps()):
+        warnings.append("the flow reads a list but returns nothing: name it in outputs ({\"stories\": \"<save_as>\"})")
     return warnings
 
 
