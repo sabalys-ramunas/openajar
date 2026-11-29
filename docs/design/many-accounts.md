@@ -161,7 +161,8 @@ shutdown (agentosd closes every browser and writes its profile out), a disk snap
 `openajar-node=NAME`, the delete only once the snapshot is available; wake makes a server from the newest
 snapshot with no user data. The scripts are tested against a fake hcloud; no real node was put to sleep
 here. What they rely on, a whole-disk snapshot of a machine running lanes and then a new server from it,
-was run for real: the same Hetzner snapshot path an environment's save takes (section 7).
+is the path an environment's save takes; its run with accounts on it is prepared and still to verify
+(section 7).
 
 ## 5. The rules a fan-out keeps
 
@@ -233,7 +234,15 @@ On a Hetzner cx33 (4 vCPU, 8 GB), with `max_warm_lanes = 1`, so every open is a 
   browser is the planning number.
 - **One fan-out for three accounts** through the real runner and flow driver (fill, click, readback),
   one account at a time: **52.5 s** for the three, each `succeeded_verified`, each post from its own exit.
-- **Save and restore of the machine**: see the result below.
+- **Save and restore of the machine**: prepared, not yet verified. The three accounts were set up on the
+  machine (`tests/node/many_accounts_rig.py prepare --home /work/many-home`: each lane launched behind its
+  own proxy, marks written, the manifest kept), and the machine was saved whole (save `sh4p52a93qj`, a
+  3.9 GB disk snapshot) and deleted. Resuming it to run `verify` was refused for two hours by the node's
+  two-machine limit, then by Hetzner's request limit, so the comparison after the restore is still to run:
+  `environment_open(title="many accounts one machine check")`, then
+  `cd /work/openajar/tests/node && uv run python many_accounts_rig.py verify --home /work/many-home` (exit 0
+  when every account's exit, pin, timezone, language and marks are as before). The same comparison passed
+  across a restart of the node (section 6).
 
 ## 8. Not built
 
