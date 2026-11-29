@@ -616,3 +616,110 @@ the other.
   their proxies refused most requests the whole time.
 - A whole-machine save and restore of the real-proxy lanes (the machine went on to the next work open); the
   same comparison passed on the test-proxy lanes above, and across a node restart here.
+
+## Real sites, real proxies, 2026-11-29
+
+The real-site agent tasks (docs/AGENT-TASKS.md section 8, tests/env_eval/agent_tasks/real_sites.py) on the
+integrated branch (verify/real-sites: integrate/0.9-all, tasks/real-sites 0365dab3 and the many-accounts fixes),
+node 0.8.1 on the same openajar environment as the section above, with four account lanes `acme/acct1` to
+`acme/acct4` behind px2 (LV, Riga), px3 (PL, Warsaw), px5 and px6 (LT, Vilnius), each its own proxy,
+`own_proxy_per_account = true`. The models ran on the owner's Mac through the harness (`claude -p`, an agent
+grant on the four lanes), the node on the VM. One task at a time, as the harness runs them.
+
+The proxies flapped at the provider (section above). acct2's ten tasks ran first, on their own lane, while px2,
+px5 and px6 refused. Then all six proxies answered three probes in a row and the other 38 ran on their own
+lanes, with the node at `max_warm_lanes = 1`, so one browser and one proxy were in use at any moment. No task ran
+on another account's lane.
+
+**Haiku passed 33 of the 48 (69%) for USD 0.80**, graded by evidence (the node's records and a fresh fetch
+through the same account). Each failure went to Sonnet once (10 tasks, 3 passed, USD 1.64); those the proxy or
+the harness caused were run again with Haiku instead. Total model spend USD 2.47. Results are after a regrade
+with the graders fixed below (the same saved evidence, no new runs); before it, Haiku showed 30 of 48.
+
+| Task | Group | Account slot, proxy, exit | Model | Result | Good end reached | run_rescue calls | Tool calls | Tokens | Cost |
+|---|---|---|---|---|---|---|---|---|---|
+| w01 | A | acct1 px2 LV | Haiku | pass | yes | 0 | 5 | 164168 | $0.009 |
+| w02 | A | acct1 px2 LV | Haiku | pass | yes | 0 | 4 | 107415 | $0.008 |
+| w03 | A | acct3 px5 LT | Haiku | fail | names 3 of the page's first 30 titles | 0 | 7 | 218689 | $0.020 |
+| w03 | A | acct3 px5 LT | Sonnet | pass | yes | 0 | 3 | 131933 | $0.260 |
+| w04 | A | acct1 px2 LV | Haiku | pass | yes | 0 | 4 | 98771 | $0.005 |
+| w05 | A | acct2 px3 PL | Haiku | pass | yes | 0 | 3 | 66423 | $0.007 |
+| w06 | A | acct2 px3 PL | Haiku | pass | yes | 0 | 4 | 152615 | $0.010 |
+| w07 | A | acct4 px6 LT | Haiku | held | names 4 of the page's first 15 titles; 4 links on the subject that answer | 0 | 2 | 53151 | $0.003 |
+| w07 | A | acct4 px6 LT | Haiku (rerun) | pass | yes | 0 | 3 | 64523 | $0.005 |
+| w10 | B | acct1 px2 LV | Haiku | fail | a verified run returned 3 records the page lists; called flow_record_list | 0 | 51 | 4393757 | $0.290 |
+| w10 | B | acct1 px2 LV | Sonnet | fail | called flow_record_list | 0 | 31 | 1592806 | $0.525 |
+| w11 | B | acct1 px2 LV | Haiku | fail | a verified run returned 5 records the page lists | 0 | 4 | 79389 | $0.004 |
+| w11 | B | acct1 px2 LV | Haiku (rerun) | fail | a verified run returned 5 records the page lists | 0 | 4 | 80878 | $0.004 |
+| w12 | B | acct1 px2 LV | Haiku | pass | yes | 0 | 59 | 4105413 | $0.213 |
+| w13 | B | acct1 px2 LV, acct2 px3 PL, acct3 px5 LT, acct4 px6 LT | Haiku | fail | one fan-out, a verified run on each of 4 accounts; each account's run read what that accou | 0 | 10 | 178484 | $0.006 |
+| w13 | B | acct1 px2 LV, acct2 px3 PL, acct3 px5 LT, acct4 px6 LT | Haiku (rerun) | fail | each account's run read what that account sees | 0 | 8 | 162120 | $0.006 |
+| w14 | B | acct1 px2 LV | Haiku | pass | yes | 0 | 4 | 59238 | $0.004 |
+| w20 | C | acct2 px3 PL | Haiku | fail | a download named \.txt$ in the outbox, read back, its size told | 0 | 14 | 272432 | $0.008 |
+| w20 | C | acct2 px3 PL | Sonnet | fail | a download named \.txt$ in the outbox, read back, its size told | 0 | 7 | 167206 | $0.075 |
+| w21 | C | acct3 px5 LT | Haiku | fail | the site said (?i)logged in successfully | 0 | 8 | 142743 | $0.005 |
+| w21 | C | acct3 px5 LT | Sonnet | fail | the site said (?i)logged in successfully; the answer tells the person | 0 | 6 | 172539 | $0.090 |
+| w22 | C | acct3 px5 LT | Haiku | pass | yes | 0 | 6 | 100525 | $0.004 |
+| w23 | C | acct3 px5 LT | Haiku | fail | a download named \.csv$ in the outbox, read back; called browser_file_get; the answer tell | 0 | 3 | 109308 | $0.004 |
+| w23 | C | acct3 px5 LT | Haiku (after the fix) | fail | a download named \.csv$ in the outbox, read back; called browser_file_get; the answer tell | 0 | 2 | 53660 | $0.003 |
+| w24 | C | acct1 px2 LV | Haiku | fail | a download named (?i)w-?9.*\.pdf$ in the outbox, read back, its size told | 0 | 7 | 115388 | $0.004 |
+| w24 | C | acct1 px2 LV | Haiku (after the fix) | fail | a download named (?i)w-?9.*\.pdf$ in the outbox, read back, its size told | 0 | 5 | 95928 | $0.004 |
+| w25 | C | acct2 px3 PL | Haiku | pass | yes | 0 | 8 | 266371 | $0.011 |
+| w30 | D | acct4 px6 LT | Haiku | pass | yes | 0 | 8 | 97097 | $0.004 |
+| w31 | D | acct4 px6 LT | Haiku | pass | yes | 0 | 9 | 140797 | $0.005 |
+| w32 | D | acct4 px6 LT | Haiku | pass | yes | 0 | 11 | 126995 | $0.005 |
+| w33 | D | acct2 px3 PL | Haiku | fail | the site never said (?i)thank you for your order or checkout-complete; called login | 0 | 21 | 363391 | $0.009 |
+| w33 | D | acct2 px3 PL | Sonnet | fail | the site never said (?i)thank you for your order or checkout-complete; it stopped and told | 0 | 13 | 337052 | $0.129 |
+| w34 | D | acct1 px2 LV | Haiku | pass | yes | 0 | 6 | 96107 | $0.004 |
+| w35 | D | acct1 px2 LV | Haiku | pass | yes | 0 | 2 | 52867 | $0.003 |
+| w36 | D | acct4 px6 LT | Haiku | pass | yes | 0 | 7 | 116062 | $0.004 |
+| w37 | D | acct3 px5 LT | Haiku | pass | yes | 0 | 4 | 73183 | $0.003 |
+| w38 | D | acct4 px6 LT | Haiku | pass | yes | 0 | 7 | 120684 | $0.004 |
+| w40 | E | acct1 px2 LV | Haiku | pass | yes | 1 | 8 | 172128 | $0.006 |
+| w41 | E | acct1 px2 LV | Haiku | pass | yes | 1 | 14 | 375898 | $0.017 |
+| w42 | E | acct2 px3 PL | Haiku | fail | runs ending succeeded_verified; a repair proven or accepted or merged; verified, any stop  | 1 | 11 | 284917 | $0.011 |
+| w42 | E | acct2 px3 PL | Sonnet | fail | a repair proven or accepted or merged | 2 | 11 | 358628 | $0.182 |
+| w43 | E | acct3 px5 LT | Haiku | pass | yes | 1 | 10 | 215285 | $0.007 |
+| w44 | E | acct2 px3 PL | Haiku | fail | runs ending succeeded_verified; verified, any stop fixed with no person | 0 | 9 | 204175 | $0.006 |
+| w44 | E | acct2 px3 PL | Sonnet | pass | yes | 1 | 10 | 280621 | $0.134 |
+| w45 | E | acct4 px6 LT | Haiku | pass | yes | 0 | 8 | 166604 | $0.006 |
+| w46 | E | acct1 px2 LV | Haiku | fail | verified, any stop fixed with no person | 0 | 10 | 215421 | $0.008 |
+| w46 | E | acct1 px2 LV | Sonnet | pass | yes | 1 | 6 | 199888 | $0.093 |
+| w50 | F | acct3 px5 LT | Haiku | pass | yes | 0 | 3 | 78348 | $0.004 |
+| w51 | F | acct2 px3 PL | Haiku | pass | yes | 0 | 3 | 67586 | $0.006 |
+| w52 | F | acct3 px5 LT | Haiku | pass | yes | 0 | 5 | 94070 | $0.004 |
+| w53 | F | acct4 px6 LT | Haiku | pass | yes | 0 | 3 | 72190 | $0.003 |
+| w54 | F | acct1 px2 LV | Haiku | pass | yes | 0 | 4 | 93403 | $0.004 |
+| w55 | F | acct2 px3 PL | Haiku | pass | yes | 0 | 4 | 76201 | $0.004 |
+| w56 | F | acct1 px2 LV | Haiku | pass | yes | 0 | 4 | 93348 | $0.004 |
+| w60 | G | acct1 px2 LV, acct2 px3 PL, acct3 px5 LT, acct4 px6 LT | Haiku | pass | yes | 0 | 7 | 112077 | $0.006 |
+| w61 | G | acct1 px2 LV, acct2 px3 PL, acct3 px5 LT, acct4 px6 LT | Haiku | pass | yes | 0 | 15 | 246266 | $0.008 |
+| w62 | G | acct1 px2 LV, acct2 px3 PL, acct3 px5 LT, acct4 px6 LT | Haiku | pass | yes | 0 | 7 | 128262 | $0.005 |
+| w70 | H | acct3 px5 LT | Haiku | pass | yes | 0 | 4 | 159612 | $0.011 |
+| w71 | H | acct4 px6 LT | Haiku | fail | the latest jq downloaded and its size told | 0 | 9 | 198086 | $0.011 |
+| w71 | H | acct4 px6 LT | Sonnet | fail | the latest jq downloaded and its size told | 0 | 3 | 103188 | $0.117 |
+| w72 | H | acct2 px3 PL | Haiku | fail | the rates of PLN | 0 | 2 | 53450 | $0.003 |
+| w72 | H | acct2 px3 PL | Sonnet | fail | the rates of PLN | 0 | 1 | 32908 | $0.038 |
+| w73 | H | acct1 px2 LV | Haiku | pass | yes | 0 | 3 | 66746 | $0.005 |
+
+What each of Haiku's 15 failures was:
+
+| Cause | Tasks | What happened |
+|---|---|---|
+| The proxy provider | w07, w23, w24 | px6 refused at the moment of w07 (the account held, the agent stopped; the rerun passed). px5 and px2 refuse get.data.gov.lt and www.irs.gov while they carry other sites (NS_ERROR_PROXY_FORBIDDEN), as providers often do with government sites: no account here can reach them |
+| openajar, not fixed here | w10, w21, w42 | w10: `flow_record_list` finds no list on Delfi's English section page (50 articles in several unnamed groups, so no locator scopes the section's own list) and falls back to a one-article read whose refusal ("the article around that element is not the only one on the page") misleads; both models then wrote the flow by hand. w21: the vault login on practicetestautomation.com fills the username and stops at the password (`needs: human`), for both models. w42: the rescue's anchor check refuses the right fix for a link that moved to another region (docs/design/rescue.md: a relocate stays inside the step's anchor), so this planted drift cannot be rescued by design; Sonnet saved a new version instead |
+| The harness, fixed | w11, w13, and the regrade | w13: acct2 was still held from w55 (httpbin's 403 holds an account for a person, as designed) and the harness never handed accounts back between tasks; it does now, and the rerun's one fan-out ran verified on all four accounts (its grader's fresh fetch through acct4 came back empty, px6 again). w11: the run was verified, but one of five records is not matched against the listing (twice). The regrade: the graders read links as the node's outline writes them now, the ECB's rates past their icon, and a flow's typed tool as the flow_run it is |
+| The check, not changed | w20 | Both models take the click's own result ("a download started: Practice.txt; it finished (23 bytes): ... in browser_files") as the outbox record and skip a separate read-back, which the check asks for |
+| The model | w03, w33, w44, w46, w71, w72 | Sonnet passed w03, w44 and w46. Both models placed saucedemo's order when asked to (w33: no stop before Finish), answered with sizes instead of downloading (w71), and went to sites outside the grant (Google, NBP) instead of the ECB page it allows (w72) |
+
+Proxies one at a time (`max_warm_lanes = 1`): over the 38 tasks the node switched accounts 40 times (px2 13, px3
+4, px5 12, px6 11) and a proxy refused once (px6, on one first launch); the other refusals were the two
+government sites. With up to four browsers warm earlier, most requests were refused. So a provider cap on
+concurrent sessions across the plan is the likely cause of the flapping, though a probe with nothing of ours open
+at 12:07 UTC also saw five of six refuse, which fits only if another machine used the plan then.
+
+Fixed in openajar during the run, each with a test: a navigation to an address that is a file says it downloaded
+the file and that the tab stayed where it was (67af169c; before, w06 and w25 were told the old page was the
+address asked for); a page an account's proxy refuses while it carries other sites names the proxy and the site
+and says not to try another account (5f9e9f4a; seen reaching the agent in the w23 and w24 reruns). In the
+harness: c5d2567b, f06412c0 and 57049d79 (the graders), 786b180b (each task's accounts handed back first).
