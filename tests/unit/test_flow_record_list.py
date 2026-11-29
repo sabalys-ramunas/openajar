@@ -260,3 +260,70 @@ def test_clicks_that_downloaded_with_no_list_marked_say_what_they_cost_and_the_f
     marked = [*events, _invoices()]
     _draft, notes, _problem = rec.build_checked(marked, lane=LANE)
     assert not any("stay clicks" in n for n in notes)  # made a loop of visits: nothing to say
+
+
+SHOP = f"{NEWS}/shop"
+
+
+def _choose(name: str, option: str, value: str | None, **over: Any) -> dict[str, Any]:
+    """A choice in one of the shop's menus, as the real browser records it (node.flow_recorder.record_act)."""
+    return {"action": "select", "url": SHOP, "from": SHOP, "ok": True, "wrote": False, "sent": False,
+            "option": option, "choice": {"name": name, "value": value},
+            "locator": {"role": "combobox", "name": name.capitalize()},
+            "state_after": {"attributes": {"name": name}, "value": option}, **over}
+
+
+def _products(url: str = f"{SHOP}?cat=lamp&sort=price_asc") -> dict[str, Any]:
+    return {"action": "list", "name": "products", "url": url, "kind": "list",
+            "count": 8, "items": {"role": "listitem", "within": {"role": "list", "name": "Products"}},
+            "fields": {"name": {"locator": {"role": "heading"}, "read": "text"},
+                       "price": {"locator": {"role": "paragraph"}, "read": "text"}},
+            "present": {"name": 1.0, "price": 1.0}}
+
+
+@pytest.mark.parametrize("how", ["show", "navigate"])
+def test_menu_choices_the_next_address_carries_become_part_of_the_visit(tmp_path: Any, how: str) -> None:
+    """The real browser's u03: Haiku chose the category and the sort in the shop's menus, then went to the filtered
+    address (pressing Show, a GET form, or by browser_navigate). Both choices were kept as select steps, which
+    count as input, so every run asked the owner. The address carries them: the flow only visits it and reads."""
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    filtered = f"{SHOP}?cat=lamp&sort=price_asc"
+    go = ({"action": "click", "url": filtered, "from": SHOP, "ok": True, "wrote": False, "sent": True,
+           "locator": {"role": "button", "name": "Show"}} if how == "show" else
+          {"action": "navigate", "url": filtered, "ok": True})
+    events = [{"action": "navigate", "url": SHOP, "ok": True}, _choose("cat", "Lamps", "lamp"),
+              _choose("sort", "Price, low to high", "price_asc"), go, _products()]
+    draft, notes, problem = rec.build_checked(events, lane=LANE, params={"cat": "lamp"})
+    assert problem is None
+    assert [s["type"] for s in draft["steps"]] == ["navigate", "extract"]
+    assert draft["steps"][0]["url"] == f"{SHOP}?cat=${{cat}}&sort=price_asc"
+    assert draft["effect"] == "read" and any("became part of the address" in n for n in notes)
+    assert parse_definition(draft).effective_effect(owner_saved=False)[0] == Effect.READ
+
+
+@pytest.mark.parametrize("why,choice", [
+    ("the address has no such field", _choose("layout", "Grid", "grid")),
+    ("the address holds another value", _choose("sort", "Newest", "new")),
+    ("the menu has no name and its value is not in the address", _choose("", "Large", "xl", choice={})),
+])
+def test_a_menu_choice_the_address_does_not_carry_stays_a_step(tmp_path: Any, why: str, choice: dict[str, Any]) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    if why.startswith("the menu has no name"):
+        choice["state_after"] = {"attributes": {}, "value": "Large"}
+    events = [{"action": "navigate", "url": SHOP, "ok": True}, _choose("cat", "Lamps", "lamp"), choice,
+              {"action": "navigate", "url": f"{SHOP}?cat=lamp&sort=price_asc", "ok": True}, _products()]
+    draft, _notes, _problem = rec.build_checked(events, lane=LANE)
+    kinds = [s["type"] for s in draft["steps"]]
+    assert kinds.count("select") == 1, why  # the category went into the address; this one did not
+    assert next(s for s in draft["steps"] if s["type"] == "select")["option"] == choice["option"]
+    assert parse_definition(draft).effective_effect(owner_saved=False)[0] != Effect.READ
+
+
+def test_a_menu_that_opens_its_own_filtered_address_is_a_visit(tmp_path: Any) -> None:
+    """A menu whose choice loads the page at once (onchange): the address it opened carries the choice."""
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [{"action": "navigate", "url": SHOP, "ok": True},
+              _choose("cat", "Lamps", "lamp", url=f"{SHOP}?cat=lamp", sent=True), _products(f"{SHOP}?cat=lamp")]
+    draft, _notes, problem = rec.build_checked(events, lane=LANE)
+    assert problem is None and [s["type"] for s in draft["steps"]] == ["navigate", "extract"]
+    assert draft["steps"][0]["url"] == f"{SHOP}?cat=lamp" and draft["effect"] == "read"

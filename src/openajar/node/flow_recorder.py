@@ -181,6 +181,10 @@ async def structural_locator_for(page: Page, ref: str, *, snapshot: str | None =
 
 _RECORDED = {"click": "click", "type": "type", "fill": "fill", "select": "select", "press": "press",
              "scroll": "scroll"}
+# A choice from a menu, read after it was made: the field's name and the option's value (not its label), which a
+# form sent with GET puts in its address as name=value (runner.recorder folds such a choice into the visit).
+_CHOICE_JS = """(el) => ({name: el.getAttribute('name') || null,
+                          value: el.localName === 'select' ? String(el.value) : null})"""
 
 
 def _recorder(runtime: Any) -> Any:
@@ -237,6 +241,8 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         event["text"] = text or ""
     elif kind == "select":
         event["option"] = text or ""
+        if handle is not None:  # the form field and the option's own value: what a GET form puts in its address
+            event["choice"] = await quietly(handle.evaluate(_CHOICE_JS))
     elif kind == "press":
         event["key"] = text or ""
     try:
