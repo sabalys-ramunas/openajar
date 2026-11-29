@@ -54,3 +54,25 @@ async def test_a_queued_run_is_refused_when_another_account_posted_it_today(tmp_
                         source="schedule", authorized=True)
     again = h.submit("any.social.post", post, lane="biz-a/social", source="schedule")  # the same account
     assert again.lane == "biz-a/social"
+
+
+async def test_a_run_failed_at_a_step_that_was_in_flight_still_counts_as_having_posted(tmp_path):
+    """A failed run posted nothing (same_content skips it), but one the owner failed at a step that was running when
+    the node stopped (in_flight_unknown, "fail") may have posted: the same post from another account is refused."""
+    from openajar.core.models import RunStatus
+    from openajar.runner.same_content import recent_posts
+
+    h = harness(tmp_path)
+    fv = h.save(any_post())
+    post = {"caption": "Open studio on Saturday, everyone welcome", "image": "a.jpg"}
+    first = await h.run("any.social.post", post, lane="biz-a/social", source="schedule")
+    now = h.clock.now()
+    first.status = RunStatus.FAILED  # nothing acted: it posted nothing
+    h.runner.store.save_run(first)
+    assert recent_posts(h.runner, fv.definition.domain, now) == []
+    first.decision = {"choice": "fail", "path": "3", "by": "owner"}  # failed at a Post click that may have gone
+    h.runner.store.save_run(first)
+    assert len(recent_posts(h.runner, fv.definition.domain, now)) == 1
+    with pytest.raises(SameContent, match="within the last day"):
+        h.runner.submit(flow_id="any.social.post", params=post, lane="biz-b/social", source="schedule",
+                        authorized=True)
