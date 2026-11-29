@@ -11,7 +11,7 @@ import json
 
 import pytest
 from test_lanes import make
-from test_lanes_own_exit import PROXIES, Engine
+from test_lanes_own_exit import PROXIES, Engine, manager
 from test_lanes_pin import RIGA, FakeCamoufox, FakeGeo
 
 from openajar.core.errors import LaneQuarantined, ProxyUnreachable
@@ -163,3 +163,142 @@ async def test_an_account_whose_proxy_is_dead_on_its_first_launch_is_held_and_th
     engine.dead.discard("pb")  # the proxy answers again: opening it again starts it behind its own exit
     info = await mgr.open("biz-b/site")
     assert info.state == LaneState.WARM and info.exit_ip == OWN["pb"].host
+
+
+def test_a_pinned_launch_asks_camoufox_for_the_pins_own_languages(plan, caplog):
+    plan(LaneSpec(id="biz-a/site", proxy_label="lv1"), PROXY)  # pinned in Riga
+    caplog.clear()
+    again, fake, _ = plan(LaneSpec(id="biz-a/site", proxy_label="lv1"), PROXY)
+    assert fake.calls[-1]["locale"] == ["lv-LV", "lv", "en-US", "en"]  # not the lane's default en-US over the pin
+    assert not [r for r in caplog.records if "changed the pinned" in r.getMessage()]
+    assert (again.config["locale:language"], again.config["locale:region"]) == ("lv", "LV")
+
+
+# ---- a proxy that stops answering: held, named, and tried again by itself ----------------------
+
+
+async def test_a_lane_held_for_its_proxy_is_tried_again_by_the_next_call_once_due(tmp_path):
+    engine = DeadOnFirstLaunch()
+    mgr, engine, _displays, clock = make(tmp_path, engine=engine, proxies=OWN, own_proxy_per_account=True)
+    engine.dead.add("pb")
+    await mgr.create(LaneSpec(id="biz-b/site", proxy_label="pb"))
+    assert (await mgr.open("biz-b/site")).state == LaneState.QUARANTINED
+    assert "tried again in 60 s" in mgr.get("biz-b/site").quarantine_reason
+    assert not mgr.retry_due("biz-b/site")
+    with pytest.raises(LaneQuarantined):  # too soon: refused without a launch
+        async with mgr.using("biz-b/site"):
+            pass
+    assert engine.refused == ["biz-b/site"]
+    engine.dead.discard("pb")
+    clock.advance(61)
+    assert mgr.retry_due("biz-b/site")
+    async with mgr.using("biz-b/site") as page:  # no person, no browser_open: the call opens it again
+        assert page is not None
+    info = mgr.get("biz-b/site")
+    assert info.state in (LaneState.WARM, LaneState.ACTIVE) and info.exit_ip == OWN["pb"].host
+    assert not mgr.retry_due("biz-b/site")
+
+
+async def test_a_quarantine_a_person_clears_is_never_retried(tmp_path):
+    engine = DeadOnFirstLaunch()
+    mgr, engine, _displays, clock = make(tmp_path, engine=engine, proxies=OWN, own_proxy_per_account=True)
+    engine.dead.add("pa")
+    await mgr.create(LaneSpec(id="biz-a/site", proxy_label="pa"))
+    await mgr.open("biz-a/site")
+    await mgr.quarantine("biz-a/site", "the exit moved", kind="exit_ip_changed")
+    clock.advance(3600)
+    assert not mgr.retry_due("biz-a/site")
+
+
+async def test_a_self_check_that_cannot_reach_the_exit_names_the_check_and_retries(tmp_path):
+    mgr, engine = manager(tmp_path, own_proxy_per_account=True)
+    await mgr.create(LaneSpec(id="biz-a/site", proxy_label="pa"))
+    assert (await mgr.open("biz-a/site")).state == LaneState.WARM
+    await mgr.close("biz-a/site")
+    engine.down.add("pa")
+    info = await mgr.open("biz-a/site")
+    assert info.state == LaneState.QUARANTINED
+    assert "openajar proxy test pa" in info.quarantine_reason and mgr._lanes["biz-a/site"].retry_at is not None
+
+
+async def test_a_page_that_fails_because_its_proxy_stopped_answering_holds_the_lane(tmp_path):
+    from openajar.core.errors import EngineError
+
+    mgr, engine, _displays, _clock = make(tmp_path, engine=Engine(), proxies=OWN, own_proxy_per_account=True)
+    await mgr.create(LaneSpec(id="biz-a/site", proxy_label="pa"))
+    assert (await mgr.open("biz-a/site")).state == LaneState.WARM
+    error = EngineError("navigation to https://books.toscrape.com/ failed: Page.goto: NS_ERROR_PROXY_FORBIDDEN")
+    mgr.proxy_probe = lambda proxy, timeout: None  # the proxy answers from the node: the site failed, not it
+    assert await mgr.proxy_failed("biz-a/site", error) is None
+    assert mgr.get("biz-a/site").state == LaneState.WARM
+
+    def refused(proxy, timeout):
+        raise OSError("Tunnel connection failed: 403 Forbidden")
+
+    mgr.proxy_probe = refused
+    assert await mgr.proxy_failed("biz-a/site", EngineError("navigation to x failed: NS_ERROR_UNKNOWN_HOST")) is None
+    held = await mgr.proxy_failed("biz-a/site", error)
+    assert isinstance(held, LaneQuarantined) and held.code == "quarantined"
+    info = mgr.get("biz-a/site")
+    assert info.state == LaneState.QUARANTINED and engine.sessions[-1].closed
+    assert "proxy pa did not carry a request (it refused the connection onwards (403 Forbidden))" in held.message
+    assert "closed mid-page" in held.message and "openajar proxy test pa" in held.message
+    assert "user-pa" not in held.message and "pass-pa" not in held.message
+    assert "call again after that" in held.message  # it comes back by itself: no person needed
+
+
+async def test_the_signal_watch_raises_the_hold_instead_of_the_navigation_error():
+    from openajar.core.errors import EngineError
+    from openajar.node.lanes.watch import SignalWatch
+
+    held = LaneQuarantined("browser biz-a/site is quarantined (proxy pa did not carry a request ...)")
+
+    class Inner:
+        async def navigate(self, page, url):
+            raise EngineError(f"navigation to {url} failed: Page.goto: NS_ERROR_PROXY_FORBIDDEN")
+
+    class Lanes:
+        def lane_for_page(self, page):
+            return "biz-a/site"
+
+        async def proxy_failed(self, lane_id, error):
+            return held if "PROXY" in str(error) else None
+
+    with pytest.raises(LaneQuarantined) as raised:
+        await SignalWatch(Inner(), Lanes()).navigate(object(), "https://example.org/")
+    assert raised.value is held
+
+
+def test_the_runner_lets_a_run_try_a_lane_whose_proxy_hold_is_due():
+    from openajar.runner.dispatch import DispatchMixin
+
+    class Info:
+        state = LaneState.QUARANTINED
+        quarantine_reason = "self-check could not read the exit IP through proxy pa"
+
+    class Lanes:
+        due = False
+
+        def get(self, lane):
+            return Info()
+
+        def retry_due(self, lane):
+            return self.due
+
+    class Runner(DispatchMixin):
+        def __init__(self):
+            self.lanes, self.deferred = Lanes(), []
+
+        def _service(self, name):
+            return self.lanes
+
+        def _defer(self, run, reason, **kw):
+            self.deferred.append(reason)
+
+    class Run:
+        lane = "biz-a/site"
+
+    runner = Runner()
+    assert runner._lane_ready(Run()) is False and "quarantined" in runner.deferred[-1]
+    runner.lanes.due = True
+    assert runner._lane_ready(Run()) is True

@@ -277,6 +277,9 @@ class CamoufoxEngine:
             # and WebGL from a hash of the config it is given, so this is what reproduces what every
             # relaunch has shown, and its completion keeps those values.
             opts.update(config=dict(pin.config), os=os_of(pin.config))
+            pinned = pinned_locale(pin.config)
+            if pinned:  # the languages the pin holds (an exit's), never the lane's default over them
+                opts["locale"] = pinned
             if has_location(pin.config):
                 opts["geoip"] = False  # the pinned location stands; plan_launch checks the exit
             if isinstance(pin.meta.get("canvas_noise"), bool):
@@ -723,6 +726,20 @@ class CamoufoxEngine:
             log.warning("stopping %d orphan camoufox-bin processes under %s", len(pids), root)
             await kill_processes(pids)
         return pids
+
+
+def pinned_locale(config: dict[str, Any]) -> list[str] | str | None:
+    """The locale a pin was drawn with, as Camoufox takes it: its languages in order (locale:all), else its
+    language and region, else None (the lane's own locale then)."""
+    every = config.get("locale:all")
+    if isinstance(every, str) and every.strip():
+        tags = [t.strip() for t in every.split(",") if t.strip()]
+        if tags and "-" in tags[0]:
+            return tags
+    lang, region = config.get("locale:language"), config.get("locale:region")
+    if isinstance(lang, str) and lang and isinstance(region, str) and region:
+        return f"{lang}-{region}"
+    return None
 
 
 def _exit_lookup_failed(e: BaseException) -> bool:

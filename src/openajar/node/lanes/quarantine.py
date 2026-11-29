@@ -46,6 +46,7 @@ QUARANTINE_USE_WAIT = 10.0         # quarantine() lets a tool call in flight fin
 PROBE_USE_WAIT = 2.0               # probe_exit_ip() skips a lane busy for longer than this
 NODE_IP_TTL = 600.0                # the node's own IP is read again after this long
 NODE_IP_RETRY = 60.0               # ... or after this long when it could not be read
+PROXY_RETRY_S = 60.0               # a lane held because its proxy did not answer is tried again after this
 
 
 def direct_exit_ip_probe(url: str = SELF_CHECK_URL, *, timeout: float = 10.0) -> NodeIpProbe:
@@ -84,7 +85,10 @@ class QuarantineMixin:
         except Exception as e:  # noqa: BLE001
             if proxy:
                 why = browser_error(e, lane_id)
-                return f"self-check could not read the exit IP through proxy {proxy.label}: {why}", None
+                lane.retry_at = self.clock() + PROXY_RETRY_S  # a proxy that did not answer: tried again later
+                return (f"self-check could not read the exit IP through proxy {proxy.label}: {why}. Check it with "
+                        f"`openajar proxy test {proxy.label}`; the browser is tried again in "
+                        f"{PROXY_RETRY_S:.0f} s"), None
             log.warning("%s: self-check could not read the exit IP (no proxy, so not fatal): %s", lane_id,
                         browser_error(e, lane_id))
             return None
