@@ -211,14 +211,21 @@ class ExtractingMixin:
         d = state.driver
         nxt = shape.next or (step.more.next if step.more else None)
         pages = (step.more.max_pages if step.more else None) or 1
-        while nxt is not None and got.pages < pages and len(got.items) < _most(step, state) and not got.problems:
+        added = len(got.items)
+        # A page that added no records ends the list: on the first page the list is not there (yet, or not in this
+        # shape), and paging on would return the next page's records as the list's, or reload a page whose script
+        # brings it late; the checks then say what is wrong on the page that is.
+        while nxt is not None and added and got.pages < pages and len(got.items) < _most(step, state) \
+                and not got.problems:
             url = await self._next_url(nxt, state)
             if url is None:
                 return
             nav = await guarded(d.navigate(url), "act")
             self._check_signal(nav.signal, expected=f"the next page at {url}")
             got.pages += 1
+            had = len(got.items)
             await self._read_page(step, shape, state, got)
+            added = len(got.items) - had
 
     async def _next_url(self, nxt: Locator, state: ExecState) -> str | None:
         """The next page's address from its link, when there is one and it stays on the flow's site."""

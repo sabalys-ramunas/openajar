@@ -77,3 +77,63 @@ def test_judging_reads_the_data_and_forgives_only_format():
     assert not T.compare(want, [{**got[0], "date": "27 Nov 2026"}])["passed"]
     assert not T.compare(want, [])["passed"]
     assert T.records_of({"data": {"stories": {"items": got}}}) == got
+
+
+def test_every_fixture_task_has_its_own_clean_browser_on_the_node():
+    from universal import node_main
+
+    fixture = [t for t in T.MAKE if t.node == "fixture"]
+    assert len({t.lanes[0] for t in fixture}) == len(fixture)
+    assert {t.lanes[0] for t in fixture} <= set(node_main.lanes())
+    assert all(node_main.lanes()[t.lanes[0]] == ["127.0.0.1"] for t in fixture)
+
+
+def test_a_run_that_waits_for_the_owner_is_judged_by_what_it_returns_once_approved(monkeypatch):
+    import asyncio
+
+    from universal import run as R
+
+    states = iter([{"id": "r1", "status": "waiting_approval"}, {"id": "r1", "status": "running"},
+                   {"id": "r1", "status": "succeeded_verified", "output": {"data": {"stories": {"items": [{"t": 1}]}}}}])
+
+    class Node:
+        calls: list[str] = []
+
+        async def call(self, tool, **args):
+            self.calls.append(tool)
+            if tool == "flow_get":
+                return {"definition": {}}
+            if tool == "flow_run":
+                return {"id": "r1", "status": "waiting_approval"}
+            return next(states)
+
+    async def no_wait(_s):
+        return None
+
+    monkeypatch.setattr(R.asyncio, "sleep", no_wait)
+    ran = asyncio.run(R.run_flow(Node(), "f", None))
+    assert ran["status"] == "succeeded_verified" and ran["owner_asked"] == 1
+    assert T.records_of(ran["output"]) == [{"t": 1}] and "run_cancel" not in Node.calls
+
+
+def test_a_text_field_passes_under_its_common_names_and_when_either_is_the_start_of_the_other():
+    want = [{"text": "“Wherever you go, whatever you do, just .", "author": "Bo"}]
+    got = [{"first_sentence": "“Wherever you go, whatever you do, just . . . don’t do anything stupid.”",
+            "author": "Bo"}]
+    assert T.compare(want, got)["passed"]
+    assert T.compare([{"text": "A quote here, long enough."}], [{"quote": "A quote here, long enough."}])["passed"]
+    assert not T.compare([{"text": "The tide report opens with the harbour."}],
+                         [{"text": "The second paragraph says something else."}])["passed"]
+    assert not T.compare([{"text": "Short."}], [{"text": "Short. And then much more."}])["passed"]  # too little
+
+
+def test_lists_of_the_same_length_with_other_fields_are_read_as_columns_of_one_list():
+    """Hacker News puts a title and its age in two rows: a flow returns them as two lists, row for row."""
+    out = {"data": {"ages": {"items": [{"age": "1 minute ago"}, {"age": "2 minutes ago"}]},
+                    "titles": {"items": [{"title": "Radome"}, {"title": "Metamorphosis"}]}}}
+    assert T.records_of(out) == [{"age": "1 minute ago", "title": "Radome"},
+                                 {"age": "2 minutes ago", "title": "Metamorphosis"}]
+    pages = {"data": {"p1": {"items": [{"title": "a"}]}, "p2": {"items": [{"title": "b"}]}}}
+    assert T.records_of(pages) == [{"title": "a"}, {"title": "b"}]  # a list read page by page stays joined
+    uneven = {"data": {"a": {"items": [{"x": 1}, {"x": 2}]}, "b": {"items": [{"y": 1}]}}}
+    assert T.records_of(uneven) == [{"x": 1}, {"x": 2}]

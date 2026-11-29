@@ -38,12 +38,17 @@ REPO = Path(__file__).resolve().parents[2]
 HOME = REPO / ".node-home" / "universal"
 INFO = Path(os.environ.get("BENCH_INFO", HOME / "info.json"))
 RESULTS = Path(os.environ.get("BENCH_RESULTS", HOME / "results.jsonl"))
-SKILL = REPO / "src" / "openajar" / "client" / "skills" / "openajar-lanes" / "SKILL.md"
+# The lanes skill the agent reads: BENCH_SKILL names the code under test's own (`--way baseline`: the skill agents had
+# then, `git show <baseline>:src/openajar/client/skills/openajar-lanes/SKILL.md`).
+SKILL = Path(os.environ.get("BENCH_SKILL") or REPO / "src" / "openajar" / "client" / "skills" / "openajar-lanes" / "SKILL.md")
 MODEL = "claude-haiku-5-5"
 ESTIMATE_USD = 0.12  # a make session's estimate, before it runs (Haiku; the intent study's agent took $0.007-0.02)
 FOOTER = ('\n\nWhen you are done, end with one line of JSON: {"status": "done" or "blocked", "flow": "<the flow id you '
           'saved>", "summary": "<one sentence>"}.')
 RUN_WAIT_S = 120.0
+# A run still going: one that waits for the owner goes on once node_main's owner approves (every 2 s, as a person
+# would), so it is judged by what it returns then, not as an empty run.
+UNFINISHED = ("queued", "running", "waiting_approval", "waiting_rescue")
 
 
 def load_info() -> dict[str, Any]:
@@ -63,7 +68,7 @@ def rows() -> list[dict[str, Any]]:
 
 
 def spent() -> float:
-    return sum(float(r.get("usd") or 0) for r in rows())
+    return sum(float(r.get("usd") or 0) for r in rows() if not r.get("rejudged"))  # a row judged again cost nothing
 
 
 class Node:
@@ -123,9 +128,9 @@ async def node_session():
 def lane_of(task: T.UniversalTask) -> str:
     """The task's browser; a rehearsal on the dev node names its own (BENCH_LANE) for the fixture's tasks."""
     lane = os.environ.get("BENCH_LANE")
-    if task.node != "fixture" or not lane:
-        return task.lanes[0]
     source = BY_ID_DRIFT.get(task.id, task)
+    if task.node != "fixture" or not lane:
+        return source.lanes[0]
     return f"{lane}/{source.id[:3]}" if "/" not in lane else lane
 
 
@@ -228,14 +233,18 @@ async def run_flow(node: Node, flow: str, version: str | None, *, rescue: str | 
     t0 = time.monotonic()
     out = await node.call("flow_run", **args)
     deadline = time.monotonic() + RUN_WAIT_S
-    while out.get("status") in ("queued", "running", "waiting_rescue") and time.monotonic() < deadline:
+    asked, was = 0, None  # the times the run waited for the owner (node_main's owner approves each, as a person would)
+    while out.get("status") in UNFINISHED and time.monotonic() < deadline:
         if out.get("status") == "waiting_rescue":  # nobody rescues in the harness: the run would wait its 15 minutes
             await node.call("run_cancel", id=out["id"])
+        asked += out.get("status") == "waiting_approval" != was
+        was = out.get("status")
         await asyncio.sleep(2)
         out = await node.call("run_status", id=out["id"], steps=False)
     return {"run": out.get("id"), "status": out.get("status"), "error": (out.get("error") or {}).get("code"),
             "message": str((out.get("error") or {}).get("message") or "")[:300], "output": out.get("output"),
-            "seconds": round(time.monotonic() - t0, 1), "rescue": out.get("rescue"), "params": params}
+            "seconds": round(time.monotonic() - t0, 1), "rescue": out.get("rescue"), "params": params,
+            "owner_asked": asked}
 
 
 async def judge(node: Node, task: T.UniversalTask, ran: dict[str, Any], since: int) -> dict[str, Any]:
@@ -325,21 +334,45 @@ async def make(args: argparse.Namespace) -> None:
             row: dict[str, Any] = {"way": args.way, "task": task.id, "kind": "make", **agent, "flow": flow,
                                    "version": after.get(flow) if flow else None}
             if flow:
-                await node.plan()
-                since = len(await node.events())
-                ran = await run_flow(node, flow, row["version"])
-                row["no_model"] = {k: v for k, v in ran.items() if k != "output"}
-                row["data"] = await judge(node, task, ran, since)
-                if task.next_day:
-                    await node.plan(day=1)
-                    since = len(await node.events())
-                    ran = await run_flow(node, flow, row["version"])
-                    row["next_day"] = {**await judge(node, task, ran, since), "status": ran["status"],
-                                       "error": ran["error"]}
+                row.update(await no_model(node, task, flow, row["version"]))
             record(row)
             print(json.dumps({k: row.get(k) for k in ("way", "task", "calls", "tokens_read", "usd", "flow")},
                              default=str), "data:", (row.get("data") or {}).get("passed"),
                   "next:", (row.get("next_day") or {}).get("passed"))
+
+
+async def no_model(node: Node, task: T.UniversalTask, flow: str, version: str | None) -> dict[str, Any]:
+    """The saved flow run with no model and judged, today and (for a `next_day` task) on the next day."""
+    out: dict[str, Any] = {}
+    fixture = task.node == "fixture"  # a public row leaves Daybreak's plan alone (a drift may be running on it)
+    if fixture:
+        await node.plan()
+    since = len(await node.events()) if fixture else 0
+    ran = await run_flow(node, flow, version)
+    out["no_model"] = {k: v for k, v in ran.items() if k != "output"}
+    out["data"] = await judge(node, task, ran, since)
+    if task.next_day:
+        await node.plan(day=1)
+        since = len(await node.events())
+        ran = await run_flow(node, flow, version)
+        out["next_day"] = {**await judge(node, task, ran, since), "status": ran["status"], "error": ran["error"],
+                           "owner_asked": ran["owner_asked"]}
+    return out
+
+
+async def rejudge(args: argparse.Namespace) -> None:
+    """A make row's saved flow run and judged again with no model (no agent, no spend): for a row the harness
+    judged wrongly. The new row keeps the session's measures and says it was judged again."""
+    made = {r["task"]: r for r in rows() if r.get("way") == args.way and r.get("kind") == "make" and r.get("flow")}
+    async with node_session() as node:
+        for task_id, base in made.items():
+            if args.tasks and not any(task_id.startswith(x) for x in args.tasks):
+                continue
+            row = {k: v for k, v in base.items() if k not in ("no_model", "data", "next_day")}
+            row.update(await no_model(node, T.BY_ID[task_id], base["flow"], base.get("version")), rejudged=True)
+            record(row)
+            print(task_id, "data:", row["data"].get("passed"), (row.get("next_day") or {}).get("passed"),
+                  row["no_model"].get("status"), "owner asked:", row["no_model"].get("owner_asked"))
 
 
 async def drift(args: argparse.Namespace) -> None:
@@ -358,7 +391,8 @@ async def drift(args: argparse.Namespace) -> None:
                 since = len(await node.events())
                 ran = await run_flow(node, base["flow"], base["version"], rescue=rescue)
                 row[label] = {**await judge(node, source, ran, since), "status": ran["status"], "error": ran["error"],
-                              "message": ran["message"], "seconds": ran["seconds"], "rescue": ran.get("rescue")}
+                              "message": ran["message"], "seconds": ran["seconds"], "rescue": ran.get("rescue"),
+                              "owner_asked": ran["owner_asked"]}
             repairs = await node.call("flow_repairs", flow=base["flow"])
             row["repairs"] = [{k: r.get(k) for k in ("id", "state", "changes", "failure")}
                               for r in (repairs.get("repairs") or [])][:5]
@@ -401,7 +435,7 @@ def _ok(part: dict[str, Any] | None) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="universal.run")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("estimate", "make", "drift"):
+    for name in ("estimate", "make", "drift", "rejudge"):
         p = sub.add_parser(name)
         p.add_argument("--way", required=True, choices=("baseline", "new"))
         p.add_argument("--tasks", nargs="*")
@@ -416,7 +450,7 @@ def main() -> None:
     if args.cmd == "report":
         report(args)
         return
-    asyncio.run(make(args) if args.cmd == "make" else drift(args))
+    asyncio.run({"make": make, "drift": drift, "rejudge": rejudge}[args.cmd](args))
     sys.exit(0)
 
 

@@ -489,3 +489,62 @@ async def test_record_act_without_a_locator_still_acts_and_records_the_gap(recor
     with pytest.raises(Exception, match="nothing was recorded"):
         recorder.build([ev], lane="biz-a/social")
 
+
+
+@pytest.mark.parametrize("loads_a_page", [False, True])
+async def test_record_act_says_when_a_click_sent_a_navigation_that_loaded_no_document(recorder, monkeypatch,
+                                                                                         loads_a_page):
+    """A download link: the browser sends the GET, the answer is a file, the page stays (no frame navigated)."""
+
+    async def locator_for(page, ref, **kw):
+        return Locator(role="link", name="Download", within=Locator(role="row", nth=1))
+
+    async def no_state(handle):
+        return None
+
+    class Req:
+        method = "GET"
+        resource_type = "document"
+
+        def __init__(self, frame):
+            self.frame = frame
+
+        def is_navigation_request(self):
+            return True
+
+    class Target:
+        async def element_handle(self, timeout=None):
+            return None
+
+    class Billing(Page):
+        url = "https://social.example/billing"
+        main_frame = object()
+
+        def __init__(self):
+            self.handlers: dict[str, Any] = {}
+
+        def locator(self, selector):
+            return Target()
+
+        def on(self, event, handler):
+            self.handlers[event] = handler
+
+        def remove_listener(self, event, handler):
+            self.handlers.pop(event, None)
+
+    page = Billing()
+    monkeypatch.setattr(flow_recorder, "structural_locator_for", locator_for)
+    monkeypatch.setattr(flow_recorder, "_handle_state", no_state)
+    recorder.start("biz-a/social")
+
+    async def perform():
+        req = Req(page.main_frame)
+        page.handlers["request"](req)
+        page.handlers["requestfinished"](req)
+        if loads_a_page:
+            page.handlers["framenavigated"](page.main_frame)
+        return Result(url=page.url)
+
+    await flow_recorder.record_act(runtime_with(recorder), "biz-a/social", page, "e7", "click", None, perform)
+    ev = recorder.stop("biz-a/social")["events"][0]
+    assert ev["sent"] is True and ev["wrote"] is False and ev["no_document"] is (not loads_a_page)

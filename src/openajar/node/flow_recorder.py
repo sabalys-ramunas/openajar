@@ -227,6 +227,8 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
     event: dict[str, Any] = {
         "action": _RECORDED[kind], "url": getattr(result, "url", page.url), "ok": bool(getattr(result, "ok", True)),
         "from": url_before, "sent": bool(sent.seen), "wrote": bool(sent.writes),
+        # the page sent a navigation that loaded no document: a download (or a 204), the page stayed where it was
+        "no_document": bool(sent.navigations and not sent.committed),
         "locator": locator.model_dump(exclude_none=True, exclude_defaults=True) if locator else None,
         "sensitive": bool((before or {}).get("sensitive")),
         "state_before": before, "state_after": after,
