@@ -397,3 +397,27 @@ async def test_a_list_that_now_loads_more_as_the_reader_scrolls_is_learned(tmp_p
     assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
     assert r.output["data"]["articles"]["count"] == 5
     assert r.patch["ops"] == [{"op": "set_extract_scroll", "path": "1", "scroll": 5}]
+
+
+@pytest.mark.asyncio
+async def test_a_first_page_with_no_records_yet_is_never_paged_past(tmp_path: Path):
+    """The real browser's d06: a list a script brings late, on a page with a next link. Paging on from a page with
+    no records read the next pages instead (their records as the list's, or a reload that restarts the script's
+    wait each time); the reader waits on the first page, and learns the longer wait there."""
+    state: dict[str, Any] = {"slow": 3}
+    h = harness(tmp_path, state)
+    seen: list[str] = []
+
+    def later(op: str, target: Any, d: Any) -> None:
+        if op == "extract":
+            d._render()
+        if op == "navigate":
+            seen.append(str(target))
+
+    h.driver.hooks.append(later)
+    h.save(list_flow(step={"more": {"next": {"role": "link", "name": "Next"}, "max_pages": 3}}))
+    r = await run(h, "biz-a.news.latest")
+    assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
+    titles = [i["title"] for i in r.output["data"]["articles"]["items"]]
+    assert titles[:6] == [f"Story {i}" for i in range(6)]
+    assert (await _repairs(h))[0]["ops"][0]["op"] == "set_extract_wait"
