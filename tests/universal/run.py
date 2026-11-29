@@ -68,7 +68,7 @@ def rows() -> list[dict[str, Any]]:
 
 
 def spent() -> float:
-    return sum(float(r.get("usd") or 0) for r in rows())
+    return sum(float(r.get("usd") or 0) for r in rows() if not r.get("rejudged"))  # a row judged again cost nothing
 
 
 class Node:
@@ -334,21 +334,45 @@ async def make(args: argparse.Namespace) -> None:
             row: dict[str, Any] = {"way": args.way, "task": task.id, "kind": "make", **agent, "flow": flow,
                                    "version": after.get(flow) if flow else None}
             if flow:
-                await node.plan()
-                since = len(await node.events())
-                ran = await run_flow(node, flow, row["version"])
-                row["no_model"] = {k: v for k, v in ran.items() if k != "output"}
-                row["data"] = await judge(node, task, ran, since)
-                if task.next_day:
-                    await node.plan(day=1)
-                    since = len(await node.events())
-                    ran = await run_flow(node, flow, row["version"])
-                    row["next_day"] = {**await judge(node, task, ran, since), "status": ran["status"],
-                                       "error": ran["error"], "owner_asked": ran["owner_asked"]}
+                row.update(await no_model(node, task, flow, row["version"]))
             record(row)
             print(json.dumps({k: row.get(k) for k in ("way", "task", "calls", "tokens_read", "usd", "flow")},
                              default=str), "data:", (row.get("data") or {}).get("passed"),
                   "next:", (row.get("next_day") or {}).get("passed"))
+
+
+async def no_model(node: Node, task: T.UniversalTask, flow: str, version: str | None) -> dict[str, Any]:
+    """The saved flow run with no model and judged, today and (for a `next_day` task) on the next day."""
+    out: dict[str, Any] = {}
+    fixture = task.node == "fixture"  # a public row leaves Daybreak's plan alone (a drift may be running on it)
+    if fixture:
+        await node.plan()
+    since = len(await node.events()) if fixture else 0
+    ran = await run_flow(node, flow, version)
+    out["no_model"] = {k: v for k, v in ran.items() if k != "output"}
+    out["data"] = await judge(node, task, ran, since)
+    if task.next_day:
+        await node.plan(day=1)
+        since = len(await node.events())
+        ran = await run_flow(node, flow, version)
+        out["next_day"] = {**await judge(node, task, ran, since), "status": ran["status"], "error": ran["error"],
+                           "owner_asked": ran["owner_asked"]}
+    return out
+
+
+async def rejudge(args: argparse.Namespace) -> None:
+    """A make row's saved flow run and judged again with no model (no agent, no spend): for a row the harness
+    judged wrongly. The new row keeps the session's measures and says it was judged again."""
+    made = {r["task"]: r for r in rows() if r.get("way") == args.way and r.get("kind") == "make" and r.get("flow")}
+    async with node_session() as node:
+        for task_id, base in made.items():
+            if args.tasks and not any(task_id.startswith(x) for x in args.tasks):
+                continue
+            row = {k: v for k, v in base.items() if k not in ("no_model", "data", "next_day")}
+            row.update(await no_model(node, T.BY_ID[task_id], base["flow"], base.get("version")), rejudged=True)
+            record(row)
+            print(task_id, "data:", row["data"].get("passed"), (row.get("next_day") or {}).get("passed"),
+                  row["no_model"].get("status"), "owner asked:", row["no_model"].get("owner_asked"))
 
 
 async def drift(args: argparse.Namespace) -> None:
@@ -411,7 +435,7 @@ def _ok(part: dict[str, Any] | None) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="universal.run")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("estimate", "make", "drift"):
+    for name in ("estimate", "make", "drift", "rejudge"):
         p = sub.add_parser(name)
         p.add_argument("--way", required=True, choices=("baseline", "new"))
         p.add_argument("--tasks", nargs="*")
@@ -426,7 +450,7 @@ def main() -> None:
     if args.cmd == "report":
         report(args)
         return
-    asyncio.run(make(args) if args.cmd == "make" else drift(args))
+    asyncio.run({"make": make, "drift": drift, "rejudge": rejudge}[args.cmd](args))
     sys.exit(0)
 
 

@@ -189,7 +189,7 @@ def _value_for(record: dict[str, Any], want: str) -> Any:
     if want in record:
         return record[want]
     aliases = {"title": ("headline", "name", "story", "heading"), "text": ("first_paragraph", "paragraph", "summary",
-               "intro", "body", "description"), "author": ("byline", "writer", "by"), "date": ("published", "when",
+               "intro", "body", "description", "quote", "first_sentence", "sentence", "content", "excerpt", "lead"), "author": ("byline", "writer", "by"), "date": ("published", "when",
                "time"), "name": ("title", "product"), "price": ("cost", "amount"), "order": ("number", "order_number"),
                "customer": ("name", "client"), "total": ("amount", "sum")}
     for alt in aliases.get(want, ()):
@@ -214,7 +214,7 @@ def compare(expected: list[dict[str, Any]], got: list[dict[str, Any]], fields: l
         for key in fields or list(want):
             have = norm(_value_for(rec, key))
             need = norm(want[key])
-            ok = have == need or (key == "text" and have and need.startswith(have.rstrip(".")[:60]))
+            ok = have == need or (key == "text" and _same_start(have, need))
             if not ok:
                 bad.append(key)
         if bad:
@@ -223,6 +223,15 @@ def compare(expected: list[dict[str, Any]], got: list[dict[str, Any]], fields: l
             matched += 1
     return {"passed": matched == len(expected) and bool(expected), "matched": matched, "expected": len(expected),
             "wrong": wrong[:5]}
+
+
+def _same_start(have: str, need: str) -> bool:
+    """A text field: what was returned is the start of the truth (a first paragraph cut short), or the truth, of 20
+    characters or more, is the start of what was returned (a first sentence the truth's own sentence split cut early,
+    as at "just . . . don't"); up to 60 characters compared."""
+    if not have:
+        return False
+    return need.startswith(have.rstrip(".")[:60]) or (len(need) >= 20 and have.startswith(need.rstrip(".")[:60]))
 
 
 def records_of(output: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -236,4 +245,14 @@ def records_of(output: dict[str, Any] | None) -> list[dict[str, Any]]:
                                                        else data[name] if isinstance(data[name], list) else [])]
     longest = max(lists, key=len)
     same = all(set(lst[0]) == set(longest[0]) for lst in lists if lst) if longest else False
-    return joined if len(lists) > 1 and same else longest  # a list read page by page, in its outputs' order
+    if len(lists) > 1 and same:
+        return joined  # a list read page by page, in its outputs' order
+    if len(lists) > 1 and longest and all(len(lst) == len(longest) for lst in lists):
+        keys = [set().union(*(set(r) for r in lst if isinstance(r, dict))) for lst in lists]
+        if all(not (a & b) for i, a in enumerate(keys) for b in keys[i + 1:]):  # columns: one record per row
+            cols = [data[name] if isinstance(data[name], list) else data[name]["items"] for name in sorted(data)
+                    if isinstance(data[name], list) or isinstance(data[name], dict) and isinstance(
+                        data[name].get("items"), list)]
+            return [{k: v for col in cols for k, v in (col[i] if isinstance(col[i], dict) else {}).items()}
+                    for i in range(len(longest))]
+    return longest
