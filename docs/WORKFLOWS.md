@@ -687,9 +687,24 @@ step and never runs inside a loop.
    rescue off, and is saved only when its data passes its checks; `test` shows the first records.
 
 The recorder also writes what it saw as checks: `min_items` (the items seen, at most 3), `required` on a field
-every item had, a loose pattern on a field named like a date or a price, and `timeout_ms` 10 s. A click on a link
-that sent nothing but its own navigation (a GET, `wrote: false` on its event, from `flow_settle.Sent`) is
-recorded as a visit to the address it led to: a read, and steadier than finding the link again.
+every item had, a capture of the date on a field whose values were dates, a loose pattern on a field named like a
+price or a number, and `timeout_ms` 10 s. More of what it turns into reads:
+
+- A list whose page has a next link outside its items ("Next", "Older", a ›) gets `more.next` (5 pages at most);
+  `flow_record_list`'s answer says so. A number at the stop with no for_each caps the list (`count` on the
+  extract), and a run that asked for N records fails with fewer, so a next link that changed is learned.
+- A click (a link, a search form's button) or a key press that sent nothing but the page's own navigation, a GET
+  (`wrote: false` on its event, from `flow_settle.Sent`), is a visit to the address it led to: a read, and steadier
+  than finding the element again. Typed text that address now carries (`?q=${q}`) loses its typing steps, so a
+  search flow only reads.
+- A click on a link inside an item of the marked list that left the page where it was (a download) becomes a
+  for_each that visits that link of every item: a loop of downloads, each a read.
+- A list marked on the page already open when the recording started loads that page first, and page loads after
+  the last list are left out.
+- `each=true` needs no ref (the page's one article, else its main), and a `field=` given with it adds that element.
+
+A plain flow's param not marked `show` is never shown, so where a returned record holds its value it reads
+`${name}`; `flow_save`'s warnings say so for a flow with outputs, and the recorder marks the params it makes `show`.
 
 ## Flows in git
 

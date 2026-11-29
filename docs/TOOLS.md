@@ -1166,7 +1166,7 @@ While recording a flow: point at one item of a list (any element inside it, by r
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `on` | `str` | yes | The browser being recorded. |
-| `ref` | `str \| None` | no (default None) | An element inside one item (from browser_snapshot). |
+| `ref` | `str \| None` | no (default None) | An element inside one item (from browser_snapshot); with each=true it may be left out. |
 | `name` | `str \| None` | no (default None) | The list's name, like "articles" (default: from the page). |
 | `each` | `bool` | no (default False) | True on one item's own page: visit every item of the list marked before and read this. |
 | `field` | `str \| None` | no (default None) | Add one field: its name, with ref pointing at it inside an item. |
