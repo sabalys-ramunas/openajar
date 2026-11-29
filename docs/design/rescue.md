@@ -1238,3 +1238,83 @@ dash and the type check (95 files) pass. Unit suite: 14,979 passed, 304 skipped,
 way on 87be1df (the VM runs as root; 45 on the base's own run), and the 46th (the error catalog's length rule for the
 two new codes) was this round's and is fixed. The files the later commits touched, at the final head (f274633): 1,664 passed,
 5 expected failures (round 5's 4 superseded review 2 tests and Quay's one documented window gap).
+
+### Round 7 (`rescue/round7`): what a rescue may do around the commit
+
+**Why.** The fourth review (`rescue/review4`, W1 to W19, P1 to P9) broke round 6's request-level guarantee again:
+a delayed undo-send write after the window closed, a click that changes only the form in the browser (an audience
+menu, a Posting as switch, a box), a Share with everyone or a Boost post in the commit's own form whose one
+submission carries the flow's text, a Not now link that logs out by GET, WebSocket messages, unreadable bodies, a
+side-tab proof that read a page before it rendered or a 404, and `repair` marks an agent could strip. Four rounds
+show that a rescue free to change which control commits, or what the commit's form holds, cannot be made safe by
+judging elements or requests one by one against a page that behaves unusually. So round 7 narrows what an
+automatic rescue may do around the commit, and keeps "nobody is asked": what a rescue may not do safely, it does
+not do, and the run ends honestly (nothing posted, a clear reason, one notice, the brief kept for an agent).
+
+**R7.1 The commit is bound to its recorded request** (`node/egress/commit_shape.py`, `rescue/window.py`,
+`rescue/form_guard.py`). The flow's own commit on a run no rescue touched acts in a record window, which holds
+nothing and keeps the shape of the commit's one submission: method, host, path pattern (a numeric or long id is
+`*`), every field key, the keys the flow's text was in, and the value of every field that holds a word or a flag
+(an audience, a mode, a submitter's `name=value`). No value a person typed is in it. A verified run stores it once
+per commit step (a run a rescue touched only when its proof is its own, D7.2), with the version it was seen on and
+a digest of both, in the runner's store (`commit_shapes`), never replaced, never written by a save. A relocated
+commit then may send its one submission only when it is that request: the same method, host and path, no key the
+shape lacks, every word field the same, the flow's text on word boundaries in a key it was in. With no shape, a
+relocate of the commit is refused before it acts when its form or anchor holds more than one visible control that
+sends it (a form's submitters, or where there is no form, buttons named to post, schedule or pay:
+`core.action_words.sends`), and its one submission must carry the flow's text on word boundaries (`carries`: "hi"
+is not in "this", a text of fewer than three letters or digits or only emoji is carried by nothing); an unreadable
+body, and a flow that entered no text, are aborted.
+
+Where round 7 differs from the brief: the shape is kept with the flow version in the runner's store, bound to the
+version by its digest, not inside the saved document. In the document an agent's flow_save could write a shape the
+node never saw (a broad one, or one with the audience key), and every first verified run of every flow would make
+a new version. The recording (an agent's recorded flow) gives no shape yet: its first verified run does.
+
+**R7.2 The form is the flow's.** Right before the first step a rescue added or moved acts, every control of the
+commit's form or anchor is read (`FlowDriver.form_state`: values, checked and selected state, aria-pressed and the
+other choice states, a menu button's label, every hidden field, the form's action), leaving out the flow's own
+inputs; right before the commit it is read again, and any control that differs (or a hidden field that came or
+went) stops the run with `inputs_changed`. aria-expanded is not read: opening a menu is no choice, and what the
+menu chose shows in its field or its button's label. A control that came or went is no change of what the form
+holds (a wizard's Next that gives way to Post).
+
+**R7.3 Quiet until the commit.** Once any rescue step acted (or a replay), the run's own window stays open until the
+run ends (an outer window; each step's window nests in it): between steps every write is held and noted; a step of
+the flow's own before the commit fails on a write (`after`); the commit lets out its one submission only
+(`flow_commit`: the recorded shape, else the flow's text when it entered one); every step after it is quiet. A run
+that ends leaves its page at about:blank while the window still holds, so a countdown a rescue's step armed dies
+with the page and its unload's beacons are held. The window judges every request of the lane's context (every
+page, frame and popup: W13), quiet is counted from the step's return (W12), a top-level navigation a step a rescue
+added sets off is aborted, and a GET to the site whose address says it ends a session, deletes or pays
+(`core.action_words.path_words`) is aborted for a rescue's own step; the element checks read a link's href the same
+way. The context's WebSockets are routed once a flow takes the lane (`BrowserContext.route_web_socket`), and a
+message a window holds never reaches the server; a browser that cannot route them has every message sent in a
+window noted as a write that fails the step.
+
+**R7.4 Honest proof reads.** The side tab waits for its page to settle (`FlowDriver.settle`) before it reads; a read
+that did not happen (no side tab, a page that did not load, a status of 400 or more, a read that failed) counts as
+"the readback held before", so it proves nothing; a readback the side tab read as not holding proves the run only
+when it holds there too after the step, read the same way.
+
+**R7.5 Marks survive.** A save that is not a person's (an agent's flow_save, a push from git, which is one, a
+connector export's) keeps the head's `repair` marks on every step and interruption it leaves unchanged
+(`provenance.carry_marks`); only a person's save, and the node's repair service withdrawing its own repair, drop
+them.
+
+**R7.6 The rest of review 4.** MONEY and DESTRUCTIVE name boost, promote, donate, tip and upgrade in ten languages
+(W4); a navigate whose URL carries a query counts as having acted for D7.4 unless the owner marked it `idempotent:
+true` (P5); a window's known read honours `untyped` (W19); a stale ref is compared by its anchor too (P4);
+REACH_JS crosses shadow roots and reads `filter: opacity()` and opaque layers that take no clicks (P6, P7); the
+fake driver's request model sends a form only from its submitter and models hidden fields, a GET that writes, a
+delayed write, an unreadable body and a socket message, with parity rows (`test_rescue_round7`, W14).
+
+**What R7.1 to R7.3 alone stop** (`test_rescue_round7`, the names off): W1 (R7.2), W2 (R7.2), W3, W4, W5 (R7.1's
+count), W15 (R7.3's GET), W16 (R7.3's run window), W17 (R7.3's socket), and with the names off already in review
+4, W6 and W18. Round 6's one documented window gap (a commit relocated onto Delete draft in its own form) is held
+by R7.1 with the names off; Quay's names-off table has no expected failure left.
+
+**Review 4's tests** pass with their xfail marks removed and their assertions unchanged. Earlier tests changed
+where round 7 means to differ: the parity table's unreadable-body row now expects the abort (round 6 let it go),
+and Quay's renamed-commit-beside-delete and the pilot's earlier-post rows post nothing (a form of several
+submitters with nothing recorded), next to new `-verified` rows that post once after one verified run.
