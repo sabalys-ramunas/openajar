@@ -197,3 +197,11 @@ def test_expected_identity_reads_the_pin(tmp_path):
     assert expected_identity(tmp_path / "none.json") == {}
 
 
+
+
+async def test_an_environments_tunnel_is_not_an_accounts_exit(tmp_path):
+    mgr, engine = manager(tmp_path, own_proxy_per_account=True)
+    tunnel = PA.model_copy(update={"label": "env-1", "check_exit": False})
+    mgr.proxies_loader = lambda: {**PROXIES, "env-1": tunnel}
+    assert mgr.own_exit_problem(LaneSpec(id="env/e1", proxy_label="env-1"), "env-1") is None
+    assert mgr.own_exit_problem(LaneSpec(id="biz-a/site"), None) is not None

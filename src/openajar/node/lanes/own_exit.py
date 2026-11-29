@@ -78,6 +78,9 @@ class OwnExitMixin:
         """Why `spec` may not start behind `label`, or None. Only with own_proxy_per_account on."""
         if not getattr(self.config, "own_proxy_per_account", False):
             return None
+        proxy = self.proxies_loader().get(label) if label else None
+        if proxy is not None and not proxy.check_exit:
+            return None  # an environment's tunnel to its own VM: no account, never judged by its exit
         if not label:
             return (f"{spec.id} has no proxy of its own, and on this node every account leaves through its own "
                     "(own_proxy_per_account), so it does not start rather than leave from the machine's own "
