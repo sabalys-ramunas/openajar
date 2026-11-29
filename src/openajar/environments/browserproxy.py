@@ -40,10 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from openajar.core.errors import EngineError
-from openajar.core.models import ProxyConfig
-from openajar.core.system import redact
-from openajar.env.netproxy import EgressPolicy
-from openajar.environments.exitplace import (
+from openajar.core.exitplace import (
     EXIT_LANGUAGE,
     accept_language,
     clock_mismatches,
@@ -57,6 +54,9 @@ from openajar.environments.exitplace import (
     place_mismatches,
     with_language,
 )
+from openajar.core.models import ProxyConfig
+from openajar.core.system import redact
+from openajar.env.netproxy import EgressPolicy
 from openajar.environments.models import Environment
 
 log = logging.getLogger("openajar.environments")
@@ -103,7 +103,7 @@ def location_config(info: dict[str, Any]) -> dict[str, Any]:
     """Camoufox config keys (camoufox 0.5.9: timezone, geolocation:latitude, :longitude and :accuracy,
     webrtc:ipv4 or :ipv6, the keys its own GeoIP sets) for the exit the probe described. A timezone or
     position it left out (or a timezone that is no real zone) comes from the exit's country
-    (openajar.environments.exitplace); without a country it stays unset."""
+    (openajar.core.exitplace); without a country it stays unset."""
     out: dict[str, Any] = {}
     tz, source = exit_timezone(info)
     if tz:

@@ -37,6 +37,7 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -44,7 +45,7 @@ from typing import Any
 
 from openajar.core import clock
 from openajar.core.aio import run_to_end
-from openajar.core.errors import EngineError, OpenajarError
+from openajar.core.errors import EngineError, OpenajarError, ProxyUnreachable
 from openajar.core.models import LaneSpec, ProxyConfig
 from openajar.node import human, xkeyboard
 from openajar.node.browser_output import (
@@ -162,6 +163,13 @@ def _host_cores() -> int | None:
 # the window its identity draws, as a real person's browser has.
 DESKTOP_WORKSPACES = frozenset({"env"})
 
+# An option only the engine reads (plan_launch drops it before Camoufox sees it): this first launch takes the
+# languages of the country the lane's own proxy exits in, as a browser set up there has them (docs/PROXIES.md:
+# the pin's timezone, locale and location come from the exit). Camoufox applies a `locale` after its geoip, so
+# the lane's default en-US would otherwise be pinned in Riga or Warsaw beside the exit's timezone.
+EXIT_LOCALE = "_openajar_exit_locale"
+DEFAULT_LOCALE = "en-US"  # LaneSpec.locale when nobody chose one
+
 
 class CamoufoxEngine:
     name = "camoufox"
@@ -257,6 +265,9 @@ class CamoufoxEngine:
             width, height = self.screen
             opts["screen"] = Screen(min_width=width, max_width=width, min_height=height, max_height=height)
             opts["window"] = (width, height)  # Camoufox fits it to the screen's available area
+        if pin is None and proxy is not None and getattr(proxy, "check_exit", True) \
+                and spec.workspace not in DESKTOP_WORKSPACES and spec.locale == DEFAULT_LOCALE:
+            opts[EXIT_LOCALE] = True  # an account's own exit: its languages, found in plan_launch
         if pin is None and self.identity_os:
             opts["os"] = list(self.identity_os)
             if self.identity_os == ["linux"] and self.software_rendering:
@@ -323,13 +334,25 @@ class CamoufoxEngine:
         and that is the pin. Every later launch: the browser gets exactly the pinned config, with
         the pinned prefs; a pin older than version 2, or one that lacks a key, is completed on this
         launch (once) and rewritten after the browser has started with it."""
-        kwargs = {k: v for k, v in opts.items() if k != "persistent_context"}
+        kwargs = {k: v for k, v in opts.items() if k not in ("persistent_context", EXIT_LOCALE)}
         kwargs.setdefault("pin_cpu_cores", False)  # AsyncNewBrowser's own default
         bumped = self.bump_firefox(lane_id, pin)
         if bumped is not None:  # Camoufox is given the new version, so what it resolves agrees
             pin, update = bumped
             kwargs["config"] = dict(pin.config)
-        resolved = dict(self.resolve(**kwargs))
+        if pin is None and kwargs.get("proxy") and kwargs.get("geoip") is True:
+            exit_ip = self._first_exit(lane_id, kwargs["proxy"])  # ProxyUnreachable: nothing starts
+            if opts.get(EXIT_LOCALE):
+                langs = self._exit_languages(lane_id, exit_ip)
+                if langs:
+                    kwargs["locale"] = langs
+        try:
+            resolved = dict(self.resolve(**kwargs))
+        except Exception as e:
+            if kwargs.get("proxy") and _exit_lookup_failed(e):
+                raise ProxyUnreachable(f"{lane_id}: its proxy did not carry the exit lookup",
+                                       why=proxy_why(e)) from e
+            raise
         drawn = config_of_env(resolved.get("env") or {})
         prefs = dict(resolved.get("firefox_user_prefs") or {})
         identity = {k: v for k, v in drawn.items() if k not in LAUNCHER_KEYS}
@@ -417,6 +440,30 @@ class CamoufoxEngine:
         log.info("%s: Camoufox is now Firefox %d; the pin's Firefox %d moves with it (%s), as a real Firefox "
                  "updates itself; the device stays", lane_id, installed, pinned, ", ".join(changed))
         return Pin(config, {**pin.meta, "firefox_updates": [*earlier, update]}), update
+
+    def _first_exit(self, lane_id: str, proxy: dict[str, str]) -> str:
+        """The exit a first launch places the lane at, looked up through the lane's own proxy (Camoufox's
+        geoip asks the same and reuses this answer, so the launch makes no second request). A proxy that
+        carries nothing raises ProxyUnreachable: the browser never starts without it."""
+        try:
+            return str(self.geo.exit_ip(proxy))
+        except Exception as e:
+            raise ProxyUnreachable(f"{lane_id}: its proxy did not carry the exit lookup", why=proxy_why(e)) from e
+
+    def _exit_languages(self, lane_id: str, ip: str) -> list[str] | None:
+        """navigator.languages for a browser at `ip`'s country (openajar.core.exitplace, as an environment's
+        browser has them), or None when the country is not known: the lane's own locale stays."""
+        from openajar.core.exitplace import exit_languages
+
+        try:
+            country = self.geo.locate(ip).get("country")
+        except Exception as e:  # noqa: BLE001 - only the language depends on it
+            log.info("%s: could not tell the exit's country (%s); the lane's locale stays", lane_id, _first_line(e))
+            return None
+        langs = exit_languages({"country": country})
+        if langs:
+            log.info("%s: a first launch in %s takes its languages: %s", lane_id, country, ", ".join(langs))
+        return langs
 
     def _exit_record(self, config: dict[str, Any]) -> dict[str, Any]:
         """The exit IP a pin's location came from (the WebRTC address Camoufox set from it), and
@@ -676,6 +723,34 @@ class CamoufoxEngine:
             log.warning("stopping %d orphan camoufox-bin processes under %s", len(pids), root)
             await kill_processes(pids)
         return pids
+
+
+def _exit_lookup_failed(e: BaseException) -> bool:
+    """Camoufox's geoip could not read the exit through the proxy (camoufox.exceptions.InvalidIP)."""
+    return type(e).__name__ == "InvalidIP" or str(e).startswith("Failed to get IP address")
+
+
+def proxy_why(e: BaseException) -> str:
+    """What a failed request through a proxy says of the proxy, in a few words, with no URL or credential."""
+    parts, seen = [], set()
+    cur: BaseException | None = e
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        parts.append(str(cur))
+        cur = cur.__cause__ or cur.__context__
+    text = " ".join(parts)
+    tunnel = re.search(r"Tunnel connection failed: ([^'\")]+)", text)
+    if tunnel:
+        return f"it refused the connection onwards ({tunnel.group(1).strip()[:60]})"
+    if re.search(r"\b407\b", text):
+        return "it refused the credentials (407)"
+    if re.search(r"timed? ?out|Timeout", text, re.IGNORECASE):
+        return "it did not answer in time"
+    if "Connection refused" in text:
+        return "it refused the connection"
+    if re.search(r"Name or service not known|nodename nor servname|getaddrinfo failed", text):
+        return "its host name does not resolve"
+    return _first_line(e)[:200]
 
 
 async def _wait_for_pid(profile_dir: Path, timeout: float = 5.0) -> int | None:

@@ -127,8 +127,11 @@ class FakeCamoufox:
             config["geolocation:latitude"] = 54.6872 + self.rng.random() / 100  # re-derived on every call
             config["geolocation:longitude"] = 25.2797
             config.setdefault("timezone", "Europe/Vilnius")
-        if kw.get("locale"):
-            config["locale:language"], config["locale:region"] = kw["locale"].split("-")
+        if kw.get("locale"):  # applied after the geoip, as Camoufox's handle_locales is (a string or a list)
+            first = kw["locale"][0] if isinstance(kw["locale"], list) else kw["locale"]
+            config["locale:language"], config["locale:region"] = first.split("-")
+            if isinstance(kw["locale"], list) and len(kw["locale"]) > 1:
+                config["locale:all"] = ", ".join(kw["locale"])
         named_gpu = "webGl:renderer" in given
         canvas = kw.get("canvas_noise")
         covered = canvas if canvas is not None else (named_gpu or os_name != "linux")
