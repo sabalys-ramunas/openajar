@@ -200,6 +200,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             if outcome is None:
                 outcome = self._session_error(e, state)
             # else: the lane failed to close cleanly after the work was done
+        outcome = self._left_outcome(state, outcome)  # a message the run's window saw leave (rescue.window, R7.3)
         self._store_shapes(state, outcome.status)  # a verified run's commit request (rescue.window, R7.1)
         return self._shown(outcome, state)
 

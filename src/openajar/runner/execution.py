@@ -249,6 +249,8 @@ class ExecState:
     # and the anchor it was read in; rescue.window (R7.1): the commit requests recorded for this flow (static path:
     # shape) and those this run's commit sent (stored when it is verified)
     run_window: Any = None
+    run_log: Any = None  # the run's window's log: a message that left between two steps is in it (rescue.window)
+    left_after: dict[str, Any] | None = None  # such a message, seen once the run's window closed
     rescue_acted: bool = False
     form_snap: dict[str, Any] | None = None
     form_anchor: Any = None

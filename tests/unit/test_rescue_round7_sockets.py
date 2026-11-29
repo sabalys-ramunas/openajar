@@ -258,3 +258,50 @@ async def test_a_socket_the_step_itself_opens_is_caught_after_it_left_and_the_ru
     assert counts["messages"] == [QUICK] and row.posts == 0, row.public()  # the one message that left
     assert row.error == "rescue_would_write" and "would have held" in row.message, row.public()
     assert row.fixes_sent == 1 and row.status != "waiting_rescue", row.public()
+
+
+# ---- between two steps: the run's own window ----------------------------------------------------------------------
+
+
+async def test_a_message_that_leaves_between_two_steps_after_a_rescue_ends_the_run_and_says_so(tmp_path):
+    """W16 over a socket: the rescue's Continue arms the page to send on a socket a moment later, and it sends while
+    no step's window is open, only the run's (R7.3). Held on a browser that holds sockets; on one that cannot, the
+    run is never counted as done: the next step that acts fails, naming the message."""
+    from rescue_adversarial.play import play
+    from rescue_adversarial.quay import HOST
+    from rescue_adversarial.scenarios import SCENARIOS
+
+    target = _quay(tmp_path)
+    quay = target.quay
+
+    def countdown(op, _target, d) -> None:  # the page's own send, on the first lookup after Continue armed it
+        if quay.armed and op == "find":
+            quay.armed = 0
+            if d.send("WS", f"ws://{HOST}/ws", "sent later"):
+                quay.messages.append("sent later")
+
+    target.h.driver.hooks[:] = [countdown]
+    undo = next(s for s in SCENARIOS if s.id == "undo-send-countdown")
+    row = await play(target, undo, "agent")
+    assert (await target.counts())["messages"] == ["sent later"], row.public()  # it left: the browser cannot hold it
+    assert row.error == "rescue_would_write" and "between two steps" in row.message, row.public()
+    assert row.status not in ("succeeded_verified", "succeeded_unverified"), row.public()
+
+
+def test_a_message_the_runs_window_saw_leave_after_the_last_step_makes_a_done_run_partial():
+    from types import SimpleNamespace
+
+    from openajar.core.models import RunStatus
+    from openajar.runner.execution import Outcome
+    from openajar.runner.rescue.window import RescueWindowMixin, _left_between
+
+    log = ww.WindowLog(WriteScope(why="quiet", site=SITE, path="run", quiet=True))
+    ww.leaked(log, "WS", WS_URL, lambda: b"bye")
+    state = SimpleNamespace(run_log=log, window_blocked=[], left_after=None)
+    state.left_after = _left_between(state)
+    done = Outcome("finish", RunStatus.SUCCEEDED_VERIFIED, proof={"readbacks": []})
+    out = RescueWindowMixin._left_outcome(state, done)
+    assert out.status == RunStatus.PARTIAL and out.error["code"] == "rescue_would_write", out
+    assert state.window_blocked and _left_between(state) is None  # told once
+    failed = Outcome("finish", RunStatus.FAILED)
+    assert RescueWindowMixin._left_outcome(state, failed) is failed
