@@ -237,6 +237,10 @@ class FakeSite:
         # the keys of `state` its server holds (runner.fake_requests: a change to one is a write the page sent);
         # None: fake_requests.SERVER_KEYS
         self.server: frozenset[str] | None = None
+        # the keys of `state` its forms hold in the page (hidden fields: fake_requests.FORM_KEYS when None), and those
+        # its page sends on a WebSocket (fake_requests.SOCKET_KEYS when None)
+        self.form: frozenset[str] | None = None
+        self.sockets: frozenset[str] | None = None
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder
@@ -328,8 +332,9 @@ class FakeDriver(FakeRequestsMixin):
 
     async def click(self, element: El) -> None:
         self._hook("click", element)
-        goto = self._page_acts(lambda: element.on_click(self.site, element, self)) if element.on_click else None
-        if goto and goto != self.url:
+        goto = self._page_acts(lambda: element.on_click(self.site, element, self), element) \
+            if element.on_click else None
+        if goto and goto != self.url and self.navigates(goto):  # a window may hold the page load (fake_requests)
             self.values = {}
             self.url = goto
         self._render()
