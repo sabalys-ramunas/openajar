@@ -30,8 +30,10 @@ from openajar.runner.execution import ExecState, StepFailure
 from openajar.runner.interruptions import INT_PATH
 from openajar.runner.steps import ACTION_TYPES, iter_steps, static_path
 
-# a dismiss's write to another site (a consent vendor recording the choice) goes: docs/design/rescue.md 13, D7.1
-THIRD_PARTY_ON_DISMISS = True
+# a dismiss's write to another site is held like any other (aborted, failing nothing): the live suite's consent sites
+# send no write at all when their dialog is dismissed, and close with every write held (docs/design/rescue.md 13,
+# "Round 6 as measured"), so letting a vendor's write go would buy nothing
+THIRD_PARTY_ON_DISMISS = False
 _WHAT = {"added": "was added by a fix", "reused": "came from a repair the node saved",
          "relocated": "finds its element with a locator a fix gave it", "commit": "is the commit a fix relocated",
          "replay": "ran again after a fix"}

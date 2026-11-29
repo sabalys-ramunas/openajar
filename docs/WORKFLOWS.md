@@ -943,8 +943,7 @@ site, or to a host the site's rules name for a write) before it leaves, and the 
 `rescue_would_write`, naming the request. A form, a beacon, a fetch with a body are all such a request,
 whatever the element is called. A relocated commit may send its one submission, and only one that carries
 what the flow entered since its last navigate; one the guard can read that carries something else is
-aborted. A write to another site (a consent vendor, analytics) is held too and fails nothing, and during a
-dismiss it goes. The pilot's looks never click, type or press Enter: they hover, scroll or press Escape,
+aborted. A write to another site (a consent vendor, analytics) is held too, and fails nothing. The pilot's looks never click, type or press Enter: they hover, scroll or press Escape,
 Tab, PageUp, PageDown, Home or End. The name checks below are a second, cheaper layer
 ([docs/design/rescue.md](design/rescue.md) section 13, D7).
 

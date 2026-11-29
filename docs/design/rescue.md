@@ -1104,9 +1104,12 @@ holds a parity table: twelve requests, each judged by the real guard's route and
 verdict.
 
 *Third parties.* A write to another registrable domain while the window is open is aborted too, and it never fails
-the step: it cannot post on the flow's site. During a dismiss (the steps of an interruption) it goes instead
-(`rescue/window.py` `THIRD_PARTY_ON_DISMISS`), so a consent vendor can record the choice. The site's own domain is
-never let go. The evidence is in "Round 6 as measured" below.
+the step: it cannot post on the flow's site. That holds during a dismiss as well (`rescue/window.py`
+`THIRD_PARTY_ON_DISMISS` is off): on the live suite's two consent sites (consentmanager.net, onetrust.com), measured
+with a real Camoufox (`scripts/spikes/consent_writes.py`), pressing Reject all and Accept only necessary sent no
+write at all, to the site or to anyone else (the choice is kept in the browser), and each dialog closed with every
+write held, the site's own included. Letting a vendor's write go would buy nothing and would let a page hide a write
+behind a third-party host. The site's own domain is never let go.
 
 **D7.2 A proof must be this run's own** (`rescue/own_proof.py`). Right before the first step a rescue added or moved
 runs (a removed wait's pause too), every later readback is read once: on the page the run is on when no page load

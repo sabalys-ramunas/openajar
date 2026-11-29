@@ -325,8 +325,8 @@ window (`LaneGuard.write_window`, `guard_window.py`; the rule is `write_window.p
 It binds the route over every URL for the step and judges each request of the flow's page (a look's own page for a
 look) before the guard's other rules: GET, HEAD and OPTIONS go; any other method to the flow's site (its registrable
 domain, or a host an effect rule names for a write or a commit) is aborted and fails the step (`rescue_would_write`);
-a POST the rules call a verified read goes; a write to another site is aborted and fails nothing (it goes during a
-dismiss). A relocated commit's one submission goes when its body carries what the flow entered (as `carries_typed`
+a POST the rules call a verified read goes; a write to another site is aborted and fails nothing (a dismiss's too: the consent
+sites measured send none). A relocated commit's one submission goes when its body carries what the flow entered (as `carries_typed`
 reads typed text) or cannot be read, never when the rules name it a write that is no commit; every write after it is
 aborted and noted. The listener leaves a request the window aborts to the route, so it is never charged as sent. The
 window waits for the page to go quiet on its way out (0.3 s, then 0.5 s of quiet, at most 3 s). It is the one
