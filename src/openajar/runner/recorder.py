@@ -32,6 +32,7 @@ recorder put before it.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -329,9 +330,11 @@ class _Draft(ListDrafting):
             return
         if action == "click" and self.click_in_list(ev):
             return
-        if action == "click" and _visit(ev, loc_data):
-            ev = {"action": "navigate", "url": ev["url"], "ok": True}  # a link that only took the page somewhere
-            action = "navigate"
+        if action in SEND_ACTIONS and _visit(ev, loc_data):
+            ev = {"action": "navigate", "url": ev["url"], "ok": True}  # it only took the page somewhere (a GET)
+            self._navigate(ev)
+            self._typed_into_url()
+            return
         if action == "navigate":
             self._navigate(ev)
             return
@@ -357,6 +360,26 @@ class _Draft(ListDrafting):
         self._act(ev, action, loc)
         if action in SEND_ACTIONS and _sent(ev):
             self.last_send = ev
+
+    def _typed_into_url(self) -> None:
+        """Text typed for a search that the visit's address now carries as its param: the typing is the address's
+        job now, so its steps go (and with them the flow's only input steps, for a search that only reads)."""
+        nav = self.steps[-1] if self.steps and self.steps[-1]["type"] == "navigate" else None
+        if nav is None:
+            return
+        carried = {name for name in self.props if "${" + name + "}" in nav["url"]}
+        if not carried:
+            return
+        keep = [st for st in self.steps[:-1] if not (st["type"] in ("type", "fill") and st.get("param") in carried)]
+        typed_at = {json.dumps(st.get("locator"), sort_keys=True) for st in self.steps[:-1]
+                    if st["type"] in ("type", "fill") and st.get("param") in carried}
+        keep = [st for st in keep if not (st["type"] == "wait_for" and json.dumps(st.get("locator"), sort_keys=True)
+                                         in typed_at)]
+        if len(keep) != len(self.steps) - 1:
+            self.notes.append(f"the typing of {', '.join(sorted(carried))} became part of the search's address")
+        self.steps[:] = [*keep, nav]
+        self.acted = any(st["type"] in ACTIONS or st["type"] in ("type", "fill", "click", "press", "select")
+                         for st in self.steps)
 
     def _reload(self, url: str) -> bool:
         """A navigate right after a click or key press that sent something, to the page it was on or landed on."""
@@ -433,9 +456,10 @@ class _Draft(ListDrafting):
 
 
 def _visit(ev: dict[str, Any], loc: Any) -> bool:
-    """A click on a link that sent nothing but the page's own navigation (a GET) to another address: on a replay a
-    visit to that address does the same, and only reads (runner.recordlists, docs/WORKFLOWS.md "Lists")."""
-    if not isinstance(loc, dict) or loc.get("role") != "link" or ev.get("wrote") is not False:
+    """A click (a link, a search form's button) or a key press that sent nothing but the page's own navigation, a GET,
+    to another address: on a replay a visit to that address does the same, and only reads (runner.recordlists,
+    docs/WORKFLOWS.md "Lists")."""
+    if ev.get("wrote") is not False or (ev.get("action") == "click" and not isinstance(loc, dict)):
         return False
     url, came = _address(ev.get("url")), _address(ev.get("from"))
     return bool(url) and url != came and urlsplit(url).scheme in ("http", "https")

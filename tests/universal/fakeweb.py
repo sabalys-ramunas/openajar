@@ -62,6 +62,7 @@ class _Tree(HTMLParser):
             else:
                 el.on_click = lambda s, e, d, target=target: target
         if role == "button" and self.stack and any(r == "search" for r, _ in self.stack):
+            el.attrs["data-get"] = "1"  # a form sent with GET: the dev tab's recording counts it as a visit
             el.on_click = lambda s, e, d: f"{BASE}/search?q={quote_plus(d.values.get('q', ''))}"
         parent.add(el)
         self.stack.append((tag, el))

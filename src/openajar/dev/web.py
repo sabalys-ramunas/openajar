@@ -536,7 +536,8 @@ class DevInteraction:
         driver.refs = page.refs if page.refs_root is driver.root else {}
         element = driver.refs.get(str(ref).strip().removeprefix("ref="))
         locator = driver.ref_locator(ref).model_dump(exclude_none=True, exclude_defaults=True)
-        return {"locator": locator, "wrote": getattr(element, "role", None) != "link"}
+        reads = getattr(element, "role", None) == "link" or bool(getattr(element, "attrs", {}).get("data-get"))
+        return {"locator": locator, "wrote": not reads}
 
     def page_driver(self, page: FakePage, lane_id: str) -> FakeDriver:
         """The FlowDriver over the tab, for reads (the fake driver a flow replays on)."""

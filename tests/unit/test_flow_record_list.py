@@ -180,3 +180,16 @@ def test_a_list_with_a_next_link_reads_its_pages_and_a_number_caps_it(tmp_path: 
     step = parse_definition(draft).steps[1]
     assert step.more is not None and step.more.next.name == "Next" and step.count == "count"
     assert draft["params"]["properties"]["count"]["default"] == 12
+
+
+def test_a_search_sent_with_get_is_a_visit_whose_address_carries_the_typed_word(tmp_path: Any) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    box = {"role": "searchbox", "name": "Search stories"}
+    events = [{"action": "navigate", "url": f"{NEWS}/", "ok": True},
+              {"action": "type", "text": "harbour", "locator": box, "ok": True, "state_after": {"value": "harbour"}},
+              {"action": "click", "url": f"{NEWS}/search?q=harbour", "from": f"{NEWS}/", "ok": True, "wrote": False,
+               "locator": {"role": "button", "name": "Search"}}]
+    draft, _notes, _ = rec.build_checked(events, lane=LANE, params={"q": "harbour"})
+    assert [s["type"] for s in draft["steps"]] == ["navigate", "navigate"]
+    assert draft["steps"][-1]["url"] == f"{NEWS}/search?q=${{q}}" and draft["effect"] == "read"
+    assert parse_definition(draft).effective_effect(owner_saved=False)[0] == Effect.READ
