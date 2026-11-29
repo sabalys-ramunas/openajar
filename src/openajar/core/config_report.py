@@ -56,6 +56,8 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
         "queue_timeout": "How long a call waits in a lane's queue (behind other calls or a claim) before busy.",
         "claim_max_seconds": "While others wait, a lane claim is not renewed past this many seconds.",
         "self_check": "Check a lane's exit IP against its proxy before every warm-up.",
+        "own_proxy_per_account": "Every account lane needs a proxy of its own: one with none, or on another "
+                                 "account's exit, does not start.",
         "control_idle_seconds": "A human's control of a lane returns to agents after this idle time.",
         "memory_floor_mb": "No lane warms below this much available memory.",
         "disk_floor_bytes": "No lane warms with less free disk than this under its profile.",

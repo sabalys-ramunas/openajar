@@ -48,7 +48,21 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
 - `environment_open(title, read_only=true)`: any chat of the agent reads a held machine's jobs and files
   (`terminal_jobs`, `terminal_job_read`, `file_read`, `environment()`) without taking it. Nothing else
   runs with that `on`, and its calls do not count as the holder's.
-
+- One flow for several accounts on one machine (docs/design/many-accounts.md). `flow_run` and the typed tool
+  of a pattern flow take `accounts` (a list of browsers, or a pattern like `*/linkedin`), `per_account` (each
+  company's own params) and `parallel`; a connector tool takes `accounts` as surfaces; the schedules API and
+  `openajar flows schedules add --accounts` make one schedule per account. A fan-out is one id (`fan_...`)
+  for run_status and run_cancel, with a run per account: its own approval, pace, holds and signals, so a
+  captcha on one account stops that account only. At most 10 accounts.
+- The same post from several accounts of one site is refused (`same_content`): in one fan-out, or when
+  another account posted it there within a day, whoever queues it. Text is compared folded and
+  near-identical, media by its bytes and, for images, a difference hash. Reads, drafts and downloads fan
+  out freely.
+- `own_proxy_per_account` in node.toml: an account lane with no proxy of its own, or on another account's
+  exit, does not start. Every warm-up now also compares the new browser's timezone and language with its
+  pin and records a `switched_in` event (proxy, exit IP, timezone, language, pin, seconds).
+- deploy/templates/hetzner/sleep.sh and wake.sh: a node sleeps whole (a clean shutdown, a disk snapshot,
+  the delete) and wakes from its newest snapshot with every account as it was.
 - A flow run whose step no longer finds its element (a renamed button, a cookie popup over the page) can
   stop at that step and wait for a fix instead of failing. It takes status `waiting_rescue` and carries a
   small brief under `rescue`: the one step, why it failed, the dialog in the way and a few elements that
@@ -181,6 +195,9 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
   "passwords") answers which toolset to ask for, and the workflows listing points to `flow_run`.
 - `browsers_list` gives each account browser's `for` (its sites and account, in one line) and the `page` a warm
   one is on. A browser call with no `on` and no environment names the account browsers to pass, with their sites.
+- A proxied account lane launches with DNS prefetch, the predictor, link prefetch and HTTP/3 off, and
+  with the quiet prefs environments' browsers already had (no failover to direct, no connectivity checks,
+  no DoH, no telemetry or Safe Browsing polls), so nothing it sends leaves another way than its proxy.
 
 ### Fixed
 

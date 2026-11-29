@@ -811,6 +811,11 @@ meaning = "A repository is in the middle of a merge, a rebase, a cherry-pick or 
 agent = "Finish it or abort it first (git merge --abort, git rebase --abort, git cherry-pick --abort, git revert --abort, in the repository the message names), then call environment_rollback again."
 fix = "Nothing to fix on the node: the agent finishes or aborts what git is in the middle of."
 
+[same_content]
+meaning = "A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated."
+agent = "Do not post it again from another account or another way. Give each account its own words and its own pictures (per_account), or post from one account only."
+fix = "Write each account's post in its own words, with its own pictures, then run it again."
+
 [sandbox_error]
 meaning = "A terminal's or service's sandbox could not be set up or failed."
 agent = "Tell the user the terminal's sandbox failed."

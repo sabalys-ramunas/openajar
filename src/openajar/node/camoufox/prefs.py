@@ -49,6 +49,38 @@ function FindProxyForURL(url, host) {
 # what a site sees on a normal page does not change.
 WEBRTC_PROXY_PREFS: dict[str, Any] = {"media.peerconnection.ice.proxy_only": True}
 
+# A proxied browser makes no request of its own, beside the pages': each of these would either leave without
+# the proxy or show the exit as a browser whose background traffic no person's browsing makes. Camoufox's build
+# sets most of them as its defaults (camoufox.cfg); as prefs of the launch they hold whatever a build ships.
+# Not in its defaults, and Firefox's own are the risky way: failover_direct (true) and the DoH mode.
+PROXIED_QUIET_PREFS: dict[str, Any] = {
+    # a proxy that fails is never skipped for a direct connection from the machine's datacenter address
+    "network.proxy.failover_direct": False,
+    # the connectivity and captive portal checks (detectportal.firefox.com on a timer): a failed one marks
+    # the browser offline or behind a portal, and they run whatever the page does
+    "network.connectivity-service.enabled": False, "network.captive-portal-service.enabled": False,
+    # DNS over HTTPS off by choice (5): names are the proxy's to look up, never a resolver of the browser's
+    "network.trr.mode": 5,
+    # telemetry, health reports, studies (Normandy) and the region lookup: uploads and polls to Mozilla
+    "toolkit.telemetry.enabled": False, "datareporting.healthreport.uploadEnabled": False,
+    "datareporting.policy.dataSubmissionEnabled": False, "app.normandy.enabled": False,
+    "app.shield.optoutstudies.enabled": False, "browser.region.update.enabled": False,
+    "browser.region.network.url": "",
+    # Safe Browsing: its lists are polled from Google every half hour while it is on
+    "browser.safebrowsing.malware.enabled": False, "browser.safebrowsing.phishing.enabled": False,
+}
+
+# An account lane behind its own proxy (docs/design/many-accounts.md): nothing it sends may leave another
+# way, not even before its first page. Names go to the proxy (an HTTP proxy resolves them), so DNS prefetch,
+# the predictor's early connections and link prefetch are off, HTTP/3 (UDP, which an HTTP proxy cannot carry)
+# is off, and the quiet prefs above keep the browser's own background traffic from leaving at all.
+OWN_EXIT_PREFS: dict[str, Any] = {
+    "network.http.http3.enable": False, "network.dns.disablePrefetch": True,
+    "network.dns.disablePrefetchFromHTTPS": True, "network.predictor.enabled": False,
+    "network.prefetch-next": False, **PROXIED_QUIET_PREFS,
+}
+
+
 CACHE_PREFS: dict[str, Any] = {
     "browser.cache.disk.smart_size.enabled": False,
     "browser.cache.disk.capacity": 262144,  # KB

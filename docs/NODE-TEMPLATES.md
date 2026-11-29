@@ -156,6 +156,23 @@ Its exit code is the doctor's. A failed install step stops the bootstrap where i
 Run the first-boot script again after you change `/etc/agentos/bootstrap.env`:
 `sudo /usr/local/sbin/agentos-first-boot`.
 
+## Sleep and wake (a Hetzner node)
+
+A node that holds a business's accounts is one long-lived machine: it is not made again for each task.
+When nobody needs it for a while, put it to sleep instead of paying for it every hour:
+
+```
+deploy/templates/hetzner/sleep.sh --name hetzner-1
+deploy/templates/hetzner/wake.sh --name hetzner-1 --type TYPE --location LOCATION --ssh-key KEY_NAME
+```
+
+`sleep.sh` shuts the server down cleanly (agentosd closes every browser and writes its profile out),
+snapshots the whole disk with the label `openajar-node=NAME`, and deletes the server only once the
+snapshot is available. `wake.sh` makes a new server from the newest such snapshot, with no user data
+(the first boot already ran). Every account comes back with its own profile, pinned device and proxy
+exit; the server's own address changes, which no account notices, since each leaves through its own
+proxy. Runs that were queued wait until it is back. docs/design/many-accounts.md has the measurements.
+
 ## Not in the templates
 
 - A firewall. Only SSH should be reachable from outside. Turn on `ufw` (allow OpenSSH first) or

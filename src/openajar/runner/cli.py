@@ -359,16 +359,33 @@ def schedules_add(flow: str, cron: str = typer.Option(None, help="cron expressio
                   webhook: bool = typer.Option(False, help="a webhook trigger instead of cron"),
                   accept_params: bool = typer.Option(False, help="webhook body may carry params"),
                   param: ParamOpt = None, params_file: ParamsFileOpt = None, on: str = typer.Option(None),
-                  deadman: int = typer.Option(None, help="alert if no successful run for N minutes")) -> None:
-    """Add a cron schedule or a webhook trigger for a flow."""
+                  deadman: int = typer.Option(None, help="alert if no successful run for N minutes"),
+                  accounts: str = typer.Option(None, help="several browsers, comma separated, or a pattern like "
+                                               "'*/linkedin': one schedule each"),
+                  per_account_file: Annotated[Path | None, typer.Option(
+                      help="a JSON file of each account's own params: {\"biz-b/linkedin\": {...}}")] = None) -> None:
+    """Add a cron schedule or a webhook trigger for a flow (with --accounts, one per account)."""
     svc = _service()
+    kw = {"cron": cron, "timezone": tz, "missed": missed, "jitter_s": jitter,
+          "webhook": {"accept_params": accept_params} if webhook else None, "deadman_minutes": deadman,
+          "principal": OWNER}
     try:
-        s, extras = svc.scheduler.add(
-            flow=flow, params=_params(param, params_file), on=on, cron=cron, timezone=tz, missed=missed,
-            jitter_s=jitter, webhook={"accept_params": accept_params} if webhook else None,
-            deadman_minutes=deadman, principal=OWNER)
+        if accounts:
+            from openajar.runner.schedule_accounts import add_for_accounts
+
+            names = accounts if any(c in accounts for c in "*?[") else [a.strip() for a in accounts.split(",")]
+            per = json.loads(per_account_file.read_text()) if per_account_file else None
+            made = add_for_accounts(svc.scheduler, flow=flow, accounts=names, params=_params(param, params_file),
+                                    per_account=per, on=on, **kw)
+        else:
+            made = [svc.scheduler.add(flow=flow, params=_params(param, params_file), on=on, **kw)]
     except OpenajarError as e:
         _fail(e)
+    for s, extras in made:
+        _echo_schedule(svc, s, extras)
+
+
+def _echo_schedule(svc: Any, s: Any, extras: dict[str, Any]) -> None:
     typer.echo(_schedule_line(svc.scheduler.describe(s)))
     if extras:
         typer.echo(f"  url path: {extras['url_path']}")

@@ -101,7 +101,14 @@ class LaunchMixin:
         self._ensure_running()
         self._check_format(spec.id)
         proxy = self._proxy_for(spec)
+        problem = self.own_exit_problem(spec, proxy.label if proxy else None)
+        if problem:  # never another account's exit, never the machine's own: held, nothing launched
+            log.warning("%s: not started: %s", spec.id, problem)
+            self._event(spec.id, "switch_refused", {"reason": problem})
+            lane.state, lane.quarantine_reason = LaneState.QUARANTINED, problem
+            return
         self._check_disk(spec.id)
+        started = self.clock()
         await self._reserve(spec.id, lane)  # -> WARMING, or LaneBusy / ResourcesLow
         epoch = lane.epoch
 
@@ -141,6 +148,9 @@ class LaunchMixin:
                 verdict = await self._self_check(spec.id, lane, proxy)
                 if stale():
                     return
+                if verdict is None:  # the exit is its own: now the timezone and language its pin says
+                    why = await self.verify_identity(spec, lane, proxy, started)
+                    verdict = (why, None) if why else None
                 if verdict:
                     reason, record = verdict
                     log.warning("%s: quarantined: %s", spec.id, reason)

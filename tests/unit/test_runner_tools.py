@@ -56,7 +56,8 @@ async def test_tool_specs_include_typed_flow_tools(tmp_path):
 
     read = spec(specs, "flow_any_social_read")
     rsig = inspect.signature(read.handler)
-    assert read.lane_arg == "on" and rsig.parameters["on"].default is inspect.Parameter.empty
+    # on or accounts: one browser, or several at once (openajar.runner.fanout)
+    assert read.lane_arg == "on" and rsig.parameters["on"].default is None and "accounts" in rsig.parameters
     assert rsig.parameters["mode"].default == "quick"
     assert TypeAdapter(rsig.parameters["mode"].annotation).json_schema()["enum"] == ["quick", "full"]
     assert spec(specs, "flow_run").hidden_without == "runner"

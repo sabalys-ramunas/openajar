@@ -257,7 +257,9 @@ async def test_a_broken_operation_tells_the_owner_once_and_holds_its_schedules(t
     h.clock.advance(600)
     assert (await h.scheduler.tick())["fired"] == 0
     assert h.scheduler.get(s.id).state["held"]["reason"] == "connector_broken"
-    last = h.runner.list(flow_id=FID, limit=1)[0]
+    # a queued run of the same surface: one of another surface, cancelled once it started, may have posted the same
+    # photo, so same_content would refuse the schedule's post below (runner/same_content.py)
+    last = next(r for r in h.runner.list(flow_id=FID, limit=10) if (r.surface or r.lane) == LANE)
     queued = last.model_copy(update={"id": "run_queued", "status": RunStatus.QUEUED, "started_at": None,
                                      "finished_at": None, "attempts": 0, "error": None, "proof": None})
     h.store.insert_run(queued)

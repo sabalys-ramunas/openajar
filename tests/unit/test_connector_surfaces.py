@@ -197,8 +197,10 @@ def test_one_tool_per_operation_named_site_op(tmp_path):
     from openajar.mcp.registry import tool_params
 
     params = {p.name: p for p in tool_params(post)}
-    assert set(params) == {"on", "caption", "image", "wait_seconds", "idempotency_key", "not_before"}
-    assert params["on"].required and params["caption"].required and not params["wait_seconds"].required
+    # on, or accounts for several surfaces at once (openajar.runner.fanout)
+    assert set(params) == {"on", "caption", "image", "wait_seconds", "idempotency_key", "not_before", "accounts",
+                           "per_account", "parallel"}
+    assert not params["on"].required and params["caption"].required and not params["wait_seconds"].required
     assert "social.post_photo 1.0.0, effect commit" in post.description
     assert "Runs with no model" in post.description and "\u2014" not in post.description
 

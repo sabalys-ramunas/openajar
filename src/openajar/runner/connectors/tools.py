@@ -42,6 +42,7 @@ from openajar.runner.flowdoc import FlowVersion
 from openajar.runner.names import CONNECTOR_PREFIX
 from openajar.runner.tools import (
     DEFAULT_WAIT_S,
+    FANOUT_ARGS,
     MAX_WAIT_S,
     STILL_GOING,
     _py_type,
@@ -120,6 +121,10 @@ async def run_operation(ctx: ToolContext, flow_id: str, on: str, params: dict[st
             await ctx.authorize(Effect.READ, lane_id=existing.target)
             return {**runner.describe(existing), "duplicate": True}
     target = runner.connector_target(fv, on, params)
+    if not idempotency_key:
+        from openajar.runner.same_content import check_posts, content_of
+
+        check_posts(runner, fv, [content_of(ctx.runtime, fv, on, target.lane, target.caller_params)])
     if idempotency_key:
         return await _start_operation(ctx, runner, fv, on, target, start, wait_seconds, idempotency_key)
     # no key: an identical call while the first run is still open gets that run (QA-2 #11)
@@ -171,6 +176,29 @@ async def _start_operation(ctx: ToolContext, runner: Any, fv: FlowVersion, on: s
     return out
 
 
+SURFACES_HELP = {"accounts": "several surfaces to act as, one run each, instead of on",
+                 "per_account": "params of one surface over the shared ones: {'biz-b/instagram': {...}}"}
+
+
+async def run_surfaces(ctx: ToolContext, flow_id: str, params: dict[str, Any] | None, wait_seconds: float,
+                       idempotency_key: str | None, not_before: str | None, *, accounts: Any,
+                       per_account: dict | None, parallel: int | None) -> dict[str, Any]:
+    """One operation for several surfaces (openajar.runner.fanout): a run per surface, each acting as
+    its own account through its own binding, health, pace and approval."""
+    from openajar.runner import fanout
+
+    runner = _runner(ctx)
+    fv = runner.flows.get(flow_id)
+    names = fanout.expand(ctx, fv, accounts, surfaces=True)
+    allowed = _allowed(ctx)
+    for surface in names:
+        if not allowed(surface):
+            raise PolicyDenied(f"this grant does not cover surface {surface}")
+    accs = fanout.accounts_of(ctx, runner, fv, names, params, per_account, surfaces=True)
+    return await fanout.start(ctx, fv, accs, wait_seconds=wait_seconds, parallel=parallel, key=idempotency_key,
+                              start_at=parse_not_before(not_before, runner.clock.now()))
+
+
 def make_operation_handler(fv: FlowVersion, name: str):
     """A handler whose keyword-only signature is the operation's input plus `on` (like
     runner.tools.make_flow_handler, without the binding params)."""
@@ -178,7 +206,8 @@ def make_operation_handler(fv: FlowVersion, name: str):
     props = {k: v for k, v in d.params.get("properties", {}).items() if k not in BINDING_PARAMS}
     required = set(d.params.get("required", [])) - set(BINDING_PARAMS)
     sig = [inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD),
-           inspect.Parameter("on", inspect.Parameter.KEYWORD_ONLY, annotation=Annotated[str, Field(description=ON_HELP)])]
+           inspect.Parameter("on", inspect.Parameter.KEYWORD_ONLY, default=None,
+                             annotation=Annotated[str | None, Field(description=ON_HELP)])]
     for pname, prop in props.items():
         prop = prop if isinstance(prop, dict) else {}
         py = _py_type(prop)
@@ -195,14 +224,26 @@ def make_operation_handler(fv: FlowVersion, name: str):
     sig += [inspect.Parameter("wait_seconds", inspect.Parameter.KEYWORD_ONLY, default=DEFAULT_WAIT_S, annotation=float),
             inspect.Parameter("idempotency_key", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=str | None),
             inspect.Parameter("not_before", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=str | None)]
+    sig += [inspect.Parameter(n, inspect.Parameter.KEYWORD_ONLY, default=None,
+                              annotation=Annotated[t, Field(description=SURFACES_HELP.get(n, desc))])
+            for n, t, desc in FANOUT_ARGS]
     flow_id = d.id
 
     async def handler(ctx: ToolContext, **kwargs: Any) -> dict:
-        on = kwargs.pop("on")
+        on = kwargs.pop("on", None)
         wait = kwargs.pop("wait_seconds", DEFAULT_WAIT_S)
         key = kwargs.pop("idempotency_key", None)
         when = kwargs.pop("not_before", None)
+        fan = {n: kwargs.pop(n, None) for n, _, _ in FANOUT_ARGS}
         params = {k: v for k, v in kwargs.items() if v is not None}
+        if fan["accounts"] is not None:
+            if on is not None:
+                raise InvalidRequest("pass either on (one surface) or accounts (several), not both")
+            return await run_surfaces(ctx, flow_id, params, wait, key, when, **fan)
+        if fan["per_account"] is not None or fan["parallel"] is not None:
+            raise InvalidRequest("per_account and parallel go with accounts (the surfaces to act as)")
+        if not on:
+            raise InvalidRequest("pass on (the surface to act as) or accounts (several surfaces)")
         return await run_operation(ctx, flow_id, on, params, wait, key, when)
 
     handler.__name__ = handler.__qualname__ = name

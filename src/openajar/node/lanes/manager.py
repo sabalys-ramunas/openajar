@@ -40,6 +40,7 @@ from openajar.node.lanes.base import (
 from openajar.node.lanes.control import ControlMixin, _is_hold, default_hold_policy
 from openajar.node.lanes.frames import FramesMixin
 from openajar.node.lanes.launch import LaunchMixin
+from openajar.node.lanes.own_exit import OwnExitMixin
 from openajar.node.lanes.quarantine import SELF_CHECK_URL, QuarantineMixin, direct_exit_ip_probe
 from openajar.node.lanes.resources import (
     DEFAULT_DISK_FLOOR_BYTES,
@@ -59,7 +60,7 @@ _DEFAULT: Any = object()
 
 
 class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, ResourcesMixin, SpecsMixin,
-                      DevicesMixin, FramesMixin):
+                      DevicesMixin, FramesMixin, OwnExitMixin):
     # probe_exit_ip() judges the exit itself (IP-literal proxies, pinned gateway exits, never the
     # node's IP) and quarantines on a mismatch, so health checks take its verdict.
     judges_exit_ip = True
