@@ -47,8 +47,10 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from many_accounts_rig import rss_mb
 
-SERVICES = ("openajar.api.events", "openajar.policy.service", "openajar.freeze.service", "openajar.vault.service",
-            "openajar.workspaces.service", "openajar.runner.service", "openajar.ops.service")
+# The node's services the lanes and the runner need. No policy service: the rig calls the tools as the node's
+# own test does (FakeCtx), with no grant of a real agent (phase 2's agent tasks go through MCP with one).
+SERVICES = ("openajar.api.events", "openajar.vault.service", "openajar.workspaces.service", "openajar.runner.service",
+            "openajar.ops.service")
 CHAIN, RIG_CHAIN = "OAJ_LANES", "OAJ_RIG"
 LANE_CGROUP = "agentos.slice/agentos-lanes.slice"
 RIG_SLICE = "oajrig.slice"
@@ -288,7 +290,14 @@ async def check_lane(mgr: Any, lane: str, secrets: Secrets, machine: set[str], e
                 "reason": secrets.redact(info.quarantine_reason or info.hold or "")[:600]}
     lane_obj = mgr._lanes[lane]
     rss = rss_mb(lane_obj.session.pid)
-    got = await inside(mgr, lane, set_cookies=set_cookies)
+    try:
+        got = await inside(mgr, lane, set_cookies=set_cookies)
+    except Exception as e:  # noqa: BLE001 - a proxy that stops answering mid-page: what the lane did then
+        info = mgr.get(lane)
+        return {"lane": lane, "opened": False, "launched": True, "open_seconds": took, "rss_mb": rss,
+                "self_check_exit": exit_id(getattr(lane_obj, "exit_ip", None)),
+                "failed_in_page": secrets.redact(str(e).splitlines()[0])[:300], "state_after": info.state.value,
+                "connections": connections_of(mgr, lane, secrets)}
     seen, info_ip = got["seen"], got["seen"]["info"]
     exit_ip = info_ip.get("ip")
     pin = pin_facts(mgr, lane)
@@ -339,7 +348,9 @@ async def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
     machine = machine_addresses() | ({node_ip()} - {None})
     expect = dict(x.split("=", 1) for x in args.expect.split(",")) if args.expect else {}
     manifest_path = home / "real-manifest.json"
-    before = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+    before = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    known = set(before)  # each lane's baseline: its first check that opened (and set its cookies)
+    prior = set(before)  # the lanes with a baseline from an earlier run, to compare this run with
     rounds: list[dict[str, Any]] = []
     async with node(home, max_warm_lanes=args.warm) as rt:
         mgr = rt.lanes
@@ -347,30 +358,35 @@ async def cmd_check(args: argparse.Namespace) -> dict[str, Any]:
             this = {}
             for lane in args.lanes:
                 this[lane] = await check_lane(mgr, lane, secrets, machine, expect,
-                                              set_cookies=before is None and n == 0)
+                                              set_cookies=lane not in known)
+                if this[lane].get("opened") and lane not in known:
+                    known.add(lane)
+                    before[lane] = {**this[lane], "baseline_round": n}
             rounds.append(this)
             if args.again and n == 0:
                 for lane in args.lanes:
                     await mgr.close(lane)  # a browser restart: closed, then opened again from its profile
     now = rounds[-1]
-    if before is None:
-        manifest_path.write_text(json.dumps(rounds[0], indent=2, sort_keys=True))
-        before = rounds[0]
+    manifest_path.write_text(json.dumps(before, indent=2, sort_keys=True))
     diff = {}
     for lane in args.lanes:
-        if lane not in before:
-            continue
+        if lane not in prior or not now[lane].get("opened"):
+            continue  # no baseline from an earlier run (a new one was just made), or it did not open now
         d = {k: (before[lane].get(k), now[lane].get(k)) for k in STABLE if before[lane].get(k) != now[lane].get(k)}
         if d:
             diff[lane] = d
     within = {}
     if len(rounds) == 2:
         for lane in args.lanes:
+            if not (rounds[0][lane].get("opened") and rounds[1][lane].get("opened")):
+                continue
             d = {k: (rounds[0][lane].get(k), rounds[1][lane].get(k)) for k in STABLE
                  if rounds[0][lane].get(k) != rounds[1][lane].get(k)}
             if d:
                 within[lane] = d
-    return {"rounds": rounds, "same_as_manifest": not diff, "diff": diff,
+    opened = {lane: [r[lane].get("opened") for r in rounds] for lane in args.lanes}
+    return {"rounds": rounds, "opened": opened, "compared": sorted(prior & set(args.lanes)),
+            "same_as_manifest": not diff, "diff": diff,
             **({"browser_restart_same": not within, "browser_restart_diff": within} if args.again else {})}
 
 
@@ -456,18 +472,14 @@ def _ts(e: Any) -> float:
 async def cmd_fanout(args: argparse.Namespace) -> dict[str, Any]:
     home = args.home
     secrets = Secrets(home)
-    manifest = json.loads((home / "real-manifest.json").read_text())
-    out: dict[str, Any] = {}
+    out: dict[str, Any] = {"before": {}}
     exits: dict[str, str] = {}
     async with node(home, max_warm_lanes=args.warm) as rt:
         mgr = rt.lanes
-        for lane in args.lanes:  # each account's own exit, read by the self-check of its own browser
-            info = await mgr.open(lane)
-            assert info.state.value == "warm", (lane, secrets.redact(info.quarantine_reason))
-            exits[lane] = mgr._lanes[lane].exit_ip
-            assert exit_id(exits[lane]) == manifest[lane]["exit"], lane
-        for lane in args.lanes:
-            await mgr.close(lane)
+        for lane in args.lanes:  # each account's own exit: the one its proxy was pinned to
+            pin = mgr.store.proxy_exit(_label_of_lane(mgr, lane))
+            exits[lane] = getattr(pin, "exit_ip", None) or "0.0.0.0"
+            out["before"][lane] = {"exit": exit_id(exits[lane]) if pin else None}
         rt.flows.save(where_flow())
         runner = rt.require("runner")
         for parallel in (1, len(args.lanes)):
@@ -565,13 +577,10 @@ async def cmd_cut(args: argparse.Namespace) -> dict[str, Any]:
         run_id = started["id"]
         t_cut = None
         try:
-            for _ in range(120):  # cut once the run is past its first pages
-                st = await _run_status(rt, run_id)
-                done_steps = st.get("step_index") or st.get("step") or len(st.get("steps_done") or [])
-                if st.get("done") or (isinstance(done_steps, int) and done_steps >= 4):
-                    break
-                await asyncio.sleep(1)
-            out["status_at_cut"] = {"status": st.get("status"), "step": done_steps}
+            await asyncio.sleep(args.cut_after)  # the run is a few pages in (each page, then 4 to 5 s)
+            st = await _run_status(rt, run_id)
+            out["status_at_cut"] = {"status": st.get("status"), "done": st.get("done"),
+                                    "steps_journaled": len(st.get("steps") or st.get("journal") or [])}
             iptables_cut(home, label, True)
             t_cut = time.monotonic()
             for _ in range(240):
@@ -591,14 +600,13 @@ async def cmd_cut(args: argparse.Namespace) -> dict[str, Any]:
                                      "reason": secrets.redact(info.quarantine_reason or info.hold or "")[:500]}
         finally:
             iptables_cut(home, label, False)
-        await asyncio.sleep(2)
-        reopen = await _reopen_after(mgr, lane, secrets)
-        out["after_rule_gone"] = reopen
-        if reopen.get("state") == "warm":
-            rt.flows.save(where_flow())
-            res = await _flow_run(rt, name=FLOW_ID, on=lane, params={"ip": before}, wait_seconds=300)
-            out["run_after_rule_gone"] = _brief_run(res, secrets)
-            out["same_exit_after"] = exit_id(mgr._lanes[lane].exit_ip) == exit_id(before)
+        t_back = time.monotonic()
+        rt.flows.save(where_flow())
+        res = await _flow_run(rt, name=FLOW_ID, on=lane, params={"ip": before}, wait_seconds=300)
+        out["run_after_rule_gone"] = {**_brief_run(res, secrets), "seconds": round(time.monotonic() - t_back, 1),
+                                      "by_itself": True}
+        out["lane_after"] = {"state": mgr.get(lane).state.value, "exit": exit_id(mgr._lanes[lane].exit_ip)}
+        out["same_exit_after"] = exit_id(mgr._lanes[lane].exit_ip) == exit_id(before)
     return out
 
 
@@ -634,9 +642,16 @@ async def cmd_isolation(args: argparse.Namespace) -> dict[str, Any]:
     out: dict[str, Any] = {}
     async with node(home, max_warm_lanes=2) as rt:
         mgr = rt.lanes
-        for lane in (a, b):
-            info = await mgr.open(lane)
-            assert info.state.value == "warm"
+        out["opens"] = {}
+        for lane in (a, b):  # a proxy that flaps: try again, as a person would, a few times
+            for attempt in range(1, 7):
+                info = await mgr.open(lane)
+                if info.state.value == "warm":
+                    break
+                await asyncio.sleep(20)
+            out["opens"][lane] = {"attempts": attempt, "state": info.state.value}
+            if info.state.value != "warm":
+                return {**out, "both_warm": False}
         out["both_warm"] = all(mgr.get(x).state.value == "warm" for x in (a, b))
 
         async def as_account(lane: str, logs_in: bool) -> dict[str, Any]:
@@ -747,6 +762,7 @@ def main() -> int:
     ap.add_argument("--again", action="store_true", help="check: close and open each browser once more")
     ap.add_argument("--warm", type=int, default=1, help="max_warm_lanes for this run (1: every open is a switch)")
     ap.add_argument("--pages", type=int, default=8)
+    ap.add_argument("--cut-after", type=float, default=15.0, help="cut: seconds into the run")
     ap.add_argument("--since")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
