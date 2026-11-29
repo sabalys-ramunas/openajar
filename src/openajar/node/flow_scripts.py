@@ -281,10 +281,10 @@ REACH_JS = """
     if (s.visibility === "hidden" || s.display === "none") return "unseen";
     alpha *= Number(s.opacity);
     // clipped to nothing: clip: rect(0 0 0 0) or a clip-path that leaves no area
-    const clip = (s.clip || "").replace(/\s+/g, "");
-    if (/^rect\(0(px)?,?0(px)?,?0(px)?,?0(px)?\)$/.test(clip)) return "unseen";
+    const clip = (s.clip || "").replace(/\\s+/g, "");
+    if (/^rect\\(0(px)?,?0(px)?,?0(px)?,?0(px)?\\)$/.test(clip)) return "unseen";
     const path = s.clipPath || "";
-    if (/inset\(\s*(50%|100%)/.test(path) || /circle\(\s*0/.test(path) || /polygon\(\s*0(px)?\s+0(px)?\s*\)/.test(path))
+    if (/inset\\(\\s*(50%|100%)/.test(path) || /circle\\(\\s*0/.test(path) || /polygon\\(\\s*0(px)?\\s+0(px)?\\s*\\)/.test(path))
       return "unseen";
   }
   if (alpha < 0.1) return "unseen";
