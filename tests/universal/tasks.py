@@ -22,12 +22,13 @@ record is there with every field it names right. Downloads are judged by the sit
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 NODES = ("fixture", "public")
 KINDS = ("make", "drift")
-LANE = "bench/daybreak"
+WORKSPACE = "bench"
+LANE = f"{WORKSPACE}/daybreak"  # a drift row runs its make row's flow, wherever that was saved
 SITE = "{site}"  # filled with the fixture's address by the harness
 
 
@@ -99,6 +100,10 @@ MAKE = [
                   truth={"what": "search", "q": "harbour"}, params={"q": "harbour"},
                   checks=({"kind": "records", "fields": ["title", "date"]},), next_day=True),
 ]
+
+# A clean browser per fixture task, as each rehearsal pass had: on one shared browser a later session finds an earlier
+# session's flow in flows_list and edits it instead of making its own.
+MAKE = [replace(t, lanes=(f"{WORKSPACE}/{t.id[:3]}",)) for t in MAKE]
 
 DRIFT = [
     UniversalTask(f"d{n:02d}_{variant}", "drift", f"{what}, after the site changed: {variant}", kind="drift",

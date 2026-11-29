@@ -77,3 +77,40 @@ def test_judging_reads_the_data_and_forgives_only_format():
     assert not T.compare(want, [{**got[0], "date": "27 Nov 2026"}])["passed"]
     assert not T.compare(want, [])["passed"]
     assert T.records_of({"data": {"stories": {"items": got}}}) == got
+
+
+def test_every_fixture_task_has_its_own_clean_browser_on_the_node():
+    from universal import node_main
+
+    fixture = [t for t in T.MAKE if t.node == "fixture"]
+    assert len({t.lanes[0] for t in fixture}) == len(fixture)
+    assert {t.lanes[0] for t in fixture} <= set(node_main.lanes())
+    assert all(node_main.lanes()[t.lanes[0]] == ["127.0.0.1"] for t in fixture)
+
+
+def test_a_run_that_waits_for_the_owner_is_judged_by_what_it_returns_once_approved(monkeypatch):
+    import asyncio
+
+    from universal import run as R
+
+    states = iter([{"id": "r1", "status": "waiting_approval"}, {"id": "r1", "status": "running"},
+                   {"id": "r1", "status": "succeeded_verified", "output": {"data": {"stories": {"items": [{"t": 1}]}}}}])
+
+    class Node:
+        calls: list[str] = []
+
+        async def call(self, tool, **args):
+            self.calls.append(tool)
+            if tool == "flow_get":
+                return {"definition": {}}
+            if tool == "flow_run":
+                return {"id": "r1", "status": "waiting_approval"}
+            return next(states)
+
+    async def no_wait(_s):
+        return None
+
+    monkeypatch.setattr(R.asyncio, "sleep", no_wait)
+    ran = asyncio.run(R.run_flow(Node(), "f", None))
+    assert ran["status"] == "succeeded_verified" and ran["owner_asked"] == 1
+    assert T.records_of(ran["output"]) == [{"t": 1}] and "run_cancel" not in Node.calls

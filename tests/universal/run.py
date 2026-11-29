@@ -38,12 +38,17 @@ REPO = Path(__file__).resolve().parents[2]
 HOME = REPO / ".node-home" / "universal"
 INFO = Path(os.environ.get("BENCH_INFO", HOME / "info.json"))
 RESULTS = Path(os.environ.get("BENCH_RESULTS", HOME / "results.jsonl"))
-SKILL = REPO / "src" / "openajar" / "client" / "skills" / "openajar-lanes" / "SKILL.md"
+# The lanes skill the agent reads: BENCH_SKILL names the code under test's own (`--way baseline`: the skill agents had
+# then, `git show <baseline>:src/openajar/client/skills/openajar-lanes/SKILL.md`).
+SKILL = Path(os.environ.get("BENCH_SKILL") or REPO / "src" / "openajar" / "client" / "skills" / "openajar-lanes" / "SKILL.md")
 MODEL = "claude-haiku-5-5"
 ESTIMATE_USD = 0.12  # a make session's estimate, before it runs (Haiku; the intent study's agent took $0.007-0.02)
 FOOTER = ('\n\nWhen you are done, end with one line of JSON: {"status": "done" or "blocked", "flow": "<the flow id you '
           'saved>", "summary": "<one sentence>"}.')
 RUN_WAIT_S = 120.0
+# A run still going: one that waits for the owner goes on once node_main's owner approves (every 2 s, as a person
+# would), so it is judged by what it returns then, not as an empty run.
+UNFINISHED = ("queued", "running", "waiting_approval", "waiting_rescue")
 
 
 def load_info() -> dict[str, Any]:
@@ -123,9 +128,9 @@ async def node_session():
 def lane_of(task: T.UniversalTask) -> str:
     """The task's browser; a rehearsal on the dev node names its own (BENCH_LANE) for the fixture's tasks."""
     lane = os.environ.get("BENCH_LANE")
-    if task.node != "fixture" or not lane:
-        return task.lanes[0]
     source = BY_ID_DRIFT.get(task.id, task)
+    if task.node != "fixture" or not lane:
+        return source.lanes[0]
     return f"{lane}/{source.id[:3]}" if "/" not in lane else lane
 
 
@@ -228,14 +233,18 @@ async def run_flow(node: Node, flow: str, version: str | None, *, rescue: str | 
     t0 = time.monotonic()
     out = await node.call("flow_run", **args)
     deadline = time.monotonic() + RUN_WAIT_S
-    while out.get("status") in ("queued", "running", "waiting_rescue") and time.monotonic() < deadline:
+    asked, was = 0, None  # the times the run waited for the owner (node_main's owner approves each, as a person would)
+    while out.get("status") in UNFINISHED and time.monotonic() < deadline:
         if out.get("status") == "waiting_rescue":  # nobody rescues in the harness: the run would wait its 15 minutes
             await node.call("run_cancel", id=out["id"])
+        asked += out.get("status") == "waiting_approval" != was
+        was = out.get("status")
         await asyncio.sleep(2)
         out = await node.call("run_status", id=out["id"], steps=False)
     return {"run": out.get("id"), "status": out.get("status"), "error": (out.get("error") or {}).get("code"),
             "message": str((out.get("error") or {}).get("message") or "")[:300], "output": out.get("output"),
-            "seconds": round(time.monotonic() - t0, 1), "rescue": out.get("rescue"), "params": params}
+            "seconds": round(time.monotonic() - t0, 1), "rescue": out.get("rescue"), "params": params,
+            "owner_asked": asked}
 
 
 async def judge(node: Node, task: T.UniversalTask, ran: dict[str, Any], since: int) -> dict[str, Any]:
@@ -335,7 +344,7 @@ async def make(args: argparse.Namespace) -> None:
                     since = len(await node.events())
                     ran = await run_flow(node, flow, row["version"])
                     row["next_day"] = {**await judge(node, task, ran, since), "status": ran["status"],
-                                       "error": ran["error"]}
+                                       "error": ran["error"], "owner_asked": ran["owner_asked"]}
             record(row)
             print(json.dumps({k: row.get(k) for k in ("way", "task", "calls", "tokens_read", "usd", "flow")},
                              default=str), "data:", (row.get("data") or {}).get("passed"),
@@ -358,7 +367,8 @@ async def drift(args: argparse.Namespace) -> None:
                 since = len(await node.events())
                 ran = await run_flow(node, base["flow"], base["version"], rescue=rescue)
                 row[label] = {**await judge(node, source, ran, since), "status": ran["status"], "error": ran["error"],
-                              "message": ran["message"], "seconds": ran["seconds"], "rescue": ran.get("rescue")}
+                              "message": ran["message"], "seconds": ran["seconds"], "rescue": ran.get("rescue"),
+                              "owner_asked": ran["owner_asked"]}
             repairs = await node.call("flow_repairs", flow=base["flow"])
             row["repairs"] = [{k: r.get(k) for k in ("id", "state", "changes", "failure")}
                               for r in (repairs.get("repairs") or [])][:5]
