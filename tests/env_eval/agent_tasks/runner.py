@@ -93,6 +93,15 @@ def reachable(url: str, timeout: float = 10.0) -> str | None:
 REACHED: dict[str, str | None] = {}   # the real sites' reachability in this run, by host
 
 
+def reach(host: str) -> str | None:
+    """Why a real site is down, or None: one plain GET a site a run, however many tasks use it."""
+    from env_eval.agent_tasks import real_sites
+
+    if host not in REACHED:
+        REACHED[host] = reachable(real_sites.site_of(host).base)
+    return REACHED[host]
+
+
 def skip_reason(task: AgentTask, args: argparse.Namespace, cfg: dict[str, Any]) -> str | None:
     if task.node == "owner":
         return owner.skip_reason(task.owner, cfg)
@@ -102,12 +111,7 @@ def skip_reason(task: AgentTask, args: argparse.Namespace, cfg: dict[str, Any]) 
         reason = real_sites.skip_reason(task, cfg)
         if reason:
             return reason
-        for host in task.sites:   # one plain GET a site a run, however many tasks use it
-            if host not in REACHED:
-                REACHED[host] = reachable(real_sites.site_of(host).base)
-            if REACHED[host]:
-                return f"{real_sites.site_of(host).base} is down: {REACHED[host]}"
-        return None
+        return real_sites.pick(task, reach)[1]   # its own sites, else a fallback's
     if task.node == "public":
         from live.sites import site
 
@@ -502,7 +506,9 @@ async def run_matrix(args: argparse.Namespace, tasks: list[AgentTask], out: Path
             runnable.append(t)
     lanes = [t for t in runnable if t.node in ("lanes", "public")]
     envs = [t for t in runnable if t.node == "env"]
-    reals = [t for t in runnable if t.node == "real"]
+    from env_eval.agent_tasks import real_sites
+
+    reals = [real_sites.pick(t, reach)[0] or t for t in runnable if t.node == "real"]   # a fallback where one is down
     cheap = [m for m in args.models if m != "claude-opus-5-5"]
     per_session = args.budget_usd / max(1, sum(len(t.prompts) for t in runnable) * len(args.models))
     cap = max(0.5, round(per_session * 4, 2))   # one session's hard cap: never the whole budget on one

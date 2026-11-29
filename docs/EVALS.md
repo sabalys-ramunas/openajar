@@ -623,7 +623,7 @@ agent finish it, by evidence, and does a Haiku-class agent finish it too? They l
 agent, its metrics and, for the environment tasks, its own node and checkers.
 
 ```sh
-uv run python tests/env_eval/run.py tasks list                    # 103 tasks: node, use case, vague, fault, good end
+uv run python tests/env_eval/run.py tasks list                    # 106 tasks: node, use case, vague, fault, good end
 uv run python tests/env_eval/run.py tasks check                   # free: the tasks' data, owner.toml
 uv run python tests/env_eval/run.py tasks run --budget-usd 15     # Haiku and Sonnet on all, Opus as the budget allows
 uv run python tests/env_eval/run.py tasks run --models claude-haiku-5-5 --task l02 f03
@@ -1007,13 +1007,13 @@ chat, a question card the harness did not answer, Docker failing); all four are 
 
 ### The real-site tasks
 
-w01 to w73 (docs/AGENT-TASKS.md section 8, `tests/env_eval/agent_tasks/real_sites.py`): 45 tasks on real public
+w01 to w73 (docs/AGENT-TASKS.md section 8, `tests/env_eval/agent_tasks/real_sites.py`): 48 tasks on real public
 websites through the owner's four account browsers, each behind its own static residential proxy, in eight groups
 (read and extract, universal playbooks, log in and download, forms on test sites, recovery on real pages, edges,
 many accounts, vague). They run on the owner's node (`[accounts]` in owner.toml maps acct1 to acct4 to its lanes)
 with `tasks run --node real`, one at a time; without owner.toml they skip. Live content is graded against a fresh
 fetch made at grading time through the same account and against the agent's own reads of that site, so a changed
-front page does not fail a right answer. Not run yet: the checks are unit tested on saved page outlines
+front page does not fail a right answer; a task whose site is down runs on its fallback. Not run yet: the checks are unit tested on saved page outlines
 (tests/unit/test_real_site_tasks.py), and each site was checked once with a plain GET on 2026-11-29.
 
 ### The owner's tasks
