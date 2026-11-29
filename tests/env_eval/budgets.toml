@@ -23,3 +23,10 @@ brief_tokens = 270                   # the rescue brief (268 today: round 2's 19
 rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (795 today)
 rescuer_calls = 3                    # the rescuer's tool calls (2 today)
 screenshots = 0                      # nothing in authoring, rescue or debugging may need one
+
+# The universal playbook tools (tests/universal, docs/design/universal.md): what an agent reads to make a flow that
+# reads lists. Measured on 2026-11-29 (flows/universal) on the dev node's news tab (tests/unit/test_flow_record_list.py).
+[universal]
+record_list_reply_tokens = 225       # one flow_record_list reply: the list, its fields and the first item (about 190 today)
+record_list_description_chars = 900  # flow_record_list's description (847 today)
+record_stop_description_chars = 1100 # flow_record_stop's (1,078 today: params and the test run added 295 to the 783 before)

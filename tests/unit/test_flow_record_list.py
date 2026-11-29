@@ -49,6 +49,13 @@ async def node(tmp_path: Any) -> Any:
     await lanes.shutdown()
 
 
+def _budget() -> dict[str, int]:
+    import tomllib
+    from pathlib import Path
+
+    return tomllib.loads((Path(__file__).resolve().parents[1] / "env_eval" / "budgets.toml").read_text())["universal"]
+
+
 def ctx(policy: Any, token: str, tool: str) -> Any:
     return policy.context_for_token(token, tool=tool, lane_id=LANE)
 
@@ -75,7 +82,11 @@ async def test_marking_a_list_finds_its_items_and_fields(node: Any) -> None:
                                               ref=ref_of(shot, '"Story 2"'), name="articles")
     assert out["list"] == "articles" and out["items"] == 6
     assert set(out["fields"]) >= {"title", "url"} and out["first"]["title"] == "Story 2"  # the item pointed at
-    assert len(json.dumps(out)) < 900  # a few lines, for a small model
+    budget = _budget()
+    assert len(json.dumps(out)) // 4 <= budget["record_list_reply_tokens"]  # a few lines, for a small model
+    from openajar.runner.tools import flow_record_stop
+    assert len(record_tools.flow_record_list.__doc__ or "") <= budget["record_list_description_chars"]
+    assert len(flow_record_stop.__doc__ or "") <= budget["record_stop_description_chars"]
     events = flows.recorder.store.get_recording(LANE)["events"]
     assert [e["action"] for e in events][-1] == "list"
 
