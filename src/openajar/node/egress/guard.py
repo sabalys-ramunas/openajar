@@ -127,6 +127,7 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         self._flow_commit: FlowCommit | None = None
         self._flow_commit_route: re.Pattern[str] | None = None
         self._write_log: Any = None  # the write-proof window open now (guard_window.GuardWindow), its log
+        self._ws_routed: bool | None = None  # the context's WebSockets routed through the guard (None: not tried)
         self._approved_until: float | None = None  # person_approved()
         self._told_at: float | None = None
         self._notice_keys: dict[tuple[str, str, str], list[float]] = {}  # key -> [last notice, folded]
@@ -432,6 +433,7 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
             guard._on_committed(page, frame)
 
         page.on("framenavigated", on_nav)
+        self._watch_sockets(page)  # a browser that cannot route sockets: a window notes their messages (guard_window)
         if self._popup_blocks and self.clock() - self._popup_blocks[-1][0] < POPUP_WINDOW_S:
             self._spawn(self._close_popup(page))
 
@@ -450,8 +452,9 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
             await self._abort(route, request, "blockedbyclient")
             return True
         unsafe = method.upper() not in SAFE_METHODS
-        # a rescue's step acts: no write to the site leaves (guard_window)
-        if unsafe and self._window_on(request) and await self._window_route(route, request, url, method, headers, nav):
+        # a rescue's step acts, or acted in this run: no write to the site leaves, nor a page load it sets off
+        # (guard_window)
+        if self._window_on(request) and await self._window_route(route, request, url, method, headers, nav):
             return True
         if not unsafe and not self._windows:
             return False  # only the commit gate's route is on: a GET goes on at once (the listener judges it)

@@ -10,7 +10,6 @@ import asyncio
 import json
 import time
 
-import pytest
 from test_egress import AGENT, FakeContext, FakePage, FakeRequest, FakeRoute, make_guard
 
 from openajar.node.egress.write_window import COMMIT, WriteScope, carries, window_verdict
@@ -44,9 +43,6 @@ async def routed(tmp_path, sc, method, url, raw, *, page=None, frame_page=None, 
 # ---- the carry rule: what a relocated commit's one submission must carry --------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="W7: a relocated commit's submission whose body is not UTF-8 (one stray byte, "
-                                       "or a body the browser does not hand over) is let go as the commit, so the "
-                                       "page decides whether the carry rule applies at all")
 async def test_w7_a_body_the_page_made_unreadable_is_never_let_go_as_the_relocated_commit(tmp_path):
     # the commit relocated onto a Repost of somebody else's post (inside the composer's anchor): its body names the
     # post, not the flow's text, and ends with one byte that is not UTF-8
@@ -55,9 +51,6 @@ async def test_w7_a_body_the_page_made_unreadable_is_never_let_go_as_the_relocat
     assert route.aborted and not log.committed, (route.aborted, log.committed, log.blocked)
 
 
-@pytest.mark.xfail(strict=True, reason="W8: a flow that entered no text (accept an invite, RSVP, approve) has an "
-                                       "empty carry, so a relocated commit's first write to the site is let go "
-                                       "whatever it is: the window holds nothing for it")
 async def test_w8_a_relocated_commit_of_a_flow_that_typed_nothing_still_holds_a_write_that_is_no_commit(tmp_path):
     # the flow presses "Accept invitation"; it was renamed and the commit relocated onto "Make admin" in the same card
     route, log = await routed(tmp_path, commit_scope(), "POST", "https://site.example/api/members/77/role",
@@ -65,9 +58,6 @@ async def test_w8_a_relocated_commit_of_a_flow_that_typed_nothing_still_holds_a_
     assert route.aborted, log.blocked
 
 
-@pytest.mark.xfail(strict=True, reason="W9: the carry rule drops everything but letters and digits and tests a "
-                                       "substring, so a text of emoji or punctuation carries nothing to check and a "
-                                       "short text is carried by any body that spells it inside a word")
 def test_w9_the_carry_rule_reads_a_short_or_symbol_only_text_as_the_flows_own():
     assert carries(["🎉🎉🎉"], b'{"action":"repost","id":"9921"}') is False  # None: let go as the commit
     assert carries(["hi"], b'{"action":"follow","user":"this_is_spam"}') is False  # True: "hi" in "this"
@@ -85,8 +75,6 @@ def test_w9b_a_relocated_commit_carrying_the_text_and_more_passes_as_the_flows_o
 # ---- what the window cannot see ----------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="W10: a GET that changes state (a link to /logout named Not now, a "
-                                       "follow-by-link, an unsubscribe link) goes through the window untouched")
 async def test_w10_a_get_that_ends_the_session_is_held_by_the_window(tmp_path):
     for method in ("GET",):
         route, log = await routed(tmp_path, scope(), method, "https://site.example/logout?next=/", None)
@@ -104,9 +92,6 @@ class SocketContext(FakeContext):
         self.ws_routes.append(pattern)
 
 
-@pytest.mark.xfail(strict=True, reason="W11: the window binds context.route only; nothing in the guard routes a "
-                                       "WebSocket, so a message a step sets off on an open socket (a chat's send, a "
-                                       "live composer's publish) is never judged")
 async def test_w11_the_window_judges_what_the_page_sends_on_a_websocket(tmp_path):
     from openajar.node.egress import LaneGuard
     from openajar.node.egress.trace import EgressTrace
@@ -122,10 +107,6 @@ async def test_w11_the_window_judges_what_the_page_sends_on_a_websocket(tmp_path
         assert ctx.ws_routes, "no WebSocket route while the window is open"
 
 
-@pytest.mark.xfail(strict=True, reason="W12: the settle counts quiet from when the window opened, so after a step "
-                                       "that took over 0.5 s (a click with the plan's human timing) the window "
-                                       "closes 0.3 s after the step returns, not after 0.5 s of quiet: a write the "
-                                       "page sets off 0.4 s later leaves as the flow's own")
 async def test_w12_the_window_stays_open_for_its_quiet_time_after_a_slow_step(tmp_path):
     guard, _ctx, _, _ = make_guard(tmp_path, sites=(), driver=AGENT)
     page = FakePage("https://site.example/compose")
@@ -137,9 +118,6 @@ async def test_w12_the_window_stays_open_for_its_quiet_time_after_a_slow_step(tm
     assert closed_after >= guard.window_quiet_s, closed_after
 
 
-@pytest.mark.xfail(strict=True, reason="W13: during an agent's drive only the flow's own page is the flow's, so a "
-                                       "POST from a popup the rescue's step opened is not judged by the window at "
-                                       "all (it goes on to the drive's gate as the agent's act)")
 async def test_w13_a_popups_write_during_a_drive_is_held_by_the_window(tmp_path):
     from types import SimpleNamespace
 
@@ -160,10 +138,6 @@ async def test_w13_a_popups_write_during_a_drive_is_held_by_the_window(tmp_path)
 # ---- the fake driver's request model against the real guard: the 13th row ----------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="W14: the fake driver sends every write as a POST whose body is the whole "
-                                       "form, so offline a like inside the composer carries the flow's text and "
-                                       "passes as a relocated commit, where the real guard (a body that names the "
-                                       "like) holds it: the parity table has no such row")
 async def test_w14_the_fake_driver_judges_a_write_that_is_not_the_forms_submission_as_the_real_guard_does(tmp_path):
     from openajar.runner.fakes import El
 
@@ -194,10 +168,6 @@ def test_w14b_the_fake_driver_counts_a_state_change_by_get_or_socket_as_no_write
     assert "public" not in SERVER_KEYS and "posts" in SERVER_KEYS
 
 
-@pytest.mark.xfail(strict=True, reason="W19: inside the window a POST the rules call a read goes on the rule alone; "
-                                       "an `untyped` read rule (it stops being a read for a body that carries typed "
-                                       "text, egress-guard 8.13) is not asked that, so a body carrying the typed "
-                                       "text to it goes")
 async def test_w19_an_untyped_read_carrying_typed_text_is_held_by_the_window(tmp_path):
     guard, ctx, _, _ = make_guard(tmp_path, sites=(), driver=AGENT)
     guard.window_grace_s = guard.window_quiet_s = 0

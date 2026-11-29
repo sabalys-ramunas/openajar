@@ -84,6 +84,8 @@ class GuardFlows:
                 log.warning("%s: a flow could not reload the page an agent drove (%s); the drive keeps gating it",
                             self.lane_id, first_line(e))
                 clean = None
+        with contextlib.suppress(Exception):  # sockets opened from here on can be held by a window (guard_window)
+            await self.route_sockets()  # type: ignore[attr-defined]
         try:
             with self.routine(clean):
                 yield

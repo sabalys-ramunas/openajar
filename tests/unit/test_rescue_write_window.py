@@ -36,7 +36,8 @@ TABLE = [
     (scope(third_party=True), "POST", POST_URL, b"{}", False, True),  # the site's own is never let go
     (scope(why="commit", commit=True, carry=("hello",)), "POST", POST_URL, body("hello"), True, False),
     (scope(why="commit", commit=True, carry=("hello",)), "POST", POST_URL, body("Buy followers"), False, True),
-    (scope(why="commit", commit=True, carry=("hello",)), "POST", POST_URL, None, True, False),  # unreadable: the readback
+    # unreadable: aborted (round 7's R7.1; round 6 let it go and left it to the readback, review 4's W7)
+    (scope(why="commit", commit=True, carry=("hello",)), "POST", POST_URL, None, False, True),
     (scope(why="replay", quiet=True), "POST", POST_URL, body("hello"), False, False),
 ]
 
