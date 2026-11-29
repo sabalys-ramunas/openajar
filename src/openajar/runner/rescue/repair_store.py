@@ -111,7 +111,7 @@ class RepairStore:
         sql = "SELECT doc FROM repairs" + (" WHERE " + " AND ".join(where) if where else "")
         sql += " ORDER BY updated_at DESC, id LIMIT ?"
         out = [json.loads(r["doc"]) for r in self._rows(sql, [*args, limit])]
-        return [d for d in out if patched is None or d.get("patched") == patched]
+        return [d for d in out if patched is None or patched in (d.get("patched"), d.get("plain"))]
 
     # ------------------------------------------------------------ what the numbers read
 

@@ -9,6 +9,7 @@ not used, so a flow without them keeps its version:
     alternates     up to 4 more locators on a step that finds an element (LOCATOR_STEP_TYPES)
     before         steps a fix inserted right before a step ('7.before.0'), so no path moves
     Interruption   something that may stand in the way at any step, on FlowDefinition.interruptions
+    repair         which repair the node saved this step from (D7.3): a step it added, or one it gave a locator
 
 A step a fix adds (in `before` or in an interruption) is a click, press, wait_for or pause that
 saves nothing, writes nothing and has no readback (check_added_steps).
@@ -63,9 +64,20 @@ LOCATOR_STEP_TYPES = frozenset({"wait_for", "click", "type", "fill", "select", "
                                 "readback"})
 
 
+class RepairMark(StrictModel):
+    """Which repair a saved version holds this step from (docs/design/rescue.md 13, D7.3), hashed with the version:
+    `id` the repair; `locator` the index (in locators_of order) of the first locator it gave the step, None when it
+    added the step; `was` the step's own locator before it. Such a step is a rescue's on every run: it acts inside the
+    write-proof window, and an added one is checked on the page before it presses (rescue.goes_on, rescue.window)."""
+    id: str = Field(pattern=r"^rp_[A-Za-z0-9_-]{1,64}$")
+    locator: int | None = Field(default=None, ge=0, le=MAX_ALTERNATES)
+    was: Locator | None = None
+
+
 class _StepBase(StrictModel):
     label: str | None = None
     idempotent: bool | None = None  # override the step type's default
+    repair: RepairMark | None = None  # D7.3: the repair a saved version holds this step from
     # steps a fix inserted, run right before this one: '<path>.before.<i>' (rescue/patch.py)
     before: list[Step] | None = Field(default=None, max_length=MAX_BEFORE)
 
@@ -534,6 +546,7 @@ class Interruption(StrictModel):
     name: str = Field(min_length=1, max_length=60, pattern=r"^\S(.*\S)?$")
     when: Locator
     steps: list[Step] = Field(min_length=1, max_length=MAX_INTERRUPTION_STEPS)
+    repair: str | None = Field(default=None, pattern=r"^rp_[A-Za-z0-9_-]{1,64}$")  # D7.3: the repair that added it
 
     @model_validator(mode="after")
     def _dismiss_only(self) -> Interruption:

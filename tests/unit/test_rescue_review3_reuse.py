@@ -75,9 +75,6 @@ def two_breaks_site(h):
     h.site.route(f"{SITE}/compose", compose)
 
 
-@pytest.mark.xfail(strict=True, reason="T5: the head remembers only the newest accepted repair's origin, so once a "
-                                       "second repair is accepted on top of a first, the first one's inserted click "
-                                       "is the flow's own: no check before it presses, and it deletes the account")
 async def test_t5_a_second_accepted_repair_never_hides_the_first_ones_insert_from_the_check_before_it_presses(
         tmp_path):
     h = node(tmp_path)

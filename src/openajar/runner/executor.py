@@ -101,6 +101,7 @@ from openajar.runner.rescue.goes_on import (
     proves_nothing,
     relocated_from,
 )
+from openajar.runner.rescue.provenance import marks_of
 from openajar.runner.rescue.window import RescueWindowMixin
 from openajar.runner.steps import (
     AssertIdentityStep,
@@ -138,9 +139,6 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         self.poll_s = poll_s
         # set by the runner (openajar.runner.rescue.stop): may this run wait at a broken step for a fix? None: never
         self.rescue_gate: Callable[[Run], bool] | None = None
-        # set by the runner: the definition a repair the node accepted was made on, for a version that accept
-        # produced (RepairService.origin_of), so the head remembers which of its steps came from a repair
-        self.repaired_from: Callable[[str, str], Any] | None = None
 
     # ------------------------------------------------------------ entry
 
@@ -167,13 +165,17 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                        scope={**run.params, "vars": {}, "trigger": run.trigger or {}},
                        owner_saved=fv.owner_saved, scrub=self.flows.scrubber(fv, run.params), journal=journal,
                        strict_scope=learned_flow(fv))
-        # what the patch added, or the repair the node accepted as this version, is checked on the page before it
-        # presses, and a relocated step's proof is read before it acts (rescue.goes_on)
-        origin = self._origin(fv)
-        if (run.patch or {}).get("ops") or origin is not fv.definition:
-            state.added_before, state.added_ints = added_steps(origin, flow)
-            state.relocated = relocated_from(origin, flow)
-            state.origin = origin
+        # what this run's patch added or moved, and what the version holds from a repair the node saved (its marks,
+        # D7.3), is a rescue's: checked on the page before it presses, in the write-proof window when it acts, and a
+        # relocated step's proof is read before it acts (rescue.goes_on, rescue.window)
+        marks = marks_of(flow)
+        if (run.patch or {}).get("ops") or marks:
+            added, ints = added_steps(fv.definition, flow)
+            state.added_before, state.added_ints = added | marks.added, ints | marks.ints
+            state.marked_added = marks.added - added
+            state.relocated = {**marks.relocated, **relocated_from(fv.definition, flow)}
+            state.was = marks.was
+            state.origin = fv.definition
             state.base_publishes = (fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0)
         factory = self._factory()
         if factory is None:

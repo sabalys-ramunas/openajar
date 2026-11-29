@@ -19,6 +19,7 @@ from openajar.runner.fakes import Harness
 from openajar.runner.flowfiles import load_flow
 from openajar.runner.records import Run, StepStatus
 from openajar.runner.rescue.patch import PatchRefused, apply
+from openajar.runner.rescue.provenance import mark
 from openajar.runner.rescue.repairs import RepairService, describe_ops, reusable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,7 +86,8 @@ def test_a_rescued_run_becomes_a_repair_with_its_evidence(tmp_path):
                                 by={"kind": "caller", "id": "claude-code"})
     assert out is not None and out["id"].startswith("rp_")
     assert out["state"] == "proven" and out["count"] == 1 and out["rescues"] == 1
-    assert out["base"] == fv.version and out["patched"] == apply(fv.definition, [ALT_7]).content_hash()
+    plain = apply(fv.definition, [ALT_7])  # the version the node saves holds the repair's marks too (D7.3)
+    assert out["base"] == fv.version and out["patched"] == mark(plain, fv.definition, out["id"]).content_hash()
     assert out["failure"] == {"path": "7", "type": "click", "code": "element_not_found", "found": "0 matches",
                               "locator_text": 'button "Post" within dialog "Create post modal"',
                               "url": BRIEF_7["url"]}

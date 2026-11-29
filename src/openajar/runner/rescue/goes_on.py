@@ -143,19 +143,6 @@ class RescueGoesOnMixin:
                 attrs[_loc_key(loc)] = dict(st.attributes or {})
         return page, attrs
 
-    def _origin(self, fv: Any) -> Any:
-        """The definition the run's version came from before a repair the node accepted (its head remembers which
-        of its steps a repair added or moved: RepairService.origin_of), else the version's own."""
-        hook = getattr(self, "repaired_from", None)
-        if hook is None:
-            return fv.definition
-        try:
-            found = hook(fv.id, fv.version)
-        except Exception:
-            log.debug("no origin for %s at %s", fv.id, fv.version, exc_info=True)
-            found = None
-        return found if found is not None else fv.definition
-
     async def _relocated_gate(self, state: ExecState, step: Any, path: str, matched: int, loc: Any,
                               check: Any) -> bool:
         """Before a step acts through a locator a fix gave it (this run's patch, a reused repair, or the repair
@@ -299,9 +286,10 @@ def _enters_again(step: Any, state: ExecState, rec: StepRecord) -> bool:
 
 
 def _origin_locator(state: ExecState, met: str) -> Any:
-    """The step's own locator before any fix (rendered), the relocate checks' old locator."""
+    """The step's own locator before any fix (rendered), the relocate checks' old locator: as the repair's mark keeps
+    it (D7.3), else as the version the run pinned has it."""
     try:
-        loc = step_at((state.origin or state.flow).steps, met).locator
+        loc = state.was.get(met) or step_at((state.origin or state.flow).steps, met).locator
         return loc.render(state.scope) if loc is not None else None
     except Exception:  # noqa: BLE001 - a step the origin lacks, or a locator that cannot render: role by kind
         return None

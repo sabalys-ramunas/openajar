@@ -18,6 +18,7 @@ from openajar.runner.flowfiles import load_flow
 from openajar.runner.records import Run
 from openajar.runner.rescue import api as repair_api
 from openajar.runner.rescue.patch import apply
+from openajar.runner.rescue.provenance import mark
 from openajar.runner.tools import tool_specs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -70,7 +71,8 @@ async def test_list_and_get_show_a_repair_to_a_grant_that_sees_its_flow_only(tmp
     got = await tool(h, "flow_repair_get").handler(ctx, id=rp["id"])
     assert "definition" not in got and "recording" not in got and got["evidence"]["pages"] == 1
     full = await tool(h, "flow_repair_get").handler(ctx, id=rp["id"], definition=True, recording=True)
-    assert full["definition"] == apply(fv.definition, [ALT_7]).canonical()
+    # the repaired flow as the node saves it: its changed step marked as the repair's (D7.3)
+    assert full["definition"] == mark(apply(fv.definition, [ALT_7]), fv.definition, rp["id"]).canonical()
     assert full["recording"]["pages"][0]["outline"] == PAGE["outline"] and full["test_params"] == {"text": "Rye"}
     assert ctx.authorized[-1] == {"effect": Effect.READ, "lane_id": "acme/linkedin", "domain": None, "summary": None,
                                   "content": None}
@@ -89,7 +91,7 @@ async def test_accept_saves_through_flow_save_as_an_agent(tmp_path):
     h, fv, rp = setup(tmp_path)
     ctx = FakeCtx(h.runtime)
     out = await tool(h, "flow_repair_accept").handler(ctx, id=rp["id"])
-    patched = apply(fv.definition, [ALT_7])
+    patched = mark(apply(fv.definition, [ALT_7]), fv.definition, rp["id"])  # its step marked as the repair's (D7.3)
     assert out["state"] == "accepted" and out["saved"]["version"] == patched.content_hash()
     assert out["decided"]["person"] is False and out["decided"]["by"]["kind"] == "agent"
     save = ctx.authorized[-1]

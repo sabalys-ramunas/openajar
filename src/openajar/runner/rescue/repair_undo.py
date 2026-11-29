@@ -38,7 +38,7 @@ def undone(head: FlowDefinition, origin: FlowDefinition, ops: list[Any]) -> Flow
     for op in parse_ops(ops):
         if isinstance(op, AddInterruption):
             have = list(doc.get("interruptions") or [])
-            keep = [i for i in have if i != _dump(op.interruption)]
+            keep = [i for i in have if _unmarked(i) != _dump(op.interruption)]
             if len(keep) != len(have):
                 doc["interruptions"], changed = keep, True
             if not doc["interruptions"]:
@@ -80,8 +80,9 @@ def _undo_step(container: list[Any], i: int, op: Any, before: dict[str, Any]) ->
         have = list(step.get("before") or [])
         changed = False
         for added in (_dump(s) for s in op.steps):
-            if added in have:
-                have.remove(added)
+            hit = next((h for h in have if _unmarked(h) == added), None)
+            if hit is not None:
+                have.remove(hit)
                 changed = True
         if have:
             step["before"] = have
@@ -95,6 +96,11 @@ def _undo_step(container: list[Any], i: int, op: Any, before: dict[str, Any]) ->
         container[i] = {**old, **({"before": step["before"]} if step.get("before") else {})}
         return True
     return False
+
+
+def _unmarked(item: dict[str, Any]) -> dict[str, Any]:
+    """A step or an interruption as the repair's patch wrote it: without the mark its accept gave it (D7.3)."""
+    return {k: v for k, v in item.items() if k != "repair"}
 
 
 def _origin_step(doc: dict[str, Any], path: str) -> dict[str, Any] | None:

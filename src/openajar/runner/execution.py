@@ -239,6 +239,7 @@ class ExecState:
     # rescue.window: the static paths of steps a saved repair added (their `repair` mark, D7.3), and every request
     # a write-proof window held back in this run
     marked_added: frozenset[str] = frozenset()
+    was: dict[str, Locator] = field(default_factory=dict)  # per relocated step, its locator before (its mark)
     window_blocked: list[dict[str, Any]] = field(default_factory=list)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)

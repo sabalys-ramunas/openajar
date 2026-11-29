@@ -33,7 +33,8 @@ async def test_post_flow_is_verified_by_the_targets_own_state(tmp_path):
     fv = h.save(post_flow())
     run = await h.run(fv.id, {"caption": "Autumn in Vilnius", "image": "files/photo-1.jpg"})
     assert run.status == RunStatus.SUCCEEDED_VERIFIED, run.error
-    assert h.site.state["posts"] == [{"id": "1", "caption": "Autumn in Vilnius", "image": "files/photo-1.jpg"}]
+    # the file input reports the file's name, as a browser's does (runner.fakes, review 3's T16)
+    assert h.site.state["posts"] == [{"id": "1", "caption": "Autumn in Vilnius", "image": "photo-1.jpg"}]
     rbs = run.proof["readbacks"]
     assert [rb["passed"] for rb in rbs] == [True, True]
     assert rbs[-1]["found"] == "count 1 (changed by +1)"

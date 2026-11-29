@@ -58,6 +58,7 @@ from openajar.runner.rescue.patch import (
     rebase,
     touches_publishing_step,
 )
+from openajar.runner.rescue.provenance import mark
 from openajar.runner.rescue.repair_store import RepairStore
 from openajar.runner.steps import ACTION_TYPES, static_path, step_at
 from openajar.runner.store import RunnerStore
@@ -124,33 +125,24 @@ class RepairService:
 
         return count
 
-    def origin_of(self, flow: str, version: str) -> FlowDefinition | None:
-        """The definition a repair the node accepted was made on, for the version that accept produced: the head
-        remembers which of its steps came from a repair, so the checks before those steps still run (review 2's
-        S5). None for a version no accept produced. A repair withdrawn since counts too: a run pinned to that
-        version still runs its steps."""
-        for doc in self.store.list(flow=flow, states=("accepted", "failed", "rejected")):
-            decided = doc.get("decided") or {}
-            produced = decided.get("version") if doc["state"] == "accepted" else (
-                (decided.get("accepted") or {}).get("version"))
-            before = doc.get("rebased_onto") or doc["base"]
-            if produced == version and produced != before:
-                try:
-                    return self.flows.get(doc["flow"], before).definition
-                except NotFound:
-                    return None
-        return None
-
     def on_run_ended(self, run: Any) -> None:
-        """A run of the version a repair's accept produced counts as a reuse of that repair (review 2's S5): when
-        it did not end verified because of what the repair changed, the repair is withdrawn and its version rolled
-        back, as for a run that reused it at a stop. Never raises."""
+        """A run of a version that holds steps from a repair the node saved (their marks, D7.3: whatever was saved on
+        top since) counts as a reuse of each such repair (review 2's S5, review 3's T5): when it did not end verified
+        because of what a repair changed, that repair is withdrawn and its change rolled back or taken out, as for a
+        run that reused it at a stop. Never raises."""
+        from openajar.runner.rescue.provenance import marks_of
+
         try:
             status = str(getattr(getattr(run, "status", None), "value", getattr(run, "status", "")))
             if status in ("succeeded_verified", "cancelled") or not getattr(run, "flow_id", None):
                 return
-            for doc in self.store.list(flow=run.flow_id, states=("accepted",)):
-                if (doc.get("decided") or {}).get("version") != getattr(run, "flow_version", None):
+            try:
+                held = marks_of(self.flows.get(run.flow_id, getattr(run, "flow_version", None)).definition).repairs()
+            except NotFound:
+                return
+            for rid in sorted(held):
+                doc = self.store.get(rid)
+                if doc is None or doc["state"] != "accepted":
                     continue
                 why = _did_not_hold(doc, run, other_fix=bool(_stops(run)))
                 if why is not None:
@@ -198,7 +190,9 @@ class RepairService:
         def count(doc: dict[str, Any] | None) -> dict[str, Any]:  # inside one write transaction (store.change)
             seen["created"] = doc is None
             if doc is None:
-                doc = {"id": new_id("rp"), "flow": p.flow, "base": p.base, "patched": patched.content_hash(),
+                rid = new_id("rp")  # its version is the patched flow with the repair's marks (D7.3): hashed with them
+                doc = {"id": rid, "flow": p.flow, "base": p.base, "patched": mark(patched, fv.definition, rid).content_hash(),
+                       "plain": patched.content_hash(),  # the same change saved without the marks: a merge too
                        "key": key, "ops": ops, "state": state, "lane": getattr(run, "lane", None),
                        "failure": _failure(scrub(brief)),
                        "by": scrub({k: v for k, v in by.items() if k != "cost_usd"}),
@@ -282,6 +276,9 @@ class RepairService:
             fixed = undone(head.definition, origin, list(ops))
             if fixed is None:
                 return None, False
+            from openajar.runner.rescue.provenance import unmark
+
+            fixed = unmark(fixed, doc["id"])  # what is left of it is no longer the repair's
             with self.deciding(doc["id"]):
                 fv = self.flows.save(fixed, by=dict(NODE_SAVER), agent=True)[0]
             return str(fv.version), False
@@ -344,7 +341,9 @@ class RepairService:
         return self.flows.get(doc["flow"], doc["base"])
 
     def patched_definition(self, doc: dict[str, Any]) -> FlowDefinition:
-        return apply(self.base_of(doc).definition, doc["ops"])
+        """The repaired flow as the node saves and exports it: the patch applied, its steps marked as the repair's."""
+        base = self.base_of(doc).definition
+        return mark(apply(base, doc["ops"]), base, doc["id"])
 
     def view(self, doc: dict[str, Any], *, definition: bool = False, recording: bool = False) -> dict[str, Any]:
         """A repair as the tools and the panel show it: small unless asked for the definition or the
@@ -397,7 +396,12 @@ class RepairService:
     def plan_accept(self, repair_id: str) -> tuple[dict[str, Any], FlowDefinition | None]:
         """(the repair, the definition to save), or (the repair, None) when the flow already is the
         patched version. The flow moved on since `base`: the patch is rebased onto the head, or refused
-        with the reason (InvalidRequest, from patch.rebase)."""
+        with the reason (InvalidRequest, from patch.rebase). The steps the repair added or changed carry its mark
+        (D7.3, rescue/provenance.py), whoever accepts: a later save without the mark makes them the flow's own."""
+        doc, defn, origin = self._planned(repair_id)
+        return doc, (mark(defn, origin, doc["id"]) if defn is not None else None)
+
+    def _planned(self, repair_id: str) -> tuple[dict[str, Any], FlowDefinition | None, FlowDefinition]:
         doc = self.get(repair_id)
         if doc["state"] not in ("proven", "unproven"):
             why = {"failed": "its run did not succeed, so it proves nothing: reject it, or rescue the flow again",
@@ -410,13 +414,13 @@ class RepairService:
         base = self.base_of(doc)
         head = self.flows.get(doc["flow"])
         if head.version == doc["patched"]:
-            return doc, None
+            return doc, None, head.definition
         if head.version == base.version:
-            return doc, apply(base.definition, doc["ops"])
+            return doc, apply(base.definition, doc["ops"]), base.definition
         try:
             moved = rebase({"flow": doc["flow"], "base": doc["base"], "ops": doc["ops"]}, base.definition,
                            head.definition)
-            return {**doc, "rebased_onto": head.version}, apply(head.definition, moved.ops)
+            return {**doc, "rebased_onto": head.version}, apply(head.definition, moved.ops), head.definition
         except PatchRefused as e:
             raise PatchRefused(e.reason, f"{doc['flow']} has a newer version ({head.version}) than the one repair "
                                          f"{doc['id']} was made for ({doc['base']}), and the repair cannot move onto "
@@ -492,8 +496,9 @@ class RepairService:
             log.info("repair %s stays open: %s", doc["id"], e.message)
 
     def _saved(self, flow_id: str, fv: FlowVersion) -> None:
-        """A flow saved with exactly a repair's patched hash: its source has caught up (merged). An accepted one
-        too: the node saved it on its own, and the push from git that holds it says the source has it now."""
+        """A flow saved with exactly a repair's patched hash, with its marks or without them: its source has caught
+        up (merged). An accepted one too: the node saved it on its own, and the push from git that holds it says the
+        source has it now."""
         for doc in self.store.list(flow=flow_id, states=(*OPEN, "accepted"), patched=fv.version):
             if doc["id"] in self._deciding:
                 continue

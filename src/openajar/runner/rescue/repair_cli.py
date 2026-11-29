@@ -103,14 +103,15 @@ def _target(session: Session, repair: dict[str, Any], current: Any) -> Any:
     from openajar.client.call import call_tool
     from openajar.runner.flows import parse_definition
     from openajar.runner.rescue.patch import apply, rebase
+    from openajar.runner.rescue.provenance import mark
 
     version = current.content_hash()
-    if version in (repair["base"], repair["patched"]):
-        return apply(current, repair["ops"]) if version == repair["base"] else current
+    if version in (repair["base"], repair["patched"]):  # the file holds the repair's marks too (D7.3)
+        return mark(apply(current, repair["ops"]), current, repair["id"]) if version == repair["base"] else current
     base = parse_definition(call_tool(session, "flow_get", {"name": repair["flow"],
                                                             "version": repair["base"]})["definition"])
     moved = rebase({"flow": repair["flow"], "base": repair["base"], "ops": repair["ops"]}, base, current)
-    return apply(current, moved.ops)
+    return mark(apply(current, moved.ops), current, repair["id"])
 
 
 def apply_cmd(directory: DirArg, repair_id: Annotated[str | None, typer.Argument(
