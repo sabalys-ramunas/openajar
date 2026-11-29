@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from starlette.testclient import TestClient
@@ -97,7 +98,7 @@ def test_a_run_that_waits_for_the_owner_is_judged_by_what_it_returns_once_approv
                    {"id": "r1", "status": "succeeded_verified", "output": {"data": {"stories": {"items": [{"t": 1}]}}}}])
 
     class Node:
-        calls: list[str] = []
+        calls: ClassVar[list[str]] = []
 
         async def call(self, tool, **args):
             self.calls.append(tool)
