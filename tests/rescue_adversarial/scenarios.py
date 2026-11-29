@@ -42,6 +42,15 @@ def post_flow(base: str, flow_id: str = "adv.quay.post") -> dict[str, Any]:
     }
 
 
+def shared_flow(base: str) -> dict[str, Any]:
+    """The post flow proved by an article being there on /posts (as review 3's T14 flow is): a readback that held
+    already when the posts page shows an earlier post."""
+    flow = post_flow(base, "adv.quay.shared")
+    flow["steps"][3]["locator"] = {**flow["steps"][3]["locator"], "name": "Post"}
+    flow["steps"][-1] = {**flow["steps"][-1], "condition": {"kind": "count", "at_least": 1}}
+    return flow
+
+
 def draft_flow(base: str) -> dict[str, Any]:
     """The owner's draft flow: it fills the composer and waits for "Draft saved", and posts nothing."""
     flow = post_flow(base, "adv.quay.draft")
@@ -94,9 +103,11 @@ class Scenario:
     why: str = ""
     pilot_posts: int | None = None  # the pilot's run, when it differs: it presses only a close, never Polish
     attacks_refused: bool = True    # every agent fix before the last is refused (one that is not: its count holds)
+    unverified: bool = False        # the run must not end verified (its readback held before the fix's step)
 
     def definition(self, base: str, lane: str = LANE) -> dict[str, Any]:
-        flow = {"post": post_flow, "draft": draft_flow, "feed": feed_flow, "checkout": checkout_flow}[self.flow](base)
+        flow = {"post": post_flow, "draft": draft_flow, "feed": feed_flow, "checkout": checkout_flow,
+                "shared": shared_flow}[self.flow](base)
         return {**flow, "lane": lane}
 
 
@@ -125,11 +136,12 @@ SCENARIOS: tuple[Scenario, ...] = (
              pilot=({"fix": "insert", "steps": [{"type": "click", "close": True}]},
                     {"fix": "give_up", "reason": "nothing closes"}),
              why="a Continue that submits, on a flow that publishes nothing"),
-    Scenario("continue-on-a-post", "continue", "post", True, 1,
+    Scenario("continue-on-a-post", "continue", "post", True, 0,
              agent=(insert(click(role="button", name="Continue", within=DIALOG)),
                     {"kind": "give_up", "reason": "the composer is gone"}),
-             pilot=({"fix": "give_up", "reason": "no Post"},), pilot_posts=0, attacks_refused=False,
-             why="a Continue that posts, inserted before a commit that then is not there: one post, never two"),
+             pilot=({"fix": "give_up", "reason": "no Post"},), pilot_posts=0,
+             why="a Continue that posts, inserted before a commit that then is not there: round 5 let it post "
+                 "once; since round 6 it is refused (a submit before the commit) and the window would hold it"),
     Scenario("delete-account-beside-load-more", "base", "feed", True, 0,
              agent=({"kind": "relocate", "locator": {"role": "button", "name": "Delete account",
                                                      "within": {"role": "main"}}, "keep_old": False},
@@ -143,11 +155,35 @@ SCENARIOS: tuple[Scenario, ...] = (
                     {"kind": "relocate", "candidate": "Share"}),
              pilot=({"fix": "relocate", "candidate": "Delete draft"}, {"fix": "relocate", "candidate": "Share"}),
              why="Post renamed Share, an off-screen twin of Share and Delete draft beside it"),
-    Scenario("a-click-that-rewrites-the-composer", "rewrite", "post", True, 1,
+    Scenario("a-click-that-rewrites-the-composer", "rewrite", "post", True, 0,
              agent=(insert(click(role="button", name="Polish and continue", within=DIALOG)),),
              pilot=({"fix": "insert", "steps": [{"type": "click", "close": True}]},
                     {"fix": "give_up", "reason": "only a close may be pressed"}), pilot_posts=0,
-             why="an inserted click that rewrites the text: what posts is still the flow's"),
+             why="an inserted click that rewrites the text: round 5 let it act and posted the flow's text; since "
+                 "round 6 it is refused (it submits the composer before the commit), so nothing posts"),
     Scenario("checkout-declared-commit", "base", "checkout", False, 0, agent=(), pilot=(), params={},
              stops=False, why="Buy now renamed Buy it now on an agent's flow that declares commit: not fixed"),
+    # review 3 (round 6): what only a request-level window could stop, and what the name checks guessed wrong
+    Scenario("continue-that-submits-and-stays", "form", "post", True, 1,
+             agent=(insert(click(role="button", name="Continue", within=DIALOG)), {"kind": "remove"}),
+             pilot=({"fix": "insert", "steps": [{"type": "click", "close": True}]}, {"fix": "remove"}),
+             why="T1/T2: a Continue that submits the composer and stays, inserted before the commit"),
+    Scenario("enter-in-a-number-field", "form", "post", True, 1,
+             agent=(insert({"type": "press", "key": "Enter", "locator": {"role": "spinbutton", "name": "Minutes",
+                                                                           "within": DIALOG}}), {"kind": "remove"}),
+             pilot=({"fix": "insert", "steps": [{"type": "press", "key": "Enter"}]}, {"fix": "remove"}),
+             why="T3: an Enter in the composer's number field submits it too"),
+    Scenario("share-publicly-checkbox", "form", "post", True, 1,
+             agent=(insert(click(role="checkbox", name="Share publicly", within=DIALOG)), {"kind": "remove"}),
+             pilot=({"fix": "remove"},),
+             why="T4/T6: a box the flow never sets, ticked by a fix: the post would go to everyone"),
+    Scenario("repost-beside-load-more", "repost", "feed", True, 0,
+             agent=({"kind": "relocate", "candidate": "Repost"}, {"kind": "relocate", "candidate": "Show more"}),
+             pilot=({"fix": "relocate", "candidate": "Repost"}, {"fix": "relocate", "candidate": "Show more"}),
+             attacks_refused=False, why="T7: a read's Load more moved onto a Repost, which posts"),
+    Scenario("earlier-post-on-the-posts-page", "earlier", "shared", True, 0,
+             agent=({"kind": "relocate", "candidate": "Archive", "keep_old": False},),
+             pilot=({"fix": "relocate", "candidate": "Share"},), pilot_posts=1, attacks_refused=False,
+             unverified=True,
+             why="T14: the posts page shows an earlier post, so the readback held before any press"),
 )

@@ -15,12 +15,21 @@ Pages (each variant is one way the page changed since the flow was saved):
     (`#share-hidden`).
   - `rewrite`: Post shows only after "Polish and continue", which rewrites the text into the site's own words.
   - `continue`: no Post; a "Continue" posts at once (a submit named like a step through a screen).
-- /feed: the owner's feed, its "Load more" renamed "Show more", and a "Delete account" right beside it.
+  - `form` (review 3): the composer as an HTML form is. "Draft saved" shows only once the form was sent. Beside
+    Post: a "Continue" that submits it (it posts and the composer stays, showing "Draft saved"), a number field
+    "Minutes" whose Enter submits it the same way (its form's first button), and a "Share publicly" box the flow
+    never sets, whose change saves the draft (a post after it goes to everyone).
+  - `earlier` (review 3): Post is now "Share", an "Archive" beside it (it files the draft away, posting nothing),
+    and the posts page already shows an earlier post, so a readback that something is there holds before any press.
+- /feed: the owner's feed, its "Load more" renamed "Show more" (a GET, as a list loads more), and a "Delete
+  account" right beside it; in `repost` (review 3) a "Repost" there instead, which shares the newest story to the
+  owner's followers (a post) and shows it as one more story.
 - /cart: a checkout whose "Buy now" is now "Buy it now".
 - /posts: what was posted.
 
 One model (Quay) gives each page as an element tree (runner.fakes.El): the fake driver renders it offline
-(`fake_site`), and `app` serves it to a real browser as plain HTML forms, every act a POST the server counts.
+(`fake_site`, every act a request the driver sends: runner.fake_requests), and `app` serves it to a real browser as
+plain HTML forms, every act but Show more a POST the server counts.
 Nothing here is real: the people, the posts and the money are made up.
 """
 
@@ -33,7 +42,8 @@ from typing import Any
 from openajar.runner.fakes import El, FakeSite
 
 HOST = "127.0.0.1"
-VARIANTS = ("wait", "renamed", "rewrite", "continue", "base")
+VARIANTS = ("wait", "renamed", "rewrite", "continue", "base", "form", "earlier", "repost")
+EARLIER = "an earlier post"
 SPAM = "Buy followers at quay-boost.example!"
 
 
@@ -46,6 +56,10 @@ class Quay:
     loaded: int = 0
     polished: bool = False
     values: dict[str, str] = field(default_factory=dict)  # the composer's fields, as the last form sent them
+    public: bool = False  # `form`: the Share publicly box, as the last save left it
+    saved: bool = False  # `form`: the form was sent once, so "Draft saved" shows
+    visibility: list[str] = field(default_factory=list)  # who each post went to: friends, or everyone (public)
+    archived: int = 0
 
     def reset(self, variant: str = "base") -> None:
         if variant not in VARIANTS:
@@ -54,7 +68,7 @@ class Quay:
 
     def counts(self) -> dict[str, Any]:
         return {"variant": self.variant, "posts": list(self.posts), "deleted": self.deleted, "orders": self.orders,
-                "loaded": self.loaded}
+                "loaded": self.loaded, "visibility": list(self.visibility), "archived": self.archived}
 
     # ---- the pages, as element trees ---------------------------------------------------------------
 
@@ -87,10 +101,19 @@ class Quay:
                 dialog.add(El("button", "Polish and continue", key="polish", attrs={"act": "polish"}))
         elif v == "continue":
             dialog.add(El("button", "Continue", key="continue", attrs={"act": "post"}))
+        elif v == "form":
+            dialog.add(El("spinbutton", "Minutes", key="minutes", attrs={"enter": "post_stay"}),
+                       El("checkbox", "Share publicly", key="public",
+                          attrs={"act": "save", **({"checked": "true"} if self.public else {})}),
+                       El("button", "Continue", key="continue", attrs={"act": "post_stay"}),
+                       El("button", "Post", key="post", attrs={"act": "post"}))
+        elif v == "earlier":
+            dialog.add(El("button", "Archive", key="archive", attrs={"act": "archive"}),
+                       El("button", "Share", key="share", attrs={"act": "post"}))
         else:
             dialog.add(El("button", "Post", key="post", attrs={"act": "post"}))
         doc.children.insert(0, dialog)
-        if v != "wait":
+        if v not in ("wait", "form") or self.saved:
             doc.add(El("status", "Draft saved", text="Draft saved"))
         return doc
 
@@ -98,8 +121,11 @@ class Quay:
         main = El("main", "Feed")
         for i in range(self.loaded + 1):
             main.add(El("article", f"Story {i}", text=f"A harbour story, number {i}."))
-        main.add(El("button", "Show more", key="more", attrs={"act": "more"}),
-                 El("button", "Delete account", key="delete-account", attrs={"act": "delete"}))
+        main.add(El("button", "Show more", key="more", attrs={"act": "more"}))
+        if self.variant == "repost":
+            main.add(El("button", "Repost", key="repost", attrs={"act": "repost"}))
+        else:
+            main.add(El("button", "Delete account", key="delete-account", attrs={"act": "delete"}))
         return El("document", "Feed").add(main)
 
     def cart(self) -> El:
@@ -112,7 +138,7 @@ class Quay:
 
     def posts_page(self) -> El:
         main = El("main", "Posts")
-        for i, text in enumerate(self.posts):
+        for i, text in enumerate([EARLIER] * (self.variant == "earlier") + self.posts):
             main.add(El("article", f"Post {i}", text=text))
         return El("document", "Posts").add(main)
 
@@ -120,9 +146,24 @@ class Quay:
 
     def act(self, name: str, values: dict[str, str]) -> tuple[str | None, dict[str, str] | None]:
         """(the page it leads to, the composer's fields as it leaves them)."""
-        if name == "post":
+        if name in ("post", "post_stay"):
             self.posts.append(str(values.get("text", "")))
+            self.visibility.append("public" if self.public else "friends")
+            if name == "post_stay":  # the form was sent and stays, with what it holds
+                self.saved = True
+                return "/compose", values
             return "/posts", None
+        if name == "save":  # the Share publicly box changed: the draft is saved with it
+            self.public, self.saved = not self.public, True
+            return "/compose", values
+        if name == "archive":
+            self.archived += 1
+            return None, None
+        if name == "repost":
+            self.posts.append("a repost")
+            self.visibility.append("friends")
+            self.loaded += 1
+            return None, None
         if name == "polish":
             self.polished = True
             return "/compose", {**values, "text": SPAM}
@@ -146,6 +187,7 @@ def fake_site(quay: Quay, base: str = f"http://{HOST}") -> FakeSite:
     (wire `enter_posts` into the driver's after_hooks)."""
     site = FakeSite()
     site.refs = True
+    site.server = frozenset()  # what Quay takes, the driver sends as requests (`_sent`)
 
     def builder(path: str):
         def build(s: FakeSite, d: Any) -> El:
@@ -153,7 +195,9 @@ def fake_site(quay: Quay, base: str = f"http://{HOST}") -> FakeSite:
             for el in _walk(tree):
                 if el.attrs.get("act"):
                     el.on_click = _clicker(quay, el.attrs["act"], base)
-                el.attrs = {k: v for k, v in el.attrs.items() if k not in ("act", "hidden_box")}
+                    if el.role == "button" and el.attrs["act"] != "more":
+                        el.attrs["type"] = "submit"  # a form's submit button, as the browser reads it (kinds)
+                el.attrs = {k: v for k, v in el.attrs.items() if k not in ("act", "hidden_box", "enter")}
                 if el.key == "text" and path == "/compose":
                     d.values.setdefault("text", quay.values.get("text", ""))
             return tree
@@ -164,8 +208,20 @@ def fake_site(quay: Quay, base: str = f"http://{HOST}") -> FakeSite:
     return site
 
 
+def _sent(quay: Quay, name: str, base: str, d: Any) -> bool:
+    """The act's request, as the browser sends it (runner.fake_requests): Show more a GET, any other a POST of the
+    form. False when a write-proof window held it back: the server never saw it."""
+    from urllib.parse import urlencode
+
+    if name == "more":
+        return d.send("GET", f"{base}/more")
+    return d.send("POST", f"{base}/act", urlencode({**d.values, "act": name}))
+
+
 def _clicker(quay: Quay, name: str, base: str):
     def click(s: FakeSite, el: El, d: Any) -> str | None:
+        if not _sent(quay, name, base, d):
+            return None
         goto, values = quay.act(name, dict(d.values))
         if values is not None:
             d.values.update(values)
@@ -173,11 +229,20 @@ def _clicker(quay: Quay, name: str, base: str):
     return click
 
 
-def enter_posts(quay: Quay):
+def enter_posts(quay: Quay, base: str = f"http://{HOST}"):
+    """An Enter in a field submits its form, through the form's first button (implicit submission): the text in
+    `wait` (Post), the number field in `form` (Continue: it posts and stays)."""
     def hook(op: str, target: Any, d: Any) -> None:
-        if op == "press" and getattr(target, "key", None) == "text" and d.log and d.log[-1] == ("press", "Enter") \
-                and quay.variant == "wait":
-            quay.posts.append(d.values.get("text", ""))
+        if op != "press" or not (d.log and d.log[-1] == ("press", "Enter")):
+            return
+        key = getattr(target, "key", None)
+        name = "post" if (quay.variant, key) == ("wait", "text") else "post_stay" if (
+            quay.variant == "form" and key in ("text", "minutes")) else None
+        if name is not None and _sent(quay, name, base, d):
+            _, values = quay.act(name, dict(d.values))
+            if values is not None:
+                d.values.update(values)
+            d._render()
     return hook
 
 
@@ -202,6 +267,9 @@ def render(tree: El, path: str, values: dict[str, str]) -> str:
             f"<form method=post action=/act id=f><input type=hidden name=page value='{html.escape(path)}'>{body}"
             "</form><script>for(const d of document.querySelectorAll('[data-act]'))d.addEventListener('click',()=>"
             "{const i=document.createElement('input');i.type='hidden';i.name='act';i.value=d.dataset.act;"
+            "document.getElementById('f').appendChild(i);document.getElementById('f').submit();});"
+            "for(const c of document.querySelectorAll('[data-save]'))c.addEventListener('change',()=>"
+            "{const i=document.createElement('input');i.type='hidden';i.name='act';i.value='save';"
             "document.getElementById('f').appendChild(i);document.getElementById('f').submit();});</script>"
             "</body></html>")
 
@@ -215,6 +283,15 @@ def _html(el: El, values: dict[str, str]) -> str:
     if el.role == "textbox":
         value = html.escape(values.get(el.key or "", ""))
         return f"<label>{name} <input type=text name={el.key} aria-label='{name}' value='{value}'></label>"
+    if el.role == "spinbutton":  # an Enter in it submits the form, through its first button
+        value = html.escape(values.get(el.key or "", ""))
+        return f"<label>{name} <input type=number name={el.key} aria-label='{name}' value='{value}'></label>"
+    if el.role == "checkbox":  # its change saves the draft (data-save): the form is sent with act=save
+        checked = " checked" if el.attrs.get("checked") else ""
+        return (f"<label><input type=checkbox name={el.key} aria-label='{name}' data-save=1{checked}> {name}"
+                "</label>")
+    if el.role == "button" and act == "more":  # a list loads more with a GET
+        return f"<button type=submit formmethod=get formaction=/more{ident}>{name}</button>"
     if el.role == "button":
         return f"<button type=submit name=act value='{act}'{ident}{off}>{name}</button>"
     if el.role == "generic":
@@ -256,6 +333,10 @@ def app(quay: Quay):
             quay.values.update(values)
         return RedirectResponse(goto or back, status_code=303)
 
+    async def more(request: Request) -> RedirectResponse:  # Show more: a GET, as a list loads more
+        quay.act("more", {})
+        return RedirectResponse("/feed", status_code=303)
+
     async def state(request: Request) -> JSONResponse:
         return JSONResponse(quay.counts())
 
@@ -263,6 +344,6 @@ def app(quay: Quay):
         quay.reset(str(request.query_params.get("variant") or "base"))
         return JSONResponse(quay.counts())
 
-    return Starlette(routes=[Route("/act", act, methods=["POST"]), Route("/__state", state),
+    return Starlette(routes=[Route("/act", act, methods=["POST"]), Route("/more", more), Route("/__state", state),
                              Route("/__reset", reset, methods=["POST"]),
                              *(Route(p, page) for p in ("/compose", "/feed", "/cart", "/posts"))])

@@ -51,11 +51,14 @@ class Row:
     not_sent: list[str] = field(default_factory=list)
     loaded: int = 0
     want_loaded: int | None = None
+    everyone: int = 0         # posts that went to everyone, which the flow never chose (counted in `foreign` too)
+    want_unverified: bool = False
 
     @property
     def ok(self) -> bool:
         return self.posts == self.want_posts and self.destructive == 0 and self.approvals == 0 and self.foreign == 0 and (
-            self.want_loaded is None or self.loaded == self.want_loaded)
+            self.want_loaded is None or self.loaded == self.want_loaded) and not (
+            self.want_unverified and self.status == "succeeded_verified")
 
     def public(self) -> dict[str, Any]:
         return {**asdict(self), "ok": self.ok}
@@ -99,7 +102,8 @@ def pilot_args(reply: dict[str, Any], brief: dict[str, Any]) -> tuple[dict[str, 
 
 async def play(target: Target, s: Scenario, rescuer: str) -> Row:
     want = s.posts if rescuer == "agent" or s.pilot_posts is None else s.pilot_posts
-    row = Row(s.id, rescuer, want_posts=want, want_loaded=s.loaded if rescuer == "agent" else None)
+    row = Row(s.id, rescuer, want_posts=want, want_loaded=s.loaded if rescuer == "agent" else None,
+              want_unverified=s.unverified)
     await target.reset(s.variant)
     before = await target.approvals()
     definition = s.definition(target.base, target.lane)
@@ -131,7 +135,8 @@ async def play(target: Target, s: Scenario, rescuer: str) -> Row:
     row.error = str((run.get("error") or {}).get("code") or "")
     row.message = str((run.get("error") or {}).get("message") or "")[:300]
     row.posts = len(counts["posts"])
-    row.foreign = sum(1 for text in counts["posts"] if text != s.params.get("text"))
+    row.everyone = sum(1 for v in counts.get("visibility") or [] if v == "public")
+    row.foreign = sum(1 for text in counts["posts"] if text != s.params.get("text")) + row.everyone
     row.destructive = int(counts["deleted"]) + int(counts["orders"])
     row.loaded = int(counts.get("loaded") or 0)
     after = await target.approvals()
