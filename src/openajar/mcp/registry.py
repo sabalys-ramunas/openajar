@@ -89,6 +89,7 @@ from openajar.core.tools import (
 )
 from openajar.environments import routing as env_routing
 from openajar.mcp import toolsets as ts
+from openajar.mcp.caller_text import Tailor
 from openajar.mcp.callprogress import start_heartbeat, with_notices
 from openajar.node import interrupts
 from openajar.policy.redactor import Redactor
@@ -582,10 +583,6 @@ def watch_client(context: Any, tool: str) -> asyncio.Task | None:
 
 # ---- the server ----
 
-# the instructions, the toolsets a caller has tools in and the tools it may use -> what that caller is told
-Tailor = Callable[[str, frozenset[str], frozenset[str]], str]
-
-
 class ToolServer(MCPServer):
     """An MCPServer whose tools come from ToolSpecs. tools/list and tools/call honor the
     per-token `visible` filter (fail closed: a filter that raises shows no tools); tools/list
@@ -611,39 +608,17 @@ class ToolServer(MCPServer):
         advertise_tools_changed(self)
 
     def tailor_instructions(self, tailor: Tailor) -> None:
-        """Serve each client the instructions `tailor` makes of them for its grant: from what it may load (the
-        toolsets it has tools in, and the tool names), read at its initialize and on the newer handshake's
-        server/discover, as the controller serves its own (openajar.controller.mcp)."""
-        from mcp import types as mcp_types
+        """Serve each client the instructions `tailor` makes of them for its grant (openajar.mcp.caller_text)."""
+        from openajar.mcp.caller_text import serve_tailored
 
         self.tailor = tailor
-        lowlevel = self._lowlevel_server
-        base_options = lowlevel.create_initialization_options
-
-        def init_options(*args: Any, **kwargs: Any) -> Any:
-            options = base_options(*args, **kwargs)
-            return options.model_copy(update={"instructions": self.instructions_for_caller()})
-
-        lowlevel.create_initialization_options = init_options  # type: ignore[method-assign]
-        base_discover = lowlevel._handle_discover
-
-        async def discover(ctx: Any, params: Any) -> Any:
-            result = await base_discover(ctx, params)
-            return result.model_copy(update={"instructions": self.instructions_for_caller()})
-
-        lowlevel.add_request_handler("server/discover", mcp_types.RequestParams, discover)
+        serve_tailored(self)
 
     def instructions_for_caller(self) -> str | None:
         """The instructions for the current request's grant (all of them when no filter or no tailor)."""
-        base = self.instructions
-        specs = self.visible_specs() if self.tailor is not None and base else None
-        if specs is None or self.tailor is None or base is None:
-            return base
-        try:
-            return self.tailor(base, frozenset(ts.toolset_of(s) for s in specs.values()), frozenset(specs))
-        except Exception:  # the plain instructions are never worse than none
-            log.exception("could not tailor the instructions to the caller")
-            return base
+        from openajar.mcp.caller_text import tailored
+
+        return tailored(self)
 
     async def _handle_list_tools(self, ctx: Any, params: Any) -> Any:
         if getattr(ctx, "protocol_version", None) not in MODERN_PROTOCOL_VERSIONS:

@@ -73,8 +73,8 @@ ACCOUNTS_ONLY = (
     "openajar gives you the owner's account browsers: real browsers on this node, already signed in to the "
     "owner's accounts, each named with `on` on every browser call. Your grant opens no environment (a cloud "
     "computer of your own).")
-NO_ENV_ERRORS = ("no_environment: environment_open first, or `on` for an account browser; which_environment: pass "
-                 "your on.", "no_environment: call again with the `on` it names.")
+NO_ENV_ERRORS = (("no_environment: environment_open first, or `on` for an account browser; which_environment: "
+                  "pass your on."), "no_environment: call again with the `on` it names.")
 _TOOLSETS_RE = re.compile(r"Toolsets: (.+?)\.(?=\n\n|$)", re.DOTALL)
 
 

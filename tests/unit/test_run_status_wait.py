@@ -35,7 +35,7 @@ def _node(tmp_path):
 
 async def test_run_status_waits_for_the_run_to_end_and_returns_at_once_when_it_does(tmp_path):
     h, svc, tok = _node(tmp_path)
-    ctx = lambda tool: svc.context_for_token(tok, tool=tool)  # noqa: E731
+    ctx = lambda tool: svc.context_for_token(tok, tool=tool)
     first = await _tool(h, "flow_run")(ctx("flow_run"), name="biz-a.social.post", params=PARAMS, wait_seconds=0)
     assert first["status"] == "queued" and first["message"] == STILL_GOING
     status = _tool(h, "run_status")
