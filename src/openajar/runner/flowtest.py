@@ -403,9 +403,16 @@ class CaseResult:
 
 
 async def run_case(defn: FlowDefinition, case: Case, recording: Recording, home: Path) -> CaseResult:
-    """Run the flow once on the recording, in a runner of its own on `home`, and check the case."""
+    """Run the flow once on the recording, in a runner of its own on `home`, and check the case. A repair's marks
+    (rescue/provenance.py) are taken off first: the case tests what the flow's steps do on the pages it recorded,
+    and the checks a marked step gets on a live page (its element placed by a browser, its writes held) have no
+    browser here to answer them."""
     from openajar.core.runtime import Runtime
+    from openajar.runner.rescue.provenance import marks_of, unmark
     from openajar.runner.service import build
+
+    for repair in marks_of(defn).repairs():
+        defn = unmark(defn, repair)
 
     driver = ReplayDriver(recording, case.params)
     runtime = Runtime()

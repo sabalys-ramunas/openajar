@@ -172,3 +172,31 @@ def test_marks_say_which_repair_a_step_came_from_and_survive_a_second_accept():
         "2.before.0": "rp_first", "2": "rp_second"}
     assert got.was["2"].name == "Post" and first.content_hash() != apply(base, [insert]).content_hash()
     assert marks_of(unmark(second, "rp_first")).repairs() == {"rp_second"}
+
+
+async def test_a_repairs_test_case_runs_on_its_version_with_the_marks_and_passes_offline(tmp_path):
+    """The live suite (round 6): a repair's offline case replays the recording with the version the node saves, its
+    relocated step marked; the runtime gate of a marked step has no browser there to place its element, so the case
+    runs the flow's steps without the marks."""
+    from rescue_support import ctx_for, harness, new_approvals, owner_flow, post_flow
+    from test_rescue_withdraw_and_pay import settle
+
+    from openajar.core.models import RunStatus
+    from openajar.runner.flowtest import Case, Recording, run_case
+    from openajar.runner.rescue.repair_files import case_for
+    from openajar.runner.rescue.tools import run_rescue
+
+    h = harness(tmp_path, approvals=new_approvals())
+    fv = owner_flow(h, post_flow())
+    h.site.state["commit"] = "Publish"
+    run = await h.run(fv.id, {"text": "hello"})
+    ref = next(c["ref"] for c in h.runner.describe(run)["rescue"]["candidates"] if "Publish" in c["text"])
+    await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
+    await h.runner.run_until_idle()
+    assert h.runner.get(run.id).status == RunStatus.SUCCEEDED_VERIFIED
+    await settle()
+    (row,) = h.runtime.require("repairs").list(flow=fv.id)
+    marked = h.runtime.require("repairs").patched_definition(row)
+    passed = await run_case(marked, Case.model_validate(case_for(row, "r.recording.yaml")),
+                            Recording.model_validate(row["recording"]), tmp_path / "case")
+    assert passed.passed, passed.problems
