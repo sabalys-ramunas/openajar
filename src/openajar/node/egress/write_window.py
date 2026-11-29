@@ -236,6 +236,7 @@ class WindowLog:
     committed: bool = False
     shape: dict[str, Any] | None = None  # the shape of the commit's one submission (R7.1)
     sockets: bool = True  # False: this browser could not hold the page's WebSocket messages (R7.3)
+    gated: bool = False  # the guard's send gate holds what the page sends on a socket while this window is open
 
     def note(self, method: str, url: str, verdict: str, why: str | None) -> None:
         if verdict == COMMIT:
@@ -266,6 +267,25 @@ def unheld_socket(scope: WriteScope, open_urls: Iterable[str]) -> str | None:
             return (f"the page holds an open WebSocket to {host_of(url) or 'the site'} and this browser cannot hold what "
                     "is sent on it, so a rescue's step does not act while it is open")
     return None
+
+
+def opened(log: WindowLog, url: str) -> str | None:
+    """A WebSocket to the flow's site that opened while a rescue's own step acted (RESCUE_ACTS), on a browser that
+    cannot hold it: noted as a write the window held, so the step fails as not acted (none once the commit's one
+    submission went), as unheld_socket would have refused it had the socket been open first. While the window is
+    gated (`gated`: the guard's send gate stood in for the page's send) what the page sent on it never left; a
+    message that left anyway (a frame the gate did not reach) is noted by `leaked` too, and that one counts as acted.
+    Noted once per socket URL; the reason, or None for any other socket or window."""
+    if log.scope.why not in RESCUE_ACTS or not log.scope.own(url):
+        return None
+    if any(b.get("opened") and b["url"] == url for b in log.blocked):
+        return None
+    held = "; what the page sent on it while the step acted was kept from the server" if log.gated else ""
+    why = (f"the step opened a WebSocket to {host_of(url) or 'the site'} and this browser cannot hold what is sent on "
+           f"it{held}")
+    if len(log.blocked) < MAX_KEPT:
+        log.blocked.append({"method": "WS", "url": url, "why": why, "fails": True, "opened": True})
+    return why
 
 
 def leaked(log: WindowLog, method: str, url: str, body: Callable[[], bytes | None]) -> str:

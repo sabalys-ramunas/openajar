@@ -17,7 +17,11 @@ The keys in `FakeSite.sockets` (SOCKET_KEYS unless a test names others) that are
 page's open WebSocket: a change of one is a message (method "WS") the window judges like any write (R7.3). With
 `FakeDriver.holds_sockets` False the driver is a browser that cannot hold them (Camoufox takes route_web_socket and
 routes nothing): a message leaves and the window judges it after the fact (write_window.leaked), and a rescue's step
-does not act while the page holds one open to the site (`FakeSite.open_sockets`, write_window.unheld_socket). A click
+does not act while the page holds one open to the site (`FakeSite.open_sockets`, write_window.unheld_socket). While a
+rescue's own step acts on such a browser the guard's send gate holds every socket message in the page (guard_window):
+it never leaves, and one to the site is a socket the step opened, which fails the step before it acted
+(write_window.opened). `FakeDriver.gates_sockets` False is a page the gate does not reach (a worker's socket, a frame
+or popup the click opened): its messages leave and are judged after the fact as before. A click
 that sends the page to another URL is a navigation (a GET the window reads: one a rescue's added step sets off is
 aborted, and the page stays). A write a hook makes later, when the driver next acts, is a delayed write.
 
@@ -74,6 +78,7 @@ class FakeRequestsMixin:
         self.held: list[FakeRequest] = []  # every write a window held back
         self.window: Any = None  # the open write_window.WindowLog, or None
         self.holds_sockets = True  # False: a browser that cannot hold what the page sends on a socket (the docstring)
+        self.gates_sockets = True  # on such a browser, the guard's send gate reaches the page's sockets (the docstring)
 
     def _server_keys(self) -> frozenset[str]:
         keys = getattr(self.site, "server", None)
@@ -108,6 +113,12 @@ class FakeRequestsMixin:
     def _leave(self, req: FakeRequest) -> bool:
         from openajar.node.egress import write_window as ww
 
+        if self.window is not None and req.method == "WS" and not self.holds_sockets and self.window.gated:
+            # the send gate held it in the page; none to the site was open as the step began (unheld_socket), so the
+            # step opened this one
+            req.why = ww.opened(self.window, req.url) or "the send gate held it while a rescue's step acted"
+            self.held.append(req)
+            return False
         if self.window is not None and req.method == "WS" and not self.holds_sockets:
             ww.leaked(self.window, req.method, req.url, lambda: req.body)  # it left: judged after the fact
         elif self.window is not None:
@@ -205,7 +216,8 @@ class FakeRequestsMixin:
     @contextlib.asynccontextmanager
     async def write_window(self, scope: Any) -> AsyncIterator[Any]:
         """FlowDriver.write_window: the window for one step, judged as the lane's guard judges it. A browser that cannot
-        hold sockets opens none for a rescue's step while the page holds one open to the site (EngineError)."""
+        hold sockets opens none for a rescue's step while the page holds one open to the site (EngineError), and opens
+        one with the send gate on for a rescue's own step (the module docstring)."""
         from openajar.core.errors import EngineError
         from openajar.node.egress import write_window as ww
 
@@ -214,6 +226,7 @@ class FakeRequestsMixin:
             if refused is not None:
                 raise EngineError(refused)
         log, previous = ww.WindowLog(scope), self.window
+        log.gated = not self.holds_sockets and self.gates_sockets and scope.why in ww.RESCUE_ACTS
         self.window = log
         try:
             yield log
@@ -231,7 +244,7 @@ class FakeRequestsMixin:
         before a rescue's step acts (rescue.own_proof). It shares the site and the window, never this page's
         fields, hooks or log."""
         other = type(self)(self.site)
-        other.window, other.holds_sockets = self.window, self.holds_sockets
+        other.window, other.holds_sockets, other.gates_sockets = self.window, self.holds_sockets, self.gates_sockets
         try:
             yield other
         finally:

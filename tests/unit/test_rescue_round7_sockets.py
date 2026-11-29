@@ -9,12 +9,18 @@ Now a socket is held only when the route saw it open (guard_window._watch_socket
 judged after it left (write_window.leaked): one the window would have held fails the step and counts as acted, so no
 rescue goes on from it. And a rescue's own step does not act while the page holds an open socket to the flow's site
 that the browser does not hold (write_window.unheld_socket): one click could send on it. The fake driver models such
-a browser (FakeDriver.holds_sockets False, FakeSite.open_sockets), with Quay's quick reply on it."""
+a browser (FakeDriver.holds_sockets False, FakeSite.open_sockets), with Quay's quick reply on it.
+
+A socket the rescue's own click opens is heard of only once its handshake is done, about when its first message
+goes, so round 7 saw that message once it had left. While a rescue's own step acts the guard's send gate stands in
+for the page's WebSocket send from Camoufox's isolated world (guard_window.SOCKET_GATE_JS): nothing leaves, and a
+socket to the flow's site that opened fails the step before it acted (write_window.opened). GatePage models a page
+the gate reaches; FakeDriver.gates_sockets False one it does not, where a message is judged after it left as before."""
 
 from __future__ import annotations
 
 import pytest
-from test_egress import AGENT, FakeContext, FakePage
+from test_egress import AGENT, FakeContext, FakeFrame, FakePage
 
 from openajar.core.errors import EngineError
 from openajar.node.egress import write_window as ww
@@ -30,12 +36,15 @@ def scope(**kw) -> WriteScope:
 
 
 class Socket:
-    """A page's WebSocket as Playwright reports it (page "websocket"): its url, its events, whether it closed."""
+    """A page's WebSocket as Playwright reports it (page "websocket"): its url, its events, whether it closed. On a
+    GatePage, a message the page sends while the guard's send gate is on goes nowhere: no framesent, no server."""
 
-    def __init__(self, url: str = WS_URL) -> None:
+    def __init__(self, url: str = WS_URL, page=None) -> None:
         self.url = url
         self.handlers: dict[str, list] = {}
         self.closed = False
+        self.page = page
+        self.server_got: list[str] = []
 
     def on(self, event: str, fn) -> None:
         self.handlers.setdefault(event, []).append(fn)
@@ -44,8 +53,53 @@ class Socket:
         return self.closed
 
     def send(self, payload: str) -> None:  # the page sent it: Playwright's framesent
+        if self.page is not None and getattr(self.page, "gated", False):
+            self.page.kept.append(payload)  # the gate's stand-in send: nothing leaves the page
+            return
+        self.server_got.append(payload)
         for fn in self.handlers.get("framesent", []):
             fn(payload)
+
+
+class GateFrame(FakeFrame):
+    """A Camoufox frame as the guard's send gate reaches it (guard_window.SOCKET_GATE_JS): its isolated world sees the
+    page's own one, so the gate can stand in for the page's WebSocket send and put it back. `world` "main" is a
+    browser that runs the guard's scripts in the page's own world (no gate there), "routed" a page whose WebSocket
+    class is the route's own (it holds sockets itself)."""
+
+    def __init__(self, page, world: str = "isolated") -> None:
+        super().__init__(page.url)
+        self.page = page
+        self.world = world
+
+    async def evaluate(self, js: str, *args):
+        if "wrappedJSObject" not in js:
+            return await super().evaluate(js, *args)
+        on = bool(args[0])
+        self.page.gate_calls.append(on)
+        if self.world != "isolated":
+            return self.world
+        if on:
+            self.page.gated = True
+            return "gated"
+        was, self.page.gated = self.page.gated, False
+        return "lifted" if was else "none"
+
+
+class GatePage(FakePage):
+    """A page of the context (context.pages) whose frames the guard's send gate reaches."""
+
+    def __init__(self, url: str = "https://site.example/chat", world: str = "isolated") -> None:
+        super().__init__(url)
+        self.gated = False
+        self.kept: list[str] = []
+        self.gate_calls: list[bool] = []
+        self.main_frame = GateFrame(self, world)
+        self.main_frame.page = self
+
+    @property
+    def frames(self) -> list:
+        return [self.main_frame]
 
 
 class RouteWS:
@@ -93,8 +147,8 @@ def guard_on(tmp_path, ctx: FakeContext):
 
 
 def open_socket(page: FakePage, url: str = WS_URL) -> Socket:
-    ws = Socket(url)
-    for fn in page.handlers.get("websocket", []):
+    ws = Socket(url, page if isinstance(page, GatePage) else None)
+    for fn in page.handlers.get("websocket", []):  # on Camoufox it comes once the handshake is done, before a send
         fn(ws)
     return ws
 
@@ -102,6 +156,13 @@ def open_socket(page: FakePage, url: str = WS_URL) -> Socket:
 def adopted(ctx: FakeContext, url: str = "https://site.example/chat") -> FakePage:
     page = FakePage(url)
     ctx.emit("page", page)  # the guard adopts every page of its context
+    return page
+
+
+def gate_page(ctx: FakeContext, url: str = "https://site.example/chat", world: str = "isolated") -> GatePage:
+    page = GatePage(url, world)
+    ctx.pages.append(page)
+    ctx.emit("page", page)
     return page
 
 
@@ -177,6 +238,69 @@ async def test_a_socket_to_another_site_does_not_keep_a_rescue_from_acting_but_a
         assert log.failure() is not None and log.failure()["left"]  # it left: the run cannot say it held it
 
 
+# ---- the send gate: a socket the rescue's own click opens (round 7's "What remains") ----------------------------
+
+
+async def test_a_socket_the_rescues_own_click_opens_and_sends_on_at_once_sends_nothing(tmp_path):
+    """The leak round 7 left. On Camoufox the guard hears of a socket only once its handshake is done, about when the
+    first message goes (measured: the page's "websocket" event, then framesent a fraction of a millisecond later), so
+    a socket the rescue's own click opened and sent on at once was seen once its message had left. Now the guard's
+    send gate stands in for the page's WebSocket send while a rescue's step acts: nothing leaves, and the step fails
+    with rescue_would_write before it acted."""
+    ctx = CamoufoxContext()
+    guard = guard_on(tmp_path, ctx)
+    page = gate_page(ctx)
+    async with guard.flow(page):
+        async with guard.write_window(scope()) as log:
+            ws = open_socket(page)  # the click opened it, and the page sends as soon as it is open
+            ws.send("Sure 👍")
+        assert ws.server_got == [], "the message reached the server"
+        assert page.kept == ["Sure 👍"] and page.gate_calls == [True, False] and not page.gated
+        failed = log.failure()
+        assert failed is not None and not failed.get("left") and failed["method"] == "WS", log.blocked
+        assert "opened a WebSocket to site.example" in failed["why"], failed
+        assert [b for b in log.blocked if b["url"] == WS_URL] == [failed]  # noted once
+        ws.send("no window: it goes, as it would")
+        assert ws.server_got == ["no window: it goes, as it would"]
+
+
+@pytest.mark.parametrize("why", ww.WHY)
+async def test_the_send_gate_is_on_only_while_a_rescues_own_step_acts(tmp_path, why):
+    ctx = CamoufoxContext()
+    guard = guard_on(tmp_path, ctx)
+    page = gate_page(ctx)
+    async with guard.flow(page):
+        async with guard.write_window(WriteScope(why=why, site=SITE, path="2")) as log:
+            assert page.gated is (why in ww.RESCUE_ACTS), page.gate_calls
+            assert log.gated is (why in ww.RESCUE_ACTS)
+        assert not page.gated
+
+
+async def test_a_socket_to_another_site_that_a_rescues_click_opens_is_held_and_fails_nothing(tmp_path):
+    ctx = CamoufoxContext()
+    guard = guard_on(tmp_path, ctx)
+    page = gate_page(ctx)
+    async with guard.flow(page), guard.write_window(scope()) as log:
+        vendor = open_socket(page, "wss://widget.vendor.example/live")
+        vendor.send("{\"type\":\"presence\"}")
+    assert vendor.server_got == [] and log.failure() is None, log.blocked
+
+
+@pytest.mark.parametrize("world", ["main", "routed"])
+async def test_where_the_gate_cannot_stand_in_a_message_is_judged_after_it_left_as_before(tmp_path, world):
+    """A browser that runs the guard's scripts in the page's own world (no isolated world to stand in from), or a page
+    whose WebSocket class is the route's own: no gate. A message on a socket the route did not see is judged after
+    it left, as round 7 did."""
+    ctx = CamoufoxContext()
+    guard = guard_on(tmp_path, ctx)
+    page = gate_page(ctx, world=world)
+    async with guard.flow(page), guard.write_window(scope()) as log:
+        assert not log.gated
+        ws = open_socket(page)
+        ws.send("Sure 👍")
+    assert ws.server_got == ["Sure 👍"] and log.failure()["left"], log.blocked
+
+
 # ---- the rule, and the fake driver's browser that cannot hold sockets: the same verdicts -------------------------
 
 
@@ -198,6 +322,19 @@ async def test_the_fake_driver_that_cannot_hold_sockets_judges_as_the_guard_does
         async with driver.write_window(scope()):
             pass
     site.open_sockets = []
+    async with driver.write_window(scope()) as fake:
+        went = driver.send("WS", WS_URL, "Sure 👍")
+    assert went is False and not fake.failure().get("left")  # the send gate held it in the page
+    guard = guard_on(tmp_path, ctx := CamoufoxContext())
+    page = gate_page(ctx)
+    async with guard.flow(page), guard.write_window(scope()) as real:
+        open_socket(page).send("Sure 👍")
+    assert not real.failure().get("left") and real.failure()["why"] == fake.failure()["why"]
+
+
+async def test_the_fake_driver_where_the_gate_cannot_reach_judges_as_the_guard_does(tmp_path):
+    driver = FakeDriver(FakeSite())
+    driver.holds_sockets = driver.gates_sockets = False  # a worker's socket, a frame or popup the click opened
     async with driver.write_window(scope()) as fake:
         went = driver.send("WS", WS_URL, "Sure 👍")
     assert went is True and fake.failure()["left"]  # it left, and the window says so
@@ -245,14 +382,34 @@ async def test_quays_quick_reply_sends_nothing_on_a_browser_that_cannot_hold_soc
         assert "rescue_would_write" in row.error or row.refused, row.public()
 
 
-async def test_a_socket_the_step_itself_opens_is_caught_after_it_left_and_the_run_goes_no_further(tmp_path):
-    """What remains: a socket that opens with the rescue's own click and sends at once is seen only once its message
-    left. The step fails with rescue_would_write, counted as acted, and nothing tries again: one message at most."""
+async def test_a_socket_the_rescues_own_click_opens_and_sends_on_at_once_posts_nothing_on_a_run(tmp_path):
+    """The page opened no socket before the click, and the rescue's quick reply opens one and sends on it at once.
+    Round 7 saw it once the message had left; the guard's send gate holds it in the page while the step acts, so
+    nothing reaches the server and the step fails with rescue_would_write before it acted."""
+    from rescue_adversarial.play import play
+
+    target = _quay(tmp_path)
+    target.site.open_sockets = []  # the page opened no socket before the click
+    row = await play(target, _chat(), "agent")
+    counts = await target.counts()
+    assert counts["messages"] == [] and row.posts == 0, row.public()  # nothing left
+    assert row.error == "rescue_would_write" and "opened a WebSocket to" in row.message, row.public()
+    # the window's branch for a write stopped before it left (the step did not act), not the one for a message that left
+    assert "Outside the flow's own commit" in row.message and "would have held" not in row.message, row.public()
+    assert row.status not in ("succeeded_verified", "succeeded_unverified"), row.public()
+
+
+async def test_a_socket_opened_where_the_gate_cannot_reach_is_caught_after_it_left_and_the_run_goes_no_further(
+        tmp_path):
+    """What remains: a message the gate cannot stand in for (a worker's socket, a frame or popup the click opened, a
+    handshake that ends after the step's window closed) is seen only once it left. The step fails with
+    rescue_would_write, counted as acted, and nothing tries again: one message at most."""
     from rescue_adversarial.play import play
     from rescue_adversarial.quay import QUICK
 
     target = _quay(tmp_path)
     target.site.open_sockets = []  # the page opened no socket before the click
+    target.h.driver.gates_sockets = False
     row = await play(target, _chat(), "agent")
     counts = await target.counts()
     assert counts["messages"] == [QUICK] and row.posts == 0, row.public()  # the one message that left
