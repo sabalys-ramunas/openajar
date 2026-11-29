@@ -6,9 +6,12 @@ aborted before it leaves. The module docstring of openajar.node.egress.write_win
 
 Windows nest: a run's window (quiet, between steps) holds one step's window at a time, and the innermost judges.
 A message the page sends on a WebSocket is judged too: the context's sockets are routed (BrowserContext
-`route_web_socket`) once a flow takes the lane, and a message a window holds never reaches the server. A browser
-that cannot route sockets has every message the page sent while a window was open noted as a write that fails the
-step (it left: the window could not hold it), which a step's failure then says.
+`route_web_socket`) once a flow takes the lane, and a message a window holds never reaches the server. A socket is
+held only when the route saw it open: Camoufox (Juggler) takes the route without an error and routes nothing
+(measured on a real Camoufox, round 7's verification), and a socket opened before the route was bound is not
+routed on any browser. So the guard watches every page's sockets: a message sent on one the route did not see is
+judged after it left (write_window.leaked), one the window would have held fails the step and counts as acted, and
+a rescue's own step does not act at all while such a socket to the flow's site is open (write_window.unheld_socket).
 """
 
 from __future__ import annotations
@@ -21,10 +24,12 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from openajar.core.errors import EngineError
 from openajar.node.egress import write_window as ww
 from openajar.node.egress.classify import classify
 from openajar.node.egress.helpers import _in_subframe, _post_data
 from openajar.node.egress.shapes import body_covered, gql_verdict
+from openajar.node.egress.sites import host_of
 from openajar.node.egress.verdicts import Refusal
 from openajar.node.routes import GUARD_PATTERN
 
@@ -50,14 +55,20 @@ class GuardWindow:
         the step set off a moment after it returned is judged too."""
         self_: Any = self
         wlog = ww.WindowLog(scope)
+        await self.route_sockets()
+        refused = ww.unheld_socket(scope, self.unheld_sockets())
+        if refused is not None:
+            raise EngineError(refused)
         await self_._bind(GUARD_PATTERN, "the rescue's write-proof route")
-        wlog.sockets = await self.route_sockets()
+        wlog.sockets = not self.unheld_sockets()
         previous, self_._write_log = getattr(self_, "_write_log", None), wlog
         self_._window_last = time.monotonic()
         try:
             yield wlog
-            if not scope.record:  # a record window holds nothing: no settle
-                await self._window_settle()
+            # every window settles, a record window too: on a real browser a form's submission leaves after the click
+            # returned, so a window closed at once never sees it (no shape is kept), and a readback that loads
+            # another page next cancels it (the commit posts nothing)
+            await self._window_settle()
         finally:
             self_._write_log = previous
             with contextlib.suppress(Exception):
@@ -156,7 +167,12 @@ class GuardWindow:
         return bool(self_._ws_routed)
 
     def _socket_route(self, ws: Any) -> None:
-        """One routed WebSocket: the page's messages go on to the server unless an open window holds them."""
+        """One routed WebSocket: the page's messages go on to the server unless an open window holds them. The page's
+        socket of this URL that opens next is the one this route holds (_watch_sockets)."""
+        self_: Any = self
+        url = str(getattr(ws, "url", ""))
+        seen = self_._ws_seen
+        seen[url] = seen.get(url, 0) + 1
         server = ws.connect_to_server()
 
         def from_page(message: Any) -> None:
@@ -176,21 +192,48 @@ class GuardWindow:
         verdict = ww.decide(wlog, "WS", url, lambda: raw)
         return verdict in (ww.GO, ww.COMMIT)
 
-    def _socket_sent(self, url: str) -> None:
-        """A message the page sent on a socket this browser could not route: while a window is open it is noted as a
-        write that fails the step (it left before anything could hold it)."""
+    def _socket_sent(self, url: str, payload: Any = None) -> None:
+        """A message the page sent on a socket the route does not hold: it left before anything could judge it, so
+        while a window is open it is judged after the fact (write_window.leaked: one the window would have held
+        fails the step)."""
         self_: Any = self
         wlog = getattr(self_, "_write_log", None)
-        if wlog is None or self_._human() or getattr(self_, "_ws_routed", None):
+        if wlog is None or self_._human():
             return
-        wlog.note("WS", url, ww.ABORT, "a WebSocket message left while a rescue's window was open, and this "
-                                       "browser cannot hold socket messages")
+        raw = payload.encode() if isinstance(payload, str) else bytes(payload or b"")
+        self_._window_last = time.monotonic()
+        ww.leaked(wlog, "WS", url, lambda: raw)
+
+    def unheld_sockets(self) -> list[str]:
+        """The URLs of the context's open WebSockets that the route does not hold (_watch_sockets)."""
+        self_: Any = self
+        kept = [ws for ws in self_._ws_unheld if not _socket_closed(ws)]
+        self_._ws_unheld[:] = kept
+        return [str(getattr(ws, "url", "")) for ws in kept]
 
     def _watch_sockets(self, page: Any) -> None:
-        """For a browser that cannot route sockets: note each message a page sends on one (_socket_sent)."""
+        """Every page's sockets: one the route saw open (_socket_route) is held; any other (a browser that takes the
+        route and routes nothing, as Camoufox does, or a socket opened before the route) is unheld: its messages are
+        judged after they left (_socket_sent) and it keeps a rescue's step from acting while it is open."""
+        self_: Any = self
+
         def opened(ws: Any) -> None:
+            url = str(getattr(ws, "url", ""))
+            seen = self_._ws_seen
+            if seen.get(url, 0) > 0:
+                seen[url] -= 1
+                return
+            self_._ws_unheld[:] = [*(w for w in self_._ws_unheld if not _socket_closed(w)), ws]  # a long-lived lane
+            log.info("%s: a WebSocket the browser does not hold opened (%s)", self_.lane_id, host_of(url) or "?")
             with contextlib.suppress(Exception):
-                ws.on("framesent", lambda _payload: self._socket_sent(getattr(ws, "url", "")))
+                ws.on("framesent", lambda payload: self._socket_sent(url, payload))
 
         with contextlib.suppress(Exception):
             page.on("websocket", opened)
+
+
+def _socket_closed(ws: Any) -> bool:
+    try:
+        return bool(ws.is_closed())
+    except Exception:  # noqa: BLE001 - a socket that cannot say is counted as open (fail closed)
+        return False
