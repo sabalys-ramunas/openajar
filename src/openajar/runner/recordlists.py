@@ -374,6 +374,13 @@ def _count_param(draft: dict[str, Any], name: str, value: int, notes: list[str])
         loop["max_items"] = most = min(MAX_EACH if loop["type"] == "for_each" else MAX_LIST_ITEMS * MAX_PAGES, value)
     if loop["type"] == "extract":
         loop["min_items"] = min(int(loop.get("min_items") or 1), value)
+    else:  # the list the loop goes over reads only as many records as the loop takes (fifty stories read for three
+        # timed out on a real section page)
+        lst = next((s for s in draft["steps"] if s.get("type") == "extract" and s.get("save_as") == loop.get("over")),
+                   None)
+        if lst is not None and not lst.get("count"):
+            lst["count"] = name
+            lst["min_items"] = min(int(lst.get("min_items") or 1), value)
     loop["count"] = name
     draft["params"]["properties"][name] = {"type": "integer", "minimum": 1, "maximum": most,
                                             "default": max(1, min(value, most)),
