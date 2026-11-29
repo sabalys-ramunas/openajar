@@ -71,7 +71,7 @@ def quay_site_spec(base: str) -> Any:
     from live.sites import Site
 
     return Site(id="quay", kind="dev", base=base, domains=(HOST,), gives="the adversarial rescue fixture",
-                robots="ours", terms="ours", scenarios=(), delay_s=0.0)
+                scenarios=(), delay_s=0.0)
 
 
 class NodeTarget:
