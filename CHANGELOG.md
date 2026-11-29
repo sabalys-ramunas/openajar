@@ -201,6 +201,39 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
 
 ### Fixed
 
+- A close always ends with the machine deleted and the record closed, or says what is left. An environment closed
+  with forget and discard lost its ssh entry and its browser lane, then its close stopped before the machine's
+  delete and never ended: no error was logged, the record stayed `closing`, the reaper skipped it while that
+  close counted as running, and the machine stayed ready and billed. Each step of a close before the delete now
+  has a time limit and its own error (logged, and left behind), a background close's failure is logged and
+  listed in its calls, and a delete that does not end is the new error `machine_left`, which names the machine
+  and `openajar vm destroy <vm id>`, keeps the record `closing` and is tried again on the reaper's next pass.
+- `openajar environments close` asks the running node (agentosd, or `openajar local`'s service) to close it at
+  once (`POST /api/environments/{id}/close`, the owner in person) and says what became of the machine. With no
+  node running it deletes the machine itself, as `openajar vm destroy` does, instead of promising a pass that
+  would not come; a keep "save" one without `--discard` says only the node saves it.
+- A save of a repository with a relative link inside it (the openajar repository's own
+  tests/fixtures/site/fingerprint.html) saves the link as it is, and the resume brings it back as one. A link is
+  judged by where it ends once the archive's own links on its way are followed; one that ends outside /work and
+  the kept folders refuses the save naming the link, its target and the fix. A file that goes between the list
+  and the pack (a job's log, a test's temp file) no longer fails the save, and a file tar cannot read is named
+  with what to do, instead of tar's "Exiting with failure status due to previous errors" on every try.
+- A proven repair whose save the node's accept is refused (nothing is saved, as before) now tells the owner, once
+  per reason, as a withdrawn repair is told: the flow, why the save was refused, that every run of the old version
+  stops for a rescue again, and what to do (fix and save the flow, or `openajar flows repair reject`). The repair
+  shows it as `not_saved`.
+- `login` on a page whose login fields have no form (a `<div>` of inputs whose Submit button runs a script, as
+  practicetestautomation.com's practice login) clicks that button instead of pressing Enter, which sent nothing
+  there, so the login ended `needs: "human"`. The button is the one usable submit button after the fields in the
+  smallest box around them, with no form of its own and no "continue with" hints, chosen by structure and checked
+  again before the click; with none or several, Enter as before. A page with a form is sent as before.
+- A rescue's own click that opens a WebSocket and sends on it at once no longer gets that message out on Camoufox,
+  which routes no socket: while a rescue's own step acts, a send gate holds the page's socket messages in every
+  frame, and a socket to the flow's site that opened fails the step with `rescue_would_write` before it acted,
+  naming its host. What the gate cannot reach (a frame or popup the click makes, a worker, a handshake that ends
+  after the step's window) is judged after it left, as before (docs/design/rescue.md, "What remains"); the gate's
+  one trace a page could read is in docs/design/stealth.md.
+
 - A click after the browser's process died answered `form_changed` or `ref_not_found`; it now answers
   `browser_restarted` (the page and its refs are gone: navigate again), and the first snapshot after a restart
   says the tab is new.
