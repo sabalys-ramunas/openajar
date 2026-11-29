@@ -5,7 +5,8 @@ and the offline driver (runner.fakes) both call, so a test offline holds the rul
 Outside the flow's own commit step, nothing a rescue adds, changes or does may send a write to the site. While a
 window is open, a request of the page that could change state is aborted before it leaves:
 
-- a GET, a HEAD or an OPTIONS goes (by HTTP's own rule it changes nothing; a CORS preflight sends no body), except
+- a GET, a HEAD, an OPTIONS or a QUERY goes (by HTTP's own rule it changes nothing; a CORS preflight sends no body;
+  a QUERY, the IETF's GET with a body, unless the lane's rules name it a write), except
   for a rescue's own step: a top-level navigation a step a rescue added sets off is aborted, and so is a GET to the
   site whose address names an act that ends a session, deletes or pays (core.action_words.path_words: a link
   "Not now" to /logout), round 7's R7.3;
@@ -44,6 +45,9 @@ WHY = ("added", "relocated", "commit", "replay", "reused", "look", "read", "reco
 # a step a rescue added, moved or replays, acting now: what opens the run's window (R7.3), and what never acts while
 # the page holds a WebSocket to the site that the browser cannot hold (unheld_socket)
 RESCUE_ACTS = frozenset({"added", "reused", "relocated", "commit", "replay"})
+# a safe method that carries a body (the IETF's HTTP QUERY, a GET with a body): practicesoftwaretesting.com's API
+# sends every search and filter with it. A read like a GET, unless the lane's rules name it a write
+READ_WITH_BODY = frozenset({"QUERY"})
 MAX_KEPT = 20
 
 
@@ -153,7 +157,7 @@ _NO_NAV = frozenset({"added", "reused"})
 
 
 def _safe_verdict(scope: WriteScope, method: str, url: str, own: bool, nav: bool) -> tuple[str, str | None]:
-    """A GET, HEAD or OPTIONS: it goes, but for a rescue's step one that loads another page or names an act that
+    """A GET, HEAD, OPTIONS or QUERY: it goes, but for a rescue's step one that loads another page or names an act that
     ends a session, deletes or pays."""
     from openajar.core.action_words import path_words
 
@@ -202,10 +206,11 @@ def window_verdict(scope: WriteScope, method: str, url: str, body: Callable[[], 
     submission, whatever it carries. `nav`: a top-level navigation. A WebSocket message the page sends is method
     "WS" (R7.3): a write like any other."""
     own = site_write or scope.own(url)
+    reads = method.upper() in SAFE_METHODS or (method.upper() in READ_WITH_BODY and not site_write and not other_write)
     if scope.record:
-        sends = method.upper() not in SAFE_METHODS and own and not committed
+        sends = not reads and own and not committed
         return (COMMIT if sends else GO), None
-    if method.upper() in SAFE_METHODS:
+    if reads:
         return _safe_verdict(scope, method, url, own, nav)
     if not own:
         if scope.third_party:

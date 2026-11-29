@@ -254,6 +254,7 @@ class ExecState:
     rescue_acted: bool = False
     form_snap: dict[str, Any] | None = None
     form_anchor: Any = None
+    form_path: str | None = None  # the commit (static path) whose form form_snap holds
     commit_shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
     seen_shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
     # rescue.own_proof (D7.2): the later readbacks were read before the first step a rescue added or moved acted
