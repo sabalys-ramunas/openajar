@@ -703,6 +703,11 @@ price or a number, and `timeout_ms` 10 s. More of what it turns into reads:
   the last list are left out.
 - `each=true` needs no ref (the page's one article, else its main), and a `field=` given with it adds that element.
 
+A new version is refused when a click's or a key press's inline readback has no locator and looks for text the flow
+typed (`{"condition": {"kind": "text", "contains": "${text}"}}` on the Post click): it reads the button it pressed,
+which never holds the post and is often gone once pressed, so every run posts and ends partial. Give the readback
+the locator (and url) of where the text shows. A version saved before the rule still loads and runs.
+
 A plain flow's param not marked `show` is never shown, so where a returned record holds its value it reads
 `${name}`; `flow_save`'s warnings say so for a flow with outputs, and the recorder marks the params it makes `show`.
 

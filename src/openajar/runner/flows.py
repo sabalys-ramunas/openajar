@@ -123,6 +123,16 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
     return warnings
 
 
+def _held_at_save(defn: FlowDefinition) -> None:
+    """What a new version must not hold, though an older one that does still loads (flowdoc.check_own_target_readbacks)."""
+    from openajar.runner.flowdoc import check_own_target_readbacks
+
+    try:
+        check_own_target_readbacks(defn.steps)
+    except ValueError as e:
+        raise InvalidRequest(f"invalid flow definition: {e}") from e
+
+
 def _same_lane(a: str, b: str) -> bool:
     """Two flows' lanes, either of which may be a pattern, reach the same lane."""
     return a == b or globs.lane_match(a, b) or globs.lane_match(b, a)
@@ -208,6 +218,8 @@ class FlowService:
         if head is not None and head.definition.sends and not defn.sends and not is_owner(saved_by):
             raise PolicyDenied(f"{defn.id} sends to people: only a person can save a version that says it does not")
         existing = self.store.get_flow(defn.id, version)
+        if existing is None:
+            _held_at_save(defn)
         if existing is not None and is_owner(saved_by) and not existing.owner_saved:
             # the owner vouches for a version someone else saved first
             self.store.set_flow_saved_by(defn.id, version, saved_by)
@@ -260,6 +272,7 @@ class FlowService:
         existing = self.store.get_flow(defn.id, version)
         if existing is not None:
             return existing
+        _held_at_save(defn)
         saved_by = _saved_by(by)
         fv = FlowVersion(definition=defn, version=version, created_at=self.clock.now(),
                          created_by=(saved_by or {}).get("id"), saved_by=saved_by)

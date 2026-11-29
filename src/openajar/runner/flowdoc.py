@@ -297,6 +297,35 @@ def _check_references(steps: list[Any], declared: set[str], *, what: str = "step
                 raise ValueError(f"interruption {interruption.name!r}: ${{{root}}} is not a declared param")
 
 
+def check_own_target_readbacks(steps: list[Any], entered: set[str] | None = None, prefix: str = "") -> set[str]:
+    """Refuse a click's or a key press's inline readback with no locator that looks for text the flow typed: it reads
+    the element it pressed (the Post button), whose words are never the post's, and which is often gone once the post
+    went, so the run can never be proven and ends partial after it posted (agent tasks, f10: "found no element at
+    the locator"). Where the text shows after the press is another element: a readback with its locator (and the
+    page's url when the press leaves the page). Returns the params entered so far, in the order a run takes them.
+
+    Held at save (FlowService.save), not on load: a version saved before this rule still loads and runs."""
+    entered = set() if entered is None else entered
+    for i, step in enumerate(steps):
+        path = f"{prefix}{i}"
+        if step.type in ("type", "fill") and step.param:
+            entered.add(step.param)
+        rb = getattr(step, "readback", None)
+        if step.type in ("click", "press") and rb is not None and rb.locator is None and rb.condition.kind in (
+                "text", "value"):
+            typed = {root for text in rb.condition.strings() for root in template_roots(text)} & entered
+            if typed:
+                raise ValueError(
+                    f"step {path} ({step.type}) checks that the element it presses holds ${{{min(typed)}}}, which the "
+                    "flow typed: a button never holds the text it posts, and it is often gone once pressed. Give the "
+                    "readback the locator of where the text shows after the press (and its url when the press leaves "
+                    "the page), or count the posts there with a baseline (save_as) and changed_by: 1")
+        if isinstance(step, BranchStep):
+            check_own_target_readbacks(step.then, set(entered), f"{path}.then.")
+            check_own_target_readbacks(step.else_, set(entered), f"{path}.else.")
+    return entered
+
+
 def _check_outputs(d: FlowDefinition) -> None:
     """A plain flow's outputs each name an extract step's save_as (the records, with their labels), and a
     for_each's count names an integer param."""
