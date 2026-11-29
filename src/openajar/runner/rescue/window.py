@@ -37,8 +37,10 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
+from openajar.core.errors import EngineError
 from openajar.core.models import Effect
-from openajar.node.egress.write_window import WindowLog, WriteScope
+from openajar.core.text import first_line
+from openajar.node.egress.write_window import RESCUE_ACTS, WindowLog, WriteScope
 from openajar.runner.execution import ExecState, StepFailure
 from openajar.runner.interruptions import INT_PATH
 from openajar.runner.steps import ACTION_TYPES, iter_steps, static_path
@@ -112,7 +114,7 @@ def _site(state: ExecState) -> str:
 
 
 # a step's window that makes the run's own window open: a rescue acted (or replays) from here on (R7.3)
-RESCUE_WHYS = frozenset({"added", "reused", "relocated", "commit", "replay"})
+RESCUE_WHYS = RESCUE_ACTS
 
 
 def commit_path(state: ExecState) -> tuple[str, Any] | None:
@@ -202,9 +204,10 @@ class RescueWindowMixin:
             if scope.record:
                 yield None
                 return
+            why = f": {first_line(e)}" if isinstance(e, EngineError) and str(e) else ""
             raise StepFailure("rescue_would_write", f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}'s, "
                               "and the browser could not hold it to the write-proof window "
-                              f"({type(e).__name__}), so it did not act", acted=False) from e
+                              f"({type(e).__name__}{why}), so it did not act", acted=False) from e
         async with stack:
             yield log
         if log.shape is not None and static_path(scope.path) not in state.commit_shapes:
@@ -213,6 +216,12 @@ class RescueWindowMixin:
             return
         state.window_blocked.extend(log.blocked)
         failed = log.failure()
+        if failed is not None and failed.get("left"):  # it reached the server: the step acted, nothing retries it
+            raise StepFailure("rescue_would_write", (
+                f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}, and when it acted the page sent a "
+                f"{failed['method']} the write-proof window would have held ({failed['why']}). The run ended there and "
+                "no rescue goes on from it"), acted=True, expected="no write to the site",
+                found=f"{failed['method']} {failed['url']}")
         if failed is not None:
             raise StepFailure("rescue_would_write", (
                 f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}, and when it acted the page sent a "

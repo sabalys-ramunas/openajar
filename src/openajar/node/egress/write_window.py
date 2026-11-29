@@ -41,6 +41,9 @@ from openajar.node.egress.sites import host_of
 
 GO, COMMIT, ABORT, DROP = "go", "commit", "abort", "drop"
 WHY = ("added", "relocated", "commit", "replay", "reused", "look", "read", "record", "after", "flow_commit", "quiet")
+# a step a rescue added, moved or replays, acting now: what opens the run's window (R7.3), and what never acts while
+# the page holds a WebSocket to the site that the browser cannot hold (unheld_socket)
+RESCUE_ACTS = frozenset({"added", "reused", "relocated", "commit", "replay"})
 MAX_KEPT = 20
 
 
@@ -236,10 +239,45 @@ class WindowLog:
             self.blocked.append({"method": method.upper(), "url": url, "why": why, "fails": verdict == ABORT})
 
     def failure(self) -> dict[str, Any] | None:
-        """The first request held back that fails the step: none once the commit's one submission went."""
+        """The first request held back that fails the step: none once the commit's one submission went, unless a
+        message the window would have held left anyway (`left`: a socket the browser cannot hold), which always does."""
+        left = next((b for b in self.blocked if b.get("left")), None)
+        if left is not None:
+            return left
         if self.committed:
             return None
         return next((b for b in self.blocked if b["fails"]), None)
+
+
+def unheld_socket(scope: WriteScope, open_urls: Iterable[str]) -> str | None:
+    """Why a rescue's step may not act now, or None. Camoufox (Juggler) takes BrowserContext.route_web_socket without an
+    error and routes nothing, so a message the page sends on a socket reaches the server before any window could judge
+    it. A step a rescue added, moved or replays (RESCUE_ACTS) therefore never acts while the page holds an open
+    WebSocket to the flow's site that the browser does not hold (`open_urls`): one click could send on it."""
+    if scope.why not in RESCUE_ACTS:
+        return None
+    for url in open_urls:
+        if scope.own(url):
+            return (f"the page holds an open WebSocket to {host_of(url) or 'the site'} and this browser cannot hold what "
+                    "is sent on it, so a rescue's step does not act while it is open")
+    return None
+
+
+def leaked(log: WindowLog, method: str, url: str, body: Callable[[], bytes | None]) -> str:
+    """A message that left before anything could judge it (sent on a socket the browser does not hold), judged after
+    the fact as window_verdict would have judged it: one the window lets go is noted as decide notes it; one it would
+    have held is noted as having left (`left`), which fails the step whatever else happened, the commit included, and
+    the step counts as having acted (runner.rescue.window). A record window holds nothing and keeps only the shape of
+    the commit's request, which a socket's heartbeat must not become: it notes nothing. The verdict."""
+    if log.scope.record:
+        return GO
+    verdict, why = window_verdict(log.scope, method, url, body, committed=log.committed)
+    if verdict in (GO, COMMIT):
+        return decide(log, method, url, body)
+    if len(log.blocked) < MAX_KEPT:
+        log.blocked.append({"method": method.upper(), "url": url, "fails": True, "left": True,
+                            "why": f"{why}; this browser cannot hold socket messages, so it reached the server"})
+    return verdict
 
 
 def decide(log: WindowLog, method: str, url: str, body: Callable[[], bytes | None], **kw: Any) -> str:

@@ -241,6 +241,9 @@ class FakeSite:
         # its page sends on a WebSocket (fake_requests.SOCKET_KEYS when None)
         self.form: frozenset[str] | None = None
         self.sockets: frozenset[str] | None = None
+        # the WebSockets the page holds open (their URLs), or (site, driver) -> them: what a rescue's step on a browser
+        # that cannot hold sockets reads before it acts (FakeDriver.holds_sockets, runner.fake_requests)
+        self.open_sockets: list[str] | Callable[[FakeSite, FakeDriver], list[str]] = []
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder
