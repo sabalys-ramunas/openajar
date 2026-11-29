@@ -73,7 +73,14 @@ class OwnProofMixin:
 
     async def _held_before(self, check: Any, state: ExecState, loaded: bool) -> bool | None:
         """Does this check hold now? Read on this page, or in a page of its own for one that loads another page.
-        None when it cannot be read before the step (a page load of the flow's lies between)."""
+        None when it cannot be read before the step (a page load of the flow's lies between). A check read once
+        before the step is not read again (the gate of a relocated step and the baseline read the same ones)."""
+        key = f"{check.path}|{check.url or ''}"
+        if key not in state.read_before:
+            state.read_before[key] = await self._read_now(check, state, loaded)
+        return state.read_before[key]
+
+    async def _read_now(self, check: Any, state: ExecState, loaded: bool) -> bool | None:
         if check.url is None:
             return None if loaded else await self._holds_now(check, state)  # type: ignore[attr-defined]
         side = getattr(state.driver, "elsewhere", None)

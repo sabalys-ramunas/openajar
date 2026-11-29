@@ -172,19 +172,20 @@ class RescueGoesOnMixin:
         except CheckFailed as e:
             raise StepFailure("fix_check_failed", f"step {path} finds its element with a locator a fix gave it, and "
                               f"before it acted it was {e.words()}; nothing was pressed", acted=False) from e
-        held = check is not None and check.url is None and await self._holds_now(check, state)
+        held = check is not None and await self._held_before(check, state, False) is True  # type: ignore[attr-defined]
         after = False
         for p, later in iter_steps(state.flow.steps):  # the readback steps right after it, up to the next action
             if after and later.type in ACTION_TYPES and ".before." not in p:
                 break
             after = after or p == met
-            if p == met or later.type != "readback" or later.url or ".steps." in p or ".before." in p:
+            if p == met or later.type != "readback" or ".steps." in p or ".before." in p:
                 continue
             try:
                 resolved = self._resolve(later, None, p, state)  # type: ignore[attr-defined]
             except StepFailure:
                 continue
-            if await self._holds_now(resolved, state):
+            # one that loads another page is read in a page of its own (rescue.own_proof, review 3's T14)
+            if await self._held_before(resolved, state, False) is True:  # type: ignore[attr-defined]
                 state.held_before.add(p)
         return held
 

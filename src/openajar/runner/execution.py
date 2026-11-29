@@ -249,6 +249,7 @@ class ExecState:
     baseline_taken: bool = False
     first_rescued: str | None = None
     own_paths: set[str] = field(default_factory=set)
+    read_before: dict[str, bool | None] = field(default_factory=dict)  # each check read before it, read once
     # runner.inputs: what the field held right after the last fill or type (normalised), and the typed steps that are
     # entered again as a fill (a password, whose value cannot be read: cleared first)
     last_held: str | None = None
