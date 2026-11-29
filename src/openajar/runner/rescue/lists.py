@@ -324,7 +324,12 @@ def _fits(f: ExtractField, values: list[Any]) -> bool:
     seen = [v for v in values if v]
     if not seen:
         return not f.required
-    return all(typed_value(v, f.model_copy(update={"host": None}), "https://x.invalid/")[2] is None for v in seen)
+    shape = f.model_copy(update={"host": None})
+    for v in seen:
+        value, _, problem = typed_value(v, shape, "https://x.invalid/")
+        if problem is not None or value in (None, ""):  # a capture that finds nothing fits nothing
+            return False
+    return True
 
 
 def _mapped(step: ExtractStep, cand: dict[str, Any]) -> ListShape | None:
