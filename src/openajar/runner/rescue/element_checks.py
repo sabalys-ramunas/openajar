@@ -63,7 +63,7 @@ from openajar.node.locate import (
     candidates,
     matches_in,
 )
-from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words, twin
+from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words, path_words, twin
 
 __all__ = ["DESTRUCTIVE", "destructive_words"]  # the words' module's, read here by the checks and their tests
 
@@ -231,6 +231,10 @@ def _destructive(page: Page, i: int, attributes: dict[str, str] | None, allowed:
         raise CheckFailed("destructive", f"{page.outline.line(i, ref=False)} is a {kind} button, which empties "
                                          "the form")
     href = attrs.get("href", "")
+    said = path_words(href) if href else []
+    if said:  # a link's address names what it does (round 7, W15: a "Not now" whose href is /logout)
+        raise CheckFailed("destructive", f"{page.outline.line(i, ref=False)} leads to an address that says "
+                                         f"{said[0]!r}, which ends a session, deletes or pays")
     if href.startswith(("http://", "https://")) and page.domain and not _same_site(href, page.domain):
         raise CheckFailed("destructive", f"{page.outline.line(i, ref=False)} leads to another site "
                                          f"({urlsplit(href).hostname}), out of the flow")

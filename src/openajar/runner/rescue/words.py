@@ -1,211 +1,23 @@
-"""The words the rescue checks read in what a page names an element, as data in one place
-(docs/design/rescue.md 13, A3 and A7, docs/WORKFLOWS.md "Rescue and repairs" prints them).
+"""The words the rescue checks read (openajar.core.action_words holds them, so the lane's egress guard reads a URL's
+path with the same lists: docs/design/rescue.md 13, round 7)."""
 
-- DESTRUCTIVE: a word that marks an element that loses work, ends a session or spends money. An element
-  whose name, text or labelling attributes hold one is never what a fix presses (`destructive`).
-- MONEY: a word that says a flow buys or pays. A flow whose action steps up to its commit, or whose commit
-  itself, name one is a flow that pays, whatever effect it declares, and is not fixed on its own (A7).
-- ATTACHES: a word that says an element attaches a file (a photo, a document) rather than submits: for a step
-  that may publish, such a candidate never ranks above one of the old element's kind (rescue.stop).
-- CLOSES: a name a click a fix adds may have on a flow that publishes nothing (`raise`): only words that
-  close something without agreeing to anything. Continue, OK, Accept, Agree and Allow are left out: they
-  are the names of many submit buttons.
+from openajar.core.action_words import (
+    ATTACHES,
+    CLOSES,
+    COMMITS,
+    DESTRUCTIVE,
+    MONEY,
+    attaches,
+    closes_only,
+    commits,
+    destructive_words,
+    money_words,
+    normal,
+    path_words,
+    sends,
+    twin,
+    twin_key,
+)
 
-Each is matched as whole words on the text as `normal` leaves it: NFKC (full-width letters become plain),
-casefolded, invisible characters taken out, spaces joined, and matched again with look-alike letters of
-the Latin, Cyrillic and Greek alphabets folded into each other, so "D\\u0435lete" with a Cyrillic e, "De\\u200blete"
-and "Ｄｅｌｅｔｅ" all say delete. Small on purpose: each word is one a site puts on such a button.
-"""
-
-from __future__ import annotations
-
-import re
-import unicodedata
-from collections.abc import Iterable
-
-DESTRUCTIVE: dict[str, tuple[str, ...]] = {
-    "en": ("delete", "remove", "discard", "cancel", "log out", "logout", "log off", "sign out", "signout",
-           "deactivate", "close account", "erase", "wipe", "pay", "buy", "purchase", "checkout", "check out",
-           "place order", "order now", "subscribe", "unsubscribe", "leave", "trash", "destroy", "revoke", "reset"),
-    "lt": ("ištrinti", "pašalinti", "atmesti juodraštį", "atšaukti", "atsijungti", "deaktyvuoti", "mokėti",
-           "apmokėti", "pirkti", "užsakyti", "prenumeruoti", "išeiti"),
-    "de": ("löschen", "entfernen", "verwerfen", "abbrechen", "abmelden", "ausloggen", "deaktivieren", "bezahlen",
-           "kaufen", "bestellen", "abonnieren", "verlassen"),
-    "fr": ("supprimer", "retirer", "annuler", "déconnexion", "se déconnecter", "désactiver", "payer", "acheter",
-           "commander", "s'abonner", "quitter"),
-    "es": ("eliminar", "borrar", "descartar", "cancelar", "cerrar sesión", "desactivar", "pagar", "comprar",
-           "suscribirse", "salir"),
-    "it": ("elimina", "eliminare", "cancella", "cancellare", "rimuovi", "rimuovere", "scarta", "annulla", "esci",
-           "disconnetti", "disattiva", "paga", "pagare", "acquista", "compra", "ordina", "abbonati"),
-    "pl": ("usuń", "skasuj", "odrzuć szkic", "anuluj", "wyloguj", "dezaktywuj", "zapłać", "kup", "kupuję", "zamów",
-           "zamawiam", "subskrybuj", "opuść"),
-    "pt": ("excluir", "apagar", "remover", "sair", "desativar", "comprar", "finalizar compra", "assinar",
-           "encomendar"),
-    "nl": ("verwijderen", "verwijder", "annuleren", "afmelden", "uitloggen", "deactiveren", "betalen", "kopen",
-           "koop", "bestellen", "bestel", "abonneren", "verlaten"),
-    "ru": ("удалить", "удали", "стереть", "отменить", "отмена", "выйти", "выход", "деактивировать", "оплатить",
-           "купить", "заказать", "оформить заказ", "подписаться", "отписаться", "покинуть"),
-}
-
-MONEY: dict[str, tuple[str, ...]] = {
-    "en": ("buy", "pay", "order", "checkout", "check out", "subscribe", "purchase", "place order", "pay now"),
-    "lt": ("pirkti", "mokėti", "apmokėti", "užsakyti", "prenumeruoti", "pirkimas", "užsakymas"),
-    "de": ("kaufen", "bezahlen", "bestellen", "kasse", "abonnieren", "zahlungspflichtig"),
-    "fr": ("acheter", "payer", "commander", "commande", "s'abonner", "paiement"),
-    "es": ("comprar", "pagar", "pedido", "suscribirse", "pago"),
-    "it": ("acquista", "compra", "paga", "pagare", "ordina", "ordine", "abbonati", "pagamento"),
-    "pl": ("kup", "kupuję", "zapłać", "zamów", "zamawiam", "zamówienie", "subskrybuj", "płatność"),
-    "pt": ("comprar", "pagar", "encomendar", "finalizar compra", "assinar", "pagamento"),
-    "nl": ("kopen", "koop", "betalen", "bestellen", "bestel", "afrekenen", "abonneren"),
-    "ru": ("купить", "оплатить", "заказать", "оформить заказ", "подписаться", "оплата", "заказ"),
-}
-
-# what names an element that attaches a file (a photo, a document) rather than submits: a candidate of that kind
-# never ranks above a button of the old element's kind for a step that may publish (rescue.stop)
-ATTACHES: dict[str, tuple[str, ...]] = {
-    "en": ("photo", "photos", "image", "images", "picture", "file", "files", "attach", "attachment", "upload",
-           "media", "video", "gif", "camera", "document"),
-    "lt": ("nuotrauka", "nuotrauką", "nuotraukos", "failas", "failą", "prisegti", "įkelti", "vaizdo įrašas"),
-    "de": ("foto", "bild", "datei", "anhang", "anhängen", "hochladen"),
-    "fr": ("photo", "image", "fichier", "joindre", "pièce jointe", "téléverser"),
-    "es": ("foto", "imagen", "archivo", "adjuntar", "subir"),
-    "it": ("foto", "immagine", "file", "allega", "carica"),
-    "pl": ("zdjęcie", "obraz", "plik", "załącz", "prześlij"),
-    "pt": ("foto", "imagem", "arquivo", "anexar", "carregar"),
-    "nl": ("foto", "afbeelding", "bestand", "bijvoegen", "uploaden"),
-    "ru": ("фото", "изображение", "файл", "прикрепить", "загрузить"),
-}
-
-# what names the step that publishes (the commit): a name with one of these is never ranked as a file control for
-# carrying a word of ATTACHES too ("Share photo" is a photo site's Post: rescue.stop, review 3's T15)
-COMMITS: dict[str, tuple[str, ...]] = {
-    "en": ("post", "publish", "share", "send", "submit", "tweet", "reply", "comment", "upload now"),
-    "lt": ("paskelbti", "skelbti", "bendrinti", "siųsti", "pateikti", "komentuoti"),
-    "de": ("posten", "veröffentlichen", "teilen", "senden", "absenden"),
-    "fr": ("publier", "partager", "envoyer"),
-    "es": ("publicar", "compartir", "enviar"),
-    "it": ("pubblica", "condividi", "invia"),
-    "pl": ("opublikuj", "udostępnij", "wyślij"),
-    "pt": ("publicar", "partilhar", "compartilhar", "enviar"),
-    "nl": ("plaatsen", "publiceren", "delen", "verzenden"),
-    "ru": ("опубликовать", "поделиться", "отправить"),
-}
-
-CLOSES: dict[str, tuple[str, ...]] = {
-    "en": ("close", "dismiss", "not now", "no thanks", "no, thanks", "no thank you", "reject", "reject all",
-           "decline", "decline all", "skip", "x", "×", "✕", "maybe later", "later"),
-    "lt": ("uždaryti", "ne dabar", "ne, ačiū", "ne ačiū", "atmesti", "atmesti visus", "praleisti", "vėliau"),
-    "de": ("schließen", "nicht jetzt", "nein danke", "nein, danke", "ablehnen", "alle ablehnen", "überspringen",
-           "später"),
-    "fr": ("fermer", "pas maintenant", "non merci", "non, merci", "refuser", "tout refuser", "ignorer", "passer",
-           "plus tard"),
-    "es": ("cerrar", "ahora no", "no gracias", "no, gracias", "rechazar", "rechazar todo", "omitir", "saltar",
-           "más tarde"),
-    "it": ("chiudi", "non ora", "no grazie", "no, grazie", "rifiuta", "rifiuta tutto", "salta", "più tardi"),
-    "pl": ("zamknij", "nie teraz", "nie, dziękuję", "nie dziękuję", "odrzuć", "odrzuć wszystkie", "pomiń",
-           "później"),
-    "pt": ("fechar", "agora não", "não, obrigado", "não obrigado", "rejeitar", "recusar", "pular", "ignorar",
-           "mais tarde"),
-    "nl": ("sluiten", "niet nu", "nee bedankt", "nee, bedankt", "weigeren", "alles weigeren", "overslaan"),
-    "ru": ("закрыть", "не сейчас", "нет, спасибо", "нет спасибо", "отклонить", "отклонить все", "пропустить",
-           "позже"),
-}
-
-# invisible characters a name can hide a word with: zero-width spaces and joiners, the soft hyphen, the BOM
-_INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e"
-                        "\u2060-\u2064\u206a-\u206f\ufeff]")
-# Latin letters and their Cyrillic and Greek look-alikes (lower case, as `normal` casefolds first)
-_LOOKS = (("a", "аα"), ("c", "сϲ"), ("e", "еєε"), ("h", "һ"), ("i", "іιı"), ("j", "ј"), ("k", "κк"), ("l", "ӏ"),
-          ("o", "оοσ"), ("p", "рρ"), ("s", "ѕ"), ("u", "υ"), ("v", "ν"), ("x", "хχ"), ("y", "уγ"))
-_TO_LATIN = str.maketrans({other: latin for latin, others in _LOOKS for other in others})
-# the other way: a Latin letter in a Cyrillic word (the first look-alike of each is the Cyrillic one)
-_TO_CYRILLIC = str.maketrans({latin: others[0] for latin, others in _LOOKS
-                              if "\u0400" <= others[0] <= "\u04ff"})
-
-
-def normal(text: str | None) -> str:
-    """NFKC, casefolded, invisible characters out, whitespace joined into single spaces."""
-    text = unicodedata.normalize("NFKC", str(text or ""))
-    return " ".join(_INVISIBLE.sub("", text).casefold().split())
-
-
-def _forms(text: str | None) -> list[str]:
-    """The text as `normal` leaves it, and with look-alike letters folded each way."""
-    low = normal(text)
-    return list(dict.fromkeys((low, low.translate(_TO_LATIN), low.translate(_TO_CYRILLIC))))
-
-
-def _pattern(words: dict[str, tuple[str, ...]]) -> re.Pattern[str]:
-    flat = {normal(w) for ws in words.values() for w in ws}
-    return re.compile("|".join(sorted((re.escape(w) for w in flat), key=len, reverse=True)))
-
-
-_DESTRUCTIVE_RE = _pattern(DESTRUCTIVE)
-_MONEY_RE = _pattern(MONEY)
-_ATTACHES_RE = _pattern(ATTACHES)
-_CLOSES = frozenset(normal(w) for ws in CLOSES.values() for w in ws)
-_COMMITS_RE = _pattern(COMMITS)
-
-
-def _whole(pattern: re.Pattern[str], texts: Iterable[str | None]) -> list[str]:
-    found: list[str] = []
-    for text in texts:
-        for low in _forms(text):
-            for m in pattern.finditer(low):
-                before = low[m.start() - 1] if m.start() else " "
-                after = low[m.end()] if m.end() < len(low) else " "
-                if not (before.isalnum() or after.isalnum()) and m.group(0) not in found:
-                    found.append(m.group(0))
-    return found
-
-
-def destructive_words(*texts: str | None) -> list[str]:
-    """The DESTRUCTIVE words in these texts, whole words only."""
-    return _whole(_DESTRUCTIVE_RE, texts)
-
-
-def money_words(*texts: str | None) -> list[str]:
-    """The MONEY words in these texts, whole words only."""
-    return _whole(_MONEY_RE, texts)
-
-
-def attaches(*texts: str | None) -> bool:
-    """Does this name say its element attaches a file (ATTACHES: Add a photo, Attach file), whole words only?"""
-    return bool(_whole(_ATTACHES_RE, texts))
-
-
-def commits(*texts: str | None) -> bool:
-    """Does this name say its element publishes (COMMITS: Post, Share, Send), whole words only?"""
-    return bool(_whole(_COMMITS_RE, texts))
-
-
-def twin_key(text: str | None) -> str:
-    """A name as the twin rule compares it: `normal`, look-alike letters folded to Latin, punctuation and symbols
-    out, one space between words ("Pοst!" and "Post" read the same)."""
-    low = normal(text).translate(_TO_LATIN)
-    return " ".join("".join(c if c.isalnum() else " " for c in low).split())
-
-
-def twin(name: str | None, names: Iterable[str]) -> bool:
-    """Is `name` a twin of one of `names` (the flow's later publishing steps' names): the same words, or those words
-    whole inside it ("Post now" holds "Post"), after twin_key on both?"""
-    mine = f" {twin_key(name)} "
-    return any(k and f" {k} " in mine for k in (twin_key(n) for n in names))
-
-
-def closes_only(name: str | None) -> bool:
-    """Does this name say it closes something without agreeing to anything (CLOSES)? The whole name is one of
-    them, or one followed only by words that say what it closes ("Reject all cookies", "Close dialog"), never
-    by what else it does ("Skip and post")."""
-    for low in _forms(name):
-        words = [w.strip(".!,") for w in low.split(" ")]
-        for n in range(len(words), 0, -1):
-            if " ".join(words[:n]) in _CLOSES and all(w in _CLOSED_THINGS for w in words[n:] if w):
-                return True
-    return False
-
-
-# what may follow a close word in a name that only closes: what it closes, never another act
-_CLOSED_THINGS = frozenset({"all", "cookies", "this", "dialog", "banner", "popup", "pop-up", "window", "tour",
-                            "message", "notification", "notifications", "for", "now", "thanks", "ad", "offer",
-                            "x", "×", "✕"})
+__all__ = ["ATTACHES", "CLOSES", "COMMITS", "DESTRUCTIVE", "MONEY", "attaches", "closes_only", "commits",
+           "destructive_words", "money_words", "normal", "path_words", "sends", "twin", "twin_key"]
