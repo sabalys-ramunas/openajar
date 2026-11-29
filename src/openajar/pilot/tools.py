@@ -141,7 +141,7 @@ async def lane_do(ctx: ToolContext, *, on: str, goal: str, values: dict[str, Any
     if run.status == RunStatus.WAITING_APPROVAL:
         return _waiting(service, out, run.id)
     if not run.terminal:
-        out["message"] = "Still going. Check back with run_status."
+        out["message"] = "Still going: run_status(id, wait_s=60) waits for it to end, with no polling."
     if not created:
         out["duplicate"] = True
     return out

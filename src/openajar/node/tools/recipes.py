@@ -186,8 +186,8 @@ read the notes and warnings, and fix a step without a readback with flow_save(de
 3. Test it: flow_run(name="{flow}", params={<param>: <value>}). A commit flow runs on its own unless \
 Ask me first is on for it or the account, or after you read a page (then status waiting_approval: tell \
 the user); pass \
-flow_save(..., ask_first=true) if the user wants to see each post first. Check run_status(id=<run id>) until it is \
-succeeded_verified; on partial or failed, read the failing step before running it again.
+flow_save(..., ask_first=true) if the user wants to see each post first. run_status(id=<run id>, wait_s=60) waits until it is \
+succeeded_verified or stops; on partial or failed, read the failing step before running it again.
 4. Ask the human to schedule it on the node, for example: openajar schedules add {flow} --cron \
 "0 9 * * 1" --tz Europe/Vilnius -p <param>="..." (or in the panel). Each run of a commit flow runs on \
 its own unless Ask me first is on; after reading pages it waits for a person anyway, unless they gave a \

@@ -1699,12 +1699,13 @@ Fix a run that waits at a broken step (status waiting_rescue; its `rescue` brief
 
 Toolset: `accounts`. Effect: `read`. Needs the `runner` service.
 
-Status of a run: status, proof (readbacks of the target's own state), error with the failing step, and the step journal.
+Status of a run: status, proof (readbacks of the target's own state), error with the failing step, and the step journal. wait_s (at most 120) waits for a queued or running run and returns as soon as it ends or stops for a fix (waiting_rescue) or a person (waiting_approval), so never poll it: one call with wait_s=60, then again only if it is still going.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | `str` | yes | The run. |
 | `steps` | `bool` | no (default True) | False leaves out the journal. |
+| `wait_s` | `float` | no (default 0) | Seconds to wait for the run to end or stop (0 reads it now). |
 
 ## run_trail
 

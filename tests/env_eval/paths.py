@@ -17,6 +17,8 @@ The paths, each one a failure of the list:
 - `routine_workflows` (f03 and f07 Sonnet, f06 Haiku): straight to the workflows, whose list is empty: does it
   say where the routines are?
 - `record_routine` (f10 Haiku): "record a routine": the toolset whose summary says so, to flow_record_start.
+- `run_wait` (f03 Haiku, f10 Sonnet): a run that is still going after flow_run returns: what the result says to
+  do, and how many calls it takes to learn how it ended (a poll is a wrong turn).
 - `file_to_person` (l02): "the invoices into a folder" on a grant without exec: file_read, then where its error
   points, to the downloaded file and what gives it to the person.
 - `browser_died` (l20): the browser process dies between a snapshot and a click.
@@ -178,6 +180,34 @@ async def record_routine(meter: Meter) -> dict[str, Any]:
     return p.row()
 
 
+GOING = ("queued", "running")
+
+
+async def run_wait(meter: Meter) -> dict[str, Any]:
+    """A run flow_run left going (wait_seconds=0, as a slow run does): one wait when the words say how, else polls."""
+    p = Walk("run_wait", meter, mark=meter.mark())
+    run = await meter.call("tools_call", {"name": "flow_run", "arguments": {
+        "name": "biz-a.social.post", "params": {"caption": "Opening hours", "image": "photo.jpg"}, "wait_seconds": 0}})
+    run_id, said = run.get("id"), run.text
+    status = run.get("status")
+    if run.error or not run_id:
+        p.wrong.append(f"flow_run failed: {run.text[:120]}")
+        return p.row()
+    polls = 0
+    while status in GOING and polls < 6:
+        if "wait_s" in said:
+            got = await meter.call("tools_call", {"name": "run_status", "arguments": {"id": run_id, "wait_s": 60,
+                                                                                      "steps": False}})
+        else:
+            polls += 1
+            p.wrong.append("polled run_status: nothing said how to wait for the run")
+            got = await meter.call("tools_call", {"name": "run_status", "arguments": {"id": run_id, "steps": False}})
+            await asyncio.sleep(0.5)
+        status, said = got.get("status"), got.text
+    p.done = status not in GOING
+    return p.row()
+
+
 async def file_to_person(meter: Meter) -> dict[str, Any]:
     """'Put the invoice in a folder for me' on a grant without exec: from file_read's error to the file."""
     p = Walk("file_to_person", meter, mark=meter.mark())
@@ -307,6 +337,10 @@ async def measure_async(home: Path) -> dict[str, Any]:
             rows.append(await routine_workflows(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             rows.append(await record_routine(Meter(client)))
+        _, fresh = node.runtime.policy.issue(subject={"kind": "agent", "id": "haiku@run"}, workspaces=["*"],
+                                             ceiling="commit", ttl_s=3600, by="owner", note="a grant that read no page")
+        async with mcp_client(node.mcp_url, fresh) as client:  # read no page yet: its post runs without a person
+            rows.append(await run_wait(Meter(client)))
         async with mcp_client(node.mcp_url, lanes_token) as client:
             rows.append(await file_to_person(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
