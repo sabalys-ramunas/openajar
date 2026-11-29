@@ -77,7 +77,7 @@ class GuardWindow:
         site_write = rule is not None and rule.effect in ("commit", "write") and rule.kind != "draft"
         known = rule is not None and rule.effect == "read" and self._verified_read(rule, headers, request)
         other = rule.id if rule is not None and rule.effect == "write" and rule.kind != "draft" else None
-        body = lambda: _post_data(request)  # noqa: E731
+        body = lambda: _post_data(request)
         if note:
             return ww.decide(wlog, method, url, body, site_write=site_write, known_read=known,
                              other_write=other), rule
