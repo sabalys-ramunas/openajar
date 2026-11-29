@@ -318,6 +318,20 @@ read, Reddit's real publish (`CreatePost`) matched no rule, and a Facebook comme
 the older REST and old.reddit clients, LinkedIn's Voyager client, Medium) are still unverified:
 a wrong one either misses a publish or treats one more request as a write than it should.
 
+## 5.2 A rescue's write-proof window
+
+While a step a rescue added, moved or replays acts, or the pilot's rescuer looks, the guard holds a write-proof
+window (`LaneGuard.write_window`, `guard_window.py`; the rule is `write_window.py`, docs/design/rescue.md 13, D7.1).
+It binds the route over every URL for the step and judges each request of the flow's page (a look's own page for a
+look) before the guard's other rules: GET, HEAD and OPTIONS go; any other method to the flow's site (its registrable
+domain, or a host an effect rule names for a write or a commit) is aborted and fails the step (`rescue_would_write`);
+a POST the rules call a verified read goes; a write to another site is aborted and fails nothing (it goes during a
+dismiss). A relocated commit's one submission goes when its body carries what the flow entered (as `carries_typed`
+reads typed text) or cannot be read, never when the rules name it a write that is no commit; every write after it is
+aborted and noted. The listener leaves a request the window aborts to the route, so it is never charged as sent. The
+window waits for the page to go quiet on its way out (0.3 s, then 0.5 s of quiet, at most 3 s). It is the one
+request-level scope a plain flow run has: `scope_flow` (FlowCommit) still holds only a connector's run.
+
 ## 6. What remains unguarded
 
 - **Page-driven requests that are not navigations are only recorded, never stopped, on a lane that

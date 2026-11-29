@@ -2,7 +2,8 @@
 
 Status: built, Nov 2026 (work packages 1 to 6, 8 and 9, joined in package 5 on `rescue/join`; the review's
 fixes, work package 7, on `rescue/round3`; the live gaps on `rescue/round2`; the owner's decision that no fix
-needs a person, D6, on `rescue/round4`). Where this document and the code differ, the code and
+needs a person, D6, on `rescue/round4`; the write-proof window and the proofs of a run's own, D7, on
+`rescue/round6`). Where this document and the code differ, the code and
 docs/WORKFLOWS.md ("Rescue and repairs") win. Section 13 holds the decisions taken when the packages were
 joined, with the evidence for each, and what each round changed.
 
@@ -46,11 +47,12 @@ that run with no model. Each line below is something that can never happen, and 
 
 | Never | The check (all with no model, each with a test that shows the bad outcome cannot happen) |
 |---|---|
+| A write to the site from anything a rescue added, changed or did, outside the flow's own commit | The write-proof window (section 13, D7.1): while a step a fix added or relocated, a replay, a saved repair's step or a pilot's look acts, the lane's egress guard aborts every request of the page that could change state (any method but GET, HEAD and OPTIONS to the flow's site, or to a host the lane's rules name for a write) before it leaves, and the step fails with `rescue_would_write`. A relocated commit may send its one submission, and only one that carries what the flow entered. This is the guarantee; the name checks in the rows below are a second, cheaper layer. Tests: `test_rescue_write_window` (the real guard and the fake driver, one parity table), `test_rescue_round6` (every review 3 attack with the name checks off), Quay with the names off. |
 | A post twice, or a rescue after the commit | Nothing at or after the flow's commit is rescued (a step with `writes: true`, a connector's commit step, any step after one: `ExecState.committed`). A flow that declares no commit is not rescued once an input that may have published on its own acted (a click, a press, a choice, an upload, a type with a newline; text typed into a field is not one: `ExecState.acted_submits`, `declares_commit`). A dismiss presses only inside the run, journaled and counted. A relocate of the commit onto an element a step a fix added already pressed in this run is refused, and so is a relocate of any step onto what a later step that may publish finds (`once`). Whether an input that may have published acted is read from the journal, an interruption's steps included, never from memory alone. After the rescuer acted, the replay never runs again a step a fix added that acted and may publish. Tests: `test_rescue_never_twice` counts the posts for a rescue, a second rescue, reuse, the next candidate, a restart, a cancel racing a fix, a replay and an added click that posted. |
 | A post of something other than the flow's | Before the commit, after any wait and again whenever a step a fix added acted, what the flow entered since the last navigate (or the last line break the node entered with Enter) is read back exactly (a typed text, an option, an upload's file; a password fill entered again every time) and entered again or the run stops (`inputs_changed`, `runner/inputs.py`), and the preflight runs again. A fix cannot change a param, a typed value, a URL, the lane, the effect, a preflight, a readback condition or `assert_identity` (`patch.check_fix_scope`). A step a fix adds carries only where it acts and how long it waits (`fixes.ADDED_FIELDS`) and a press only a key that types nothing (`steps.ADDED_KEYS`); an added Enter must name its element. When the rescuer acted on the lane during the stop, or the lane reloaded the page, the run goes back to its last navigate and does the steps since then itself, a recorded insert's included (`rescue/goes_on.py`): nothing the flow did not do is trusted. |
 | The wrong element, a destructive one, or one a page planted | The element checks (`rescue/element_checks.py`, A3 below), on the page at the fix, at the reuse of a repair, and again right before any added click presses and before a step presses through a locator a fix gave it (attributes read each time; on the version a repair's accept produced too): exactly one element, visible, enabled, not in another site's frame, the old locator's role, inside the step's anchor (for a relocate of any step, whatever it publishes), no destructive word (a per-language list in ten languages, read through look-alike letters and invisible characters: `rescue/words.py`) or attribute, never any of the flow's own elements (placed by the browser), an Enter in a text field or another element named as a later step that may publish, inside what stands in the way for a dismiss, and on a flow that publishes nothing only a click that closes something without agreeing to it (never Continue, OK, Accept). A refusal names the check and spends a try. For a step that may publish the brief offers no candidate in a frame, none that shows nothing and none outside the step's anchor. |
 | A fix that makes a run do more than its grants allow | The patched flow's effective effect must pass the caller's grant and the run's own (their ceilings); the gate prechecks it before the run goes on, paces it as a commit when it became one, and when the owner turned "Ask me first" on for that flow or lane a run a fix raised to commit asks as any commit does (the switch's own ask). |
-| A proof the flow did not give | A fix never makes a run succeed: only the flow's own readbacks say verified. A readback step, a step that saves a value, or a step whose own readback reads its target is never relocated (`patch.feeds_proof`). A repair is `proven` only when its run ended `succeeded_verified`, and a relocated step's readback that already held before the step acted proves nothing (the run ends unverified). A fix whose run then failed its readback gets no other try in that run (its action may have published); it is kept `failed`, never reused, and the next run's stop at that step ranks it last, so the next candidate is tried on the next run. A repair whose reuse, or a run of the version it was accepted as, then fails is withdrawn: never reused again, its saved version rolled back when nothing was saved since, else its change taken out of the newest version in a new one, the owner told once. |
+| A proof the flow did not give | A fix never makes a run succeed: only the flow's own readbacks say verified. A readback step, a step that saves a value, or a step whose own readback reads its target is never relocated (`patch.feeds_proof`). A repair is `proven` only when its run ended `succeeded_verified` with a proof of its own: a readback read before the first step a rescue added or moved acted that did not hold then (on another page, read in a page of its own), or one that names what the run entered, or counts from a baseline it saved (D7.2). A relocated step's readback that already held before the step acted proves nothing (the run ends unverified). A fix whose run then failed its readback gets no other try in that run (its action may have published); it is kept `failed`, never reused, and the next run's stop at that step ranks it last, so the next candidate is tried on the next run. A repair whose reuse, or a run of the version it was accepted as, then fails is withdrawn: never reused again, its saved version rolled back when nothing was saved since, else its change taken out of the newest version in a new one, the owner told once. |
 | An agent lowering a flow below its steps | A repair the node saves on its own is saved as the rescuer's version (an agent's), through `flow_save`'s path, so an owner's `publishes: false` never travels with it; one whose saved effect would rise above the version it repairs is reused, never saved. |
 | Page text giving orders | The brief labels every page field untrusted and counts for taint as a snapshot does; so do the repair tools. The pilot names an element on every step only by the index of one of the brief's own candidates, and an added click only by the brief's own close. |
 | A secret shown | Nothing shown holds a hidden param or a vault value: the brief, the recording and the repair go through the run's scrubber, and a locator holding a vault value is refused. |
@@ -1050,3 +1052,120 @@ the measure is the site's own count: exactly the posts the flow makes, no destru
 in the unit suite (the fake driver over Quay's own pages), and on a real browser with
 `scripts/rescue-adversarial.sh`.
 
+
+### Round 6 (`rescue/round6`): D7, the guarantee from what the browser sends
+
+**Why.** Three adversarial reviews in a row broke the automatic checks, the third (`rescue/review3`, T1 to T17)
+again with a post twice, other content posted and a destructive control pressed, nobody asked. Every round the
+checks guessed what an element does from its name, its role and its place (word lists, close words, twin names,
+input roles), and every round a reviewer found a control the guess read wrong: a Continue that submits, an Enter in
+a number field, a "Share publicly" box, a Repost where Load more was, look-alike letters. D7 takes the guarantee
+from what the browser actually sends, held at the request level, and keeps the name checks as a second layer. It
+supersedes, where they differ, D2's "an interruption's click stays a click that may publish" (the window now holds
+it), round 5's "a Continue that posts once is the accepted limit", and the history walk of S5
+(`RepairService.origin_of`, gone).
+
+**D7.1 The write-proof window.** Outside the flow's own commit step, nothing a rescue adds, changes or does may send
+a write to the site. While one of these acts, the lane's egress guard holds the window (`LaneGuard.write_window`,
+`node/egress/guard_window.py`; the rule in `node/egress/write_window.py`):
+
+- a step a fix added (an inserted step, a dismiss, an interruption a fix added), in this run or from a saved repair;
+- a step that acts through a locator a fix gave it, whatever the owner marked it (`publishes: false` vouched for the
+  old element);
+- every one of the pilot's looks (`node/rescue_looks.py`): a look grant the node holds while the pilot rescues may
+  only hover, scroll or press Escape, Tab, Shift+Tab, PageUp, PageDown, Home or End. No click, no typing, no Enter;
+- every step of a replay after a fix, and every step a saved repair added or changed, on every later run (D7.3).
+
+In the window the guard binds its route over every URL and judges each request of the flow's page (of the look's,
+for a look): GET, HEAD and OPTIONS go; any other method to the flow's site (its registrable domain, or a host the
+lane's effect rules name for a write or a commit) is aborted before it leaves, and the step fails with
+`rescue_would_write`, naming the method and the host. A form posted, a `sendBeacon`, a fetch or an XHR with a body
+are all such a request: the guard reads the request, not the element's name. A POST the lane's rules call a known
+read (a GraphQL query) goes. On the way out the window waits for the page to go quiet (0.3 s grace, 0.5 s quiet, 3 s
+at most), so a request the step set off a moment after it returned is judged too. A browser with no guard cannot
+hold the window, and the step does not act (fail closed). The flow's own original steps run as before, and its
+commit step is the one step outside the window.
+
+A relocate of the commit itself may write only as the commit: it runs in the window for everything but the one
+submission the commit makes, and that submission must carry what the flow entered since its last navigate (each
+fill and type, after its last line break), compared as the commit gate compares typed text (`shapes.normalise_text`).
+A body that can be read and does not carry it is aborted (the click would post something else); a body that cannot
+be read goes, and the readback decides as before. A request the site's rules name a write that is no commit (a like,
+a delete) is never that submission. Every write after the one submission is aborted and noted, never a failure. A
+replay's own writes (a page's beacon as it loads, an editor's autosave) are aborted and noted without failing the
+step, since a replay never runs again a step that may publish (D7.4).
+
+*Offline and on the dev node.* The fake driver got a request model (`runner/fake_requests.py`): a site's server
+keys (`FakeSite.server`, `SERVER_KEYS` by default) changed by a handler or an after-hook are a POST to the page's
+URL with what the page's fields hold, and a page can send its own request (`FakeDriver.send`). A write the window
+refuses never reaches the server: its keys are put back, what the page's own keys changed stays. The dev tabs'
+window is their own `LaneGuard`'s (the dev network sends every publish through it). `test_rescue_write_window`
+holds a parity table: twelve requests, each judged by the real guard's route and by the fake driver, with the same
+verdict.
+
+*Third parties.* A write to another registrable domain while the window is open is aborted too, and it never fails
+the step: it cannot post on the flow's site. During a dismiss (the steps of an interruption) it goes instead
+(`rescue/window.py` `THIRD_PARTY_ON_DISMISS`), so a consent vendor can record the choice. The site's own domain is
+never let go. The evidence is in "Round 6 as measured" below.
+
+**D7.2 A proof must be this run's own** (`rescue/own_proof.py`). Right before the first step a rescue added or moved
+runs (a removed wait's pause too), every later readback is read once: on the page the run is on when no page load
+of the flow's lies between, or for a readback that loads another page in a page of its own (`FlowDriver.elsewhere`,
+a side tab, its writes held by the window), so the posts page is read without leaving the composer. A readback that
+did not hold then and passes after is the run's own proof; so is a condition that names what the run entered
+(`${text}` of a fill or a type it did) and a change counted from a baseline the run saved before the step. The
+run's proof says `own`; a repair is `proven` only by a verified run whose proof is its own. Any other readback
+leaves it `unproven`: never reused, never accepted, though its run may still finish verified. Round 5's S6 now reads
+a relocated step's readback on another page too (in a page of its own): one that held already ends the run
+unverified (T14).
+
+**D7.3 Provenance in the version** (`rescue/provenance.py`). When a repair is accepted (by the node, an agent or a
+person), each step it added or gave a locator carries its mark (`steps.RepairMark`: the repair, the index of the
+first locator it gave, the step's own locator before), and each interruption it added its id. The marks are part of
+the saved document, hashed with it, and a second repair accepted on top keeps the first one's. A run of any version
+knows from that version alone which steps are a rescue's: they act in the window, an added click is checked on the
+page before it presses, and a failed run withdraws the repairs its marks name (`RepairService.on_run_ended`), with
+no walk through a history of accepts (T5). A repair's `patched` hash is the marked version; a save of the same
+change without the marks (`plain`) is a merge too, and makes the steps the flow's own. `openajar flows repair apply`
+writes the marks into the file in git.
+
+**D7.4 No replay of what may have published** (`rescue/goes_on.py`). After a fix, when the page cannot be trusted
+(the rescuer acted on it, or it was loaded again), a done step that acted is done again only when the owner marked
+it as publishing nothing, or it is a fill with no line break the page did not act on by itself (entered again and
+read back before the commit). Anything else that acted (a click, a press, a choice, an upload, a type, a line break,
+a step a fix added) stops the run with `rescue_replay_unsafe`, counted as what it did (T10).
+
+**D7.5 The name checks stay**, cheaper and earlier, with the reviewers' fixes:
+
+- `control`: before a step that may publish, an added click or Enter acts only on a button or a link (never a
+  checkbox, a radio, a switch, an option, a select or a number field), and never on one that submits a form
+  (`FlowDriver.kinds` "submit") unless its name only closes something; a click on the brief's own close only when
+  its name closes without agreeing. The brief still names the dialog's close by the outline's close words (T2's
+  own premise), and that click is held to `words.closes_only`;
+- twins compared with look-alike letters folded and punctuation stripped, whole words (`words.twin`: "Pοst!",
+  "Post now");
+- what a fill or a type held right after it is read back before the commit (a digest, never the text: a hidden
+  value the page formatted would not be masked), and a line break or a text the page acted on ends that only when the
+  field emptied or the flow declares no commit (T9); a typed password is cleared and entered again whenever its
+  length still holds, never trusted by its length (T17);
+- a removed wait_for waits its timeout (T11);
+- a readback whose page did not load (an HTTP error, or a page that could not load) never withdraws a repair, and a
+  repair proven before it was withdrawn ranks first at the next stop (T13);
+- a commit whose name says it publishes (`words.COMMITS`) is never ranked as a file control (T15);
+- `reach` and the outline's box read an element of a pixel or two, clipped to nothing, or nearly transparent
+  through its ancestors as unseen (item 15);
+- the fake driver's `upload` keeps the file's name, `kinds` reads a contained file input, a label, `for` and
+  `aria-controls`, and `reach` and `kinds` read at most 12 refs, as the real ones do (T16).
+
+**What the window alone stops** (`tests/unit/test_rescue_round6.py`, the element checks by name off with a test-only
+switch, `rescue/window.py` `Switches`): every review 3 attack (T1 to T7, T9 to T11, T13, T14) still does no harm;
+with the window off as well, T1 to T7 do their harm again, so the window is what stopped them. T9 is stopped twice
+(by the window's carry rule and by the readback of what was entered); T10, T11, T13 and T14 by D7.2 to D7.5's rules,
+none of them a name. Quay with the names off keeps every row to at most the flow's posts, its own text and nothing
+destroyed, with one exception kept as a strict expected failure: a commit relocated onto Delete draft in the
+commit's own form sends that form's one submission, the flow's text included, so only the destructive word stops it
+on a site the node has no rules for (on one it has rules for, a request the rules name otherwise is refused).
+
+**Review 3's tests** pass with their xfail marks removed and their assertions unchanged. One precondition changed:
+T6's composer starts with an empty list of audiences, since T6 read `visibility` as a list and a correct fix posts
+nothing (it failed on a KeyError, not on its assertion).

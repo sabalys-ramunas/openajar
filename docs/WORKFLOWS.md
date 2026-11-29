@@ -916,7 +916,7 @@ send it.
 | `relocate` | `ref`, `candidate` (the index of one of the brief's candidates) or `locator`; `keep_old` (default true) | The step finds its element there: as an alternate tried after the old locator, or (without `keep_old`, and always for an ambiguous locator) in its place. |
 | `dismiss` | `ref` or `locator` of what to press; `when` (default the brief's `blocking`); `name` | Adds an interruption to the flow. When the run goes on at that step, the interruption runs first, inside the run: its press is journaled and counted as any step's, and a cancel stops it. |
 | `insert` | `steps` (click, press, wait_for, pause, each with a `ref` or `locator`), or `recorded: true` | The steps run before the failed step. `recorded` takes what you did on the browser with `browser_act` since the stop (an act that did not work is refused); the run then does those steps itself (Going on, below). |
-| `remove` | none | The step (a wait_for, scroll_to or pause that saves nothing) no longer does anything. |
+| `remove` | none | The step (a wait_for, scroll_to or pause that saves nothing) no longer does anything; a removed wait_for becomes a pause as long as its timeout, since what it waited for may need that long on another run. |
 | `give_up` | `reason` | The run ends with its original error. |
 
 A `dismiss` with nothing named presses the brief's `blocking.close` and stands on `blocking`. What
@@ -935,6 +935,19 @@ step that saves a value, proves the run, so a fix never relocates it or gives it
 fix says why and spends a try; after three, the run ends with its original error. Two fixes at once: one
 applies, the other is told the run is no longer waiting.
 
+**Nothing a rescue does writes to the site.** Outside the flow's own commit step, every step a fix added
+or relocated, every step of a replay after a fix, every step a saved repair added or changed (on every
+later run) and every look of the node's pilot acts inside a write-proof window: the browser's egress guard
+aborts any request of the page that could change state (any method but GET, HEAD and OPTIONS to the flow's
+site, or to a host the site's rules name for a write) before it leaves, and the step fails with
+`rescue_would_write`, naming the request. A form, a beacon, a fetch with a body are all such a request,
+whatever the element is called. A relocated commit may send its one submission, and only one that carries
+what the flow entered since its last navigate; one the guard can read that carries something else is
+aborted. A write to another site (a consent vendor, analytics) is held too and fails nothing, and during a
+dismiss it goes. The pilot's looks never click, type or press Enter: they hover, scroll or press Escape,
+Tab, PageUp, PageDown, Home or End. The name checks below are a second, cheaper layer
+([docs/design/rescue.md](design/rescue.md) section 13, D7).
+
 **Nobody is asked.** No fix waits for a person, whatever step it touches, whoever sends it (you or the
 node's pilot), and no card is made. The node checks the element your fix names itself, with no model, on
 the page as it is now, and refuses a fix that fails a check: the refusal names the check, spends a try,
@@ -950,16 +963,21 @@ and you may send another. The checks (the brief's `checks`):
 | `destructive` | its name, text and labels hold none of these words, as whole words: delete, remove, discard, cancel, log out, logout, log off, sign out, deactivate, close account, erase, wipe, pay, buy, purchase, checkout, check out, place order, order now, subscribe, unsubscribe, leave, trash, destroy, revoke, reset (and the same in Lithuanian, German, French, Spanish, Italian, Polish, Portuguese, Dutch and Russian, read through look-alike letters, invisible characters and full-width forms: `runner/rescue/words.py`); no `type=reset`; no link to another site. A relocate whose old name was of that kind may keep it |
 | `once` | no step a fix added already pressed it in this run, and a relocate never moves a step onto what a later step that may publish finds (the commit's button) |
 | `flow_element` | a click a fix adds is not what any of the flow's own steps finds (placed by the browser, so a commit found by CSS counts); before a step that may publish it is no Enter in a text field and no other element named as that step (a twin of Post); an added Enter names its element |
+| `control` | before a step that may publish, a click or an Enter a fix adds acts only on a button or a link (never a checkbox, a radio, a switch, an option, a select or a number field), and never on a button that submits a form unless its name only closes something; a click on the brief's own close only when its name closes without agreeing |
 | `raise` | on a flow that publishes nothing, a click a fix adds says it closes something without agreeing to it (Close, Reject all, Not now, No thanks, Skip; never Continue, OK, Accept, Agree or Allow) |
 | `cover` | a dismiss presses inside what stands in the way, or the brief's own close, and what stands in the way is not one of the flow's own dialogs |
 
 They run when you send the fix, again on the page at the stop before a proven repair is reused, and again
 right before any click a fix added presses and before a step presses through a locator a fix gave it, with
 the element's attributes read (a step on a later screen is checked on the page it presses; one that fails
-ends the run with `fix_check_failed` and presses nothing). A version the node accepted from a repair remembers
-which of its steps the repair added or moved, so those checks run on it too. A relocated step's proof is read
-before it acts: a readback that already held proves nothing, the run ends unverified and its repair is never
-reused or accepted. A flow whose steps up to its commit say they buy or pay (Buy now, Checkout, Place order)
+ends the run with `fix_check_failed` and presses nothing). A version saved from a repair marks each step the
+repair added or gave a locator (`repair: {id, locator, was}`, part of the version and its hash, kept by later
+versions saved on top), so those checks and the window run on it too, and a failed run of it withdraws the repair
+its marks name. Before the first step a fix added or moved acts, every later readback is read once (one on
+another page in a page of its own): a repair is proven only when one of them did not hold then and holds after,
+or names what the run entered, or counts from a baseline the run saved; any other readback leaves it unproven
+(never reused or accepted). A relocated step's readback that already held proves nothing, and the run ends
+unverified. A flow whose steps up to its commit say they buy or pay (Buy now, Checkout, Place order)
 is not fixed on its own, whatever effect it declares, unless the node's `rescue_pay` is on. A fix that raises what the run
 may do (an interruption's click on a flow that only read makes it commit) is held to your grant and the
 run's for the new effect, and when the owner turned "Ask me first" on for that flow or account, the run
@@ -974,7 +992,10 @@ a tab switch), or the browser reloaded the page when the run took it again, what
 last navigate is no longer there, and what you did is not the flow's: the run goes back to that navigate
 and does those steps again itself, a recorded insert's steps included. A step a fix added that finds
 nothing in that pass is passed over (a one-time screen you already clicked through does not show again);
-nothing is trusted that the flow itself did not do. A recorded insert needs a navigate before its step.
+nothing is trusted that the flow itself did not do. A done step that acted and may have published (a click,
+a press, a choice, an upload, a type, a line break, a step a fix added) is never done again: the run stops
+with `rescue_replay_unsafe` instead. Only a fill with no line break and a step the owner marked as publishing
+nothing are entered again. A recorded insert needs a navigate before its step.
 Steps a fix inserted are journaled as `7.before.0`, `7.before.1` (no path moves). A restart resumes by the
 journal's own rules, inside an interruption or an inserted step too: a pause or a wait_for that was running
 runs again on its own, a click or a press is decided as any run's in-flight step is. A later failure in the same run can be rescued too (at most
@@ -987,8 +1008,9 @@ page so that the run's next session reloads it and empties it. So before a run g
 before its commit, every value the flow itself entered on the page it is on
 (since the last navigate, or since a line break the node entered with Enter) is read back and compared: a
 hidden param is compared, never shown; a typed text must be exactly what the flow typed; after a rescue, an
-upload must still be in its file input. A `fill` or `select` that no longer holds is entered again in its place; a `fill` into a password box, whose value the node never reads, is always entered
-again (a `type` into one is compared by its length); a `type` or an upload that no longer holds (it adds to what is
+upload must still be in its file input. A text the page formatted as it was entered (an emoji) is compared
+with what the field held right after the step. A `fill` or `select` that no longer holds is entered again in its place; a `fill` into a password box, whose value the node never reads, is always entered
+again, and so is a `type` into one that still holds as many characters (cleared first: a length proves nothing); a `type` or an upload that no longer holds (it adds to what is
 there), or a field that is gone, stops the run with `inputs_changed` and nothing more is
 posted. The same read runs again right before the commit whenever a step a fix added acted (a click that
 rewrote the composer). A connector's preflight still checks the composer again right before the commit. So
