@@ -22,8 +22,9 @@ repair's statistics name it, so a patch never renumbers a step that already exis
   The same holds inside a branch arm or a for_each body ('6.steps.1.before.0'; in the journal
   '6.each2.1.before.0'), where earlier iterations have journaled the body's paths already. A later
   insert before the same step adds to the end of its `before` list, so those paths stay too.
-- A removed step becomes a pause of 0 ms labelled 'removed: ...' in the same place (it keeps any
-  steps inserted before it), so the steps after it keep their paths.
+- A removed step becomes a pause labelled 'removed: ...' in the same place (it keeps any steps inserted
+  before it), so the steps after it keep their paths: of 0 ms, or for a removed wait_for of its timeout
+  (D7.5), since what it waited for may need that long on another run.
 - An interruption is added to the end of the flow's `interruptions`, so the ones there keep their
   place ('interruptions.<k>.steps.<i>', steps.interruption_steps).
 
@@ -352,10 +353,9 @@ def _watched(container: list[Any], i: int) -> bool:
 
 
 def is_removed(step: Any) -> bool:
-    """A step remove_step took out: a pause of 0 ms labelled 'removed: ...'."""
+    """A step remove_step took out: a pause labelled 'removed: ...' (of 0 ms, or of a removed wait's timeout)."""
     get = step.get if isinstance(step, dict) else lambda k: getattr(step, k, None)
-    return (get("type") == "pause" and get("min_ms") == 0 and get("max_ms") == 0
-            and str(get("label") or "").startswith(REMOVED_PREFIX))
+    return get("type") == "pause" and str(get("label") or "").startswith(REMOVED_PREFIX)
 
 
 def _removed(step: dict[str, Any], path: str, where: str) -> dict[str, Any]:
@@ -370,7 +370,10 @@ def _removed(step: dict[str, Any], path: str, where: str) -> dict[str, Any]:
                                          "use, so a fix does not remove it")
     what = step.get("label") or " ".join(
         [t, *([Locator.model_validate(step["locator"]).describe()] if step.get("locator") else [])])
-    out: dict[str, Any] = {"type": "pause", "min_ms": 0, "max_ms": 0, "label": (REMOVED_PREFIX + what)[:200]}
+    # a removed wait_for waits its whole timeout instead (D7.5, T11): what it waited for (an upload, a save) may still
+    # need that long on another run, where the stop's own wait does not give it the time
+    ms = int(step.get("timeout_ms", 15_000)) if t == "wait_for" else 0
+    out: dict[str, Any] = {"type": "pause", "min_ms": ms, "max_ms": ms, "label": (REMOVED_PREFIX + what)[:200]}
     if step.get("before"):
         out["before"] = step["before"]  # what was inserted before it still runs there
     return out

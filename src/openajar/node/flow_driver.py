@@ -45,7 +45,7 @@ import functools
 import logging
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -343,6 +343,31 @@ class PlaywrightFlowDriver:
         guard = egress.guard_for(self.page)
         if guard is not None:
             await guard.scope_flow(egress.FlowCommit.of(flow_id, request))
+
+    @asynccontextmanager
+    async def elsewhere(self) -> AsyncIterator[PlaywrightFlowDriver]:
+        """A page of its own in the lane's browser (a side tab), for a readback on another page read before a
+        rescue's step acts (runner.rescue.own_proof): this page stays as it is. Closed on the way out."""
+        self._check_gate()
+        page = await self.page.context.new_page()
+        try:
+            yield PlaywrightFlowDriver(page, lane_id=self.lane_id, files_dir=self.files_dir,
+                                       interaction=self.interaction, gate=self.gate, dwell_ms=(0, 0))
+        finally:
+            with suppress(Exception):
+                await page.close()
+
+    @asynccontextmanager
+    async def write_window(self, scope: Any) -> AsyncIterator[Any]:
+        """The write-proof window for one rescue step (runner.rescue.window): the lane's egress guard aborts every
+        write to the site the page sends while it is open (openajar.node.egress.write_window). A lane with no guard
+        cannot hold it, and the step does not act (EngineError)."""
+        guard = egress.guard_for(self.page)
+        if guard is None:
+            raise EngineError("this browser has no egress guard, so a rescue's step cannot be held to the "
+                              "write-proof window")
+        async with guard.write_window(scope) as log:
+            yield log
 
     # ---- navigation and page reads ----
     async def navigate(self, url: str) -> NavigateResult:

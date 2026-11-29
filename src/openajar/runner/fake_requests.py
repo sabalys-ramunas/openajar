@@ -100,3 +100,16 @@ class FakeRequestsMixin:
             yield log
         finally:
             self.window = previous
+
+    @contextlib.asynccontextmanager
+    async def elsewhere(self) -> AsyncIterator[Any]:
+        """FlowDriver.elsewhere: a page of its own on the same site (a side tab), for a readback on another page read
+        before a rescue's step acts (rescue.own_proof). It shares the site and the window, never this page's
+        fields, hooks or log."""
+        other = type(self)(self.site)
+        other.window = self.window
+        try:
+            yield other
+        finally:
+            self.requests += other.requests
+            self.held += other.held

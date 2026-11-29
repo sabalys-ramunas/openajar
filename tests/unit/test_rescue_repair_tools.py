@@ -34,7 +34,8 @@ PAGE = {"url": "https://www.linkedin.example/company/104857/admin/page-posts/pub
 def setup(tmp_path: Path, **services):
     h = Harness(tmp_path, services={"config": NodeConfig(home=tmp_path, rescue_accept="never"), **services})
     fv = h.flows.save(load_flow(EXAMPLE).definition, by=OWNER)[0]
-    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin")
+    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin",
+              proof={"own": True})  # its readback did not hold before the fix's step acted (D7.2)
     rp = h.runtime.require("repairs").on_rescued(run, {"flow": fv.id, "base": fv.version, "ops": [ALT_7]},
                                                  RunStatus.SUCCEEDED_VERIFIED, BRIEF, [PAGE])
     return h, fv, rp
@@ -121,7 +122,8 @@ async def test_a_second_accept_answers_with_the_accepted_version_and_saves_nothi
 async def test_an_accept_of_a_repair_the_node_accepted_on_its_own_answers_its_version(tmp_path):
     h = Harness(tmp_path, services={"config": NodeConfig(home=tmp_path, rescue_accept="proven")})
     fv = h.flows.save(load_flow(EXAMPLE).definition, by=OWNER)[0]
-    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin")
+    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin",
+              proof={"own": True})  # its readback did not hold before the fix's step acted (D7.2)
     svc = h.runtime.require("repairs")
     wait = {"op": "set_locator", "path": "5", "locator": {"role": "button", "name": "Post as the page", "within": DIALOG}}
     rp = svc.on_rescued(run, {"flow": fv.id, "base": fv.version, "ops": [wait]}, RunStatus.SUCCEEDED_VERIFIED,

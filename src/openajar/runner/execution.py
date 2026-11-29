@@ -168,9 +168,12 @@ class StepFailure(Exception):
         # what else the step tried before it failed (runner.alternates, runner.interruptions): set only
         # for a step with alternates or a flow with interruptions, so other failures read as before
         self.tried: dict[str, Any] | None = None
+        self.page_missing = False  # a readback whose page did not load as the flow knows it (rescue.own_proof)
 
     def to_dict(self) -> dict[str, Any]:
         tried = {"tried": self.tried} if self.tried is not None else {}
+        if self.page_missing:
+            tried["page_missing"] = True
         return clip({
             "code": self.code, "message": self.message, "step": self.path, "index": self.index,
             "type": self.step_type,
@@ -241,6 +244,11 @@ class ExecState:
     marked_added: frozenset[str] = frozenset()
     was: dict[str, Locator] = field(default_factory=dict)  # per relocated step, its locator before (its mark)
     window_blocked: list[dict[str, Any]] = field(default_factory=list)
+    # rescue.own_proof (D7.2): the later readbacks were read before the first step a rescue added or moved acted
+    # (that step's static path), and those that did not hold then (a pass after it is this run's own proof)
+    baseline_taken: bool = False
+    first_rescued: str | None = None
+    own_paths: set[str] = field(default_factory=set)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

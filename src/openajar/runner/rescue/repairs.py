@@ -158,6 +158,8 @@ class RepairService:
         want = static_path(str(path))
         out: list[dict[str, Any]] = []
         for doc in self.store.list(flow=flow, base=version, states=("failed", "rejected")):
+            if int(doc.get("proven_runs") or 0) and doc["state"] == "failed":
+                continue  # proven before it was withdrawn: its element was right then, so it is not ranked last (T13)
             for op in doc.get("ops") or []:
                 if op.get("op") in ("add_alternate", "set_locator") and static_path(str(op.get("path"))) == want:
                     out.append({"id": doc["id"], "locator": op.get("locator")})
@@ -179,6 +181,8 @@ class RepairService:
         masked = Patch.model_validate({"flow": p.flow, "base": p.base, "ops": ops})
         key = dedupe_key(masked)
         state = state_for(outcome)
+        if state == "proven" and not (getattr(run, "proof", None) or {}).get("own"):
+            state = "unproven"  # its readback could have held before the step acted: not this run's proof (D7.2)
         now = iso(self.clock.now())
         kind = str(by.get("kind") or "caller")
         cost = float(by.get("cost_usd") or 0.0)
@@ -547,7 +551,9 @@ def _did_not_hold(doc: dict[str, Any], run: Any, *, other_fix: bool) -> str | No
     paths = {static_path(str(op.get("path"))) for op in doc.get("ops") or [] if op.get("path")}
     failed_at = (doc.get("failure") or {}).get("path")
     run_id = getattr(run, "id", "?")
-    if code in ("readback_failed", "readback_error", "fix_check_failed"):
+    if error.get("page_missing"):  # its page did not load: it says nothing of the repair (T13)
+        return None
+    if code in ("readback_failed", "readback_error", "fix_check_failed", "rescue_would_write"):
         return f"run {run_id} reused it and its proof failed ({code} at step {step})"
     met = static_path(step.split(".int")[0].split(".before.")[0]) if step else ""
     if met and (met in paths or met == failed_at):

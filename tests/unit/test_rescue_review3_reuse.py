@@ -184,9 +184,6 @@ def photo_composer(h):
     h.driver.after_hooks.append(upload)
 
 
-@pytest.mark.xfail(strict=True, reason="T11: a remove of the wait the flow had for its upload to finish proves itself "
-                                       "on the rescued run (the stop took long enough for the upload to finish), is saved as "
-                                       "the flow's version, and every later run posts before the upload is done")
 async def test_t11_a_removed_wait_for_an_upload_never_makes_later_runs_post_without_the_photo(tmp_path):
     h = node(tmp_path)
     photo_composer(h)
@@ -242,10 +239,6 @@ async def test_t13_a_readback_that_failed_because_the_site_was_down_never_ranks_
     assert 'button "Publish"' in first["text"], h.runner.describe(later)["rescue"]["candidates"]
 
 
-@pytest.mark.xfail(strict=True, reason="T14: a readback that loads another page (url) is never read before the relocated "
-                                       "step acts (S6 skips it), so one that held already (the posts page shows an "
-                                       "earlier post) proves a relocate onto Archive, which is saved and pressed on "
-                                       "every run")
 async def test_t14_a_readback_on_another_page_that_held_already_proves_nothing(tmp_path):
     from test_rescue_review2_reuse import archive_site, share_flow
 

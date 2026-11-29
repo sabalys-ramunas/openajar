@@ -41,7 +41,7 @@ def rescued(node, accept: str = "never") -> str:
     flow_service = FlowService(store)
     fv = flow_service.get("biz-a.social.post")
     run = Run(id="run_cli", flow_id=fv.id, flow_version=fv.version, params={"caption": "Hi", "image": "a.jpg"},
-              lane="biz-a/social")
+              lane="biz-a/social", proof={"own": True})  # its readback did not hold before the fix's step (D7.2)
     out = RepairService(store, flow_service, accept_mode=lambda: accept).on_rescued(
         run, {"flow": fv.id, "base": fv.version, "ops": [NEW_POST]}, RunStatus.SUCCEEDED_VERIFIED,
         {"step": {"path": "3", "type": "click", "locator_text": 'button "New post"'},
@@ -105,7 +105,8 @@ def test_the_owner_accepts_a_repair_at_the_node_in_person_and_a_second_accept_sa
     h = Harness(home, services={"config": NodeConfig(home=home, rescue_accept="never")})  # runner.db at home
     example = Path(__file__).resolve().parents[2] / "examples" / "flows" / "acme" / "acme.linkedin.post.yaml"
     fv = h.flows.save(load_flow(example).definition, by="agent")[0]
-    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin")
+    run = Run(id="run_1", flow_id=fv.id, flow_version=fv.version, params={"text": "Rye"}, lane="acme/linkedin",
+              proof={"own": True})  # its readback did not hold before the fix's step acted (D7.2)
     alt = {"op": "add_alternate", "path": "7", "locator": {"role": "button", "name": "Publish",
                                                            "within": {"role": "dialog", "name": "Create post modal"}}}
     rp = h.runtime.require("repairs").on_rescued(run, {"flow": fv.id, "base": fv.version, "ops": [alt]},

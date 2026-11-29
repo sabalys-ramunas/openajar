@@ -101,6 +101,7 @@ from openajar.runner.rescue.goes_on import (
     proves_nothing,
     relocated_from,
 )
+from openajar.runner.rescue.own_proof import OwnProofMixin
 from openajar.runner.rescue.provenance import marks_of
 from openajar.runner.rescue.window import RescueWindowMixin
 from openajar.runner.steps import (
@@ -126,7 +127,7 @@ log = logging.getLogger("openajar.runner")
 
 
 class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
-                   RescueGoesOnMixin, RescueWindowMixin):
+                   RescueGoesOnMixin, RescueWindowMixin, OwnProofMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -513,6 +514,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         way gets past it first (runner.interruptions); `plain` is that one attempt."""
         if getattr(state.flow, "interruptions", None) and not plain:
             return await self._interruptible(step, path, state, control)
+        await self._baseline(state, step, path)  # before the first step a rescue added or moved (rescue.own_proof)
         d = state.driver
         t = step.type
         if t == "navigate":
@@ -587,13 +589,17 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             step = step.model_copy(update={"locator": locators_of(step)[matched]})
         rb = await self._readback(step, None, path, state)
         if rb["passed"] is False:
-            raise StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
-                              locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
-                              readback=public_readback(rb))
-        if path in getattr(state, "held_before", ()):  # it held already before a relocated step acted
+            f = StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
+                            locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
+                            readback=public_readback(rb))
+            f.page_missing = await self._page_missing(rb["_locator"], state)  # rescue.own_proof (T13)
+            raise f
+        if static_path(path) in state.held_before:  # it held already before the step a rescue moved acted
             rb = proves_nothing(rb)
         out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
                **self._matched(locs, matched)}
+        if rb["passed"] is True and self._own(step, path, state):
+            out["readback"]["own"] = True  # this run's own proof (rescue.own_proof)
         if step.save_as and step.locator is not None:
             st = await guarded(d.read_state(self._loc(step.locator, state)), "find", step.locator)
             out["vars"] = {step.save_as: clip(st.model_dump(), max_str=300)}
@@ -621,8 +627,12 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                 check = self._resolve(step.readback, loc, path, state)
         held = await self._relocated_gate(state, step, path, matched, loc, check)  # rescue.goes_on
         state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
-        sent = False
-        async with self._window(self._write_scope(state, step, path, matched), state):  # rescue.window, D7.1
+        if held is False and check is not None and check.url is None and matched >= state.relocated.get(
+                static_path(path), len(locs) + 1):
+            state.own_paths.add(static_path(path))  # read before it acted, and it did not hold (rescue.own_proof)
+        held = held or static_path(path) in state.held_before
+        scope = self._write_scope(state, step, path, matched)
+        async with self._window(scope, state):  # rescue.window, D7.1
             sent = await self._act(step, state, el, loc)
         out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
         if t in ("type", "fill") and sent:
@@ -639,6 +649,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                                   found=rb["found"], readback=public_readback(rb))
             rb = proves_nothing(rb) if held else rb
             out["readback"] = public_readback(rb)
+            if rb["passed"] is True and self._own(step.readback, path, state):
+                out["readback"]["own"] = True  # this run's own proof (rescue.own_proof)
             out["_check"] = rb["_check"]
         return out
 
@@ -751,8 +763,11 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         return RunStatus.PARTIAL if state.writes_done or state.acted else RunStatus.FAILED
 
     def _proof(self, state: ExecState, screenshot: str | None = None) -> dict[str, Any]:
-        return {"readbacks": state.readbacks, "url": state.scrub(state.last_url), "writes": state.writes_done,
-                "acted": state.acted, "screenshot": screenshot}
+        proof = {"readbacks": state.readbacks, "url": state.scrub(state.last_url), "writes": state.writes_done,
+                 "acted": state.acted, "screenshot": screenshot}
+        if state.baseline_taken:  # a rescue's step acted: is one passed readback this run's own (rescue.own_proof)?
+            proof["own"] = any(rb.get("own") and rb.get("passed") is True for rb in state.readbacks)
+        return proof
 
     async def _completion_outcome(self, state: ExecState) -> Outcome:
         shot = await self._screenshot(state, "final")

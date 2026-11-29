@@ -63,8 +63,10 @@ def example(h: Harness) -> Any:
 
 
 def run_of(fv: Any, params: dict[str, Any] | None = None, n: int = 1, lane: str | None = None) -> Run:
+    """A rescued run as the executor ends one: its proof is its own (a readback read before the fix's step acted
+    did not hold then, D7.2), so a verified run proves its repair."""
     return Run(id=f"run_{n}", flow_id=fv.id, flow_version=fv.version, params=params or {"text": "Fresh rye"},
-               lane=lane or fv.definition.lane)
+               lane=lane or fv.definition.lane, proof={"own": True})
 
 
 def patch(fv: Any, *ops: dict[str, Any]) -> dict[str, Any]:

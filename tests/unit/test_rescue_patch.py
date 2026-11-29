@@ -125,9 +125,11 @@ def test_a_run_that_journaled_steps_0_to_6_goes_on_after_an_insert_before_7():
 
 @pytest.mark.parametrize(("flow", "path"), [(post, "6"), (nested, "2.else.0"), (nested, "3.steps.0")])
 def test_remove_step_leaves_a_removed_pause_in_its_place(flow, path):
+    old = step_at(flow().steps, path)
     out = apply(flow(), [{"op": "remove_step", "path": path}])
     step = step_at(out.steps, path)
-    assert is_removed(step) and step.min_ms == step.max_ms == 0 and step.label.startswith("removed: ")
+    waited = old.timeout_ms if old.type == "wait_for" else 0  # a removed wait waits its timeout (D7.5, T11)
+    assert is_removed(step) and step.min_ms == step.max_ms == waited and step.label.startswith("removed: ")
     assert paths(out) == paths(flow())
 
 
