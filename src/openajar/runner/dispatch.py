@@ -58,6 +58,9 @@ class DispatchMixin:
         except Exception:  # noqa: BLE001 - let the driver report it
             return True
         if getattr(info, "state", None) == LaneState.QUARANTINED:
+            due = getattr(lanes, "retry_due", None)
+            if callable(due) and due(run.lane) is True:
+                return True  # held because its proxy did not answer a while ago: the run opens it again
             reason = getattr(info, "quarantine_reason", None) or "failed its self-check"
             self._defer(run, f"lane {run.lane} is quarantined: {reason}", expect=RunStatus.QUEUED)
             return False

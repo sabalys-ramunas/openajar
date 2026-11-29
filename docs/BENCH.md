@@ -524,3 +524,95 @@ rescued 24, repaired 23, run again with no rescue 23; approvals a rescue opened:
 | any login | the recorder drops what is typed into a password field and saves nothing (by design) | login flows are written by hand with the password as a hidden param |
 | node | a ref Playwright cannot place ("Invalid frame in aria-ref selector") came back as "failed unexpectedly" | fixed: `ref_not_found` (tests/unit/test_ref_matches.py) |
 | join of packages 2 and 3 | package 3's stand-in for alternates wrapped the driver as well, so a step reported `matched: 0` for an alternate | fixed: the stand-in is gone |
+
+## Many accounts with real static proxies, 2026-11-29
+
+Many accounts on one machine (docs/design/many-accounts.md), each behind its own static residential proxy
+bought by the owner, on real sites, with real Camoufox browsers: does every account come up behind its own
+exit, as itself, every time? Run with tests/node/real_proxies_rig.py on one openajar environment (a Hetzner
+cx33 in Nuremberg, 4 vCPU, 8 GB, Camoufox 158), in a node home made with the CLI as an owner makes it
+(docs/PROXIES.md): `openajar proxy add` (the password on stdin), one device per proxy, one account lane per
+device, `own_proxy_per_account = true`. Proxies are named by label and exit country only. Sites: ipinfo.io,
+httpbin.org, the-internet.herokuapp.com, books.toscrape.com and one STUN server, a few loads each per run.
+
+**The proxies flapped at the provider the whole time.** From the VM, a bare CONNECT every 10 s for two minutes
+got 200 from px3 8 times in 12, px1 3, px4 3, px2 2, px5 2, px6 0; every other answer was 403 from the proxy
+server (`X-Response-Origin: proxy-server`), for every target. One CONNECT per proxy a minute apart, with
+nothing else connected, gave the same (only px3), and so did the owner's home line in Lithuania. So most of
+what follows is the failure path on real failing proxies, not the happy path, and px3 (Warsaw) is the one
+account measured end to end.
+
+### The save and restore of the machine (test proxies)
+
+The check prepared before a whole-machine save (save `sh4p52a93qj`, a 3.9 GB disk snapshot, the VM deleted)
+ran after the resume on a new server: `many_accounts_rig.py verify` came back `same: true` for all three
+accounts: the same exit, pin digest, timezone and language, each account's own four marks (a page cookie, a
+server cookie, localStorage, IndexedDB) and none of the others' (18.5 s). Its three lanes also showed the
+language fault below: exits in Berlin and Paris, pinned `en-US`.
+
+### The accounts
+
+| Account | Proxy | Exit | Exit matched | Timezone | Languages | WebRTC | Cookies, browser restart | Node restart |
+|---|---|---|---|---|---|---|---|---|
+| c3/web | px3 | PL, Warsaw (an ISP's network, its own host address) | yes, inside the browser and by the self-check | Europe/Warsaw = pin = exit | pl-PL, pl, en-US, en = pin | clean: 2 mDNS host candidates, 1 reflexive = the exit | kept (server and page cookies, localStorage), no other account's | kept, same exit, pin and languages |
+| c2/web | px2 | LV, Riga | when px2 answered: pinned, self-check passed, then refused mid-page | | | | | |
+| c5/web | px5 | LT, Vilnius | when px5 answered: pinned, one fan-out run verified, then refused | | | | | |
+| c6/web | px6 | LT, Vilnius | when px6 answered once: pinned, switched in | | | | | |
+| c1/web, c4/web | px1, px4 | refuse most CONNECTs (403) | held, never started | | | | | |
+
+Every open was the lane's own browser, connected only to its own proxy (`ss` on its processes). Nothing a lane
+sent went anywhere else: a firewall rule logging every packet of the lanes' cgroup that was not to a proxy
+logged 0 packets over the whole session; the only direct traffic was the node's own IP lookup (ipinfo.io) and
+local DNS, from agentosd itself.
+
+### Switching and fan-out
+
+- One read-only flow (`any.web.where`: httpbin.org must show the account's own exit, then books.toscrape.com's
+  first page) over the four accounts in one `flow_run(accounts=[...])`, one at a time: 55 s, c2, c3 and c5
+  `succeeded_verified` (each run's own readback found its own account's exit, never another's), c6 failed its
+  readback because the rig had no exit of px6 to give it yet (the rig's fault).
+- In parallel (`parallel=4`; the runner runs at most `min(2, max_warm_lanes - 1)` = 2 at once): c2 and c3
+  verified, c5 and c6 `deferred` with "lane c5/web is quarantined: self-check could not read the exit IP through
+  proxy px5", the others unaffected.
+- Switch time (`switched_in`: the previous browser closed, the next one launched with its own profile, pin and
+  proxy, its exit, timezone and language checked inside it): 2.5 to 4.4 s; opening a pinned cold lane 2.4 to
+  3.1 s.
+- Memory per warm lane (PSS of the browser and its children): 462 to 547 MB.
+
+### Dead and cut proxies
+
+- A refusing proxy on a lane's first launch: before, `engine_error` with "check the logs", three launch tries a
+  run. Now held as `quarantined`: "proxy px2 did not carry a request (it refused the connection onwards (403
+  Forbidden)), so c2/web did not start: an account only ever leaves through its own proxy. Check it with
+  `openajar proxy test px2`". Never another exit, the other accounts opened.
+- px3 cut mid-run (an iptables rule dropping its address, 15 s into an 8-page read): before, the run timed out
+  three times (45 s each) and failed after 221 s as `engine_error` "navigation ... Timeout 45000ms exceeded",
+  the lane still `warm`. Now the page's failure is checked against the proxy from the node, the lane is held
+  naming px3, and the run waits as `deferred` after one attempt. Opening it during the cut was held too. Once
+  the rule was gone, the next run opened it by itself (no person, no `browser_open`), on the same exit,
+  `succeeded_verified` in 74 s.
+
+### Two accounts on one site at once
+
+c3/web (px3) and c2/web (px2, answering at that moment) warm at the same time, on the same sites: c3 signed
+in to the-internet.herokuapp.com's secure area while c2, meanwhile, set its own cookie on httpbin.org. c3 saw
+only its own cookies (`iso_c3` and its marks from the checks), c2 only `iso_c2`; localStorage and
+sessionStorage the same; c2 opening the secure page landed on the login page. Nothing of one account reached
+the other.
+
+### What this found and fixed
+
+| What | Before | Now | Commit, test |
+|---|---|---|---|
+| A lane's languages | every lane pinned en-US wherever it exited (Camoufox applies the lane's locale after its geoip): Riga, Berlin and Paris lanes said en-US, and `openajar lane check` warned on every exit outside the US | the first launch behind an account's proxy pins the exit country's languages (pl-PL, pl, en-US, en in Warsaw, measured) | 22aa670d, tests/unit/test_lanes_first_exit.py |
+| A dead proxy on a first launch | `engine_error`, "check the logs", three launch tries per run | held with the proxy named and `openajar proxy test <label>` (`quarantined`), as a later launch's self-check holds it | 22aa670d, the same file |
+| A proxy that stops answering mid-run | three 45 s time outs, then `engine_error`; the lane stayed warm | the proxy is asked from the node; the lane is held naming it, the run deferred | e737dcb1, the same file |
+| A lane held for its proxy | held until a person ran `browser_open`; its runs deferred until they gave up | tried again by the next call or run after a minute, so its runs resume on the same exit by themselves; a quarantine a person clears is never retried | e737dcb1, the same file |
+| A pinned lane's launch | asked Camoufox for en-US over the pin's languages ("Camoufox changed the pinned locale" on every launch) | asks for the pin's own languages | e737dcb1, the same file |
+
+### Not tested here
+
+- The same checks on px2, px5 and px6 end to end, and two accounts switching back and forth on real proxies:
+  their proxies refused most requests the whole time.
+- A whole-machine save and restore of the real-proxy lanes (the machine went on to the next work open); the
+  same comparison passed on the test-proxy lanes above, and across a node restart here.

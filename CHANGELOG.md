@@ -207,6 +207,25 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
 - `file_read` and the other machine tools, on a grant without exec, told the agent to ask for the exec special.
   They now say that a browser's download is in `browser_files`, and `browser_file_get` gives every file with
   `fetch`, the command the person runs to copy it to their computer.
+- An account lane's first launch behind its own proxy pins the languages of the country the proxy exits in
+  (lv-LV, lv, en-US, en for Riga), beside the exit's timezone, as docs/PROXIES.md always said and as an
+  environment's browser already does. Before, every lane was pinned en-US wherever it exited, and
+  `openajar lane check` warned about it. A pinned lane keeps its pin, a locale set on the lane stays, and a
+  lane without a proxy is as before.
+- A proxy that carries nothing on a lane's first launch (refused, 407, silent) holds that account with the
+  proxy named and `openajar proxy test <label>` to run, as a later launch's self-check does, so its runs
+  wait and an agent gets `quarantined`. Before, it failed as `engine_error` with "check the logs" and each
+  run tried the launch three times. Nothing starts without the proxy.
+- A page that fails because the account's proxy stopped carrying requests (NS_ERROR_PROXY_*, a time out) is
+  checked against the proxy from the node; when it does not answer either, the lane is closed and held with
+  the proxy named (`quarantined`) instead of a run timing out three times as `engine_error`. Measured with a
+  real proxy cut mid-run: the run waits as deferred after one attempt instead of failing after 221 s.
+- A lane held only because its proxy did not answer is tried again by the next call or run once a minute
+  has passed, so its runs resume on the same exit by themselves when the proxy is back. Before, nothing
+  reopened it but `browser_open`, and its runs were deferred until they gave up. A quarantine a person
+  clears is never retried.
+- A pinned lane's launch asks Camoufox for the pin's own languages, not the lane's default en-US, so a lane
+  pinned with its exit's languages no longer logs "Camoufox changed the pinned locale" on every launch.
 - A repair's test case now passes offline when its run followed a link: the page the click led to is kept
   once it has loaded, with its address, and an element a step finds by CSS is marked in the recording.
 - A step found by CSS alone gets candidates in its rescue brief, and of equal candidates the one beside the

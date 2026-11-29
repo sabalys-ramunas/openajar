@@ -32,10 +32,13 @@ companies plus personal, that is five devices and five proxies, not two proxies 
 |---|---|---|
 | Static ISP (a residential ISP's address, sold as "static residential" or "ISP") | Rotating residential, mobile pools, datacenter | An account should come from one address, every day, that looks like a home or office line. Rotating pools change the address; datacenter ranges are flagged on sight |
 | Sticky: the same exit IP for months | "Sticky for 30 minutes" sessions | The self-check pins the exit and quarantines a lane whose exit moves (AUD-14) |
-| The business's own country and city | A cheaper country | The pin's timezone, locale and location come from the exit on the first launch and never follow the proxy afterwards |
+| The business's own country and city | A cheaper country | The pin's timezone, languages and location come from the exit on the first launch (in Riga: Europe/Riga and lv-LV, lv, en-US, en) and never follow the proxy afterwards |
 | HTTP proxy with username and password | SOCKS without auth, IP allowlists | Camoufox takes an HTTP proxy with credentials; an allowlist breaks when the node moves |
 | One per company, one for personal accounts | One shared by everyone | Two devices on one exit look like an office the site has never seen together |
 | A consumer ISP's ASN (check it with an IP lookup after you buy) | An ASN named after a hosting company | Sites score the network as much as the address |
+
+A proxy that carries nothing on a lane's first launch holds that lane with the proxy named (`quarantined`,
+"Check it with `openajar proxy test <label>`"); nothing starts without it, and the other lanes go on.
 
 After `openajar proxy add`, the first lane's self-check pins the proxy's exit; `openajar device show
 <name>` and `openajar lane check <lane>` then say whether the proxy answers, whether it still exits
