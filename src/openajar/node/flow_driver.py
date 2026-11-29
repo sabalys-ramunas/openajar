@@ -856,6 +856,19 @@ class PlaywrightFlowDriver(FormReads):
             raise TargetUnreachable(f"{element.describe()} is not visible on the page")
         await self._human(element, "scroll", human.scroll_into_view(self.page, h))
 
+    async def scroll_down(self) -> bool:
+        """Read on down the page, as a person does (a few wheel steps): a list that loads more as the reader
+        scrolls loads it. Only reads. False when the page did not move (its end)."""
+        self._check_gate()
+        before = await quietly(self.page.evaluate("window.scrollY"), 0)
+        try:
+            await human.wheel_down(self.page)
+        except Exception as e:
+            if _browser_error(e):
+                raise DriverError(f"scrolling down the page failed: {first_line(e, 300)}") from e
+            raise
+        return await quietly(self.page.evaluate("window.scrollY"), 0) != before
+
     async def upload(self, element: Element, file_ref: str) -> None:
         path = resolve_inbox_file(self.files_dir, file_ref, files=self.files, lane_id=self.lane_id)
         h = await self._live(element)

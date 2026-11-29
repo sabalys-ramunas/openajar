@@ -55,7 +55,8 @@ def news_site(state: dict[str, Any]) -> FakeSite:
         else:
             lst = El("list", name="Latest", children=items)
         nav = El("link", name=s.state.get("next_name", "Next"), attrs={"href": "/?page=2"})
-        return El("document", name="News", children=[El("main", children=[lst, nav])])
+        main = [lst] if s.state.get("no_next") else [lst, nav]  # a list that loads as the reader scrolls: no link
+        return El("document", name="News", children=[El("main", children=main)])
 
     def page2(s: FakeSite, d: Any) -> El:
         items = [article_card(i) for i in range(10, 13)]
@@ -421,3 +422,66 @@ async def test_a_first_page_with_no_records_yet_is_never_paged_past(tmp_path: Pa
     titles = [i["title"] for i in r.output["data"]["articles"]["items"]]
     assert titles[:6] == [f"Story {i}" for i in range(6)]
     assert (await _repairs(h))[0]["ops"][0]["op"] == "set_extract_wait"
+
+
+def _loads_near_its_end(state: dict[str, Any]) -> Any:
+    """Daybreak's `scroll`: three more stories once the reader scrolls on down to the page's end (bringing the last
+    story into view loads nothing: it was in view already)."""
+    def more(op: str, target: Any, d: Any) -> None:
+        if op == "scroll_down":
+            state["count"] = state.get("count", 3) + 3
+            d._render()
+    return more
+
+
+@pytest.mark.asyncio
+async def test_a_list_that_stopped_paging_and_loads_as_the_reader_scrolls_is_learned(tmp_path: Path):
+    """The real browser's d08: the list moved from pages to scrolling, so its next link is gone and the run read 5 of
+    12. A fix may not change how the step loads more; it adds its own shape that scrolls in place of the link."""
+    state: dict[str, Any] = {"count": 3, "no_next": True}
+    h = harness(tmp_path, state)
+    h.driver.after_hooks.append(_loads_near_its_end(state))
+    flow = list_flow(step={"min_items": 1, "count": "count", "more": {"next": {"role": "link", "name": "Next"},
+                                                                      "max_pages": 3}})
+    flow["params"] = {"type": "object", "properties": {"count": {"type": "integer", "default": 5}}}
+    h.save(flow)
+    off = await run(h, "biz-a.news.latest", {"count": 5}, rescue="off")
+    assert off.error["code"] == "extract_check_failed" and "found 3 records, at least 5" in off.error["message"]
+    state["count"] = 3
+    r = await run(h, "biz-a.news.latest", {"count": 5})
+    assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
+    assert [i["title"] for i in r.output["data"]["articles"]["items"]] == [f"Story {i}" for i in range(5)]
+    op = r.patch["ops"][0]
+    assert op["op"] == "add_list_alternate" and op["shape"]["scroll"] == 3 and "next" not in op["shape"]
+    head = h.flows.get("biz-a.news.latest").definition.steps[1]
+    assert head.more.next.name == "Next" and head.alternates[0].scroll == 3  # its own more stays as it was
+    state["count"] = 3
+    again = await run(h, "biz-a.news.latest", {"count": 5})
+    assert again.status == RunStatus.SUCCEEDED_VERIFIED and not (again.patch or {}).get("ops")
+    state.update(count=3, no_next=False)  # the pages came back: the step's own shape reads them again
+    back = await run(h, "biz-a.news.latest", {"count": 5})
+    assert back.status == RunStatus.SUCCEEDED_VERIFIED and back.output["data"]["articles"]["count"] == 5
+
+
+@pytest.mark.asyncio
+async def test_scrolling_stops_when_no_records_come_or_the_page_ends(tmp_path: Path):
+    state: dict[str, Any] = {"count": 3, "no_next": True}
+    h = harness(tmp_path, state)
+    h.driver.scroll_room = 2
+    flow = list_flow(step={"min_items": 1, "count": "count", "more": {"next": {"role": "link", "name": "Next"},
+                                                                      "max_pages": 3}})
+    flow["params"] = {"type": "object", "properties": {"count": {"type": "integer", "default": 5}}}
+    h.save(flow)
+    r = await run(h, "biz-a.news.latest", {"count": 5})
+    assert r.error["code"] == "extract_check_failed" and not (r.patch or {}).get("ops")  # nothing came: nothing kept
+    downs = [x for x in h.driver.log if x[0] == "scroll_down"]
+    assert 1 <= len(downs) <= 3  # it read on until the page could not move, then stopped
+
+
+def test_a_shape_shows_more_one_way():
+    shape = {"items": {"role": "listitem"}, "fields": {"title": {"read": "text"}}, "scroll": 3,
+             "next": {"role": "link", "name": "Next"}}
+    from openajar.runner.listshape import ListShape
+
+    with pytest.raises(ValueError, match="one way"):
+        ListShape.model_validate(shape)

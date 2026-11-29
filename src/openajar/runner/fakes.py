@@ -308,6 +308,7 @@ class FakeDriver(FakeRequestsMixin):
         self.big_text: str | None = None
         self.watches: list[FakeWatch] = []  # open ones
         self.refs: dict[str, El] | None = None  # the last outline's refs (FakeSite.refs)
+        self.scroll_room: int | None = None  # how often scroll_down still moves the page (None: always)
         self._requests_init()
         self.in_flight: Submit | None = None  # what a click sent that has not reached the site yet
         self.in_flight_by: El | None = None  # the element whose click sent it (a form's submitter sends the form)
@@ -419,6 +420,17 @@ class FakeDriver(FakeRequestsMixin):
     async def scroll_to(self, element: El) -> None:
         self._hook("scroll_to", element)
         self._after(element, "scroll_to")
+
+    async def scroll_down(self) -> bool:
+        """Read on down the page (FlowDriver.scroll_down): a hook may add records as a page does near its end;
+        `scroll_room` (a test sets it) is how many times the page can still move."""
+        self._hook("scroll_down", None)
+        self.log.append(("scroll_down", self.url))
+        moved = self.scroll_room is None or self.scroll_room > 0
+        if self.scroll_room:
+            self.scroll_room -= 1
+        self._post("scroll_down", None)
+        return moved
 
     async def upload(self, element: El, file_ref: str) -> None:
         self._hook("upload", element)

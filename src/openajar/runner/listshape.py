@@ -70,12 +70,21 @@ class ShapeField(StrictModel):
 
 class ListShape(StrictModel):
     """Where a list's records are, for every field the step declares (and only those), and, for a step that
-    reads further pages, where its link to the next page is (`next`, in place of `more.next`)."""
+    reads further pages, how the page shows more: where its link to the next page is (`next`, in place of
+    `more.next`), or that it loads more as the reader scrolls (`scroll`: at most that many loads, in place of the
+    next link), for a list that moved from pages to scrolling."""
 
     items: Locator
     pick: Literal["outermost", "card"] | None = None
     fields: dict[str, ShapeField] = Field(min_length=1, max_length=30)
     next: Locator | None = None
+    scroll: int | None = Field(default=None, ge=1, le=MAX_SCROLLS)
+
+    @model_validator(mode="after")
+    def _one_way(self) -> ListShape:
+        if self.next is not None and self.scroll is not None:
+            raise ValueError("a shape shows more one way: next (a link) or scroll (loads as the reader scrolls)")
+        return self
 
 
 class ListMore(StrictModel):

@@ -40,6 +40,8 @@ log = logging.getLogger("openajar.runner")
 
 FIND_CODES = frozenset({"element_not_found", "ambiguous_locator"})
 SCROLL_WAIT_S = 3.0  # how long a scroll waits for the page to add records
+LAST_WAIT_S = 1.0    # after the last record came into view, before reading on down the page
+DOWN_STEPS = 6       # scrolls on down the page for one load, at most
 MAX_PROBLEMS = 10
 
 
@@ -149,11 +151,12 @@ class ExtractingMixin:
         if _address(await d.current_url()) != _address(start):  # an earlier shape paged on: back to the start
             await guarded(d.navigate(start), "act")
         got = await self._read_page(step, shape, state)
-        if got.problems or step.more is None:
+        scrolls = shape.scroll or (step.more.scroll if step.more is not None else None)
+        if got.problems or (step.more is None and not scrolls):
             got.problems = got.problems or self._final_checks(step, got, state)
             return got
-        if step.more.scroll:
-            await self._scroll_more(step, shape, state, got)
+        if scrolls:
+            await self._scroll_more(step, shape, state, got, scrolls)
         else:
             await self._page_more(step, shape, state, got)
         got.problems = self._final_checks(step, got, state)
@@ -270,12 +273,16 @@ class ExtractingMixin:
             return None
         return url
 
-    async def _scroll_more(self, step: ExtractStep, shape: ListShape, state: ExecState, got: ListRead) -> None:
-        """Scroll the last record into view, and read again once the page added more (`more.scroll` times)."""
+    async def _scroll_more(self, step: ExtractStep, shape: ListShape, state: ExecState, got: ListRead,
+                           times: int) -> None:
+        """Load more as a reader does, up to `times` loads: the last record scrolled into view, and when that brings
+        nothing (it was in view already, or the page loads near its end), on down the page a few wheel steps at a
+        time (the driver's scroll_down), until new records come, the page ends or DOWN_STEPS pass. A load that
+        brings no records ends the list."""
         d = state.driver
-        times = step.more.scroll if step.more else 0
         loc = self._loc(shape.items, state)
-        for _ in range(times or 0):
+        down = getattr(d, "scroll_down", None)
+        for _ in range(times):
             if len(got.items) >= _most(step, state) or got.problems:
                 return
             seen = got.total
@@ -286,16 +293,28 @@ class ExtractingMixin:
                 if f.code in FIND_CODES:
                     return
                 raise
-            deadline = self.clock.monotonic() + SCROLL_WAIT_S
-            while True:
-                fresh = ListRead(shape=shape)
-                await self._read_page(step, shape, state, fresh)
-                if fresh.total > seen or self.clock.monotonic() >= deadline:
+            fresh = await self._more_came(step, shape, state, seen, LAST_WAIT_S if down else SCROLL_WAIT_S)
+            for _ in range(DOWN_STEPS if down is not None else 0):
+                if fresh.total > seen:
                     break
-                await self.clock.sleep(self.poll_s)
+                moved = await guarded(down(), "act")
+                fresh = await self._more_came(step, shape, state, seen, SCROLL_WAIT_S)
+                if not moved:
+                    break  # the page's end: what a scroll there loads has had its wait
             if fresh.total <= seen:
                 return
             got.items, got.total, got.clipped, got.problems = fresh.items, fresh.total, fresh.clipped, fresh.problems
+
+    async def _more_came(self, step: ExtractStep, shape: ListShape, state: ExecState, seen: int,
+                         wait_s: float) -> ListRead:
+        """The list read again until it holds more than `seen` records or `wait_s` passed."""
+        deadline = self.clock.monotonic() + wait_s
+        while True:
+            fresh = ListRead(shape=shape)
+            await self._read_page(step, shape, state, fresh)
+            if fresh.total > seen or self.clock.monotonic() >= deadline:
+                return fresh
+            await self.clock.sleep(self.poll_s)
 
 
 def _most(step: ExtractStep, state: ExecState) -> int:
