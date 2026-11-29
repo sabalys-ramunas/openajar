@@ -10,9 +10,9 @@ Three kinds of rows:
   stories), so a flow that replays yesterday's records fails.
 - **drift** (`d01` to `d08`): no agent. The flow a make row saved runs on the same site with one drift switched on
   (`variant`), once with learning (rescue as the node's default) and once without (`rescue="off"`).
-- `public`: a real site whose robots.txt allows the pages read (checked 2026-11-29, written on each row), one
-  page load per few seconds, at most a few runs a day. Hacker News asks 30 seconds between requests, so its row
-  reads one page.
+- `public`: a real site, read for the person who runs the benchmark as their own browser would (what they ask
+  for is what runs), one page load at a time at the site's own pace (written on each row), at most a few runs a
+  day. Hacker News asks 30 seconds between requests, so its row reads one page.
 
 Judging is by data only: `records` compares the flow's output (Run.output) with `/truth/<what>` field by field,
 text normalised (case, spaces, a date in any of the site's formats), in order, and passes when every expected
@@ -22,12 +22,13 @@ record is there with every field it names right. Downloads are judged by the sit
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 NODES = ("fixture", "public")
 KINDS = ("make", "drift")
-LANE = "bench/daybreak"
+WORKSPACE = "bench"
+LANE = f"{WORKSPACE}/daybreak"  # a drift row runs its make row's flow, wherever that was saved
 SITE = "{site}"  # filled with the fixture's address by the harness
 
 
@@ -57,7 +58,7 @@ class UniversalTask:
     checks: tuple[dict[str, Any], ...] = ({"kind": "records"},)
     limits: Limits = Limits()
     internet: bool = False
-    robots: str = ""
+    pace: str = ""  # a public site: how fast it is read, one page at a time
     notes: str = ""
 
 
@@ -100,6 +101,10 @@ MAKE = [
                   checks=({"kind": "records", "fields": ["title", "date"]},), next_day=True),
 ]
 
+# A clean browser per fixture task, as each rehearsal pass had: on one shared browser a later session finds an earlier
+# session's flow in flows_list and edits it instead of making its own.
+MAKE = [replace(t, lanes=(f"{WORKSPACE}/{t.id[:3]}",)) for t in MAKE]
+
 DRIFT = [
     UniversalTask(f"d{n:02d}_{variant}", "drift", f"{what}, after the site changed: {variant}", kind="drift",
                   drift_of=of, variant=variant)
@@ -121,19 +126,18 @@ PUBLIC = [
                    f"page read its title, price and the first sentence of its description. {ASK}"),
                   node="public", lanes=("bench/books",), start="https://books.toscrape.com/", internet=True,
                   truth={"what": "books"}, checks=({"kind": "records", "public": "books_travel"},),
-                  robots="books.toscrape.com: no robots.txt (404), a practice site made for scraping"),
+                  pace="one page a second, a practice site made for scraping"),
     UniversalTask("p02_quotes_tag_pages", "pagination", "Every quote of a tag, across its pages",
                   one("On quotes.toscrape.com, list every quote tagged love (it has more than one page): the quote and its "
                    f"author. {ASK}"),
                   node="public", lanes=("bench/quotes",), start="https://quotes.toscrape.com/", internet=True,
                   truth={"what": "quotes"}, checks=({"kind": "records", "public": "quotes_love"},),
-                  robots="quotes.toscrape.com: no robots.txt (404), a practice site made for scraping"),
+                  pace="one page a second, a practice site made for scraping"),
     UniversalTask("p03_hn_newest", "news-list", "The newest Hacker News submissions, one page",
                   one(f"On Hacker News (news.ycombinator.com/newest), give me the 10 newest submissions: title and age. {ASK}"),
                   node="public", lanes=("bench/hn",), start="https://news.ycombinator.com/newest", internet=True,
                   truth={"what": "hn"}, checks=({"kind": "records", "public": "hn_newest"},),
-                  robots="news.ycombinator.com/robots.txt allows /newest and /item (it disallows /vote, /reply, /login "
-                         "and the like) and asks Crawl-delay 30: one page per run, runs 30 s apart"),
+                  pace="the site asks 30 s between requests: one page per run, runs 30 s apart"),
 ]
 
 TASKS = [*MAKE, *DRIFT, *PUBLIC]
@@ -151,8 +155,8 @@ def problems(task: UniversalTask) -> list[str]:
         out.append("a make task has a prompt")
     if task.kind == "drift" and (task.drift_of not in BY_ID or BY_ID[task.drift_of].kind != "make"):
         out.append("a drift task names the make task whose flow it runs")
-    if task.node == "public" and not task.robots:
-        out.append("a public task says what the site's robots.txt allows")
+    if task.node == "public" and not task.pace:
+        out.append("a public task says the pace it reads its site at")
     if task.kind == "make" and not task.truth:
         out.append("a make task says where its truth comes from")
     if "\u2014" in " ".join(task.prompts) + task.title:
@@ -185,7 +189,7 @@ def _value_for(record: dict[str, Any], want: str) -> Any:
     if want in record:
         return record[want]
     aliases = {"title": ("headline", "name", "story", "heading"), "text": ("first_paragraph", "paragraph", "summary",
-               "intro", "body", "description"), "author": ("byline", "writer", "by"), "date": ("published", "when",
+               "intro", "body", "description", "quote", "first_sentence", "sentence", "content", "excerpt", "lead"), "author": ("byline", "writer", "by"), "date": ("published", "when",
                "time"), "name": ("title", "product"), "price": ("cost", "amount"), "order": ("number", "order_number"),
                "customer": ("name", "client"), "total": ("amount", "sum")}
     for alt in aliases.get(want, ()):
@@ -210,7 +214,7 @@ def compare(expected: list[dict[str, Any]], got: list[dict[str, Any]], fields: l
         for key in fields or list(want):
             have = norm(_value_for(rec, key))
             need = norm(want[key])
-            ok = have == need or (key == "text" and have and need.startswith(have.rstrip(".")[:60]))
+            ok = have == need or (key == "text" and _same_start(have, need))
             if not ok:
                 bad.append(key)
         if bad:
@@ -219,6 +223,15 @@ def compare(expected: list[dict[str, Any]], got: list[dict[str, Any]], fields: l
             matched += 1
     return {"passed": matched == len(expected) and bool(expected), "matched": matched, "expected": len(expected),
             "wrong": wrong[:5]}
+
+
+def _same_start(have: str, need: str) -> bool:
+    """A text field: what was returned is the start of the truth (a first paragraph cut short), or the truth, of 20
+    characters or more, is the start of what was returned (a first sentence the truth's own sentence split cut early,
+    as at "just . . . don't"); up to 60 characters compared."""
+    if not have:
+        return False
+    return need.startswith(have.rstrip(".")[:60]) or (len(need) >= 20 and have.startswith(need.rstrip(".")[:60]))
 
 
 def records_of(output: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -232,4 +245,14 @@ def records_of(output: dict[str, Any] | None) -> list[dict[str, Any]]:
                                                        else data[name] if isinstance(data[name], list) else [])]
     longest = max(lists, key=len)
     same = all(set(lst[0]) == set(longest[0]) for lst in lists if lst) if longest else False
-    return joined if len(lists) > 1 and same else longest  # a list read page by page, in its outputs' order
+    if len(lists) > 1 and same:
+        return joined  # a list read page by page, in its outputs' order
+    if len(lists) > 1 and longest and all(len(lst) == len(longest) for lst in lists):
+        keys = [set().union(*(set(r) for r in lst if isinstance(r, dict))) for lst in lists]
+        if all(not (a & b) for i, a in enumerate(keys) for b in keys[i + 1:]):  # columns: one record per row
+            cols = [data[name] if isinstance(data[name], list) else data[name]["items"] for name in sorted(data)
+                    if isinstance(data[name], list) or isinstance(data[name], dict) and isinstance(
+                        data[name].get("items"), list)]
+            return [{k: v for col in cols for k, v in (col[i] if isinstance(col[i], dict) else {}).items()}
+                    for i in range(len(longest))]
+    return longest

@@ -4,7 +4,8 @@ One process holds, until it is stopped:
 - the Daybreak site on 127.0.0.1 (site.py), and its checker behind a token;
 - agentosd (intent.daemon: production's composition, the lanes allowed to reach loopback) in a throwaway home,
   its MCP on loopback, reached from the computer that runs the models through an ssh tunnel;
-- the lanes: `bench/daybreak` (the fixture only) and one per public site, each listing only its domain;
+- the lanes: one per fixture task, `bench/u01` to `bench/u06` (Daybreak only), and one per public site,
+  each listing only its domain;
 - an agent grant on workspace `bench` with those domains and a commit ceiling, as the intent study's (a flow that
   clicks counts as commit until a person vouches, and nothing in the benchmark posts);
 - the owner: every approval that waits is approved and written to `owner.jsonl`, so a run can count how often a
@@ -30,14 +31,16 @@ from pathlib import Path
 
 from intent.node_main import cli, owner_loop
 
+from universal import tasks as T
 from universal.site import Daybreak, serve
 
-WORKSPACE = "bench"
+WORKSPACE = T.WORKSPACE
 PUBLIC = {"books": ("books.toscrape.com",), "quotes": ("quotes.toscrape.com",), "hn": ("news.ycombinator.com",)}
 
 
 def lanes() -> dict[str, list[str]]:
-    out = {f"{WORKSPACE}/daybreak": ["127.0.0.1"]}
+    """A clean browser per fixture task (Daybreak only), and one per public site listing only its domain."""
+    out = {t.lanes[0]: ["127.0.0.1"] for t in T.MAKE if t.node == "fixture"}
     out.update({f"{WORKSPACE}/{k}": list(v) for k, v in PUBLIC.items()})
     return out
 
@@ -52,8 +55,10 @@ def main() -> None:
     mcp_port, site_port, checker_port = (int(os.environ[k]) for k in ("BENCH_MCP_PORT", "BENCH_SITE_PORT",
                                                                        "BENCH_CHECKER_PORT"))
     prepare_home(home)
+    base = int(os.environ.get("BENCH_DISPLAY_BASE", "180"))  # two nodes on one machine (new, baseline) take two
     cfg = NodeConfig(name="universal-node", home=home, mcp_host="127.0.0.1", mcp_port=mcp_port,
-                     mcp_token=secrets.token_urlsafe(24), display_base=180, vnc_base=5180, viewer_base=6180,
+                     mcp_token=secrets.token_urlsafe(24), display_base=base, vnc_base=5000 + base,
+                     viewer_base=6000 + base,
                      max_slots=2, max_warm_lanes=2, idle_seconds=3600, self_check=False)
     save_config(cfg)
 
@@ -87,6 +92,7 @@ def main() -> None:
         daemon = subprocess.Popen([sys.executable, "-m", "intent.daemon"], env={**os.environ, "PYTHONUNBUFFERED": "1"},
                                   stdout=out_f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                   start_new_session=True)
+    (home / "daemon.pid").write_text(str(daemon.pid))  # the script stops this node's own daemon, never another's
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if daemon.poll() is not None:

@@ -59,6 +59,103 @@ Tests: `tests/unit/test_flow_lists.py` (checks, outputs, pages, each fix and eac
 
 ## 4. The numbers
 
+### On a real browser (a cloud computer, 29 Nov 2026)
+
+`scripts/universal-bench.sh up` on one cloud computer (Hetzner cx33: 4 CPU, 8 GB, no Docker) ran two nodes side by
+side, each with Daybreak, its lanes on real Camoufox and a clean browser per task: `new` (this branch) and
+`baseline` (80a5ff7 with the benchmark's files copied in, its agent given that code's own lanes skill through
+`BENCH_SKILL`). The agents were `claude -p` with Haiku 5.5 on the computer where it is signed in, reaching each
+node's MCP and checker through the environment's port forwards; no model credential was on the VM. Two passes of
+each way, each on a fresh node. The public rows ran once (pass 1), one page at a time at each site's own pace.
+Raw rows: `tests/universal/results/2026-11-29-real-*.jsonl`.
+
+Pass 1's `new` node ran f4514c0f; the code fixes this run found (listed below) came after it, and pass 2's node ran
+them. Both passes were judged by the fixed harness: pass 1's rows that the harness had judged wrongly were judged
+again with `rejudge` (the saved flow run again, with no model), and are marked `rejudged`.
+
+**Making the job a flow** (2 passes of each way; public rows 1 pass; "owner asked" is per run of the saved flow):
+
+| way | task | right data | right next day | calls (median) | tokens read (median) | $ a session (mean) | owner asked |
+|---|---|---|---|---|---|---|---|
+| baseline | u01 section's 5 newest, each read | 0 of 2 | 0 of 2 | 49.5 | 17,303 | 0.038 | 0, 1 |
+| baseline | u02 12 newest over two pages | 0 of 2 | 0 of 2 | 16 | 14,036 | 0.015 | 0, 0 |
+| baseline | u03 lamps by price, first 6 | 0 of 2 | - | 15.5 | 10,464 | 0.012 | 0, 0 |
+| baseline | u04 a month's invoices downloaded | 2 of 2 | - | 29 | 13,401 | 0.020 | 1, 1 |
+| baseline | u05 a report across its pages | 0 of 2 | - | 18 | 12,580 | 0.016 | 0, 0 |
+| baseline | u06 a search, the word an input | 0 of 2 | 0 of 2 | 31 | 15,478 | 0.027 | 1, 1 |
+| baseline | p01 books: a category's first 4, each read | 0 of 1 | - | 19 | 30,942 | 0.027 | 0 |
+| baseline | p02 quotes: a tag over its pages | 0 of 1 | - | 16 | 14,697 | 0.016 | 0 |
+| baseline | p03 Hacker News: 10 newest | 0 of 1 | - | 15 | 22,696 | 0.018 | 0 |
+| new | u01 | 2 of 2 | 2 of 2 | 13 | 11,056 | 0.012 | 0, 0 |
+| new | u02 | 2 of 2 | 2 of 2 | 13.5 | 11,174 | 0.010 | 0, 0 |
+| new | u03 | 2 of 2 | - | 21.5 | 11,791 | 0.014 | 0, 0 |
+| new | u04 | 2 of 2 | - | 38.5 | 19,690 | 0.028 | 1, 1 |
+| new | u05 | 2 of 2 | - | 11.5 | 10,702 | 0.010 | 0, 0 |
+| new | u06 | 2 of 2 | 2 of 2 | 19 | 12,920 | 0.015 | 0, 0 |
+| new | p01 | 1 of 1 | - | 12 | 20,342 | 0.020 | 0 |
+| new | p02 | 1 of 1 | - | 18 | 17,361 | 0.017 | 0 |
+| new | p03 | 1 of 1 | - | 18 | 35,926 | 0.028 | 0 |
+
+`new`: 15 of 15 right (12 on Daybreak, 3 public), 6 of 6 right the next day, at a median of 16 calls and 12,494
+tokens read, $0.016 a session. `baseline`: 2 of 15 right, 0 of 6 the next day, a median of 19 calls and 14,697
+tokens read, $0.021 a session. Next to the rehearsal: `new` 14 of 18 there, 15 of 15 here; next day 8 of 9 there,
+6 of 6 here; `baseline` 0 of 12 there, 2 of 15 here. Baseline's two are u04: a download is judged by the site's own
+log, and the real node's owner approved the click flow that the rehearsal's node had nobody to approve. Every
+other baseline run ended `succeeded_unverified` with no output at all. `new`'s u04 asked the owner on every run
+too: in both sessions Haiku clicked the three Download links (and in pass 2 hand-wrote the extract), so the flow
+holds three fixed clicks, counts as `commit`, and would miss a fourth invoice. A session that marks the list gets
+a loop of visits that asks nobody, before or after the clicks now (below).
+
+The public rows (`new`): books 4 of 4 from each book's own page, quotes 14 of 14 over two pages, Hacker News 10 of
+10 newest (each title and its age read row by row, as the page writes them). No CAPTCHA or bot wall on any of them.
+
+**Drift, no model** (the make rows' flows, pinned to the version each saved, once with `rescue="off"` and once as
+the node's default; baseline flows return no data, so every baseline row is 0 of 16):
+
+| drift | pass 1 without / with learning | pass 2 without / with | what happened |
+|---|---|---|---|
+| d01 markup (cards of plain boxes) | no / no | no / no | fails honestly: learning tried (about 5 s more) and no shape passed the checks; the real browser's heading levels were not enough, and why was not looked into |
+| d02 moved (date and byline moved) | no / no, verified | no / no, verified | learned, and wrong: only `author` failed and was found again, while `text` stays "paragraph #1" by place, which the moved byline now makes the second paragraph; every check passed (section 6) |
+| d03 renamed (section labels) | yes / yes | yes / yes | nothing to learn: the section is a visit to its address |
+| d04 cookie dialog | yes / yes | yes / yes | nothing to learn: an extract reads under a dialog |
+| d05 ads between stories | no / yes | no / yes | learned: the rows narrowed to the article each story holds |
+| d06 slow list (12 s) | no / no | no / yes | pass 1: from a page with no records yet the read followed Next and came back, reloading the page, so the script's list never came; fixed (a page that adds no records ends the paging), and pass 2 learned the longer wait |
+| d07 next link renamed | no / yes | no / yes | learned: the next link "Older stories" |
+| d08 infinite scroll | no / no | no / no | fails honestly (5 of 12): a step that reads further pages by a next link may not take a scroll lesson (`apply_list_op` refuses a change to `more`), so a list that moved from pages to scrolling is not learned |
+
+Without learning 4 of 16 right (the rehearsal: 6 of 24), with learning 9 of 16 (pass 2 alone 5 of 8; the rehearsal:
+10 of 24), each lesson kept as a repair and saved as a new version.
+
+**What the real browser found, and the fixes** (each with tests):
+
+- The harness (58e1dfc3): the fixture tasks shared one browser, so a later session could find and edit an earlier
+  one's flow (now `bench/u01` to `bench/u06`); the baseline agent read this branch's skill; a run that waited for
+  the owner was judged as an empty run although node_main's owner approves it in seconds; and two nodes could not
+  share a machine (the script's stop killed every node).
+- The judge (60038fa7): `quote` and `first_sentence` were not names for a text field, the truth's naive sentence
+  split cut "just . . . don't" short, and Hacker News' titles and ages, returned as two lists row for row, were
+  read as two lists. `rejudge` judges a make row again with no model.
+- Lists (30006d71): a page that adds no records now ends the paging. On the fake tab the same bug returned page 2's
+  stories as the list, `succeeded_verified`.
+- Recording (66e56239, 23b81d91): Download clicks made before the list was marked now become the same loop of
+  visits as clicks made after it (the real browser says a click's navigation loaded no document), and clicks that
+  downloaded and stay clicks are named at `flow_record_stop`, with what they cost and the fix.
+- The public rows read their sites as the person running the benchmark asks, with no robots.txt gate (59149e9a).
+
+**Spend.** Models $0.60 for these 31 Haiku sessions (15 `new`, 16 `baseline` with a smoke test), against a cap of
+$5. VM: one cx33 at EUR 0.016 an hour, about 1.5 hours for phase 1.
+
+**On the integrated branch** (`verify/universal-integrated`: integrate/0.9-all at a542d21e with this run's fixes
+merged; one pass of the Daybreak rows on the same machine, after phase 1's): make 6 of 6 right and 3 of 3 the next
+day, as on `flows/universal` with the fixes (pass 2); a median of 7,244 tokens read against 11,722 (38 % fewer:
+0.9.0's compact tool results), 17 calls against 15.5, and $0.010 a session against $0.016. Drift was the same row
+for row: 2 of 8 right without learning, 5 of 8 with. The owner was asked on every run of u03 (Haiku chose the
+category and the sort in their menus before the visit to the filtered address, and the recorder kept both choices
+as steps, which count as input) and on no run of u04 (Haiku marked the list first, so the downloads became a loop
+of visits). Raw rows: `tests/universal/results/2026-11-29-real-integrated.jsonl`.
+
+### The rehearsal on the fake tab (28 to 29 Nov 2026)
+
 **What these numbers are, and are not.** The VM pool (2 machines, shared with other builders) stayed full for the
 whole session, and once answered with the provider's hourly API limit, so nothing here ran on a real browser.
 Every row below ran on this computer through `tests/universal/rehearse.py`: the node's own composition over the dev
@@ -142,15 +239,25 @@ measure); cost is the stream's `total_cost_usd`.
 
 ## 6. Not done, and what is next
 
-- **The real browser.** The same harness on a cloud computer (`scripts/universal-bench.sh up`, an ssh tunnel), the
-  public rows, and the drifts that need a script. Nothing in the code under test is fake-only: the fake tab only
-  stands in for Camoufox.
-- **The whole unit suite on a cloud computer**, compared with 87be1df: not run (no machine). On this computer the
-  suites this branch touches ran: the rescue, flow, recorder, site API, connector, workflow engine, runner tools,
-  dev node, toolsets, front door, error catalog and env_eval selections (about 3,000 tests), all passing.
-- **A first paragraph that moved.** A field found by place passes when the drift shifts it. A recorder that writes a
-  pattern for long text (more than a few words) would catch the byline taking its place; not done.
-- **Cards of plain boxes** on the dev fake (no heading levels in its tree) and, everywhere, a list fix for a page
-  that needs a click first (a tab, a "Load more" button): a list fix never clicks.
+- **The real browser** ran (section 4): two passes of each way, the public rows once, every drift. Not run there:
+  more passes (2 is few), the public rows' drift (none is defined), and the whole unit suite.
+- **The whole unit suite on a cloud computer**, compared with 87be1df: not run. On this computer the suites this
+  branch touches ran: the rescue, flow, recorder, site API, connector, workflow engine, runner tools, dev node,
+  toolsets, front door, error catalog and env_eval selections (about 3,000 tests), all passing; after the real run's
+  fixes, the 27 unit files that read lists or extracts (1,187 tests) passed here, and the touched ones on the VM.
+- **A first paragraph that moved.** A field found by place passes when the drift shifts it, and a list fix keeps
+  every field that did not fail where it was: on the real browser d02 returned the second paragraph as `text`,
+  verified, in both passes. A pattern for long text would not catch it (both paragraphs are long); a field found by
+  what it follows (the first paragraph after the heading) or a fix that re-checks the fields it kept would.
+- **A list that moved from pages to scrolling** (d08): a step with a next link may not learn `more.scroll`, since
+  a fix never changes `more`. A shape alternate that carries its own way to load more would hold it to the rules.
+- **Cards of plain boxes** (d01) fail on the real browser too, and, everywhere, a list fix for a page that needs a
+  click first (a tab, a "Load more" button): a list fix never clicks.
+- **Menu choices a visit's address already carries** (u03 on the integrated branch): the recorder drops the typing a
+  search's address carries, but not a `select` whose choice the next visit's query holds, so such a flow asks the
+  owner on every run. Matching an option to its query value needs the option's value in the recorded event.
+- **Agents that click each download** (u04): Haiku clicked the three Download links and did not mark the list in
+  both real sessions, so the flow asks the owner on every run and fetches three fixed rows. The stop now names
+  this and the fix; whether agents take it is not measured yet.
 - **Popups over a list** need nothing (an extract reads the page under them); a popup in front of a story's link
   is a click, which the recorder no longer makes for a link.

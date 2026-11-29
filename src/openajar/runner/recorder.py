@@ -281,6 +281,7 @@ class Recorder:
         if d.skipped_in_loop:
             d.notes.append(f"left out {d.skipped_in_loop} page load(s) and act(s) after the item's page was marked: the "
                            "loop visits each item itself")
+        d.download_note()
         return draft, d.notes, d.problem()
 
 
@@ -407,6 +408,7 @@ class _Draft(ListDrafting):
     def _act(self, ev: dict[str, Any], action: str, loc: dict[str, Any] | None) -> None:
         if action == "click":
             self.steps.append(_click_step(ev, loc))
+            self.note_download(ev, self.steps[-1])
         elif action in ("type", "fill"):
             self._typing(ev, action, loc)
         elif action == "select":
