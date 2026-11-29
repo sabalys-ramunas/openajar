@@ -38,8 +38,20 @@ _WHAT = {"added": "was added by a fix", "reused": "came from a repair the node s
 
 
 class Switches:
-    """Test-only: `names` False turns the element checks by name off, so a test shows the window alone holds."""
-    names = True
+    """Test only: `Switches.off()` turns the element checks by name off (element_checks.switches), so a test shows
+    the window alone stops an attack; `Switches.on()` turns them back on."""
+
+    @staticmethod
+    def off() -> None:
+        from openajar.runner.rescue.element_checks import switches
+
+        switches.names = False
+
+    @staticmethod
+    def on() -> None:
+        from openajar.runner.rescue.element_checks import switches
+
+        switches.names = True
 
 
 def _order(state: ExecState) -> dict[str, int]:

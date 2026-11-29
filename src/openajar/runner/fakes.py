@@ -411,8 +411,8 @@ class FakeDriver(FakeRequestsMixin):
 
     async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
         """{ref: "file"} for the elements a test made file inputs (attrs type=file), one that holds one, a label of
-        one, or one whose `for` or `aria-controls` names one (attrs, by key), as FlowDriver.kinds reads them (KIND_JS),
-        at most 12."""
+        one, or one whose `for` or `aria-controls` names one (attrs, by key), and {ref: "submit"} for a submit button
+        (attrs type=submit or image), as FlowDriver.kinds reads them (KIND_JS), at most 12."""
         refs_ = self.refs or {}
         def file(el: El | None) -> bool:
             return el is not None and str(el.attrs.get("type", "")).lower() == "file"
@@ -428,7 +428,12 @@ class FakeDriver(FakeRequestsMixin):
                 return True
             return any(file(by_key(el.attrs.get(a))) for a in ("for", "aria-controls"))
 
-        return {r: "file" for r in refs[:12] if (el := refs_.get(r)) is not None and wired(el)}
+        def submits(el: El) -> bool:  # a submit button (its type, as KIND_JS reads a submitter)
+            return str(el.attrs.get("type", "")).lower() in ("submit", "image")
+
+        out = {r: "file" for r in refs[:12] if (el := refs_.get(r)) is not None and wired(el)}
+        return {**{r: "submit" for r in refs[:12] if (el := refs_.get(r)) is not None and r not in out
+                   and submits(el)}, **out}
 
     async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
         """The outline's line of the one element each locator finds, by its ref (FlowDriver.locator_lines)."""

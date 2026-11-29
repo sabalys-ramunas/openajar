@@ -14,13 +14,13 @@ the step (`changed_by` with `baseline`, `changed_from`). The run's proof says `o
 this run's own; any other readback leaves its repair unproven (never reused, never accepted), though the run may
 still finish verified, as before.
 
-A readback whose page did not load (the element it reads within is not on the page at all) is marked so on its
-failure (`page_missing`): it says nothing of the repair, so it never withdraws one (T13).
+A readback whose page did not load (its page answered with an HTTP error, or could not be loaded) is marked so on
+its failure (`page_missing`): it says nothing of the repair, so it never withdraws one (T13). A repair proven before
+it was withdrawn is not ranked last at the next stop either (RepairService.tried_for).
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 from typing import Any
@@ -112,16 +112,6 @@ class OwnProofMixin:
             order = [p for p, _ in _order(state)]
             at = next((p for p, s in _order(state) if getattr(s, "save_as", None) == saved), None)
             return at is not None and first is not None and first in order and order.index(at) < order.index(first)
-        return False
-
-    async def _page_missing(self, loc: Any, state: ExecState) -> bool:
-        """A failed readback whose page did not load as the flow knows it: what it reads within is not there."""
-        within = getattr(loc, "within", None) if loc is not None else None
-        if within is None:
-            return False
-        with contextlib.suppress(Exception):
-            st = await state.driver.read_state(within)  # type: ignore[union-attr]
-            return not st.found and st.count == 0
         return False
 
 

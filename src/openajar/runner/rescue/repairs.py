@@ -154,15 +154,17 @@ class RepairService:
         """The locators earlier fixes of step `path` gave it and that did not hold: a repair whose run then
         failed (its readback said the element was the wrong one) or that a person rejected. A later stop at the
         same step names them in its brief and ranks them last, so a rescuer tries the next candidate. Each is
-        {"id", "locator"}, the locator masked as stored."""
+        {"id", "locator"}, the locator masked as stored; one proven before it was withdrawn says `proven` (ranked
+        first instead: T13)."""
         want = static_path(str(path))
         out: list[dict[str, Any]] = []
         for doc in self.store.list(flow=flow, base=version, states=("failed", "rejected")):
-            if int(doc.get("proven_runs") or 0) and doc["state"] == "failed":
-                continue  # proven before it was withdrawn: its element was right then, so it is not ranked last (T13)
+            # proven before it was withdrawn (a run of it failed later): its element was right then, so it is not
+            # ranked last but first (T13)
+            proven = bool(int(doc.get("proven_runs") or 0)) and doc["state"] == "failed"
             for op in doc.get("ops") or []:
                 if op.get("op") in ("add_alternate", "set_locator") and static_path(str(op.get("path"))) == want:
-                    out.append({"id": doc["id"], "locator": op.get("locator")})
+                    out.append({"id": doc["id"], "locator": op.get("locator"), **({"proven": True} if proven else {})})
         return out
 
     # ------------------------------------------------------------ keeping one

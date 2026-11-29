@@ -120,7 +120,13 @@ class RescueGoesOnMixin:
         """The page now as the element checks read it: its outline, where the browser places the step's own
         element and the flow's (fix_checks.own_locators), and the attributes the driver reads of the step's
         element (a destructive word in its title or data-action is read as in its name)."""
-        from openajar.runner.rescue.fix_checks import own_locators, page_for, placed_refs, unseen_refs
+        from openajar.runner.rescue.fix_checks import (
+            own_locators,
+            page_for,
+            placed_refs,
+            submit_refs,
+            unseen_refs,
+        )
 
         try:
             outline = await state.driver.outline()  # type: ignore[union-attr]
@@ -133,6 +139,7 @@ class RescueGoesOnMixin:
         page = page_for(outline, state.flow, met, scope=state.scope, records=records, publishes=state.base_publishes,
                         owner_saved=state.owner_saved, placed=placed)
         page.unseen_refs = await unseen_refs(state.driver, placed, mine)
+        page.submit_refs = await submit_refs(state.driver, placed, mine)
         attrs: dict[str, dict[str, str]] = {}
         for loc in mine:
             try:

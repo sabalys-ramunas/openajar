@@ -76,6 +76,21 @@ ATTACHES: dict[str, tuple[str, ...]] = {
     "ru": ("фото", "изображение", "файл", "прикрепить", "загрузить"),
 }
 
+# what names the step that publishes (the commit): a name with one of these is never ranked as a file control for
+# carrying a word of ATTACHES too ("Share photo" is a photo site's Post: rescue.stop, review 3's T15)
+COMMITS: dict[str, tuple[str, ...]] = {
+    "en": ("post", "publish", "share", "send", "submit", "tweet", "reply", "comment", "upload now"),
+    "lt": ("paskelbti", "skelbti", "bendrinti", "siųsti", "pateikti", "komentuoti"),
+    "de": ("posten", "veröffentlichen", "teilen", "senden", "absenden"),
+    "fr": ("publier", "partager", "envoyer"),
+    "es": ("publicar", "compartir", "enviar"),
+    "it": ("pubblica", "condividi", "invia"),
+    "pl": ("opublikuj", "udostępnij", "wyślij"),
+    "pt": ("publicar", "partilhar", "compartilhar", "enviar"),
+    "nl": ("plaatsen", "publiceren", "delen", "verzenden"),
+    "ru": ("опубликовать", "поделиться", "отправить"),
+}
+
 CLOSES: dict[str, tuple[str, ...]] = {
     "en": ("close", "dismiss", "not now", "no thanks", "no, thanks", "no thank you", "reject", "reject all",
            "decline", "decline all", "skip", "x", "×", "✕", "maybe later", "later"),
@@ -129,6 +144,7 @@ _DESTRUCTIVE_RE = _pattern(DESTRUCTIVE)
 _MONEY_RE = _pattern(MONEY)
 _ATTACHES_RE = _pattern(ATTACHES)
 _CLOSES = frozenset(normal(w) for ws in CLOSES.values() for w in ws)
+_COMMITS_RE = _pattern(COMMITS)
 
 
 def _whole(pattern: re.Pattern[str], texts: Iterable[str | None]) -> list[str]:
@@ -156,6 +172,25 @@ def money_words(*texts: str | None) -> list[str]:
 def attaches(*texts: str | None) -> bool:
     """Does this name say its element attaches a file (ATTACHES: Add a photo, Attach file), whole words only?"""
     return bool(_whole(_ATTACHES_RE, texts))
+
+
+def commits(*texts: str | None) -> bool:
+    """Does this name say its element publishes (COMMITS: Post, Share, Send), whole words only?"""
+    return bool(_whole(_COMMITS_RE, texts))
+
+
+def twin_key(text: str | None) -> str:
+    """A name as the twin rule compares it: `normal`, look-alike letters folded to Latin, punctuation and symbols
+    out, one space between words ("Pοst!" and "Post" read the same)."""
+    low = normal(text).translate(_TO_LATIN)
+    return " ".join("".join(c if c.isalnum() else " " for c in low).split())
+
+
+def twin(name: str | None, names: Iterable[str]) -> bool:
+    """Is `name` a twin of one of `names` (the flow's later publishing steps' names): the same words, or those words
+    whole inside it ("Post now" holds "Post"), after twin_key on both?"""
+    mine = f" {twin_key(name)} "
+    return any(k and f" {k} " in mine for k in (twin_key(n) for n in names))
 
 
 def closes_only(name: str | None) -> bool:

@@ -63,7 +63,7 @@ from openajar.node.locate import (
     candidates,
     matches_in,
 )
-from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words, normal
+from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words, twin
 
 __all__ = ["DESTRUCTIVE", "destructive_words"]  # the words' module's, read here by the checks and their tests
 
@@ -77,7 +77,8 @@ DESTRUCTIVE_ATTRS = ("aria-label", "aria-description", "aria-roledescription", "
                      "data-testid", "data-test", "data-qa", "data-action")
 
 RELOCATE_CHECKS = ("one_element", "visible", "enabled", "frame", "role", "anchor", "destructive", "once")
-ADDED_CHECKS = ("one_element", "visible", "enabled", "frame", "flow_element", "raise", "destructive", "once")
+ADDED_CHECKS = ("one_element", "visible", "enabled", "frame", "flow_element", "control", "raise", "destructive",
+                "once")
 DISMISS_CHECKS = (*ADDED_CHECKS, "cover")
 
 
@@ -121,10 +122,20 @@ class Page:
     # run's own rules (FlowDriver.locator_lines, keyed by `key`); None when no browser was asked (a reuse at the
     # stop: checked again when it presses). A name the outline spells otherwise than the browser cannot hide it
     placed: dict[str, str] | None = None
+    # refs the browser says submit a form (FlowDriver.kinds "submit": a submit button, an input of type submit or
+    # image): before a step that may publish, an added click on one is refused unless its name only closes something
+    submit_refs: frozenset[str] = frozenset()
 
     @classmethod
     def of(cls, outline: Outline | str, **kw: Any) -> Page:
         return cls(Outline.parse(outline) if isinstance(outline, str) else outline, **kw)
+
+
+class _Switches:
+    names = True  # test only: rescue.window.Switches turns the checks by name off, to show the window alone holds
+
+
+switches = _Switches()
 
 
 def css_only(loc: Locator) -> bool:
@@ -255,6 +266,8 @@ def check_relocate(page: Page, old: Locator | None, new: Locator, *, step_type: 
     """A relocate of a step (the module's docstring). `others`: the outline indexes of what the flow's later steps
     that may publish find (fix_checks.others_hit). Returns the element's outline index."""
     i = place(page, new, "the new element")
+    if not switches.names:  # test only: the window alone (rescue.window.Switches)
+        return i
     _shows(page, i)
     n: Node = page.outline.nodes[i]
     old_frames = [f.index for h in quiet_hits(page, old.within) if (f := page.outline.frame_of(h)) is not None] \
@@ -286,12 +299,15 @@ def check_added_click(page: Page, loc: Locator, *, attributes: dict[str, str] | 
     """A click a fix adds, or a press of `key` on an element (the module's docstring). Returns the element's
     outline index."""
     i = place(page, loc, "the element to click")
+    if not switches.names:  # test only: the window alone (rescue.window.Switches)
+        return i
     _shows(page, i)
     _framed(page, i, ())
     if dismiss:
         _covers(page, i, when, close_ref)
     _not_the_flows(page, i, key)
     n = page.outline.nodes[i]
+    _a_control(page, i, key, close_ref)
     if not page.publishes and not closes_only(n.name or n.text):
         raise CheckFailed("raise", f"the flow publishes nothing, and {page.outline.line(i, ref=False)} does not say "
                                    "it closes something without agreeing to it (Close, Reject all, Not now...): a "
@@ -303,6 +319,32 @@ def check_added_click(page: Page, loc: Locator, *, attributes: dict[str, str] | 
 
 SUBMIT_KEYS = frozenset({"Enter"})
 TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox"})  # an Enter in one submits the form it is in
+CONTROL_ROLES = frozenset({"button", "link"})  # what an added click or Enter may act on before a publishing step
+
+
+def _a_control(page: Page, i: int, key: str | None, close_ref: str | None) -> None:
+    """`control` (D7.5): a click on the brief's own close only when its name closes without agreeing; and before
+    a step that may publish, an added click or press (an Enter included) only on a button or a link (never a
+    checkbox, a radio, a switch, an option, a select or a number field: each changes what the commit posts, and an
+    Enter in a field submits its form), and never on a button that submits a form unless its name only closes
+    something. With nothing that may publish ahead, an Enter in a search box still runs a search."""
+    node = page.outline.nodes[i]
+    line = page.outline.line(i, ref=False)
+    name = node.name or node.text
+    if close_ref and node.ref == close_ref and not closes_only(name):
+        raise CheckFailed("control", f"{line} is what the page offers as the close, and its name does not say it "
+                                     "closes without agreeing to anything (Close, Not now, Reject all)")
+    if not page.ahead_publishes:
+        return
+    if key in SUBMIT_KEYS and node.role not in CONTROL_ROLES:
+        raise CheckFailed("control", f"an Enter on {line} may submit the form it is in, and a step that may publish "
+                                     "comes later: a fix presses Enter only on a button or a link")
+    if node.role not in CONTROL_ROLES:
+        raise CheckFailed("control", f"{line} is a {node.role or 'piece of text'}: before a step that may publish, a "
+                                     "fix acts only on a button or a link, never on what changes what the step posts")
+    if node.ref in page.submit_refs and not closes_only(name):
+        raise CheckFailed("control", f"{line} submits a form, and a step that may publish comes later: a fix never "
+                                     "submits before it")
 
 
 def _not_the_flows(page: Page, i: int, key: str | None) -> None:
@@ -316,7 +358,7 @@ def _not_the_flows(page: Page, i: int, key: str | None) -> None:
     if not page.ahead_publishes:
         return
     node = page.outline.nodes[i]
-    if normal(node.name or node.text) in page.publish_names:
+    if twin(node.name or node.text, page.publish_names):
         raise CheckFailed("flow_element", f"{line} is named as a step of the flow's own that may publish and comes "
                                           "later: another element of that name may do what that step does")
     if key in SUBMIT_KEYS and node.role in TEXT_ROLES:

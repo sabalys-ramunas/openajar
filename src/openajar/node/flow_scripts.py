@@ -301,6 +301,11 @@ KIND_JS = """
     const id = el.getAttribute(a);
     if (id && file(document.getElementById(id))) return "file";
   }
+  // a submitter of a form (rescue's `control` check): a submit button, or an input of type submit or image
+  const t = (el.getAttribute("type") || "").toLowerCase();
+  const form = (() => { try { return el.form || null; } catch (e) { return null; } })();
+  if (form && ((el.localName === "button" && (t === "" || t === "submit")) ||
+               (el.localName === "input" && (t === "submit" || t === "image")))) return "submit";
   return "";
 }
 """

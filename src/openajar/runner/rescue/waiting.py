@@ -244,12 +244,16 @@ class RescueMixin:
         except Exception:
             log.exception("run %s: the repairs that did not hold could not be read", run.id)
             return needed
-        refs = tried_refs(outline, found, scope)
-        if not refs:
+        good = tried_refs(outline, [f for f in found if f.get("proven")], scope)
+        refs = {r: rid for r, rid in tried_refs(outline, [f for f in found if not f.get("proven")], scope).items()
+                if r not in good}
+        if not refs and not good:
             return needed
-        fresh = [c for c in cands if c.get("ref") not in refs]
+        held = [{**c, "why": f"proven before: repair {good[c['ref']]} held, until a later run of it failed"}
+                for c in cands if c.get("ref") in good]
+        fresh = [c for c in cands if c.get("ref") not in refs and c.get("ref") not in good]
         stale = [{**c, "why": f"tried before: repair {refs[c['ref']]} did not hold"} for c in cands if c.get("ref") in refs]
-        needed["candidates"] = fresh + stale
+        needed["candidates"] = held + fresh + stale
         return needed
 
     def _reuse(self, run: Run, state: dict[str, Any], info: dict[str, Any], now: datetime) -> bool:

@@ -136,7 +136,7 @@ async def _same_kind_first(driver: Any, outline: str, needed: dict[str, Any], st
     (a file input, or a button wired to one, as the browser reads it: FlowDriver.kinds; or one whose name says it
     attaches: words.ATTACHES) never ranks above a button of the same anchor when the old element was not one, and
     the other way round for an upload. The pilot picks by index, so the first candidate must be the likeliest."""
-    from openajar.runner.rescue.words import attaches
+    from openajar.runner.rescue.words import attaches, commits
 
     cands = list(needed.get("candidates") or [])
     if len(cands) < 2:
@@ -151,8 +151,9 @@ async def _same_kind_first(driver: Any, outline: str, needed: dict[str, Any], st
     old = getattr(step, "locator", None)
     old_file = step.type == "upload" or attaches(getattr(old, "name", None))
 
-    def is_file(c: dict[str, Any]) -> bool:
-        return kinds.get(str(c.get("ref"))) == "file" or attaches(str(c.get("text") or "").split(" within ")[0])
+    def is_file(c: dict[str, Any]) -> bool:  # a name that says it publishes is never a file control by its words
+        name = str(c.get("text") or "").split(" within ")[0]
+        return kinds.get(str(c.get("ref"))) == "file" or (attaches(name) and not commits(name))
 
     same = [c for c in cands if is_file(c) == old_file]
     other = [c for c in cands if is_file(c) != old_file]

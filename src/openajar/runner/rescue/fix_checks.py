@@ -185,6 +185,19 @@ async def unseen_refs(driver: Any, placed: dict[str, str] | None, locs: list[Loc
     return frozenset(r for r, kind in got.items() if kind == "unseen")
 
 
+async def submit_refs(driver: Any, placed: dict[str, str] | None, locs: list[Locator]) -> frozenset[str]:
+    """The refs, of where the browser placed these locators, that submit a form (FlowDriver.kinds "submit")."""
+    read = getattr(driver, "kinds", None)
+    refs = [r for loc in locs if (r := (placed or {}).get(key(loc)))]
+    if not callable(read) or not refs:
+        return frozenset()
+    try:
+        got = dict(await read("", refs))
+    except Exception:  # noqa: BLE001 - a browser that cannot say leaves the name checks and the window
+        return frozenset()
+    return frozenset(r for r, kind in got.items() if kind == "submit")
+
+
 def own_locators(definition: Any, scope: dict[str, Any], records: list[Any]) -> list[Locator]:
     """What page_for marks as the flow's own (flow_locators) and what an added step pressed, rendered: the
     browser places each (placed_refs), so one the outline cannot match (CSS) is still the flow's."""
@@ -228,7 +241,7 @@ def check_ops(page: Page, definition: Any, path: str, ops: list[dict[str, Any]],
                 _added(page, added, scope, attributes, when=when, close_ref=close_ref, dismiss=True)
         elif op.op == "insert_steps":
             for added in op.steps:
-                _added(page, added, scope, attributes, later_ok=True)
+                _added(page, added, scope, attributes, close_ref=close_ref, later_ok=True)
 
 
 def _added(page: Page, step: Any, scope: dict[str, Any], attributes: Callable[[Locator], dict[str, str] | None],
