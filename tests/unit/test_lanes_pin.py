@@ -193,10 +193,11 @@ def lane(tmp_path, monkeypatch):
 
 
 def identity(config: dict) -> dict:
-    """The device as the browser gets it: no launcher keys, and a hardened lane's position stays in
-    the pin (ec.browser_view)."""
+    """The device as the browser gets it: no launcher keys, and a hardened lane's position and every lane's
+    WebRTC address stay in the pin (ec.browser_view)."""
     return {k: v for k, v in config.items()
-            if k not in LAUNCHER_KEYS and k != PIN_META and not k.startswith(ec.GEOLOCATION_PREFIX)}
+            if k not in LAUNCHER_KEYS and k != PIN_META and not k.startswith(ec.GEOLOCATION_PREFIX)
+            and k not in ec.WEBRTC_KEYS}
 
 
 # ---- completion rules ------------------------------------------------------------------
@@ -411,7 +412,8 @@ def test_first_launch_options_leave_the_draw_to_camoufox(tmp_path):
     assert "config" not in opts and "os" not in opts and opts["geoip"] is True
     assert opts["firefox_user_prefs"][CANVAS_PREF] == ""  # a profile keeps a pref that was set once
     assert opts["firefox_user_prefs"]["browser.startup.couldRestoreSession.count"] == -1  # no one-time bar
-    assert opts["firefox_user_prefs"]["mousewheel.default.delta_multiplier_y"] == 275  # a notch like a mouse's
+    # a notch is Firefox's own (6 lines, 132 px): no pref of ours changes what a wheel reads
+    assert "mousewheel.default.delta_multiplier_y" not in opts["firefox_user_prefs"]
 
 
 @pytest.mark.parametrize("os_name", ["windows", "macos"])
@@ -612,18 +614,28 @@ def test_a_moved_exit_warns_and_the_pinned_location_stays(lane, caplog):
     assert plan.config["timezone"] == "Europe/Vilnius" and fp.read_bytes() == stored
 
 
-def test_a_changed_exit_ip_moves_only_webrtc(lane, caplog):
+def test_a_changed_exit_ip_is_said_and_moves_nothing_the_browser_shows(lane, caplog):
     engine, fp, launch = lane
-    launch()
+    first = launch()
     stored = json.loads(fp.read_text())
     engine.geo = FakeGeo(ip="203.0.113.77")
     plan = launch()
-    assert plan.config["webrtc:ipv4"] == "203.0.113.77"
-    assert identity({k: v for k, v in plan.config.items() if k != "webrtc:ipv4"}) == \
-        identity({k: v for k, v in stored.items() if k != "webrtc:ipv4"})
+    assert plan.config == first.config and identity(plan.config) == identity(stored)
     assert json.loads(fp.read_text()) == stored  # the pin keeps the first exit
     assert [k for k, _ in plan.notes] == ["fingerprint_exit_ip_changed"]
-    assert "WebRTC reports the new exit" in caplog.text
+    assert "the exit IP is 203.0.113.77" in caplog.text
+
+
+def test_the_browser_is_handed_no_webrtc_address_and_the_pin_keeps_it(lane):
+    """With webrtc:ipv4 Camoufox writes candidates no server gave (the red team's F33 and F34): the address
+    stays in the pin, as the record of the exit the pin was made at, and out of what the browser gets."""
+    _engine, fp, launch = lane
+    plan = launch()
+    assert json.loads(fp.read_text())["webrtc:ipv4"] == EXIT_IP
+    assert not any(k.startswith("webrtc:") for k in plan.config)
+    assert not any(k.startswith("webrtc:") for k in ec.config_of_env(plan.options["env"]))
+    again = launch()  # pinned: the same
+    assert not any(k.startswith("webrtc:") for k in again.config) and json.loads(fp.read_text())["webrtc:ipv4"] == EXIT_IP
 
 
 def test_an_exit_lookup_that_fails_does_not_stop_the_launch(lane, caplog):
@@ -828,3 +840,42 @@ def test_a_lane_pinned_before_hardening_keeps_its_device(lane):
         assert "hardening" not in json.loads(fp.read_text())[PIN_META]
         assert plan.config["geolocation:latitude"] == 54.6872
         assert plan.options["firefox_user_prefs"].get(ec.QUOTA_PREF) != ec.QUOTA_10_GIB_KB
+
+
+def test_a_linux_lane_pinned_with_its_canvas_covered_gets_it_uncovered_once(tmp_path):
+    """The cover is random data on every read: a flat fill read back as noise (the red team's host.canvas_noise).
+    A Linux identity on a Linux node reads what the node draws; another OS's identity keeps Camoufox's cover."""
+    import json
+
+    from openajar.node.camoufox import engine as eng
+    from openajar.node.camoufox.pin import PIN_META, load_pin
+
+    path = tmp_path / "fingerprint.json"
+    linux = {"navigator.platform": "Linux x86_64", "navigator.userAgent": "x", PIN_META: {"version": 2, "canvas_noise": True}}
+    path.write_text(json.dumps(linux))
+    got = eng.uncovered(load_pin(path, "a/b"), path, "a/b")
+    assert got.meta["canvas_noise"] is False and got.meta["canvas_uncovered"] is True
+    assert load_pin(path, "a/b").meta["canvas_noise"] is False  # written
+    assert json.loads((tmp_path / "fingerprint.json.canvas-covered.bak").read_text())[PIN_META]["canvas_noise"] is True
+    again = eng.uncovered(got, path, "a/b")
+    assert again is got  # once
+    windows = {"navigator.platform": "Win32", "navigator.userAgent": "x", PIN_META: {"version": 2, "canvas_noise": True}}
+    path.write_text(json.dumps(windows))
+    pin = load_pin(path, "a/b")
+    assert eng.uncovered(pin, path, "a/b") is pin  # Camoufox's own choice for another OS's identity stays
+
+
+def test_the_browser_process_runs_in_the_zone_the_page_is_told(lane, tmp_path):
+    """Camoufox's timezone reaches scripts only; document.lastModified and XSLT's date-time are written in the
+    process's own zone (the red team's F31). The lane's process gets the claimed zone as TZ."""
+    _engine, _fp, launch = lane
+    plan = launch()
+    zone = plan.config["timezone"]
+    assert plan.options["env"].get("TZ") in (zone, None)  # None only on a computer without that zone's file
+    zones = tmp_path / "zoneinfo"
+    (zones / "Europe").mkdir(parents=True)
+    (zones / "Europe" / "Vilnius").write_bytes(b"TZif")
+    assert ec.zone_env({"A": "1"}, {"timezone": "Europe/Vilnius"}, zones) == {"A": "1", "TZ": "Europe/Vilnius"}
+    for unknown in ("Europe/Nowhere", "", "../../etc/passwd", "/etc/passwd", None, 5):
+        assert ec.zone_env({"A": "1", "TZ": "UTC"}, {"timezone": unknown}, zones) == {"A": "1", "TZ": "UTC"}
+    assert ec.zone_env({}, {}, zones) == {}

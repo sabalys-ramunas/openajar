@@ -9,7 +9,7 @@ import random
 from typing import Any
 
 from openajar.core.errors import InvalidRequest
-from openajar.node.human import _pause, click, press, quietly
+from openajar.node.human import _aim, _hold_ms, _pause, click, lane_offset, press, quietly, x_click, x_pointer
 
 Page = Any    # playwright.async_api.Page
 Target = Any  # playwright.async_api.Locator | playwright.async_api.ElementHandle
@@ -168,6 +168,8 @@ async def select_option(page: Page, target: Target, label: str) -> None:
         option = await target.evaluate_handle("(el, i) => el.options[i]", index)
         await click(page, option.as_element())
         return
+    if await _pick_in_open_list(page, target, options, index):
+        return
     if not await is_focused(target):
         await click(page, target)
         await _pause(page, 250, 600)
@@ -181,12 +183,50 @@ async def select_option(page: Page, target: Target, label: str) -> None:
         await _type_into(page, target, options[index]["label"])
 
 
+async def _pick_in_open_list(page: Page, target: Target, options: list[dict[str, Any]], index: int) -> bool:
+    """On a lane with a hand and a keyboard on its X screen (an environment's machine): open the dropdown with a
+    real press and move in its open list with real keys, as a person does. The page then sees what it sees
+    from a person: the press, and one change when the list closes. With the driver's own press and keys the
+    list never took the keys: every arrow reached the page as a keydown and changed the value, which an open
+    dropdown never does (the red team's select.dropdown_events). False when this lane cannot or it did not
+    land on the option; the list is closed again and the caller goes on as before."""
+    hand = x_pointer(page)
+    if hand is None or not hasattr(hand, "key"):
+        return False
+    try:
+        point = await _aim(page, target)
+    except Exception:  # noqa: BLE001 - not pressable here: the caller's own click says why
+        return False
+    if not await x_click(page, point):
+        return False
+    await _pause(page, 350, 800)
+    offset = lane_offset(page)
+    current = await quietly(target.evaluate("(el) => el.selectedIndex"), -1)
+    steps = arrow_steps(options, current, index)
+    for _ in range(abs(steps)):
+        if not await hand.key("Down" if steps > 0 else "Up", _hold_ms(offset)):
+            break
+        await _pause(page, 90, 260)
+    else:
+        await _pause(page, 120, 350)
+        if await hand.key("Return", _hold_ms(offset)):
+            await _pause(page, 150, 350)
+            if await quietly(target.evaluate("(el) => el.selectedIndex"), -1) == index:
+                return True
+    await quietly(hand.key("Escape", 80.0), False, timeout=3.0)  # whatever is open closes; nothing is chosen
+    await _pause(page, 150, 300)
+    return await quietly(target.evaluate("(el) => el.selectedIndex"), -1) == index
+
+
 async def _type_into(page: Page, target: Target, label: str) -> None:
     """Type the option's opening letters at the select, which is how type-ahead picks it. Long
     enough to tell two similar labels apart, short enough that a disabled first match does not
     hold it back."""
     await target.focus()
     await _pause(page, 120, 300)
+    offset = lane_offset(page)
     for ch in label[: min(len(label), 8)]:
-        await page.keyboard.press(ch)
+        # held as every other key of this lane is (they went down and up within 2 ms: the red team's
+        # kbd.select_typeahead)
+        await page.keyboard.press(ch, delay=round(_hold_ms(offset)))
         await page.wait_for_timeout(random.randint(40, 110))

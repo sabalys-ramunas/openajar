@@ -44,6 +44,7 @@ from typing import Any
 from openajar.core.aio import run_to_end
 from openajar.core.errors import EngineError
 from openajar.core.models import LaneSpec, ProxyConfig, ViewerInfo
+from openajar.environments import vmsound
 from openajar.environments.vmdownloads import DOWNLOADS_ON_VM, MachineDownloads
 from openajar.node.camoufox.pin import CANVAS_PREF
 from openajar.node.camoufox.prefs import CACHE_PREFS, LINUX_HOST_PREFS, STEADY_CHROME_PREFS, WHEEL_PREFS
@@ -355,6 +356,7 @@ class VmBrowsers:
         self._screen_locks: dict[str, asyncio.Lock] = {}
         self._screen_tasks: dict[str, asyncio.Task] = {}
         self._installing: dict[str, asyncio.Task] = {}  # environment -> its desktop being installed
+        self._sounding: dict[str, asyncio.Task] = {}    # environment -> PulseAudio being installed (vmsound)
         self.launching: dict[str, LaunchSteps] = {}  # lane -> its launch in progress (launch_hint)
         self._unanswered: dict[str, float] = {}  # environment -> when its machine last failed a stop
         # environment -> the Camoufox build its machine launches, and the camoufox package there (vmpin)
@@ -452,6 +454,7 @@ class VmBrowsers:
         before; a screen that starts meanwhile waits for it a while (acquire), and when it fails the screen
         stays the bare browser."""
         await self._ensure_browser(env)
+        vmsound.install_soon(self, env)  # PulseAudio, for the browser's sound device, on a machine without it
         if self.wants_desktop() and env.id not in self._installing:
             task = asyncio.create_task(self.ensure_desktop(env), name=f"desktop-install-{env.id}")
             self._installing[env.id] = task
@@ -802,18 +805,23 @@ class VmBrowsers:
         on_desktop = self.desktops.get(spec.id, False)
         options = browser_options(spec, identity_os=getattr(engine, "identity_os", None), size=size,
                                   desktop=on_desktop)
-        from openajar.environments.network import vm_browser_prefs
+        from openajar.environments.network import own_ports_prefs, vm_browser_prefs
 
         # the owner's proxy (openajar.environments.browserproxy): checked first, and no browser without it
         proxied = await getattr(self.svc, "browser_proxy_options", _no_proxy)(env)
         options["firefox_user_prefs"].update(vm_browser_prefs(getattr(env, "network", "full"), proxied=bool(proxied)))
+        # a page never reaches openajar's own listeners on the machine's loopback
+        options["firefox_user_prefs"].update(own_ports_prefs(getattr(tunnel, "machine_ports", tuple)()))
         from openajar.environments import machineplace, vmkeys, vmpin
 
         options.update(proxied or await machineplace.place_options(self.svc, env))  # no proxy: the machine's place
 
         # the environment's one device: its pin, or the first launch's draw read back (vmpin)
         pinning = vmpin.prepare(self.svc, env, spec.id, options, build=self.builds.get(env.id))
-        started = await steps.run("start", self.ctl(env, "browser", options=options, port=_vm_port(), ws_path=ws_path,
+        host, port = _vm_browser_at(tunnel)
+        await vmsound.ready(self, env)  # a machine that gets PulseAudio now: the browser starts with its sound device
+        started = await steps.run("start", self.ctl(env, "browser", options=options, host=host, port=port,
+                                                    ws_path=ws_path,
                                                     timeout_s=STEP_LIMIT_S["start"] - 5, max_bytes=READBACK_BYTES,
                                                     **pinning.request, **vmkeys.request(options, spec.locale),
                                                     **({"own_titlebar": True} if on_desktop else {})))
@@ -886,10 +894,13 @@ async def _no_proxy(env: Any) -> dict[str, Any]:
     return {}
 
 
-def _vm_port() -> int:
-    from openajar.environments.tunnels import VM_BROWSER_PORT
-
-    return VM_BROWSER_PORT
+def _vm_browser_at(tunnel: Any) -> tuple[str, int]:
+    """Where this environment's browser server listens on its machine: its tunnel's draw (tunnels.vm_browser_place),
+    which the tunnel forwards to."""
+    at = getattr(tunnel, "vm_browser_at", None)
+    if not at:
+        raise EngineError("the connection to the machine carries no browser; the node starts it again within a minute")
+    return str(at[0]), int(at[1])
 
 
 async def _quietly(coro: Any) -> None:

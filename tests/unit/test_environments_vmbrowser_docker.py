@@ -183,8 +183,11 @@ async def test_the_browser_runs_on_the_machine(node):
         assert "openbox" in ps.stdout and "Xvnc" in ps.stdout
     listening = await envs.exec(env.terminal_lane, "ss -ltnH", timeout_s=30)
     assert not [ln for ln in listening.stdout.splitlines() if ":59" in ln.split()[3]]  # no VNC port on TCP
-    browser_port = [ln for ln in listening.stdout.splitlines() if ":47613 " in ln]
-    assert browser_port and all("127.0.0.1:47613" in ln for ln in browser_port)  # loopback only
+    # the browser server: where the tunnel drew it on the machine's loopback, never on 127.0.0.1 or one known port
+    host, port = mgr.tunnel_of(env.id).vm_browser_at
+    assert host.startswith("127.") and host != "127.0.0.1"
+    assert [ln for ln in listening.stdout.splitlines() if f"{host}:{port} " in ln], listening.stdout
+    assert not [ln for ln in listening.stdout.splitlines() if ":47613 " in ln]
     mem = await envs.exec(env.terminal_lane, "echo $(( $(cat /sys/fs/cgroup/memory.current) / 1048576 )) MB in all; "
                           "ps -eo rss,comm --sort=-rss | head -8", timeout_s=30)
     print(f"the machine with its browser and one page open: {mem.stdout.strip()}")  # docs/ENVIRONMENTS.md

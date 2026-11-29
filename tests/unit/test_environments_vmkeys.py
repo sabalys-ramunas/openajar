@@ -23,9 +23,18 @@ def test_the_layout_follows_the_browsers_first_language(locale, layout):
 
 
 def test_the_launch_asks_for_the_helper_with_its_layout_or_the_us_one():
-    assert vmkeys.request({"locale": ["lt-LT", "lt", "en-US", "en"]}, "en-US") == {"keys": {"layout": "lt"}}
-    assert vmkeys.request({}, "de-DE") == {"keys": {"layout": "de"}}  # no exit language: the lane's own
-    assert vmkeys.request({}, "en-US") == {"keys": {"layout": None}}  # the US layout, and the hand
+    asked = vmkeys.request({"locale": ["lt-LT", "lt", "en-US", "en"]}, "en-US")["keys"]
+    assert asked["layout"] == "lt" and vmkeys.request({"locale": "lt-LT"}, "en-US")["keys"]["layout"] == "lt"
+    # and every other layout, for a letter the screen's own has no key for: typed on one of them, as its second
+    assert "lt" not in asked["others"] and {"de", "pl", "fr", "ru"} <= set(asked["others"])
+    assert len(asked["others"]) == len(set(asked["others"]))
+    # the helper's own program goes with the launch, as the control script does: the machine runs no older copy
+    assert asked["script"] == vmkeys.helper_script() and "XTestFakeKeyEvent" in asked["script"]
+    compile(asked["script"], "vmkeys_ctl", "exec")
+    assert 'if __name__ == "__main__":' in asked["script"]  # it does nothing when only imported
+    assert vmkeys.request({}, "de-DE")["keys"]["layout"] == "de"  # no exit language: the lane's own
+    english = vmkeys.request({}, "en-US")["keys"]
+    assert english["layout"] is None and "lt" in english["others"]  # the US layout, the hand, and the others
 
 
 class _Pipe:
@@ -56,6 +65,26 @@ async def test_a_letter_is_one_line_to_the_helper_and_a_failure_stops_asking():
     assert await kb.press("č", 80) is False  # the helper could not: the caller inserts it
     assert kb.broken and not kb.has("ą") and await kb.press("ą", 80) is False
     assert len(proc.stdin.sent) == 2  # never asked again
+
+
+async def test_a_text_names_its_letters_first_so_one_second_layout_types_them_all():
+    proc = _proc([b"ok\n"])
+    kb = vmkeys.VmKeys("ąčęėįšųūžäöüß", proc)
+    await kb.plan("Mėgstu žygius, kavą")  # only the letters past ASCII that some layout types, once each, sorted
+    assert proc.stdin.sent == [("plan " + " ".join(str(ord(c)) for c in sorted("ėžą")) + "\n").encode()]
+    await kb.plan("plain text 123")  # nothing to plan: nothing is sent
+    assert len(proc.stdin.sent) == 1
+
+
+async def test_a_named_key_goes_to_the_machines_keyboard_for_a_list_the_browser_has_open():
+    proc = _proc([b"ok\n", b"no\n"])
+    kb = vmkeys.VmKeys("", proc)
+    assert await kb.key("Down", 88.2) is True and proc.stdin.sent == [b"key Down 88\n"]
+    assert await kb.key("Return", 90) is False and not kb.broken  # not done: the caller closes the list and goes on
+    # the helper itself takes four names only, and the others are refused
+    ns: dict = {}
+    exec(compile(vmkeys.helper_script(), "vmkeys_ctl", "exec"), ns)  # noqa: S102 - our own file; it runs nothing on import
+    assert ns["NAMED_KEYS"] == ("Down", "Up", "Return", "Escape")
 
 
 async def test_no_helper_on_the_machine_leaves_the_letters_as_text():

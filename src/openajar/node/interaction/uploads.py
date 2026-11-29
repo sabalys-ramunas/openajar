@@ -25,6 +25,10 @@ ElementHandle = Any  # playwright.async_api.ElementHandle
 
 
 CHOOSER_TIMEOUT_MS = 5_000
+INPUT_CHOOSER_TIMEOUT_MS = 2_500  # a pressed file input opens its chooser at once, or it does not
+# How long a person takes to pick a file in the chooser. The file was there 30 ms after the press: no hand
+# finds a file that fast (the red team's files.upload_trace; a real pick on stock Firefox took 4.8 s).
+PICK_MS = (1800, 6500)
 UPLOAD_READBACK_MS = 2_000
 
 
@@ -159,7 +163,12 @@ class UploadMixin:
                 via, element = "input", target
                 _check_input(info, want)
                 await element.evaluate(_WATCH_CHANGE_JS)
-                await self._race(page, element.set_input_files([str(f) for f in files]), guard)
+                chooser = await self._chooser_of_input(page, target, guard)
+                if chooser is not None:
+                    await self._race(page, human._pause(page, *PICK_MS), guard)
+                    await self._race(page, chooser.set_files([str(f) for f in files]), guard)
+                else:  # an input nobody can press (hidden behind the site's own button): set as before
+                    await self._race(page, element.set_input_files([str(f) for f in files]), guard)
             else:
                 via = "chooser"
                 chooser = await self._open_chooser(page, target, ref, guard, chooser_timeout_ms)
@@ -167,6 +176,7 @@ class UploadMixin:
                 chosen = await element.evaluate(_FILE_INPUT_JS)
                 _check_input(chosen, want, multiple=chooser.is_multiple())
                 await element.evaluate(_WATCH_CHANGE_JS)
+                await self._race(page, human._pause(page, *PICK_MS), guard)
                 await self._race(page, chooser.set_files([str(f) for f in files]), guard)
             now, seen = await self._race(page, self._read_files(element, want), guard)
         except _DialogOpened as opened:
@@ -186,6 +196,20 @@ class UploadMixin:
                       "take a snapshot to see what the page did")
         return UploadResult(ok=ok, ref=ref, url=page.url, via=via, files=now, seen_by_page=seen, detail=detail,
                             **(await self.report(page)).public())
+
+    async def _chooser_of_input(self, page: Page, target: ElementHandle, guard: DialogGuard | None) -> Any:
+        """Press a file input as a person does and take the file chooser it opens; None when it cannot be
+        pressed or opens none (the caller then sets the files outright). A file that was in the input with no
+        press on it, the page never activated, is what an upload step's own script reads (the red team's
+        files.upload_trace)."""
+        try:
+            async with page.expect_file_chooser(timeout=INPUT_CHOOSER_TIMEOUT_MS) as chooser_info:
+                await self._race(page, human.click(page, target), guard)
+            return await chooser_info.value
+        except _DialogOpened:
+            raise
+        except Exception:  # noqa: BLE001 - hidden, covered, or no chooser in time: the files are set outright
+            return None
 
     async def _open_chooser(self, page: Page, target: ElementHandle, ref: str, guard: DialogGuard | None,
                             timeout_ms: int) -> Any:

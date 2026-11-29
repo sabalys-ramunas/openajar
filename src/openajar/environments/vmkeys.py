@@ -4,7 +4,7 @@
 Playwright knows only the US layout, so it inserts ą, é or ж as text with no keydown at all, which no keyboard
 does (the red team's `kbd.keyless_text`, caught on every visit of the machine's browser). So the machine's
 screen gets the keyboard layout of the browser's language (the exit country's by default, browserproxy) and
-those letters go through the X server: a helper of the control script's (vmbrowser_ctl KEYS) that the
+those letters go through the X server: a helper the control script starts (vmkeys_ctl.py) that the
 browser's launch starts and its stop ends, sending XTest key events. It tells the node which characters the
 layout types; the node keeps one ssh session to it open (a relay to its socket), so a letter costs one round
 trip, not a command. Everything else stays on Playwright, whose keys do not read the X layout.
@@ -60,7 +60,17 @@ def layout_for(locale: Any) -> str | None:
 def request(options: dict[str, Any], lane_locale: str | None) -> dict[str, Any]:
     """What the control script's browser action gets for the helper: the layout of the launch's language
     (options["locale"] from the exit, else the lane's own), or none (the US layout); the hand comes either way."""
-    return {"keys": {"layout": layout_for(options.get("locale") or lane_locale)}}
+    layout = layout_for(options.get("locale") or lane_locale)
+    # every other layout too: a letter the screen's own has no key for is typed on one of them, as its second
+    return {"keys": {"layout": layout, "others": [o for o in dict.fromkeys(LAYOUTS.values()) if o != layout],
+                     "script": helper_script()}}
+
+
+def helper_script() -> str:
+    """The helper's program (vmkeys_ctl.py), which the control script runs on the machine."""
+    from importlib import resources
+
+    return resources.files("openajar.environments").joinpath("vmkeys_ctl.py").read_text()
 
 
 class VmKeys:
@@ -105,6 +115,19 @@ class VmKeys:
             except (OSError, TimeoutError, ValueError, AttributeError):
                 answer = b""
             return answer.strip() == b"ok"
+
+    async def plan(self, text: str) -> None:
+        """Before a text is typed: the letters in it the screen's own layout has no key for, so the machine
+        takes the one second layout that types the most of them (a Lithuanian sentence at a German exit is
+        typed on the Lithuanian layout throughout, not letter by letter on whichever has each)."""
+        letters = sorted({ord(ch) for ch in text if ord(ch) > 127 and ch in self.chars})
+        if letters:
+            await self._hand("plan " + " ".join(map(str, letters)) + "\n", PRESS_TIMEOUT_S)
+
+    async def key(self, name: str, hold_ms: float) -> bool:
+        """A named key (Down, Up, Return, Escape) pressed on the machine's keyboard, held `hold_ms`: for a list
+        the browser itself has open (a dropdown's), which the driver's keys go past."""
+        return await self._hand(f"key {name} {hold_ms:.0f}\n", PRESS_TIMEOUT_S + hold_ms / 1000)
 
     async def glide(self, start: tuple[float, float], end: tuple[float, float], ms: float) -> bool:
         """The pointer from `start` (where the page last saw it) to `end` along a hand's curve in about `ms`,

@@ -20,11 +20,16 @@ Actions, each printing one JSON line:
   What of a kept screen is gone (x11vnc, or the desktop session) starts again on it, and `mended` names it.
   With `only_keep` a screen that is not running at that size is left alone (`untouched`): the node never
   starts a screen afresh under a browser that runs.
-- browser {options, port, ws_path, pin, report_prefs, keys}: Camoufox's browser server (camoufox.server.launch_server)
-  on that screen, listening on 127.0.0.1:<port> only, at a path the node made at random. With `pin`, the browser
+- browser {options, host, port, ws_path, pin, report_prefs, keys}: Camoufox's browser server (camoufox.server.launch_server)
+  on that screen, listening on <host>:<port> only (an address of the machine's loopback and a port the node drew
+  for this environment, so no page finds it), at a path the node made at random. With `pin`, the browser
   is the environment's pinned device (SERVE). With `report_prefs`, the answer's `running` is what the browser
   process was started with, read back from its environment: the node pins it on a first launch
-  (openajar.environments.vmpin). With `keys` {layout}, the answer's `keys` is the keyboard helper and the hand (KEYS).
+  (openajar.environments.vmpin). With `keys` {layout, others, script}, the answer's `keys` is the keyboard helper
+  and the hand (vmkeys_ctl.py, which the node sends as `script`).
+  The browser also gets a sound device (SOUND): PulseAudio with one output that plays to nowhere, on a socket in
+  the same folder, where the machine has PulseAudio (browser.sh installs it). A page of a machine with no sound
+  server read an audio output of 0 channels at 44100 Hz, which a person's computer does not have.
 - clipboard {limit, timeout, nothing}: the text the browser copied, for the live view's "copy" button.
 - stop {what: ["browser", "display"]}: ends them (each runs in a process group of its own).
 - status: which of them run.
@@ -87,7 +92,13 @@ RECORDER_PID = "/var/lib/agentos-env/recording/ffmpeg.pid"
 # the pinned config and prefs in place of what it drew: only the keys the node names in `keep` (how a launch
 # behaves, and the screen and window when this launch asks for others) come from this launch's draw, as the
 # node's engine does for a lane (openajar.node.camoufox.config.launch_config). Either way the core count is the
-# machine's own (cores_fit, as the node's engine hardens a lane: pin.harden).
+# machine's own (cores_fit, as the node's engine hardens a lane: pin.harden). The languages (the locale:* keys)
+# are the node's whenever it sent any: Camoufox's launcher writes its own from the one locale it takes, always
+# with a country and never more languages than that, and a Firefox of the exit's country has the list of its
+# build (openajar.environments.exitplace.locale_config: `lt, en-US, en, ru, pl`, Intl's locale `lt`). And the
+# screen a page reads is the one this launch runs on, whatever the draw or an older pin says. The browser's
+# process gets the claimed timezone as its own (TZ), so the places Firefox writes local time from the system's
+# zone agree with what scripts are told (the red team's F31).
 SERVE = """
 import json, os, sys
 import camoufox.server as server
@@ -98,6 +109,7 @@ with open(path) as f:
     o = json.load(f)
 os.unlink(path)
 pin = o.pop("openajar_pin", None)
+said = {k: v for k, v in (o.get("config") or {}).items() if k.startswith("locale:")}
 w, h = o.pop("screen")
 o["screen"] = Screen(min_width=w, max_width=w, min_height=h, max_height=h)
 o["window"] = tuple(o["window"])
@@ -125,8 +137,20 @@ def pinned(**kw):
         config = dict(pin["config"])
         config.update({k: v for k, v in drawn.items() if k in keep or (prefixes and k.startswith(prefixes))})
         prefs.update(pin["prefs"])
+    if said:
+        config = {k: v for k, v in config.items() if not k.startswith("locale:")}
+        config.update(said)
+    # the screen is the machine's real one, the size the node started it at: about one draw in sixty claims a
+    # wider one than it was told to (2048 for 1920, measured over 120 draws), and that would be the pinned device
+    config["screen.width"], config["screen.height"] = w, h
     cores_fit(config, pin is None)
     env = {k: v for k, v in env.items() if not k.startswith(("CAMOU_CONFIG_", "CAMOU_PREFS_"))}
+    # the process runs in the zone the page is told: Camoufox's `timezone` reaches scripts only, and
+    # document.lastModified, a page its server dated and XSLT's date-time are written in the system's zone,
+    # so a browser left on the machine's UTC read one hour behind its own scripts at a Warsaw exit
+    zone = config.get("timezone")
+    if isinstance(zone, str) and zone and ".." not in zone and os.path.isfile("/usr/share/zoneinfo/" + zone):
+        env["TZ"] = zone
     blob = json.dumps(config, ensure_ascii=False, separators=(",", ":"))
     env.update({"CAMOU_CONFIG_%d" % (i // 32767 + 1): blob[i:i + 32767] for i in range(0, len(blob), 32767)})
     env.update(get_pref_env_vars(prefs))
@@ -136,146 +160,19 @@ def pinned(**kw):
 server.launch_options = pinned
 server.launch_server(**o)
 """
-# The keyboard helper (openajar.environments.vmkeys): the screen gets the browser's language's layout, and the
-# helper presses the keys for the characters it types, through XTest, for the node's relay on a socket of its
-# own: one line "<code point> <hold ms>" in, "ok" or "no" out. Only characters past ASCII (the rest stay on
-# Playwright). The characters it can type go to `table` once it listens. Started with the browser, stopped with it.
-# It is also the hand on the screen for a click Playwright's input cannot make (a check's checkbox in a frame
-# Playwright does not reach: openajar.node.interaction.checks): "glide <x0> <y0> <x1> <y1> <ms>" puts the pointer at
-# x0, y0 when it is elsewhere and moves it along a hand's curve to x1, y1 in about ms; "press <hold ms>" presses
-# and releases the left button. The timing is kept here, on the machine, not over the connection.
-KEYS = r"""
-import ctypes, json, math, os, random, socket, subprocess, sys, time
-layout, sock_path, table_path = sys.argv[1], sys.argv[2], sys.argv[3]
-subprocess.run(["setxkbmap", "-layout", layout or "us"], check=True, timeout=15)
-x11, xtst, xkb = (ctypes.CDLL(n) for n in ("libX11.so.6", "libXtst.so.6", "libxkbcommon.so.0"))
-x11.XOpenDisplay.restype, x11.XOpenDisplay.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
-x11.XGetKeyboardMapping.restype = ctypes.POINTER(ctypes.c_ulong)
-x11.XGetKeyboardMapping.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
-x11.XDisplayKeycodes.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-x11.XKeysymToKeycode.restype, x11.XKeysymToKeycode.argtypes = ctypes.c_ubyte, [ctypes.c_void_p, ctypes.c_ulong]
-x11.XFlush.argtypes = x11.XFree.argtypes = [ctypes.c_void_p]
-x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
-xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
-xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-x11.XDefaultRootWindow.restype, x11.XDefaultRootWindow.argtypes = ctypes.c_ulong, [ctypes.c_void_p]
-x11.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, *[ctypes.c_void_p] * 7]
-xkb.xkb_keysym_to_utf32.restype, xkb.xkb_keysym_to_utf32.argtypes = ctypes.c_uint32, [ctypes.c_uint32]
-d = x11.XOpenDisplay(None)
-if not d:
-    sys.exit("cannot open the display")
-lo, hi, per = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
-x11.XDisplayKeycodes(d, ctypes.byref(lo), ctypes.byref(hi))
-n = hi.value - lo.value + 1
-syms = x11.XGetKeyboardMapping(d, lo.value, n, ctypes.byref(per))
-shift, level3 = x11.XKeysymToKeycode(d, 0xffe1), x11.XKeysymToKeycode(d, 0xfe03)
-table = {}
-for i in range(n):  # the core map's columns: plain, Shift, (group 2 twice), AltGr, AltGr and Shift
-    for col, mods in ((0, ()), (1, (shift,)), (4, (level3,)), (5, (shift, level3))):
-        sym = syms[i * per.value + col] if col < per.value else 0
-        cp = xkb.xkb_keysym_to_utf32(sym) if sym else 0
-        if cp > 127 and cp not in table and all(mods):
-            table[cp] = (lo.value + i, mods)
-x11.XFree(syms)
-try:
-    os.unlink(sock_path)
-except OSError:
-    pass
-srv = socket.socket(socket.AF_UNIX)
-old = os.umask(0o177)
-srv.bind(sock_path)
-os.umask(old)
-srv.listen(2)
-with open(table_path + ".tmp", "w") as f:
-    json.dump("".join(chr(c) for c in table), f)
-os.replace(table_path + ".tmp", table_path)
-
-def key(code, down):
-    xtst.XTestFakeKeyEvent(d, code, 1 if down else 0, 0)
-    x11.XFlush(d)
-
-def pointer():
-    w, i = ctypes.c_ulong(), ctypes.c_int()
-    xs, ys, m = ctypes.c_int(), ctypes.c_int(), ctypes.c_uint()
-    x11.XQueryPointer(d, x11.XDefaultRootWindow(d), ctypes.byref(w), ctypes.byref(w), ctypes.byref(xs),
-                      ctypes.byref(ys), ctypes.byref(i), ctypes.byref(i), ctypes.byref(m))
-    return xs.value, ys.value
-
-def move(x, y):
-    xtst.XTestFakeMotionEvent(d, -1, int(x), int(y), 0)
-    x11.XFlush(d)
-
-def glide(x0, y0, x1, y1, ms):
-    # the pointer leaves from where the page last saw it, along a curve that bows a little, slow at both ends
-    if pointer() != (x0, y0):
-        move(x0, y0)
-    dx, dy = x1 - x0, y1 - y0
-    dist = math.hypot(dx, dy) or 1.0
-    nx, ny = -dy / dist, dx / dist
-    b1, b2 = random.uniform(-0.15, 0.15) * dist, random.uniform(-0.1, 0.1) * dist
-    c1 = (x0 + dx * 0.3 + nx * b1, y0 + dy * 0.3 + ny * b1)
-    c2 = (x0 + dx * 0.7 + nx * b2, y0 + dy * 0.7 + ny * b2)
-    steps, began, last = max(4, int(ms / 12)), time.monotonic(), None
-    for k in range(1, steps + 1):
-        u = k / steps
-        t = u * u * u * (10 - 15 * u + 6 * u * u)
-        v = 1 - t
-        p = (round(v ** 3 * x0 + 3 * v * v * t * c1[0] + 3 * v * t * t * c2[0] + t ** 3 * x1),
-             round(v ** 3 * y0 + 3 * v * v * t * c1[1] + 3 * v * t * t * c2[1] + t ** 3 * y1))
-        if k == steps:
-            p = (x1, y1)
-        if p != last:
-            move(*p)
-            last = p
-        wait = began + u * ms / 1000 - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-
-def hand(words):
-    if words[0] == "glide" and len(words) == 6:
-        x0, y0, x1, y1 = (int(float(w)) for w in words[1:5])
-        glide(x0, y0, x1, y1, min(max(float(words[5]), 50.0), 3000.0))
-    elif words[0] == "press" and len(words) == 2:
-        xtst.XTestFakeButtonEvent(d, 1, 1, 0)
-        x11.XSync(d, 0)
-        time.sleep(min(max(float(words[1]), 20.0), 500.0) / 1000)
-        xtst.XTestFakeButtonEvent(d, 1, 0, 0)
-        x11.XSync(d, 0)
-    else:
-        raise ValueError(words[0])
-
-while True:
-    conn, _ = srv.accept()
-    io = conn.makefile("rwb", buffering=0)
-    for line in io:
-        words = line.split()
-        if words and words[0] in (b"glide", b"press"):
-            try:
-                hand([w.decode() for w in words])
-                io.write(b"ok\n")
-            except (ValueError, IndexError):
-                io.write(b"no\n")
-            continue
-        try:
-            cp, hold = line.split()
-            code, mods = table[int(cp)]
-            hold = min(max(float(hold), 0.0), 1000.0) / 1000
-        except (ValueError, KeyError):
-            io.write(b"no\n")
-            continue
-        for m in mods:
-            key(m, True)
-        key(code, True)
-        time.sleep(hold)
-        key(code, False)
-        for m in reversed(mods):
-            key(m, False)
-        x11.XSync(d, 0)
-        io.write(b"ok\n")
-    conn.close()
-"""
-KEYS_WAIT_S = 10.0
+# The browser's sound device: a PulseAudio of the browser's own with one stereo output at 48 kHz that plays to
+# nowhere, named as a laptop's own output is on Linux, and its monitor as the only input, as on a desktop with
+# no microphone. On a socket in DIR (the folder is the gate, as for the screen's), and nothing else loaded: no
+# hardware detection, no network. Measured on a Hetzner machine: a page read 0 channels at 44100 Hz before,
+# 2 channels at 48000 Hz with it (the red team's engine.audio). It starts with the first browser on a screen
+# and stops with the screen.
+PULSE_SOCK = DIR + "/pulse.sock"
+SOUND = ("pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--disallow-exit", "--log-target=stderr",
+         f"--load=module-native-protocol-unix socket={PULSE_SOCK} auth-anonymous=1",
+         ("--load=module-null-sink sink_name=speakers rate=48000 channels=2 "
+          "sink_properties=\"device.description='Built-in Audio Analog Stereo'\""))
+SOUND_WAIT_S = 6.0
+KEYS_WAIT_S = 20.0
 # Where the browser's downloads land as plain files (browser.download.dir, openajar.environments.vmbrowser
 # DOWNLOAD_PREFS): under /work, so the terminal, a save and environment_download see them.
 DOWNLOADS = "/work/downloads"
@@ -378,13 +275,22 @@ def _unix_listening(path):
         s.close()
 
 
-def _tcp_listening(port):
+def _tcp_listening(port, host="127.0.0.1"):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(0.3)
     try:
-        return s.connect_ex(("127.0.0.1", port)) == 0
+        return s.connect_ex((host, port)) == 0
     finally:
         s.close()
+
+
+def _loopback(host):
+    """The address the browser server listens on: one of the machine's loopback (127/8), the node's draw for
+    this environment, never an address another machine could reach. 127.0.0.1 when the node names none."""
+    parts = str(host or "127.0.0.1").split(".")
+    if len(parts) != 4 or parts[0] != "127" or not all(p.isdigit() and int(p) < 256 for p in parts):
+        raise RuntimeError(f"the browser server listens on the machine's loopback only, not on {host!r}")
+    return ".".join(str(int(p)) for p in parts)
 
 
 def _write_xauthority(path):
@@ -642,6 +548,7 @@ def display(req):
     _stop("keys")
     _stop("browser")
     _stop_desktop()
+    _stop("pulse")
     _stop("x11vnc")
     _stop("xvfb")
     _write_xauthority(XAUTH)
@@ -667,12 +574,12 @@ def browser(req):
     _stop("browser")
     if not _running("xvfb"):
         raise RuntimeError("the screen is not running; start it first")
-    port = int(req["port"])
+    host, port = _loopback(req.get("host")), int(req["port"])
     try:
         os.makedirs(DOWNLOADS, exist_ok=True)  # the browser saves there without asking (browser.download.dir)
     except OSError:
         pass  # Firefox falls back to its own Downloads folder; the node's copies say where they went
-    opts = dict(req["options"], host="127.0.0.1", port=port, ws_path=req["ws_path"])
+    opts = dict(req["options"], host=host, port=port, ws_path=req["ws_path"])
     if req.get("pin") is not None:
         opts["openajar_pin"] = req["pin"]
     path = f"{DIR}/browser-{secrets.token_hex(6)}.json"
@@ -680,20 +587,59 @@ def browser(req):
     with os.fdopen(fd, "w") as f:
         json.dump(opts, f)
     env = _base_env()
+    sound = _sound()
+    if sound:
+        env["PULSE_SERVER"] = sound
+    else:
+        env.pop("PULSE_SERVER", None)  # never a sound server of the agent's own shell
     if req.get("own_titlebar"):
         # on the desktop: the browser draws its own title bar (its tabs, with its window buttons beside them) and
         # the window manager draws none (openbox has no compositor, so Firefox would otherwise keep its frame)
         env["MOZ_GTK_TITLEBAR_DECORATION"] = "client"
+    keys = None
+    asked = req.get("keys")
+    if isinstance(asked, dict) and asked.get("script"):  # with no layout (an English browser): the US one, and the hand
+        # started now: it reads the other layouts while the browser starts
+        layout = str(asked.get("layout") or "")
+        keys = _keys_start(str(asked["script"]), layout, [str(o) for o in asked.get("others") or []])
     proc = _spawn("browser", [VENV_PY, "-I", "-c", SERVE, path], env)
-    _wait(proc, "browser", lambda: _tcp_listening(port), BROWSER_WAIT_S)
-    out = {"ok": True, "port": port}
-    if isinstance(req.get("keys"), dict):  # with no layout (an English browser): the US one, and the hand
-        out["keys"] = _keys(str(req["keys"].get("layout") or ""))
+    _wait(proc, "browser", lambda: _tcp_listening(port, host), BROWSER_WAIT_S)
+    out = {"ok": True, "port": port, "sound": bool(sound)}
+    if keys is not None:
+        out["keys"] = _keys(keys, layout)
     else:
         _plain_layout()
     if "report_prefs" in req:
         out["running"] = _readback(proc.pid, req.get("report_prefs") or [])
     _say(**out)
+
+
+def _sound():
+    """The browser's sound device (SOUND), started when it does not run: its PULSE_SERVER for the browser's
+    environment, or None on a machine with no PulseAudio or where it did not start (the browser then has no
+    sound device, as before, and the log says why)."""
+    import shutil
+
+    server = "unix:" + PULSE_SOCK
+    if _running("pulse") and _unix_listening(PULSE_SOCK):
+        return server
+    if not shutil.which("pulseaudio"):
+        return None
+    _stop("pulse")
+    try:
+        os.unlink(PULSE_SOCK)
+    except OSError:
+        pass
+    env = _base_env()
+    env.pop("DISPLAY", None)  # no X11 modules: it has nothing to do with the screen
+    proc = _spawn("pulse", list(SOUND), env)
+    deadline = time.monotonic() + SOUND_WAIT_S
+    while not (os.path.exists(PULSE_SOCK) and _unix_listening(PULSE_SOCK)):
+        if proc.poll() is not None or time.monotonic() > deadline:
+            _stop("pulse")
+            return None
+        time.sleep(0.1)
+    return server
 
 
 def _plain_layout():
@@ -706,15 +652,23 @@ def _plain_layout():
         return
 
 
-def _keys(layout):
-    """The keyboard helper (KEYS) on the screen, with this layout: {socket, chars}, or {error} (the browser runs
-    either way, and the node types those letters as text)."""
+def _keys_start(script, layout, others=()):
+    """Start the keyboard helper on the screen (`script`: vmkeys_ctl.py, which the node sent with the launch),
+    with this layout and the others it may type on as the screen's second one. It reads them while the browser
+    starts."""
     table, sock = DIR + "/keys.json", DIR + "/keys.sock"
     try:
         os.unlink(table)
     except OSError:
         pass
-    proc = _spawn("keys", ["/usr/bin/python3", "-I", "-c", KEYS, layout, sock, table], _base_env())
+    names = ",".join(o for o in others if o.isalnum() and len(o) <= 12)
+    return _spawn("keys", ["/usr/bin/python3", "-I", "-c", script, layout, sock, table, names], _base_env())
+
+
+def _keys(proc, layout):
+    """The started helper once it listens: {socket, chars}, or {error} (the browser runs either way, and the node
+    types those letters as text)."""
+    table, sock = DIR + "/keys.json", DIR + "/keys.sock"
     deadline = time.monotonic() + KEYS_WAIT_S
     while not os.path.exists(table):
         if proc.poll() is not None or time.monotonic() > deadline:
@@ -824,6 +778,7 @@ def stop(req):
         _stop("keys")  # the keyboard helper goes with the browser, and with the screen it types on
         if name == "display":
             _stop_desktop()
+            _stop("pulse")
             _stop("x11vnc")
             _stop("xvfb")
         else:

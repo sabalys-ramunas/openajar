@@ -13,9 +13,13 @@ settings: yes", the 2026-11-24 sites run). Now its launch claims the machine's o
 The languages stay as they are (the lane's en-US; browser_language applies to a proxied browser only): changing
 every owner's page language in a patch release is not wanted. The position stays unset, as for a proxy (vmharden
 drops it). These keys are per launch and never pinned (openajar.environments.vmpin.location_key), so a resume
-on a machine elsewhere claims its new place. A machine with no public address (the docker provider's, on this
-computer's loopback) or one whose place cannot be learned launches as before, and the log says so: the launch
-never waits on this for more than LOOKUP_TIMEOUT_S, and never fails for it.
+on a machine elsewhere claims its new place. A machine on this computer itself (the docker provider's, reached on
+this computer's loopback) goes out from this computer's own address, so it claims this computer's place: what
+ipinfo.io says of the address it sees this computer come from, asked again after OWN_KEPT_S, as a laptop moves.
+Before, such a browser said UTC at a home address, the one thing about it that did not fit. A machine with
+another address no lookup places (a private one, on a network of the owner's) or one whose place cannot be
+learned launches as before, and the log says so: the launch never waits on this for more than
+LOOKUP_TIMEOUT_S, and never fails for it.
 """
 
 from __future__ import annotations
@@ -42,6 +46,8 @@ PROVIDER_PLACES = {"nbg1": ("Europe/Berlin", "DE"), "fsn1": ("Europe/Berlin", "D
                    "sfo3": ("America/Los_Angeles", "US"), "tor1": ("America/Toronto", "CA"),
                    "sgp1": ("Asia/Singapore", "SG"), "blr1": ("Asia/Kolkata", "IN"), "syd1": ("Australia/Sydney", "AU")}
 _KNOWN: dict[str, dict[str, str]] = {}  # machine address -> ipinfo's answer, while the node runs
+OWN_KEPT_S = 600.0                      # this computer's own place, asked again after this (it moves)
+_OWN: list[Any] = []                    # [when, ipinfo's answer for this computer's own exit]
 
 
 def _public(host: str | None) -> str | None:
@@ -72,17 +78,48 @@ def ipinfo_of(ip: str, timeout: float = LOOKUP_TIMEOUT_S) -> dict[str, str]:
     return {**{k: str(data[k]) for k in EXIT_INFO_KEYS if isinstance(data.get(k), str) and data[k]}, "ip": ip}
 
 
-async def machine_place(svc: Any, env: Any, *, lookup: Any = None) -> dict[str, str] | None:
-    """The machine's place, in ipinfo's keys ({"ip", "timezone", "country", ...}), or None when it has no public
-    address or nothing could say where it is."""
+def _loopback(host: str | None) -> bool:
+    try:
+        return ipaddress.ip_address(str(host or "")).is_loopback
+    except ValueError:
+        return str(host or "").lower() == "localhost"
+
+
+def own_place(timeout: float = LOOKUP_TIMEOUT_S) -> dict[str, str]:
+    """Where this computer goes out (Host.proxy_exit_info with no proxy). Raises OSError."""
+    from openajar.core.system import Host
+
+    return Host().proxy_exit_info(None, timeout=timeout)
+
+
+async def _this_computers(env: Any, lookup: Any) -> dict[str, str] | None:
+    """The place of a machine on this computer: this computer's own, kept OWN_KEPT_S."""
+    import time
+
+    if _OWN and time.monotonic() - _OWN[0] < OWN_KEPT_S:
+        return dict(_OWN[1])
+    try:
+        info = await asyncio.wait_for(asyncio.to_thread(lookup or own_place), LOOKUP_TIMEOUT_S + 1)
+    except (OSError, TimeoutError) as e:
+        log.info("environment %s: where this computer goes out could not be learned (%s); its browser claims no "
+                 "timezone", env.id, str(e)[:120] or "no answer")
+        return None
+    _OWN[:] = [time.monotonic(), dict(info)]
+    return dict(info)
+
+
+async def machine_place(svc: Any, env: Any, *, lookup: Any = None, own: Any = None) -> dict[str, str] | None:
+    """The machine's place, in ipinfo's keys ({"ip", "timezone", "country", ...}): its own address's, or this
+    computer's for a machine on this computer; None when nothing could say where it is."""
     vms = svc._get("vms") if callable(getattr(svc, "_get", None)) else None
     try:
         rec = vms.store.get(env.vm_id) if vms is not None and getattr(env, "vm_id", None) else None
     except Exception:  # noqa: BLE001 - its record is gone: nothing to place
         rec = None
-    ip = _public(getattr(rec, "host", None))
+    host = getattr(rec, "host", None)
+    ip = _public(host)
     if ip is None:
-        return None
+        return await _this_computers(env, own) if rec is not None and _loopback(host) else None
     if ip in _KNOWN:
         return _KNOWN[ip]
     try:
@@ -103,8 +140,8 @@ async def machine_place(svc: Any, env: Any, *, lookup: Any = None) -> dict[str, 
 
 
 async def place_options(svc: Any, env: Any) -> dict[str, Any]:
-    """What a launch of a browser with no proxy adds to Camoufox's options: the machine's timezone and WebRTC
-    address under "config" (browserproxy.location_config, no locale), or {} when its place is not known."""
+    """What a launch of a browser with no proxy adds to Camoufox's options: the machine's timezone under
+    "config" (browserproxy.location_config, no locale), or {} when its place is not known."""
     if getattr(env, "browser_proxy", None):
         return {}
     try:

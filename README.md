@@ -224,9 +224,11 @@ The details are in [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md#the-browsers-prox
 
 - **The location is matched for you.** Before each launch openajar asks where the proxy goes out
   and sets the browser to that place: its timezone and clock, its language and `Accept-Language`,
-  its number and date formats, and the address WebRTC shows. It hands out no position, like a
+  its number and date formats. WebRTC stays inside the proxy and shows no address at all. It hands out no position, like a
   Firefox where nobody has answered the location prompt. A proxy in Lithuania gives a browser in
-  Vilnius time that asks for Lithuanian, then English. There is nothing to configure. To keep one language wherever the proxy is, set `browser_language = "en-US"` in
+  Vilnius time that asks for Lithuanian, then English. The language is the first exit's and stays with the
+  environment if its proxy later moves country, as a person's Firefox does; the timezone follows. There is
+  nothing to configure. To keep one language wherever the proxy is, set `browser_language = "en-US"` in
   `environments.toml`.
 - **The password stays with you.** The machine's browser only gets an address on its own loopback.
   openajar on your side logs in to the proxy, so an agent with a root shell on the machine cannot
@@ -651,7 +653,7 @@ title replaces it with a fresh one. The skill that teaches an agent the loop:
 ## Status
 
 > [!NOTE]
-> **Alpha, at 0.8.1.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
+> **Alpha, at 0.8.2.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
 > new name. 0.6 gave its browser an address of your own: a static residential proxy or this computer's
 > connection, with the proxy's credentials kept off the machine. 0.7 added your own captcha-solving
 > service, off until you add one. 0.8 adds a machine of your own in place of a rented VM, and

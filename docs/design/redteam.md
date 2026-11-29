@@ -347,3 +347,173 @@ These are single readings of what a page sees on load, with no one moving a mous
 a lane from a real browser, so they prove little either way. CreepJS's number is not a signal. The
 2captcha Turnstile demo left the gauntlet: its site key appears to be Cloudflare's always-challenge
 test key.
+
+## The machine's browser, red against blue (2026-11-29)
+
+The bench never ran against an environment's browser on its machine (`browser = "vm"`), the browser openajar
+local gives every agent. `openajar lane redteam --vm` does, on such a machine itself
+(`environments/vmlab.py`): the production launch through `VmBrowsers`, the control script, the pin, the
+keyboard and the hand, on a screen and in a folder of the bench's own, with only the node's tunnel stood in
+for. `--exit-country LT` pretends a proxy there. A stock Firefox 158.0.1 on the same machine is the control.
+
+Run on a Hetzner cx23 (2 vCPU, nbg1), Camoufox 0.5.9 on Firefox 158.0.1:
+
+| Finding | Before | After | How |
+|---|---|---|---|
+| `Accept-Language` of a proxied browser | `lt-LT,lt;q=0.8,en-US;q=0.5,en;q=0.3`: the q values of a Firefox before 2026 | `lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6`, to the letter what Mozilla's Lithuanian 158.0.1 sends | the header is no longer set: the browser makes it from its languages |
+| The language list at an exit | `<lang>-<CC>, <lang>, en-US, en` for every country, Intl's locale `lt-LT` | the list and Intl locale of the Firefox build a person there installs (`lt, en-US, en, ru, pl`, Intl `lt`) | Firefox's own table (`exitplace.firefox_languages`); the machine sets `locale:*` after Camoufox's launcher, which always writes a country |
+| A key named after openajar in a site's local storage | on every origin whose sign-ins were restored into a running browser | never written, never saved, taken out where it was left | the node keeps which origins are restored and removes the init script (`signins.Restoring`) |
+| The browser server's port | 47613 on 127.0.0.1, open to any page in that browser | an address and port of 127/8 drawn per environment | `tunnels.vm_browser_place` |
+| openajar's ports on the machine's 127.0.0.1 (3129, 3130 to 3132) | open to a page (fetch `ok`) | fail at once, with the errors of a port Firefox bans itself | `network.security.ports.banned`, only the ports that environment holds; a proxy on a banned port still carries the browser (measured) |
+| `engine.audio` | 0 channels at 44100 Hz | 2 channels at 48000 Hz | a PulseAudio null sink of the browser's own |
+| A first draw's screen | 2048 wide on the 1920 screen in 2 of 120 draws, then pinned | the screen it runs on, always | the machine sets `screen.width` and `.height` after the draw |
+| `kbd.keyless_text` at an exit of another language | caught: 8 Lithuanian letters with no key at a German exit | clean but for one emoji | a second layout, switched to for the key |
+| A plain `http://` request through the browser's proxy | `Connection: close` appended at the end | line for line as Firefox wrote it | the forwarder frames the answer itself |
+
+Two beliefs the control corrected. Firefox 158 sends q values in steps of 0.1 (`en-US,en;q=0.9`), not the
+1/n steps of the Firefox that 0.6.0 copied, so the header 0.6.0 set on purpose was the wrong one and Camoufox's
+own was right. And a banned port does not throw from `new WebSocket` in Firefox: it fails as a closed one.
+
+### The red team's own findings (two rounds, a kit of its own)
+
+A second agent played the vendor: it read the code, built a detector site and a runner of its own, and judged
+the browser against Mozilla's Firefox 158.0.1 run on the same machine with no driver attached (a detector
+that catches the stock Firefox is wrong, and none did). What it found beyond the table above, and what became
+of it:
+
+| Finding | What a site read | Now |
+|---|---|---|
+| One wheel notch | 8.25 lines or 181.5 px, the same on every lane: a multiplier of 275 set for an older build | 6 lines, 132 px, wheelDelta 120: what an X wheel click reads in stock Firefox 158 on Linux (measured). No pref is set |
+| Where a press lands | flat between 0.3 and 0.7 of the target, hard edges | around a point near the middle with a hand's spread and tails, each lane a little off its own way (`human_aim.aim_share`) |
+| Letters typed at a dropdown | down for 0 to 2 ms | held as every other key |
+| An unanswered dialog | dismissed at 60.08 s every time | each waits its own time, about a minute |
+| After a restart | cookies and local storage back, IndexedDB gone | IndexedDB kept with the sign-ins (measured on the machine); CacheStorage, service workers and the HTTP cache still go, see below |
+| Plain http through the forwarder | one connection a request, from a client that says keep-alive | the client's kept connection carries its requests, on origin connections that are kept too |
+| A private address asked through the proxy | the forwarder's 403 in milliseconds | on an open network it waits 8 to 20 s first, as with no proxy |
+| Shift or AltGr with an X key | down in the same instant as the letter | 40 to 110 ms before it, up after it |
+| A chord (Control+v) | both keys down in the same millisecond | the modifier first, the key 45 to 130 ms after, the modifier let go last |
+| A capital with a diacritic on a node's lane | Shift and the letter in the same millisecond (xdotool pressed both in one go) | Shift 45 to 120 ms before the letter's own key |
+| Canvas and WebGL read-outs on a node's Linux lane | random data on every read since the GPU hardening named a GPU: a flat fill read back with 1600 of 1600 pixels off, one drawing hashed two ways in a page | uncovered, for new lanes and pinned ones (`engine.uncovered`): flat, the same twice, one device across launches |
+| A file upload | in the input with no press on it and the page never activated, or 30 ms after a press on the button | the input is pressed, and the file is picked 1.8 to 6.5 s later (the window still does not lose the focus to a dialog: the driver answers the chooser) |
+| A dropdown on an environment's machine | a press, then an arrow keydown and a change for every arrow: its list never took the keys | a real press and real keys on the X screen: the press, then one change when the list closes, as stock Firefox driven with real input |
+
+Still open, with the reason:
+
+- **A tab behind another stays visible and focused** (the red team's top finding, both paths). After a click
+  opens a new tab the old one reads `visible`, `document.hasFocus()` true and draws 60 frames a second, and
+  both pages hold the focus at once (measured on the machine; stock Firefox blurs, hides and stops drawing).
+  Camoufox's driver sets it for every page with no switch: `modules/juggler/content/main.js` (`docShell.
+  overrideHasFocus = true; docShell.forceActiveState = true`) and `TargetRegistry.js`
+  (`forceAppWindowActive`). `focusmanager.testmode = false` changes nothing (measured). It needs a config key
+  in Camoufox's driver and the page tracker telling it which tab is in front, or a build of our own.
+- **Back always loads the page again** (`pageshow.persisted` false): the same driver sets
+  `docShell.disallowBFCache`, because it cannot report a restore. Upstream's known row.
+- **A restart keeps cookies, local storage and IndexedDB only.** CacheStorage, service workers and the HTTP
+  cache start empty, session cookies survive, and a fresh profile fetches uBlock Origin's lists and Firefox's
+  media modules again on every launch (through the owner's proxy). The cure is one profile folder kept on the
+  machine and in a save; a browser server cannot serve one, so it needs the machine's browser started another
+  way (a Playwright server on the machine that launches a persistent context).
+- **The ports kept from pages fail faster than closed ones** (at once against 5 to 120 ms), so a page that
+  times fetches can read which ports this Firefox refuses. Far better than ports that answer, which they did.
+  The cure is the listeners off 127.0.0.1 (the reverse forwards on a drawn address, as the browser server
+  now is), which moves the git gateway's and the proxies' addresses on the machine.
+- **The GPU name is refuted by one draw.** A scene read back with readPixels hashes the same as stock
+  Firefox's on llvmpipe (`c64b8b48` in 15 launches of 5 environments, and now on a node's lane too, where
+  noise hid it before), under the name of a Radeon; 61 of 69 limits are llvmpipe's. No timing is needed, and
+  the hash is the same on every machine of one image. The choices are a GPU in the machine, or the software
+  renderer under its own name (true, and what a naive check for headless browsers looks for). Kept as it is:
+  the public panels and Fingerprint's playground pass the name today, and would not pass llvmpipe.
+- **One physical key gives two characters with no layout switch between** (Shift+Digit1 is `!` from the
+  driver and `Ą` from the X keyboard). The cure is every character of a text on one layout through the X
+  keyboard, digits and punctuation where that layout has them. Not done: the typist checks the focus in the
+  page only, and a key sent through the X server goes to whichever window has the keyboard, so the helper must
+  first be able to tell that the browser has it (today's letters past ASCII already carry that risk).
+- **A dropdown on a node's lane** still gets the driver's press and keys (the hand and the named keys are on
+  an environment's machine only).
+- `window.print()` never returns and the tab cannot be navigated afterwards (nobody answers the print
+  preview): a bug for the agent as much as a tell.
+- One environment's window is 1776 by 890 on some launches and 1786 by 900 on others (the edge GTK draws
+  round a window with its own title bar is counted or not), a popup opens where the main window is and not
+  where it asked, and `screenX`/`screenY` never move with the window.
+- `env.gpu` and `engine.hw_decode` (a GPU name over a software renderer: 38 ms a frame on 2 vCPUs),
+  `mouse.merged` (the driver's pointer moves are never merged; the fix is the X hand for every move and press,
+  which today makes one click only), an emoji put in as text, and the bundled content blocker a server can
+  see (no prefetch).
+- Small and soft: a press never drifts, Shift is always the left one, NumLock is never on, and `press` on an
+  element focuses it with no click or Tab before the key.
+
+### Through a real proxy (2026-11-29)
+
+Until now the machine's browser could only pretend an exit. `openajar lane redteam --vm --proxy-file F` gives
+the bench a real one (`VmLab(proxy=...)`): each launch asks where the proxy exits, as a node does before a
+launch, and the forwarder on the machine's 127.0.0.1:3132 goes out through it. With `--gauntlet` that browser
+visits the public panels and protected sites. The owner's proxy here exits in Warsaw (Orange, a residential
+address every geolocation source agrees on); the control is the same stock Firefox 158.0.1, on the same
+machine, through a forwarder with the same proxy upstream.
+
+| | The machine's browser | A node's lane | Stock Firefox, no driver |
+|---|---|---|---|
+| Public gauntlet, 35 targets | 33 ok, 1 passed a challenge (Stack Overflow), 1 error (the proxy refused Reddit once) | 33 ok, 2 passed a challenge (Stack Overflow, Glassdoor) | not run |
+| BrowserScan, Sannysoft, rebrowser, deviceandbrowserinfo | Normal, 0 failed, 0 failed, human | the same | |
+| Fingerprint playground | suspect score 0, nothing found | the same | |
+| CreepJS | 0% headless, 0% stealth, 13% like headless | 19% like headless | |
+| fingerprint-scan.com bot score | 20 of 100 (browser +15, hardware +5) | 20 | 66 (network +45, hardware +21) |
+| Pixelscan | human, no proxy, location Poland, "masking detected" | the same | "masking detected" too, and "timezone spoofed" |
+| TLS (ja3, ja4) and HTTP/2 (akamai) | `t13d1517h2_8daaf6152771_3cbfd9057e0d`, `6ea73faa...` | the same | the same |
+
+What the outside sees of a session through the exit (`leak_vm.py` on the rig, with a packet capture of
+everything the machine sends):
+
+- The address is the exit's on every request. Timezone, `Intl`, `navigator.languages` and the
+  `Accept-Language` header all say the exit's country (`pl,en-US;q=0.9,en;q=0.8` in Warsaw).
+- WebRTC gave mDNS host candidates and one server-reflexive candidate with the exit's address (Camoufox
+  wrote it; round 3 below showed those candidates are a tell of their own, and now there are none). No packet
+  leaves the machine but to the proxy: no STUN, no DNS, no QUIC. Stock Firefox with the same manual proxy
+  sends STUN from the machine and shows its real IPv4 and IPv6 addresses.
+- The price: no WebRTC connection can form, HTTP/3 is never used, and IPv6 is never there. All three are what
+  a browser behind an HTTP proxy has, and a site that looks for a proxy can count them.
+- The exit's TCP handshake looks like Linux (TTL of the 64 family, options in Linux's order), which is what
+  the browser says it runs on. A Windows identity on a node's lane would not match such an exit.
+
+What a flaky proxy does. Five of the six proxies tried refuse about nine requests in ten with a 403 of the
+provider's own, for a minute or so at a time; the steady one refused one connection in a 35-site run. The
+browser got a 502 for each, so a page lost a resource and one navigation failed. The forwarder now asks an
+upstream that refuses as a busy one does (403, 429, 502, 503) again on a new connection, twice at most
+(`netproxy._tunnelled`). A proxy that refuses nine times in ten still fails its exit check before the launch.
+
+Not the browser's, but the owner's to know: geolocation databases disagree about some exits. Three of the
+Lithuanian addresses tried are in Hong Kong for ip-api.com and in Lithuania for ipinfo.io, Cloudflare and
+geojs.io. The launch claims what ipinfo says, so a site that uses the other database sees a Lithuanian
+browser on a Hong Kong address.
+
+### Round 3: the red team through the real exits (2026-11-29)
+
+The red team ran its kit through the owner's proxies (Warsaw, and a second exit in Vilnius), against Mozilla's
+Polish Firefox 158.0.1 in Warsaw's zone through the same proxy and the same forwarder class, and against the
+en-US build on the machine's own connection. Eleven findings (F31 to F41, the kit's FINDINGS-R3.md); what
+became of them:
+
+| Finding | What a site read | Now |
+|---|---|---|
+| F31 The machine's clock zone | `document.lastModified`, a page dated by its server and XSLT's `date:date-time()` in UTC, an hour behind the page's own scripts at the Warsaw exit and two at Vilnius: Camoufox's `timezone` reaches scripts only | the browser's process starts in the claimed zone (`TZ`), on the machine (`vmbrowser_ctl.SERVE`) and on a node's lane (`config.zone_env`) |
+| F32 The forwarder in openajar's name | on a plain-http origin, a 70 KB header read `431` with `openajar egress: request headers too large` and `X-Agentos-Egress`; a refusing upstream read `502 openajar egress: upstream proxy refused (403)` | on an open network the browser's forwarder closes such a connection with no answer (`Forwarder.quiet`), what a browser with no proxy has when a connection fails, and it carries a request head of up to 2 MB |
+| F33 and F34 WebRTC | candidates no server gave (a reflexive one with the exit's address for a STUN server at a documentation address, some under the relay-only policy) beside an ICE that failed in 5 ms | the browser is handed no `webrtc:ipv4`. Behind a proxy it lists no candidate and sends nothing (a packet capture of the session: nothing leaves the machine but to the proxy); with no proxy it gathers as stock Firefox does |
+| F36 The forwarder's timetable | a made-up name failed in 1.9 s every time (two waits before a 502 was believed), a dropped port at 15.0 s | only a 403 or 429 is asked again, after waits drawn each time; the connect limit is Firefox's 90 s |
+| F37 A silent WebSocket | cut at 300.2 s | no idle limit on the browser's forwarder |
+| F40 The language follows the exit | one device came back as a Lithuanian Firefox after a Polish one when its exit moved | the first launch's languages are kept in the pin (`vmpin.keep_languages`); only the zone follows the exit. Fixed tags in `browser_language` still count |
+| F35, F39 | 0 ms TLS on a new connection, never HTTP/3, never IPv6 | open: what any browser behind an HTTP proxy shows |
+| F38 | the Warsaw exit lands on Cloudflare's Paris site with a French resolver, and its entry address answers 407 to anyone | the proxy's |
+| F41 | a node's lane stays `en-US` at the Polish exit while the machine's browser is Polish | open, and fine: both exist among real people |
+
+Measured after the fixes, with the red team's own runners and detectors on the same machine and exits: the
+clock zone agrees in every place on both paths and at both exits; the forwarder's answers are gone (the 70 KB
+header and the refusing upstream both read a failed connection, as with no proxy); no reflexive candidate
+from a dead server and none under the relay-only policy; failures no longer run on the forwarder's clock; a
+silent WebSocket was still open after 420 s; and one environment relaunched from the Warsaw exit through the
+Vilnius one kept `pl, en-US, en` and its Polish interface text, with the zone `Europe/Vilnius`.
+
+Still open from this round: a gathering with no candidates reads `complete` after about 125 ms, where stock
+Firefox with `media.peerconnection.ice.proxy_only` never starts gathering (Camoufox's, no switch for it), and a
+WebRTC call or data channel cannot connect from a proxied browser (the price of nothing going around the
+proxy). Keeping ICE to the machine's loopback (`media.peerconnection.ice.force_interface = lo`) was tried and
+dropped: a blank frame then listed the machine's real IPv4 and IPv6 addresses.

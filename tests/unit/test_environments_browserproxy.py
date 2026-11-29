@@ -98,10 +98,10 @@ def test_the_prefs_point_only_the_browser_at_the_node_forwarder_on_full_and_clos
 def test_the_exit_becomes_camoufox_config_keys():
     got = location_config(EXIT)
     assert 1500 <= got.pop("geolocation:accuracy") < 6000  # a city's, the same for this exit IP every launch
-    assert got == {"timezone": "Europe/Vilnius", "geolocation:latitude": 54.6892, "geolocation:longitude": 25.2798,
-                   "webrtc:ipv4": "203.0.113.7"}
-    assert location_config({"ip": "2001:db8::1", "timezone": "Not/AZone", "loc": "x,y"}) == {"webrtc:ipv6": "2001:db8::1"}
-    assert location_config({"ip": "203.0.113.7", "loc": "95,10"}) == {"webrtc:ipv4": "203.0.113.7"}
+    # no address for WebRTC: with one Camoufox writes candidates no server gave (the red team's F33 and F34)
+    assert got == {"timezone": "Europe/Vilnius", "geolocation:latitude": 54.6892, "geolocation:longitude": 25.2798}
+    assert location_config({"ip": "2001:db8::1", "timezone": "Not/AZone", "loc": "x,y"}) == {}
+    assert location_config({"ip": "203.0.113.7", "loc": "95,10"}) == {}
     assert location_config({}) == {}
 
 
@@ -281,7 +281,8 @@ async def test_the_browser_exits_through_the_node_and_nothing_secret_reaches_the
         assert opts["config"]["screen.availHeight"] == 1080
         assert opts["firefox_user_prefs"]["permissions.default.geo"] == 0  # no position: the page's ask waits
         assert opts["config"]["timezone"] == "Europe/Vilnius"
-        assert opts["locale"] == ["lt-LT", "lt", "en-US", "en"]  # the exit country's (browser_language "exit")
+        # the exit country's (browser_language "exit"): a Lithuanian Firefox's own list
+        assert opts["locale"] == "lt-LT" and opts["config"]["locale:all"] == "lt, en-US, en, ru, pl"
     finally:
         await session.close()
 
@@ -573,57 +574,82 @@ def test_a_thin_exit_answer_takes_the_timezone_and_place_from_its_country():
     assert got["geolocation:accuracy"] == COUNTRY_ACCURACY_M and 35 < got["geolocation:latitude"] < 36
     # a zone this computer may not know yet but tzdata's table has, and nothing at all from a place unknown
     assert location_config({"country": "MX", "timezone": "America/Ciudad_Juarez"})["timezone"] == "America/Ciudad_Juarez"
-    assert location_config({"ip": "203.0.113.7", "country": "ZZ"}) == {"webrtc:ipv4": "203.0.113.7"}
+    assert location_config({"ip": "203.0.113.7", "country": "ZZ"}) == {}
     assert location_config({"country": "LT", "timezone": "UTC"})["timezone"] == "Europe/Vilnius"  # no place has UTC
     assert location_config({"country": "LT", "loc": "0,0"})["geolocation:accuracy"] == COUNTRY_ACCURACY_M
 
 
-def test_the_browser_speaks_the_exit_countrys_language_then_english():
+def test_the_browser_speaks_as_the_firefox_a_person_at_the_exit_installs():
     langs = browserproxy.browser_languages
-    assert langs(EXIT) == ["lt-LT", "lt", "en-US", "en"]  # the official language, not the most drawn (ru)
-    assert langs({"country": "JP"}) == ["ja-JP", "ja", "en-US", "en"]
+    # Mozilla's own default of each build (measured on Firefox 158.0.1: lt and es-ES)
+    assert langs(EXIT) == ["lt", "en-US", "en", "ru", "pl"]  # the official language, not the most drawn (ru)
+    assert langs({"country": "DE"}) == langs({"country": "AT"}) == ["de", "en-US", "en"]
+    assert langs({"country": "ES"}) == ["es-ES", "es", "en-US", "en"]
+    assert langs({"country": "MX"}) == langs({"country": "CO"}) == ["es-MX", "es", "en-US", "en"]
+    assert langs({"country": "JP"}) == ["ja", "en-US", "en"]
     assert langs({"country": "BR"}) == ["pt-BR", "pt", "en-US", "en"]
+    assert langs({"country": "FR"}) == ["fr", "fr-FR", "en-US", "en"]
+    assert langs({"country": "RO"}) == ["ro-RO", "ro-GB", "en"] and langs({"country": "SE"})[0] == "sv-SE"
     assert langs({"country": "GB"}) == ["en-GB", "en"] and langs({"country": "US"}) == ["en-US", "en"]
-    assert langs({"country": "IN"}) == ["en-IN", "en"]  # English is official and widely used there
-    assert langs({"country": "CH", "region": "Zurich"})[0] == "de-CH"
-    assert langs({"country": "CH", "region": "Geneva"})[0] == "fr-CH"
-    assert langs({"country": "CH", "region": "Ticino"})[0] == "it-CH"
-    assert langs({"country": "BE", "region": "Flanders"})[0] == "nl-BE"
-    assert langs({"country": "BE", "region": "Wallonia"})[0] == "fr-BE"
-    assert langs({"country": "CA", "region": "Quebec"})[0] == "fr-CA" and langs({"country": "CA"})[0] == "en-CA"
+    assert langs({"country": "CA"}) == ["en-CA", "en-US", "en"]
+    # English with no build of the country's own, and a language Firefox does not ship in: the en-US build
+    assert langs({"country": "IN"}) == langs({"country": "AU"}) == langs({"country": "KE"}) == ["en-US", "en"]
+    assert langs({"country": "CH", "region": "Zurich"})[0] == "de"
+    assert langs({"country": "CH", "region": "Geneva"})[0] == "fr"
+    assert langs({"country": "CH", "region": "Ticino"})[0] == "it-IT"
+    assert langs({"country": "BE", "region": "Flanders"})[0] == "nl"
+    assert langs({"country": "BE", "region": "Wallonia"})[0] == "fr"
+    assert langs({"country": "CA", "region": "Quebec"})[0] == "fr"
     assert langs({"country": "TW"}) == ["zh-TW", "zh", "en-US", "en"]
+    assert langs({"country": "CN"}) == ["zh-CN", "zh", "zh-TW", "zh-HK", "en-US", "en"]
     assert langs({}) is None and langs({"country": "ZZ"}) is None  # the lane's own locale stays
     # a fixed language: the owner's, whatever the exit
     assert langs(EXIT, "en-US") == ["en-US", "en"]
     assert langs(EXIT, "de-DE, de, en") == ["de-DE", "de", "en"]
 
 
-def test_the_exit_options_carry_the_locale_and_the_header_firefox_sends():
+def test_the_exit_options_carry_the_languages_and_leave_the_header_to_the_browser():
     got = browserproxy.exit_options(EXIT)
-    assert got["locale"] == ["lt-LT", "lt", "en-US", "en"]
+    assert got["locale"] == "lt-LT"  # the one locale Camoufox's launcher takes: a language with a country
     config = got["config"]
-    assert config["headers.Accept-Language"] == "lt-LT,lt;q=0.8,en-US;q=0.5,en;q=0.3"
+    assert "headers.Accept-Language" not in config  # the browser makes it from locale:all, as Firefox does
+    # a Lithuanian Firefox: Intl's locale is `lt` (no country), and its list has Russian and Polish
     assert {k: config[k] for k in config if k.startswith("locale:")} == {
-        "locale:language": "lt", "locale:region": "LT", "locale:script": "Latn", "locale:all": "lt-LT, lt, en-US, en"}
-    assert browserproxy.exit_options(EXIT, "en-US")["config"]["headers.Accept-Language"] == "en-US,en;q=0.5"
+        "locale:language": "lt", "locale:script": "Latn", "locale:all": "lt, en-US, en, ru, pl"}
+    assert browserproxy.claimed_languages(got) == ["lt", "en-US", "en", "ru", "pl"]
+    # a Russian one: its languages begin ru-RU, and Intl's locale is still the build's name
+    ru = browserproxy.exit_options({"country": "RU"})["config"]
+    assert (ru["locale:all"], ru["locale:language"], ru.get("locale:region")) == ("ru-RU, ru, en-US, en", "ru", None)
+    es = browserproxy.exit_options({"country": "ES"})
+    assert es["locale"] == "es-ES" and es["config"]["locale:region"] == "ES"
+    assert browserproxy.exit_options({"country": "CH", "region": "Zurich"})["locale"] == "de-CH"  # its keyboard too
+    fixed = browserproxy.exit_options(EXIT, "en-US")
+    assert fixed["locale"] == "en-US" and fixed["config"]["locale:all"] == "en-US, en"
+    assert (fixed["config"]["locale:language"], fixed["config"]["locale:region"]) == ("en", "US")
     assert set(config) <= set(browserproxy.EXIT_CONFIG_KEYS)  # what a pinned fingerprint must not hold
     assert set(got) - {"config"} <= set(browserproxy.EXIT_OPTION_KEYS)
-    assert browserproxy.exit_options({"ip": "203.0.113.7"}) == {"config": {"webrtc:ipv4": "203.0.113.7"}}
+    assert browserproxy.exit_options({"ip": "203.0.113.7"}) == {"config": {}}
     from openajar.environments.exitplace import accept_language
 
-    assert accept_language(["de", "en-US", "en"]) == "de,en-US;q=0.7,en;q=0.3"  # Firefox's German default
+    # Firefox 158's own header for its lists (q falls by 0.1 a language)
+    assert accept_language(["lt", "en-US", "en", "ru", "pl"]) == "lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6"
+    assert accept_language(["es-ES", "es", "en-US", "en"]) == "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7"
+    assert accept_language(["en-US", "en"]) == "en-US,en;q=0.9"
+    assert accept_language([f"x{i}" for i in range(12)]).endswith("x9;q=0.1,x10;q=0.1,x11;q=0.1")
 
 
-def test_the_locale_keys_are_the_ones_camoufox_makes_for_every_country():
+def test_every_countrys_launcher_locale_is_one_camoufox_takes():
     locales = pytest.importorskip("camoufox.locales")  # the node has none; the machine's Camoufox does this
-    from openajar.environments.exitplace import exit_languages, locale_config, places
+    from openajar.environments.exitplace import FIREFOX_LOCALES, exit_build, places
 
     for cc in places()["languages"]:
         for region in ("", "Quebec", "Geneva", "Ticino", "Wallonia"):
-            tags = exit_languages({"country": cc, "region": region})
+            info = {"country": cc, "region": region}
+            assert exit_build(info) in FIREFOX_LOCALES, (cc, region)
+            got = browserproxy.exit_options(info)
             made: dict = {}
-            locales.handle_locales(tags, made)  # raises for a tag Camoufox refuses: the launch would fail
-            assert made == locale_config(tags), (cc, region)
+            locales.handle_locales(got["locale"], made)  # raises for a tag Camoufox refuses: the launch would fail
+            assert made["locale:language"] == got["config"]["locale:language"], (cc, region)
 
 
 def test_browser_language_is_exit_or_tags_with_a_country_first():
@@ -637,8 +663,9 @@ def test_browser_language_is_exit_or_tags_with_a_country_first():
 
 def _seen(**over):
     seen = {"timezone": "Europe/Vilnius", "offset_minutes": _offset("Europe/Vilnius"),
-            "languages": ["lt-LT", "lt", "en-US", "en"], "accept_language": "lt-LT,lt;q=0.8,en-US;q=0.5,en;q=0.3",
-            "intl_locale": "lt-LT", "latitude": 54.69, "longitude": 25.28,
+            "languages": ["lt", "en-US", "en", "ru", "pl"],
+            "accept_language": "lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6",
+            "intl_locale": "lt", "latitude": 54.69, "longitude": 25.28,
             "ips": ["3e1c0b2a-1111-2222-3333-444455556666.local", "192.168.1.5", "203.0.113.7"]}
     seen.update(over)
     return seen
@@ -655,16 +682,17 @@ def _offset(tz: str) -> int:
 def test_the_self_check_names_each_way_a_page_disagrees_with_the_exit():
     check = browserproxy.exit_mismatches
     assert check(_seen(), EXIT) == []
-    assert check(_seen(languages=["en-US", "en"], accept_language="en-US,en;q=0.5", intl_locale="en-US"),
+    assert check(_seen(languages=["en-US", "en"], accept_language="en-US,en;q=0.9", intl_locale="en-US"),
                  EXIT, "en-US") == []
     got = check(_seen(timezone="Europe/Berlin", offset_minutes=_offset("Europe/Vilnius") + 60), EXIT)
     assert any("timezone is Europe/Berlin" in w for w in got) and any("minutes off UTC" in w for w in got)
     got = check(_seen(languages=["en-US", "en"], accept_language="en-US,en;q=0.9", intl_locale="en-US"), EXIT)
     assert any("languages are en-US, en" in w for w in got) and any("Intl's locale is en-US" in w for w in got)
-    assert any("not the one Firefox sends" in w  # Chrome's q values under a Firefox user agent
-               for w in check(_seen(accept_language="lt-LT,lt;q=0.9,en-US;q=0.8,en;q=0.7"), EXIT))
+    assert any("not the one Firefox sends" in w  # the steps of a Firefox before 2026 (1/n), which 158 never sends
+               for w in check(_seen(accept_language="lt,en-US;q=0.8,en;q=0.6,ru;q=0.4,pl;q=0.2"), EXIT))
     assert any("does not list the page's languages" in w
-               for w in check(_seen(accept_language="en-US,en;q=0.5"), EXIT))  # a header and JS that disagree
+               for w in check(_seen(accept_language="en-US,en;q=0.9"), EXIT))  # a header and JS that disagree
+    assert any("Intl's locale is lt-LT" in w for w in check(_seen(intl_locale="lt-LT"), EXIT))
     assert any("km from the exit" in w for w in check(_seen(latitude=50.11, longitude=8.68), EXIT))
     assert check(_seen(ips=["95.217.0.10"]), EXIT) == ["WebRTC shows 95.217.0.10, not the exit 203.0.113.7"]
     assert all("—" not in w for w in got)
@@ -745,8 +773,8 @@ async def test_a_fixed_browser_language_in_environments_toml_keeps_the_place_of_
     try:
         [browser] = [a for a in proxied["asked"] if a["action"] == "browser"]
         opts = browser["options"]
-        assert opts["locale"] == ["en-US", "en"] and opts["config"]["timezone"] == "Europe/Vilnius"
-        assert opts["config"]["headers.Accept-Language"] == "en-US,en;q=0.5"
+        assert opts["locale"] == "en-US" and opts["config"]["timezone"] == "Europe/Vilnius"
+        assert opts["config"]["locale:all"] == "en-US, en" and "headers.Accept-Language" not in opts["config"]
     finally:
         await session.close()
 
@@ -759,7 +787,7 @@ def test_proxy_test_says_what_the_browser_claims_there(home, monkeypatch):
     monkeypatch.setattr(system.Host, "proxy_exit_geo", lambda self, proxy, *, timeout: dict(EXIT))
     out = _cli("proxy", "test", "lt1")
     assert out.exit_code == 0, out.output
-    assert "browser: Europe/Vilnius, lt-LT, lt, en-US, en (exit near 54.69,25.28)" in out.output
+    assert "browser: Europe/Vilnius, lt, en-US, en, ru, pl (exit near 54.69,25.28)" in out.output
     assert "—" not in out.output
 
 

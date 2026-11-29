@@ -94,6 +94,8 @@ class EnvForwarder(Forwarder):
         if status != 403:
             await super()._reply(writer, status, message)
             return
+        if self._muted(writer, status, message):
+            return
         body = f"{message}\n".encode()  # the refusal in plain words, for a CONNECT as for a plain request
         # and in the reason phrase: Python's and Go's clients print it for a refused CONNECT, curl only the code
         reason = "".join(c for c in f"Forbidden: {message}" if " " <= c <= "~")[:240]
@@ -123,12 +125,13 @@ class EnvForwarder(Forwarder):
         await writer.drain()
         await handler(reader, writer, expect=host)
 
-    async def _http(self, reader, writer, method: str, target: str, version: str, headers: list[str]) -> None:
+    async def _http(self, reader, writer, method: str, target: str, version: str, headers: list[str],
+                    kept: Any = None) -> bool:
         if PLACEHOLDER in target or any(PLACEHOLDER in h for h in headers):
             # plain http never gets a swap (the swap is TLS only): its placeholder goes out as it is
             host = split_hostport(target.split("//", 1)[-1].split("/", 1)[0], 80)[0]
             self.blocked.note(host, "a secret's placeholder in plain http: sent as it is, never swapped")
-        await super()._http(reader, writer, method, target, version, headers)
+        return await super()._http(reader, writer, method, target, version, headers, kept)
 
 
 # ---------------------------------------------------------------- the browser's split SOCKS

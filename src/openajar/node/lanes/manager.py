@@ -8,6 +8,7 @@ manager is made, so a test patches them there.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import weakref
@@ -203,6 +204,10 @@ class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, R
         release_all = getattr(self.displays, "release_all", None)
         if release_all:
             await release_all()
+        sound = getattr(self.engine, "sound", None)
+        if sound is not None:  # the browsers' sound device ends with them
+            with contextlib.suppress(Exception):
+                await sound.stop()
 
     async def _shutdown_lane(self, lane_id: str, lane: _Lane) -> None:
         if lane.state == LaneState.COLD and lane.session is None and lane.viewer is None:
@@ -460,7 +465,10 @@ def build_lane_manager(config: NodeConfig, **kwargs: Any) -> LaneManagerImpl:
 
     kwargs.setdefault("node_ip_probe", direct_exit_ip_probe(kwargs.get("self_check_url", SELF_CHECK_URL)))
     store = LaneStore(config.db_path)
+    from openajar.node.sound import NodeSound
+
     engine = CamoufoxEngine(identity=IdentityProvider(config, events=store.add_event),
-                            identity_os=list(getattr(config, "lane_os", None) or []) or None)
+                            identity_os=list(getattr(config, "lane_os", None) or []) or None,
+                            sound=NodeSound(config.home))
     displays = kwargs.pop("displays", None) or DisplayManagerImpl(config)
     return LaneManagerImpl(config, store, engine, displays, **kwargs)

@@ -26,6 +26,7 @@ from typing import Any
 
 from openajar.core.errors import InvalidRequest
 from openajar.node import agent_pointer
+from openajar.node.human_aim import aim_lean, aim_share
 from openajar.node.human_pace import _Pace
 
 Page = Any    # playwright.async_api.Page
@@ -206,12 +207,12 @@ async def _rest(page: Page, area: dict) -> None:
 
 
 # A wheel call is not a distance, it is whole notches. Camoufox's humanize re-snaps every call to
-# the browser's own notch, so a page sees notch-sized steps and never the delta asked for: at the
-# browser's stock setting that is 48 px, a size no mouse of ours sends. `WHEEL_PREFS` (engine) sets
-# the notch to 132 px, the size the owner's mouse sends, so what a page records is one real mouse's
-# step and only the number of notches follows the distance a gesture wants. A page sees the count
-# in the calls and in how close together they are, which is how a real wheel reads too.
-NOTCH_PX = 132      # what a page scrolls for one notch, once the multiplier is set
+# the browser's own notch, so a page sees notch-sized steps and never the delta asked for. The notch
+# is Firefox's own, 132 px (6 lines), what a real wheel sends in an untouched Firefox on Linux and
+# what the owner's mouse sends: no pref changes it (camoufox/prefs.py WHEEL_PREFS says why). Only the
+# number of notches follows the distance a gesture wants. A page sees the count in the calls and in
+# how close together they are, which is how a real wheel reads too.
+NOTCH_PX = 132      # what a page scrolls for one notch
 ASK_PX = 110        # what to ask for one notch; a call snaps up to the next notch past about 150
 NOTCH_JITTER = 0.12  # around a call's ask, so the browser sees 98 and 124 rather than one number
 MAX_JITTER = 0.2     # the widest a gesture's spread may draw
@@ -456,12 +457,13 @@ async def _aim(page: Page, target: Target, attempts: int = 5) -> tuple[float, fl
 
 async def _aim_once(page: Page, target: Target, attempts: int) -> tuple[float, float]:
     vw, vh = await _inner_size(page)
+    lean_x, lean_y = aim_lean(lane_offset(page))
     for _ in range(attempts):
         part = _visible_part(await target.bounding_box(), vw, vh)
         if part is None:
             raise TargetNotVisible("the target is not visible in the viewport (hidden, zero size or off screen)")
-        x = part["x"] + part["width"] * random.uniform(0.3, 0.7)
-        y = part["y"] + part["height"] * random.uniform(0.3, 0.7)
+        x = part["x"] + part["width"] * aim_share(part["width"], lean_x)
+        y = part["y"] + part["height"] * aim_share(part["height"], lean_y)
         if await _hits(target, x, y):
             return x, y
     raise TargetCovered("another element covers the target (a banner, dialog or sticky header?); "
@@ -738,6 +740,35 @@ X_KEYBOARDS: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 X_POINTERS: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 
 
+_X_VIEW_JS = ("() => [window.mozInnerScreenX || 0, window.mozInnerScreenY || 0, window.devicePixelRatio || 1, "
+              "window.innerWidth, window.innerHeight]")
+
+
+async def x_click(page: Page, point: tuple[float, float]) -> bool:
+    """A glide and a press of the machine's hand (X_POINTERS) at `point` of the viewport, as real X input: for
+    what only a real press does (it opens a dropdown's own list). False when this lane has no hand or the
+    machine did not do it; nothing was pressed then."""
+    hand = x_pointer(page)
+    view = await quietly(page.evaluate(_X_VIEW_JS), timeout=3.0) if hand is not None else None
+    if not view:
+        return False
+    sx, sy, dpr, vw, vh = (float(v) for v in view)
+    dpr = dpr or 1.0
+    start = POINTERS.get(page) or (vw * random.uniform(0.3, 0.7), vh * random.uniform(0.3, 0.7))
+
+    def screen(p: tuple[float, float]) -> tuple[float, float]:
+        return (sx + p[0]) * dpr, (sy + p[1]) * dpr
+
+    agent_pointer.told(page, *point)
+    ms = _draw_ms(300, 700) + (abs(point[0] - start[0]) + abs(point[1] - start[1])) * 0.4
+    if not await hand.glide(screen(start), screen(point), ms):
+        return False
+    await asyncio.sleep(_draw_ms(90, 260) / 1000)
+    POINTERS[page] = point
+    agent_pointer.told_here(page, "press")
+    return bool(await hand.press_button(_draw_ms(*_locate(page, 50, 230))))
+
+
 def x_pointer(page: Page) -> Any:
     try:
         return X_POINTERS.get(page.context)
@@ -905,6 +936,10 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     which inserts it as text."""
     await still(page)
     agent_pointer.told_here(page, "type")
+    plan = getattr(x_keyboard(page), "plan", None)
+    if plan is not None:  # an environment's machine: which layout types this text's letters (vmkeys.VmKeys.plan)
+        with suppress(Exception):
+            await plan(text)
     hands = _Hands(page, before_key)
     try:
         for kind, ch in _keystrokes(text, typos):
@@ -923,9 +958,35 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     await page.wait_for_timeout(random.randint(70, 190))
 
 
+def _chord(key: str) -> list[str]:
+    """A key name's parts, the modifiers first: "Control+v" is Control, v; "Enter" and "+" are themselves."""
+    if len(key) <= 1 or "+" not in key:
+        return [key]
+    if key.endswith("++"):
+        return [*key[:-2].split("+"), "+"]
+    return key.split("+")
+
+
 async def press(page: Page, key: str) -> None:
-    """A short look, then one real key press held for a human length of time."""
+    """A short look, then one real key press held for a human length of time. A chord (Control+v) is pressed
+    as fingers press one: the modifier first, the key a moment after, and the modifier let go last. In one
+    driver call both went down in the same millisecond, where this lane's own typing gives Shift 50 to 120 ms
+    of lead (the red team's kbd.chord_lead)."""
     await still(page)
     await _pause(page, 120, 380)
     await _check_before_press()
-    await page.keyboard.press(key, delay=random.randint(50, 130))
+    *mods, last = _chord(key)
+    if not mods:
+        await page.keyboard.press(key, delay=random.randint(50, 130))
+        return
+    held: list[str] = []
+    try:
+        for mod in mods:
+            await page.keyboard.down(mod)
+            held.append(mod)
+            await page.wait_for_timeout(random.randint(45, 130))
+        await page.keyboard.press(last, delay=random.randint(50, 130))
+    finally:
+        for mod in reversed(held):
+            await quietly(page.wait_for_timeout(random.randint(15, 60)), timeout=2.0)
+            await quietly(page.keyboard.up(mod), timeout=2.0)
