@@ -88,7 +88,7 @@ from openajar.runner.execution import (
     submits,
 )
 from openajar.runner.flows import FlowService
-from openajar.runner.inputs import InputsMixin
+from openajar.runner.inputs import InputsMixin, held_digest
 from openajar.runner.interruptions import INT_PATH, InterruptionsMixin, journal_step
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
@@ -633,10 +633,14 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         held = held or static_path(path) in state.held_before
         scope = self._write_scope(state, step, path, matched)
         async with self._window(scope, state):  # rescue.window, D7.1
-            sent = await self._act(step, state, el, loc)
+            sent = await self._act(step, state, el, loc, path)
         out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
         if t in ("type", "fill") and sent:
             out["sent"] = True  # the page acted on what was entered by itself: it may have published (execution.submits)
+        if t in ("type", "fill") and state.last_held is not None:  # what the field held right after (runner.inputs)
+            out["held"] = held_digest(state.last_held)
+            if not state.last_held:
+                out["emptied"] = True
         if check is not None:
             try:
                 rb = await self._run_resolved(check, state)
@@ -654,15 +658,17 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             out["_check"] = rb["_check"]
         return out
 
-    async def _act(self, step: Any, state: ExecState, el: Any, loc: Locator | None) -> bool:
+    async def _act(self, step: Any, state: ExecState, el: Any, loc: Locator | None, path: str) -> bool:
         """The input itself. True when a fill or a type was acted on by the page on its own (runner.inputs)."""
         d, t = state.driver, step.type
+        state.last_held = None
         if t == "click":
             await guarded(d.click(el), "act", loc)
         elif t in ("type", "fill"):
             before = await guarded(d.current_url(), "find", loc)
             text = self._value(step, state, "text")
-            await guarded(d.type(el, text) if t == "type" else d.fill(el, text), "act", loc)
+            typed = t == "type" and path not in state.refill  # a password typed again is cleared first (T17)
+            await guarded(d.type(el, text) if typed else d.fill(el, text), "act", loc)
             return await self._entered_alone(state, step, loc, before, text)  # runner.inputs
         elif t == "select":
             await guarded(d.select(el, self._value(step, state, "option")), "act", loc)

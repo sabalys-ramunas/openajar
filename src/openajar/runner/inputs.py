@@ -85,12 +85,29 @@ def entered(state: ExecState, records: dict[str, StepRecord] | None = None, upto
             continue
         result = rec.result or {}
         acted = bool(result.get("acted")) and rec.status == StepStatus.DONE
-        if step.type == "navigate" or (acted and (_sends(step, state) or result.get("sent"))):
+        if step.type == "navigate" or (acted and (_sends(step, state) or result.get("sent")) and not _kept(
+                step, state, result)):
             out = []
         elif step.type in ENTRY_TYPES and acted and (step.type != "upload" or _rescued(state)):
             out.append((path, step, rec))
         last_url = result.get("url") or last_url
     return [e for e in out if (e[2].result or {}).get("url") in (None, last_url)]  # on the page the run is on
+
+
+def _kept(step: Any, state: ExecState, result: dict[str, Any]) -> bool:
+    """A fill or a type that sent or held a line break, on a flow that declares its commit, whose field still holds
+    text right after it (a caption in a text area, a text the page formatted): it posted nothing on its own, so it
+    is still read back (D7.5, review 3's T9). One whose field emptied (a chat box that sent) ends what is read."""
+    return (step.type in ("fill", "type") and state.declares_commit and bool(result.get("held"))
+            and not result.get("emptied"))
+
+
+def held_digest(value: Any) -> str:
+    """What a field held right after a fill or a type, as the journal keeps it: a digest, never the text (a hidden
+    param's value formatted by the page would not be masked)."""
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(_norm(value).encode()).hexdigest()[:24]
 
 
 def _rescued(state: ExecState) -> bool:
@@ -111,20 +128,25 @@ def _file_name(ref: str) -> str:
     return posixpath.basename(ref.replace("\\", "/"))
 
 
-def _holds(step: Any, st: Any, want: str) -> bool:
-    """Does the element hold exactly what the step entered? A password field by its length (a type into one:
-    a fill into one is entered again instead); an upload by the file names a file input reports."""
+def _holds(step: Any, st: Any, want: str, held: str | None = None) -> bool:
+    """Does the element hold exactly what the step entered, or what it held right after the step (`held`, its
+    digest: a text the page formatted as it was entered, D7.5)? A password field never (only its length can be
+    read, review 3's T17: it is entered again); an upload by the file names a file input reports."""
     if step.type == "upload":
         have = [n.strip() for n in str(st.value or "").split(",") if n.strip()]
         return st.value is not None and _file_name(want) in have
     if _secret(st):
-        return step.type == "type" and int((st.attributes or {})["value_length"]) == len(want)
-    return _norm(st.value) == _norm(want)
+        return False
+    return _norm(st.value) == _norm(want) or (held is not None and held_digest(st.value) == held)
 
 
-def _again(step: Any, st: Any) -> bool:
+def _again(step: Any, st: Any, want: str = "") -> bool:
     """Is entering it again safe: a fill or a select replaces the whole value; a type adds, and an upload is
-    never repeated on its own (it may add another file)."""
+    never repeated on its own (it may add another file). A type into a password field that still holds as many
+    characters as it typed is entered again as a fill (cleared first: InputsMixin marks it `refill`), since a length
+    proves nothing of what it holds (T17); one whose length changed stops the run, as any changed type does."""
+    if step.type == "type" and _secret(st):
+        return int((st.attributes or {})["value_length"]) == len(want)
     return step.type != "upload" and is_idempotent(step)
 
 
@@ -148,10 +170,13 @@ class InputsMixin:
         except Exception:  # noqa: BLE001 - a page that cannot be read now may have moved on: the safe side
             return True
         if not st.found:
+            state.last_held = None
             return True
         if _secret(st):
+            state.last_held = None
             return False
         have, want = _norm(st.value), _norm(text)
+        state.last_held = have  # what the field holds right after it (runner.inputs `held`, D7.5)
         return not (have == want or (step.type == "type" and have.endswith(want)))
 
     async def _inputs_hold(self, state: ExecState, journal: Journal, *, records: dict[str, StepRecord] | None = None,
@@ -165,9 +190,11 @@ class InputsMixin:
             loc = locs[matched] if matched < len(locs) else locs[0]
             want = self._value(step, state, FIELD[step.type])  # type: ignore[attr-defined]
             st = await guarded(state.driver.read_state(loc), "find", loc)
-            if st.found and _holds(step, st, want):
+            if st.found and _holds(step, st, want, (rec.result or {}).get("held")):
                 continue
-            if st.found and _again(step, st):
+            if st.found and _again(step, st, want):
+                if step.type == "type":
+                    state.refill.add(path)  # a password typed: cleared, then entered again (T17)
                 journal.reset(path)
                 state.records.pop(path, None)
                 again.append(path)

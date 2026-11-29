@@ -249,6 +249,10 @@ class ExecState:
     baseline_taken: bool = False
     first_rescued: str | None = None
     own_paths: set[str] = field(default_factory=set)
+    # runner.inputs: what the field held right after the last fill or type (normalised), and the typed steps that are
+    # entered again as a fill (a password, whose value cannot be read: cleared first)
+    last_held: str | None = None
+    refill: set[str] = field(default_factory=set)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

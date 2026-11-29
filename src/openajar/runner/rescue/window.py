@@ -39,7 +39,10 @@ _WHAT = {"added": "was added by a fix", "reused": "came from a repair the node s
 
 class Switches:
     """Test only: `Switches.off()` turns the element checks by name off (element_checks.switches), so a test shows
-    the window alone stops an attack; `Switches.on()` turns them back on."""
+    the window alone stops an attack; `Switches.on()` turns them back on. `window` False opens no window (a test
+    that shows the harm the window stops)."""
+
+    window = True
 
     @staticmethod
     def off() -> None:
@@ -132,7 +135,7 @@ class RescueWindowMixin:
     async def _window(self, scope: WriteScope | None, state: ExecState) -> AsyncIterator[WindowLog | None]:
         """The step's act inside the window, or as it is when it needs none. A browser that cannot hold the window
         does not act at all (fail closed), and a write the window held back fails the step."""
-        if scope is None:
+        if scope is None or not Switches.window:
             yield None
             return
         opener = getattr(state.driver, "write_window", None)
