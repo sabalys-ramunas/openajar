@@ -72,6 +72,18 @@ class CliOwner:
         return self.run(*args).get("rc") == 0
 
 
+def hand_back_holds(cli: CliOwner, lanes: list[str]) -> list[str]:
+    """Each task starts as the owner leaves the accounts: a hold an earlier task's site put on one (a 403 that
+    held it for a person, w55) is handed back first (`openajar lane handback`), so it is not the next task's
+    outcome. Returns the lanes it handed back; one agents already had is left as it is."""
+    done = []
+    for lane in lanes:
+        out = cli.run("lane", "handback", lane)
+        if out["rc"] == 0 and "already have control" not in out["out"]:
+            done.append(lane)
+    return done
+
+
 def used_slots(rows: list[dict[str, Any]], acc: real_sites.Accounts) -> dict[str, str]:
     """host -> the slot whose browser the agent used most on it (a vague task picks its own account)."""
     by_lane = {lane: slot for slot, lane in acc.lanes.items()}
@@ -197,6 +209,9 @@ async def run_real_task(args: Any, task: AgentTask, model: str, cfg: dict[str, A
     own = runner.Owner(url if url.endswith("/mcp") else url + "/mcp", os.environ[acc.owner_token_env])
     started = time.monotonic()
     notes: dict[str, Any] = {"accounts": dict(acc.lanes)}
+    handed = hand_back_holds(CliOwner(acc.cli), sorted({acc.lanes[s] for s in task.lanes}))
+    if handed:
+        notes["handed_back"] = handed
     staged = await setup(task, own, acc, notes)
     rows: list[list[dict[str, Any]]] = []
     answers: list[str] = []

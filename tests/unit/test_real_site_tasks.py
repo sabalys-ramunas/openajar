@@ -642,3 +642,17 @@ def test_a_flows_typed_tool_counts_as_flow_run():
     evidence = checks.Evidence(answers=[""], rows=[run, record])
     assert [r["tool"] for r in evidence.called("flow_run")] == ["flow_real_news_digest"]
     assert evidence.called("flow_record_start") == [record]
+
+
+def test_each_real_task_starts_with_its_accounts_handed_back():
+    calls = []
+
+    class Cli:
+        def run(self, *args):
+            calls.append(args)
+            held = args[-1] == "acme/acct2"
+            return {"rc": 0, "out": "Handed acme/acct2 back to agents.\\n" if held else
+                    f"Agents already have control of {args[-1]}.\\n", "err": ""}
+
+    assert real_runner.hand_back_holds(Cli(), ["acme/acct1", "acme/acct2"]) == ["acme/acct2"]
+    assert calls == [("lane", "handback", "acme/acct1"), ("lane", "handback", "acme/acct2")]
