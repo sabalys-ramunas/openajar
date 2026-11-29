@@ -223,8 +223,9 @@ def test_the_briefs_close_is_one_that_closes_without_agreeing_when_the_dialog_ha
     from openajar.node.locate import Outline, blocking
     from openajar.runner.rescue.brief import _closing_only
 
-    page = Outline.parse('- dialog "Consent to Cookies" [ref=e1]:\n  - button "Accept all" [ref=e2]\n'
-                         '  - button "Reject all" [ref=e3]\n')
-    assert _closing_only(page, blocking(page)).close.ref == "e3"
+    for ref in (" [ref=e1]", ""):  # a snapshot gives a dialog no ref of its own
+        page = Outline.parse(f'- dialog "Consent to Cookies"{ref}:\n  - button "Accept all" [ref=e2]\n'
+                             '  - button "Reject all" [ref=e3]\n')
+        assert _closing_only(page, blocking(page)).close.ref == "e3", ref
     alone = Outline.parse('- dialog "Create post" [ref=e1]:\n  - button "Continue" [ref=e2]\n')
     assert _closing_only(alone, blocking(alone)).close.ref == "e2"

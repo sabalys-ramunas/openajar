@@ -160,10 +160,13 @@ def _closing_only(page: Any, stood: Any) -> Any:
     from openajar.runner.rescue.words import closes_only
 
     page = Outline.parse(page) if isinstance(page, str) else page
-    if stood is None or stood.ref is None or (stood.close is not None and closes_only(
+    if stood is None or (stood.close is not None and closes_only(
             stood.close.text.split('"')[1] if '"' in stood.close.text else stood.close.text)):
         return stood
-    top = next((n for n in page.nodes if n.ref == stood.ref), None)
+    # what stands in the way, as blocking() found it: by its ref, else by its line (a dialog has no ref of its own)
+    tops = [n for n in page.nodes if (stood.ref and n.ref == stood.ref)
+            or page.line(n.index, anchor=False, ref=False) == stood.text]
+    top = tops[-1] if tops else None
     if top is None:
         return stood
     for i in page.descendants(top.index):
