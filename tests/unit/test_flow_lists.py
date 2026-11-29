@@ -342,3 +342,17 @@ async def test_rows_of_a_new_kind_are_left_out_by_the_element_each_story_holds(t
     assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
     assert [i["title"] for i in r.output["data"]["articles"]["items"]] == [f"Story {i}" for i in range(6)]
     assert r.patch["ops"][0]["shape"]["items"]["role"] == "article"
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_asks_for_n_records_fails_with_fewer_and_learns_the_renamed_next_link(tmp_path: Path):
+    state: dict[str, Any] = {"count": 3, "next_name": "Older stories"}
+    h = harness(tmp_path, state)
+    flow = list_flow(step={"min_items": 1, "count": "count", "more": {"next": {"role": "link", "name": "Next"},
+                                                                      "max_pages": 3}})
+    flow["params"] = {"type": "object", "properties": {"count": {"type": "integer", "default": 5}}}
+    h.save(flow)
+    off = await run(h, "biz-a.news.latest", {"count": 5}, rescue="off")
+    assert off.error["code"] == "extract_check_failed" and "at least 5" in off.error["message"]
+    r = await run(h, "biz-a.news.latest", {"count": 5})
+    assert r.status == RunStatus.SUCCEEDED_VERIFIED and r.output["data"]["articles"]["count"] == 5

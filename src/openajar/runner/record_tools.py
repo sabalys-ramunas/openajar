@@ -134,6 +134,9 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
         updated = {**target, "fields": {**(target.get("fields") or {}), fname: spec},
                    "present": {**(target.get("present") or {}), fname: 1.0}}
         return _reply(updated, {fname: value})
+    outer = _last_list(events, None)
+    if each and outer is not None and name == outer.get("name"):
+        name = None  # the item's page is not the list: it takes the list's name in the singular
     got = propose(outline, url, ref, name=name or (_single(events) if each else None), single=bool(each))
     ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": got.get("pick"),
           "fields": got["fields"], "count": got["count"], "present": got["present"], "each": bool(each),

@@ -112,6 +112,8 @@ class ListDrafting:
 
     def _each(self, ev: dict[str, Any]) -> None:
         name = str(ev["name"])
+        if name in self.list_at and self.loop is None and len(self.list_at) == 1:
+            name = ev["name"] = f"{name}_page"  # the item's page under the list's own name: keep the two apart
         outer = next((n for n in reversed(list(self.list_at)) if n != name), None)
         if self.loop is not None and self.loop["steps"][1]["save_as"] == name:  # marked again: replace the read
             self.loop["steps"][1] = extract_step(ev, single=True)

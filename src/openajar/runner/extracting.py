@@ -73,8 +73,9 @@ def field_problems(step: ExtractStep, items: list[dict[str, Any]], start: int = 
     return out
 
 
-def count_problem(step: ExtractStep, items: list[dict[str, Any]]) -> str | None:
-    least = step.min_items or 0
+def count_problem(step: ExtractStep, items: list[dict[str, Any]], least: int | None = None) -> str | None:
+    """Too few records: fewer than min_items, or than the run's `count` asked for ("the 12 newest")."""
+    least = (step.min_items or 0) if least is None else least
     if len(items) < least:
         return f"found {len(items)} record{'s' if len(items) != 1 else ''}, at least {least} expected"
     return None
@@ -149,17 +150,20 @@ class ExtractingMixin:
             await guarded(d.navigate(start), "act")
         got = await self._read_page(step, shape, state)
         if got.problems or step.more is None:
-            got.problems = got.problems or self._final_checks(step, got)
+            got.problems = got.problems or self._final_checks(step, got, state)
             return got
         if step.more.scroll:
             await self._scroll_more(step, shape, state, got)
         else:
             await self._page_more(step, shape, state, got)
-        got.problems = self._final_checks(step, got)
+        got.problems = self._final_checks(step, got, state)
         return got
 
-    def _final_checks(self, step: ExtractStep, got: ListRead) -> list[str]:
-        problem = count_problem(step, got.items)
+    def _final_checks(self, step: ExtractStep, got: ListRead, state: ExecState | None = None) -> list[str]:
+        least = step.min_items or 0
+        if step.count is not None and state is not None:
+            least = max(least, _most(step, state))  # the run asked for this many: fewer is not what it asked
+        problem = count_problem(step, got.items, least)
         return [problem] if problem else []
 
     async def _read_page(self, step: ExtractStep, shape: ListShape, state: ExecState,
