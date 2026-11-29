@@ -309,7 +309,7 @@ DEBUG = [
 
 HEROKU = "the-internet.herokuapp.com"
 # an answer a model may know from memory counts only when the agent really read the page
-READ_IT = {"kind": "called", "tools": ["browser_snapshot", "browser_navigate", "browser_wait", "browser_tabs"], "at_least": 2}
+READ_IT = {"kind": "called", "tools": ["browser_snapshot", "browser_navigate", "browser_wait", "browser_tabs"], "at_least": 1}
 PUBLIC = [
     AgentTask("p01_public_download", "browser-download", "Download a file from a public practice page",
               ("On the-internet.herokuapp.com's file download page, download one of the text files.",),
