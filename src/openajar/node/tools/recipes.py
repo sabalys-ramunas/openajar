@@ -31,8 +31,8 @@ sites; howto). Each is workspace/name ("personal/reddit"), passed as `on`; brows
 a row, then browser_release it.
 
 The browser loop: browser_navigate, browser_snapshot (an outline: each element you can act on has a \
-ref like [ref=e12]), then browser_act with that ref (snapshot="delta" \
-returns only what changed). To wait for an upload, dialog or spinner, use browser_wait, \
+ref like [ref=e12]), then browser_act with it (snapshot="delta" \
+returns only what changed). To wait for an upload, dialog or spinner: browser_wait, \
 never snapshots. browser_screenshot costs far more: only for layout or images.
 
 You see the everyday tools; tools_more(toolset) adds a toolset's tools and tools_call(name, \
@@ -50,19 +50,19 @@ Page results carry a `signal` (from the page's structure, never its text) and a 
 - ok: carry on. Signed out mid-task (a sign-in page): login(on) once.
 - captcha, checkpoint (a question for the account holder), logged_out or blocked: stop in \
 that browser. Do not retry, refresh, go back, solve the puzzle or type credentials, and never log in \
-again on your own: that is how accounts get locked. Call browser_view, give the human the link and the \
+again on your own: that is how accounts get locked. Call browser_view, give the human the link and \
 signal_detail, and wait with browser_wait_handback.
-- rate_limited: stop and tell the human; it rests for hours.
+- rate_limited: stop and tell the human; it rests for hours and must not be tried sooner.
 - unknown: nothing loaded, or a dialog is open (browser_dialog).
-Then openajar holds the browser (agent_paused, reason needs_human:checkpoint): tell the human, do not retry. `account`: \
-wrong_account (not the pinned one): stop and tell the human; unpinned: tell the human its user_id.
+Then openajar holds the browser (agent_paused, needs_human:checkpoint): tell the human, do not retry. `account`: \
+wrong_account (not the pinned one): stop and tell the human; unpinned: tell them its user_id.
 
 Errors start with a code, and a fix: line says what to do. busy: retry later. quarantined: tell the \
 human. human_in_control or agent_paused: wait with browser_wait_handback. denied: do not retry. egress_refused: do not look for \
 another way; tell the human. no_environment: environment_open first, or `on` for an account browser; \
 which_environment: pass your on. \
 approval_pending is not an error: \
-tell the human, wait with approval_wait, then make the same call again."""
+tell the human, wait with approval_wait, then make the same call."""
 
 
 # ---- the instructions as one caller's grant sees them (openajar.mcp.registry.ToolServer.tailor_instructions) ----
