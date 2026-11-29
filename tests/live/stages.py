@@ -229,7 +229,17 @@ class FlowRun:
             res = await self.call("run_status", {"id": run["id"]}, role="runner")
             if isinstance(res.data, dict) and res.data.get("id"):
                 run = res.data
+        self._window_notes(run)
         return run
+
+    def _window_notes(self, run: dict[str, Any]) -> None:
+        """What a rescue's write-proof window held back in this run (round 6, D7.1), each request once in the notes:
+        the table's measure of what the window costs."""
+        for held in ((run.get("proof") or {}).get("window") or []):
+            note = f"window held {held.get('method')} {held.get('url')}" + (" (the step failed)" if held.get(
+                "fails") else "")
+            if note not in self.row.notes:
+                self.row.notes.append(note)
 
     # ---- author ----------------------------------------------------------------------------
 

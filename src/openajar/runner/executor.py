@@ -773,6 +773,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                  "acted": state.acted, "screenshot": screenshot}
         if state.baseline_taken:  # a rescue's step acted: is one passed readback this run's own (rescue.own_proof)?
             proof["own"] = any(rb.get("own") and rb.get("passed") is True for rb in state.readbacks)
+        if state.window_blocked:  # what a write-proof window held back (rescue.window): method, host and path only
+            proof["window"] = [{"method": b["method"], "url": state.scrub(b["url"].split("?")[0][:200]),
+                                "fails": b["fails"]} for b in state.window_blocked[:10]]
         return proof
 
     async def _completion_outcome(self, state: ExecState) -> Outcome:
