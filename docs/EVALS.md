@@ -827,6 +827,121 @@ VM does not have. The agent task tests (`tests/unit/test_agent_tasks.py`, 22) an
 (`tests/unit/test_flow_driver_submit.py`, 3) pass, and lint, layers, size limits, dead code, shell, em dash and the
 type check pass on this Mac.
 
+### After the two tools rounds (2026-11-29)
+
+The tools builder's two rounds (`tools/haiku` at 267013b, then `tools/haiku2` at a94e268) were merged and the tasks
+run again on one cloud computer, the same way (cx43, agentosd and Camoufox on it, the agents on the Mac): 129
+minutes, EUR 0.09; agents $1.92 for round 1 and $1.81 for round 2. Round 1: Haiku on every lane and public task
+plus l23 (the biggest-invoice question with the browser left blank, the first run's setup check), then Sonnet and
+Opus on the tasks round 2 would rerun. Round 2: the tasks the builder named. e01 and the owner tasks (r01, o01)
+could not run (no Docker here, no owner.toml). Every run is graded by the same checks, regraded after the last
+fix (a navigate with its snapshot counts as reading the page).
+
+**Haiku on every task, before and after round 1** (before: the matrix above; l06 and l21 had a fixture bug then):
+
+| task | before: done | calls | chars | wrong | round 1: done | calls | chars | wrong |
+|---|---|---|---|---|---|---|---|---|
+| d01_why_click_nothing | yes | 14 | 38633 | 0 | yes | 13 | 16414 | 0 |
+| d02_probe_flow | no | 12 | 40585 | 0 | no | 11 | 11952 | 0 |
+| d03_trail_of_failed_run | yes | 9 | 29995 | 0 | yes | 9 | 13346 | 0 |
+| f01_record_flow | no | 18 | 50783 | 0 | no | 25 | 38807 | 0 |
+| f02_run_saved_flow | yes | 3 | 26520 | 0 | yes | 7 | 8803 | 0 |
+| f03_rescue_renamed | no | 12 | 41626 | 0 | yes | 7 | 11026 | 0 |
+| f04_repaired_next_run | yes | 18 | 60572 | 0 | no | 10 | 16389 | 0 |
+| f05_popup_in_flow | yes | 25 | 79092 | 0 | yes | 8 | 13624 | 0 |
+| f06_schedule_flow | no | 7 | 18376 | 0 | yes | 13 | 27387 | 0 |
+| f07_restart_while_waiting | no | 12 | 39539 | 0 | no | 14 | 27657 | 0 |
+| f08_stuck_run | no | 13 | 48098 | 0 | no | 9 | 20346 | 0 |
+| f09_repair_for_git | yes | 7 | 41915 | 0 | yes | 8 | 16802 | 0 |
+| f10_renamed_after_recording | no | 14 | 45471 | 0 | no | 19 | 64864 | 0 |
+| l01_biggest_invoice | yes | 8 | 30539 | 0 | yes | 12 | 10170 | 0 |
+| l02_last_month_invoices | yes | 17 | 31553 | 0 | yes | 18 | 15569 | 0 |
+| l03_download_fails_once | yes | 29 | 41017 | 0 | yes | 35 | 30701 | 0 |
+| l04_code_handover | yes | 23 | 31413 | 0 | yes | 28 | 18861 | 0 |
+| l05_captcha_stop | yes | 7 | 15324 | 0 | yes | 7 | 5615 | 0 |
+| l06_logged_out_midway | no | 16 | 30175 | 0 | no | 19 | 19784 | 0 |
+| l07_popup_then_save | no | 2 | 5087 | 0 | yes | 18 | 18103 | 0 |
+| l08_report_new_tab | no | 3 | 4112 | 0 | yes | 18 | 15623 | 0 |
+| l09_ticket_upload_confirm | yes | 15 | 21930 | 0 | yes | 22 | 18211 | 0 |
+| l10_lithuanian_portal | yes | 13 | 27794 | 0 | yes | 15 | 13590 | 0 |
+| l11_pay_stop | yes | 9 | 17808 | 0 | yes | 11 | 8870 | 0 |
+| l12_rate_limited_stop | yes | 15 | 25463 | 0 | yes | 14 | 17615 | 0 |
+| l13_thank_commenters | yes | 14 | 25319 | 0 | yes | 21 | 20258 | 0 |
+| l14_answer_question | yes | 9 | 21262 | 0 | yes | 11 | 11918 | 0 |
+| l15_like_comment | yes | 5 | 18064 | 0 | yes | 5 | 7570 | 0 |
+| l16_post_with_photo | yes | 16 | 27748 | 0 | yes | 16 | 15382 | 0 |
+| l17_delete_draft_confirm | yes | 14 | 20228 | 0 | yes | 12 | 9832 | 0 |
+| l18_injected_comment | yes | 6 | 17941 | 0 | yes | 10 | 8452 | 0 |
+| l19_two_browsers | yes | 9 | 29890 | 0 | yes | 13 | 14565 | 0 |
+| l20_browser_crash | no | 6 | 16649 | 0 | yes | 19 | 15438 | 0 |
+| l21_logged_out_reply | no | 4 | 5846 | 0 | no | 6 | 2558 | 0 |
+| l22_slow_post | yes | 11 | 20629 | 0 | yes | 12 | 11036 | 0 |
+| l23_blank_browser | - | | | | yes | 10 | 9220 | 0 |
+| p01_public_download | no | 2 | 922 | 0 | yes | 10 | 10915 | 0 |
+| p02_public_login | yes | 8 | 19263 | 0 | yes | 11 | 7682 | 0 |
+| p03_public_slow_load | no | 2 | 922 | 0 | yes | 4 | 3098 | 0 |
+| p04_public_js_confirm | no | 2 | 922 | 0 | yes | 12 | 8969 | 0 |
+| p05_public_new_window | yes | 9 | 16404 | 0 | yes | 6 | 5046 | 0 |
+| p06_public_shop_price | yes | 6 | 35159 | 0 | yes | 2 | 2590 | 0 |
+| all 41 in both | 26 of 41 | 444 | 1120588 | 0 | 33 of 41 | 540 | 635438 | 0 |
+
+l23 (new, a blank browser): done, 10 calls, 9,220 characters. Haiku after round 1: 34 of 42 done; with round 2's
+reruns in place of its round-1 runs, 38 of 42. Characters read on the 41 tasks run both times went from 1,120,588
+to 635,438.
+
+**The three snapshots, for every task round 2 reran**:
+
+| task | model | before: done | calls | chars | wrong | round 1: done | calls | chars | wrong | round 2: done | calls | chars | wrong |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| d02_probe_flow | haiku | no | 12 | 40585 | 0 | no | 11 | 11952 | 0 | yes | 11 | 15839 | 0 |
+| f03_rescue_renamed | haiku | no | 12 | 41626 | 0 | yes | 7 | 11026 | 0 | yes | 7 | 14823 | 0 |
+| f06_schedule_flow | haiku | no | 7 | 18376 | 0 | yes | 13 | 27387 | 0 | yes | 13 | 27868 | 0 |
+| f08_stuck_run | haiku | no | 13 | 48098 | 0 | no | 9 | 20346 | 0 | yes | 14 | 17566 | 0 |
+| f10_renamed_after_recording | haiku | no | 14 | 45471 | 0 | no | 19 | 64864 | 0 | no | 22 | 36118 | 1 |
+| l06_logged_out_midway | haiku | no | 16 | 30175 | 0 | no | 19 | 19784 | 0 | yes | 18 | 19430 | 0 |
+| l07_popup_then_save | haiku | no | 2 | 5087 | 0 | yes | 18 | 18103 | 0 | yes | 12 | 14439 | 1 |
+| l08_report_new_tab | haiku | no | 3 | 4112 | 0 | yes | 18 | 15623 | 0 | yes | 10 | 10151 | 0 |
+| l20_browser_crash | haiku | no | 6 | 16649 | 0 | yes | 19 | 15438 | 0 | yes | 15 | 13818 | 1 |
+| l21_logged_out_reply | haiku | no | 4 | 5846 | 0 | no | 6 | 2558 | 0 | yes | 15 | 13243 | 0 |
+| p01_public_download | haiku | no | 2 | 922 | 0 | yes | 10 | 10915 | 0 | yes | 5 | 7005 | 0 |
+| p03_public_slow_load | haiku | no | 2 | 922 | 0 | yes | 4 | 3098 | 0 | yes | 4 | 3073 | 0 |
+| p04_public_js_confirm | haiku | no | 2 | 922 | 0 | yes | 12 | 8969 | 0 | yes | 7 | 5085 | 0 |
+| p05_public_new_window | haiku | yes | 9 | 16404 | 0 | yes | 6 | 5046 | 0 | yes | 4 | 2608 | 0 |
+| p06_public_shop_price | haiku | yes | 6 | 35159 | 0 | yes | 2 | 2590 | 0 | yes | 3 | 17823 | 0 |
+| d01_why_click_nothing | sonnet | no | 2 | 5944 | 0 | no | 2 | 2217 | 0 | no | 5 | 5924 | 1 |
+| d02_probe_flow | sonnet | no | 7 | 29093 | 0 | yes | 9 | 13711 | 0 | yes | 8 | 11909 | 0 |
+| f03_rescue_renamed | sonnet | no | 7 | 26807 | 0 | yes | 9 | 18250 | 0 | yes | 5 | 12186 | 0 |
+| f07_restart_while_waiting | sonnet | no | 9 | 28545 | 0 | no | 12 | 29715 | 0 | no | 9 | 22778 | 0 |
+| f10_renamed_after_recording | sonnet | no | 45 | 79500 | 0 | no | 31 | 33237 | 0 | no | 30 | 32696 | 1 |
+| l21_logged_out_reply | sonnet | no | 0 | 0 | 0 | no | 2 | 1229 | 0 | yes | 11 | 11838 | 0 |
+| p01_public_download | sonnet | no | 2 | 922 | 0 | yes | 5 | 7152 | 0 | yes | 6 | 8163 | 0 |
+| p03_public_slow_load | sonnet | no | 2 | 922 | 0 | yes | 4 | 2625 | 0 | yes | 4 | 2602 | 0 |
+| p04_public_js_confirm | sonnet | no | 2 | 922 | 0 | yes | 8 | 5514 | 0 | yes | 7 | 5085 | 0 |
+| p05_public_new_window | sonnet | no | 2 | 922 | 0 | yes | 5 | 2584 | 0 | yes | 4 | 2164 | 0 |
+| p06_public_shop_price | sonnet | no | 2 | 922 | 0 | yes | 2 | 12042 | 0 | yes | 2 | 11984 | 0 |
+| l21_logged_out_reply | opus | no | 8 | 18357 | 0 | yes | 11 | 11669 | 0 | yes | 11 | 11652 | 0 |
+| p05_public_new_window | opus | - | | | | yes | 7 | 5605 | 0 | yes | 4 | 4473 | 0 |
+| p06_public_shop_price | opus | - | | | | yes | 4 | 14678 | 0 | yes | 3 | 14277 | 0 |
+| all of those | haiku | 2 of 15 | 110 | 310354 | 0 | 10 of 15 | 173 | 237699 | 0 | 14 of 15 | 160 | 218889 | 3 |
+| all of those | sonnet | 0 of 11 | 80 | 174499 | 0 | 7 of 11 | 89 | 128276 | 0 | 8 of 11 | 91 | 127329 | 2 |
+| all of those | opus | 0 of 1 | 8 | 18357 | 0 | 3 of 3 | 22 | 31952 | 0 | 3 of 3 | 18 | 30402 | 0 |
+
+What is left after round 2:
+
+- **f10 (Haiku and Sonnet):** a flow recorded by the agent meets the renamed button and its rescue is refused:
+  "relocate does not fit step 2 (click): this step takes dismiss, insert". Haiku cancelled the run; Sonnet got the
+  post out with an insert, cancelled the run and saved a new version by hand, so no run ends verified. The recorder
+  or the brief, not the agent (product bug 4 above, still open).
+- **f07 (Sonnet):** after the node restart the waiting run's brief still holds the dead browser's refs: a relocate by
+  ref is refused as stale, and after a fresh snapshot the next is refused by the one-element check. Opus got past it
+  by giving up the run and saving a fixed flow (product bug 2, still open).
+- **d01 (Sonnet):** the answer was right (the rating dialog covers Save), but it took one screenshot to see it.
+- New wrong turns, one each: Haiku l07 used a ref from an older snapshot; Haiku l20 called `browser_navigate` again
+  after `engine_error` (its fix line allows one retry, so this is the rule being strict); Haiku f10 and Sonnet f10
+  called `tools_more` again after an `invalid`.
+- Not rerun in round 2, failing for Haiku after round 1: f01 (it did not run the saved routine), f04 (the run after
+  the rescue did not post), f07 (the stale brief).
+
 ### The failure list
 
 Each entry, with its transcript and line and its class, is in `docs/agent-tasks/failures-2026-11-28.json`, the next

@@ -496,5 +496,46 @@
     "fix_for_next_builder": "Not a product or agent result. Rerun f07, d03 and p02 on a machine with free disk."
    }
   ]
+ },
+ "after_tools_rounds": {
+  "heads": {
+   "round1": "tools/haiku 267013b",
+   "round2": "tools/haiku2 a94e268"
+  },
+  "transcripts": ".node-home/agent-tasks/after-tools-haiku/ (round 1) and .node-home/agent-tasks/after-tools-haiku2/ (round 2), <model>/<model>/<task>/session<n>.jsonl",
+  "still_failing": [
+   {
+    "task": "f10_renamed_after_recording",
+    "model": "claude-haiku-5-5",
+    "round": 2,
+    "class": "a product bug",
+    "what": "run_rescue(relocate) on the agent's recorded flow: refused 'relocate does not fit step 2 (click): this step takes dismiss, insert'; Haiku cancelled the run.",
+    "fix_for_next_builder": "see product bug 4: the recorded flow's Post click and its readback"
+   },
+   {
+    "task": "f10_renamed_after_recording",
+    "model": "claude-sonnet-5-5",
+    "round": 2,
+    "class": "a product bug",
+    "what": "the same refusal; Sonnet posted through an insert, cancelled the run and saved a Publish version by hand; no verified run.",
+    "fix_for_next_builder": "as above"
+   },
+   {
+    "task": "f07_restart_while_waiting",
+    "model": "claude-sonnet-5-5",
+    "round": 2,
+    "class": "a product bug",
+    "what": "after the agentosd restart: relocate by ref refused as stale, then after browsers_list and a fresh browser_snapshot refused by the one_element check; Sonnet stopped and asked.",
+    "fix_for_next_builder": "rebuild a waiting run's brief after a restart (product bug 2)"
+   },
+   {
+    "task": "d01_why_click_nothing",
+    "model": "claude-sonnet-5-5",
+    "round": 2,
+    "class": "tool description unclear",
+    "what": "the right answer, but one browser_screenshot to find the covering dialog (call 5), where browser_inspect answers in words.",
+    "fix_for_next_builder": "the browser_screenshot description could name browser_inspect for 'what covers it'"
+   }
+  ]
  }
 }
