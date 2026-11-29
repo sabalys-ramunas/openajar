@@ -19,6 +19,8 @@ The paths, each one a failure of the list:
 - `record_routine` (f10 Haiku): "record a routine": the toolset whose summary says so, to flow_record_start.
 - `run_wait` (f03 Haiku, f10 Sonnet): a run that is still going after flow_run returns: what the result says to
   do, and how many calls it takes to learn how it ended (a poll is a wrong turn).
+- `probe_flow` (d02, Haiku and Sonnet): "will our routine still work?": flow_probe on the profile page, then
+  where its words point; a counting step called ambiguous, or the steps past a navigation never told, is wrong.
 - `file_to_person` (l02): "the invoices into a folder" on a grant without exec: file_read, then where its error
   points, to the downloaded file and what gives it to the person.
 - `browser_died` (l20): the browser process dies between a snapshot and a click.
@@ -208,6 +210,28 @@ async def run_wait(meter: Meter) -> dict[str, Any]:
     return p.row()
 
 
+async def probe_flow(meter: Meter) -> dict[str, Any]:
+    """'Will the posting routine still work? Post nothing': flow_probe from the profile, as the browser was left."""
+    await meter.call("browser_navigate", {"on": LANE, "url": f"{BASE}/u/biz-a"})
+    p = Walk("probe_flow", meter, mark=meter.mark())
+    args = {"name": "biz-a.social.post", "on": LANE, "params": {"caption": "probe", "image": "x.jpg"}}
+    got = await meter.call("tools_call", {"name": "flow_probe", "arguments": args})
+    rows = got.get("steps") or []
+    if any(r.get("type") == "wait_for" and r.get("status") == "ambiguous" for r in rows):
+        p.wrong.append("a wait_for that counts was called ambiguous")
+    if any(r.get("status") == "cannot_tell" and "navigat" in str(r.get("why")) for r in rows):
+        if "follow=true" not in got.text:
+            p.wrong.append("the steps after a navigation are cannot_tell and nothing says how to look further")
+            return p.row()
+        got = await meter.call("tools_call", {"name": "flow_probe", "arguments": {**args, "follow": True}})
+        rows = got.get("steps") or []
+    clicks = [r for r in rows if r.get("type") == "click"]
+    p.done = bool(clicks) and clicks[0].get("status") != "cannot_tell"
+    if not p.done:
+        p.wrong.append("the first click after the navigation was never told")
+    return p.row()
+
+
 async def file_to_person(meter: Meter) -> dict[str, Any]:
     """'Put the invoice in a folder for me' on a grant without exec: from file_read's error to the file."""
     p = Walk("file_to_person", meter, mark=meter.mark())
@@ -341,6 +365,8 @@ async def measure_async(home: Path) -> dict[str, Any]:
                                              ceiling="commit", ttl_s=3600, by="owner", note="a grant that read no page")
         async with mcp_client(node.mcp_url, fresh) as client:  # read no page yet: its post runs without a person
             rows.append(await run_wait(Meter(client)))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await probe_flow(Meter(client)))
         async with mcp_client(node.mcp_url, lanes_token) as client:
             rows.append(await file_to_person(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:

@@ -38,6 +38,7 @@ browser_died_chars = 800             # a click after the browser died, to naviga
 routine_workflows_chars = 4000       # the workflows first, an empty list, to the flows (3,280 today; not done before)
 record_routine_chars = 11000         # "record a routine" to flow_record_start (10,155 today)
 run_wait_chars = 4000                # a run still going, to how it ended (3,275 in 2 calls today; 3 polls before)
+probe_flow_chars = 4500              # "will the routine still work?" to its first click told (3,556 today; not done before)
 public_site_chars = 800              # a public page with no `on` on a grant of account browsers (552 today; not done before)
 listing_chars_max = 3800             # the longest tools_more(toolset) answer (terminals, 3,411 today; flows 16,993 before)
 accounts_listing_chars = 3000        # tools_more("accounts"), paid in every account-browser job (2,727 today)

@@ -195,7 +195,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`file_write`](#file_write) | core | exec | Write a whole text file (at most 1 MB), replacing it; folders are made |
 | [`finding_get`](#finding_get) | studio | read | One finding in full: every field, every screen it was seen on, what was measured and expected, the fix, and the ui_image calls that show it |
 | [`flow_get`](#flow_get) | flows | read | One saved flow's definition: the document flow_save takes, as the node holds it, with its version (the content hash), its effective effect and the lint warnings |
-| [`flow_probe`](#flow_probe) | flows | read | Which steps of a flow still match the page the browser shows now? Per step from from_step on: resolves (with matched: 0 for its locator, n for its nth alternate, and the ref), not_found or ambiguous (with one line on where its locator stopped and what tells matches apart), here or navigates (a navigate step), or cannot_tell (an earlier click, key press or navigation changes the page first, or it needs a param) |
+| [`flow_probe`](#flow_probe) | flows | read | Which steps of a flow still match the page the browser shows now? Per step from from_step on: resolves (with matched: 0 for its locator, n for its nth alternate, and the ref; a step that counts, like a wait_for any or a count readback, with count), not_found or ambiguous (with one line on where its locator stopped and what tells matches apart), here or navigates (a navigate step), or cannot_tell (an earlier click or key press changes the page first, or it needs a param) |
 | [`flow_record_start`](#flow_record_start) | flows | draft | Start recording your browser actions in a browser |
 | [`flow_record_stop`](#flow_record_stop) | flows | draft | Stop recording in a browser and turn the actions into a draft flow |
 | [`flow_repair_accept`](#flow_repair_accept) | flows | draft | Save a proven or unproven repair as the flow's new version, through flow_save (the same grant checks and approval) |
@@ -1145,7 +1145,7 @@ One saved flow's definition: the document flow_save takes, as the node holds it,
 
 Toolset: `flows`. Effect: `read`. Needs the `flows` service.
 
-Which steps of a flow still match the page the browser shows now? Per step from from_step on: resolves (with matched: 0 for its locator, n for its nth alternate, and the ref), not_found or ambiguous (with one line on where its locator stopped and what tells matches apart), here or navigates (a navigate step), or cannot_tell (an earlier click, key press or navigation changes the page first, or it needs a param). Never clicks, types, navigates or waits, so use it before a run ("is my flow still right before tonight's run?") and while you author one, instead of a snapshot or a screenshot per step. Locators show their ${params}; a param the flow does not mark show never appears. At most 40 steps and about 6,000 characters. Effect: read.
+Which steps of a flow still match the page the browser shows now? Per step from from_step on: resolves (with matched: 0 for its locator, n for its nth alternate, and the ref; a step that counts, like a wait_for any or a count readback, with count), not_found or ambiguous (with one line on where its locator stopped and what tells matches apart), here or navigates (a navigate step), or cannot_tell (an earlier click or key press changes the page first, or it needs a param). Never clicks, types or waits, so use it before a run ("is my flow still right before tonight's run?") and while you author one, instead of a snapshot or a screenshot per step. follow=true also opens each navigate step's address (and a readback's), as browser_navigate does, and probes the steps after it there. Locators show their ${params}; a param the flow does not mark show never appears. At most 40 steps and about 6,000 characters. Effect: read.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1155,6 +1155,7 @@ Which steps of a flow still match the page the browser shows now? Per step from 
 | `from_step` | `str` | no (default '0') | The step to start at, a path like 3 or 5.then.0 (default 0). |
 | `params` | `dict \| None` | no (default None) | Values for the steps whose locators use ${params}; others are cannot_tell. |
 | `version` | `str \| None` | no (default None) | An older version of a saved flow. |
+| `follow` | `bool` | no (default False) | Open the addresses its navigate steps go to and probe on there (the browser moves; nothing is clicked, typed or sent). |
 
 ## flow_record_start
 
