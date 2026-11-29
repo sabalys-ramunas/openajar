@@ -160,8 +160,8 @@ carries one of these codes:
 | [`repo_connect_failed`](#repo_connect_failed) | A token or deploy key given on a repository card did not work, so nothing was kept: the host refused it, it cannot see or read the repository, it waits for SSO or an approval, or the key is not added. | no |
 | [`repo_not_connected`](#repo_not_connected) | environment_open named a repository the node cannot clone: not connected (declared for env, with a key or token in the vault) and not public, or its key or token was refused. Nothing was rented. | no |
 | [`repo_not_found`](#repo_not_found) | environment_open named a repository that the host answered not found for, with a login or token that should see it: it does not exist, or that login cannot see it. Nothing was rented. | no |
-| [`rescue_replay_unsafe`](#rescue_replay_unsafe) | After a rescue's fix the page could not be trusted (the rescuer acted on it, or it was loaded again), and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have. | no |
-| [`rescue_would_write`](#rescue_would_write) | A step a rescue added, relocated or ran again sent a write to the site, outside the flow's own commit. The node's write-proof window stopped the request before it left, so nothing was sent, and the run ended as it would have. | no |
+| [`rescue_replay_unsafe`](#rescue_replay_unsafe) | After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have. | no |
+| [`rescue_would_write`](#rescue_would_write) | A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have. | no |
 | [`resources_low`](#resources_low) | The node is short of memory or disk, so the browser was not started. | yes, after 60 s |
 | [`restore_failed`](#restore_failed) | The environment could not be resumed from its save. The save is untouched, and its new machine was deleted. | no |
 | [`rollback_refused`](#rollback_refused) | A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, so the rollback changed nothing. | no |
@@ -1608,7 +1608,7 @@ environment_open named a repository that the host answered not found for, with a
 
 ## rescue_replay_unsafe
 
-After a rescue's fix the page could not be trusted (the rescuer acted on it, or it was loaded again), and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have.
+After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have.
 
 - **Agent:** Do not run the flow again blindly: read the page first to see whether that step's effect is there already, then run it again or tell the user.
 - **You:** Look at the page in its live view. Mark the flow's commit with writes: true, or the steps that publish nothing with publishes: false, so a replay knows what it may do again.
@@ -1617,7 +1617,7 @@ After a rescue's fix the page could not be trusted (the rescuer acted on it, or 
 
 ## rescue_would_write
 
-A step a rescue added, relocated or ran again sent a write to the site, outside the flow's own commit. The node's write-proof window stopped the request before it left, so nothing was sent, and the run ended as it would have.
+A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have.
 
 - **Agent:** Do not retry the same fix: the element does something on the site. Rescue the run again with another element, or tell the user.
 - **You:** Look at the page in its live view: the element the fix named posts, saves or changes something. Answer the next rescue with another element, or fix the flow.
