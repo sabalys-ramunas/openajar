@@ -242,7 +242,11 @@ class VmRecord(BaseModel):
         return self.state in LIVE_STATES
 
     def billed_hours(self, now: datetime) -> int:
-        """Hours started since creation: what the provider bills, at most."""
+        """Hours started since creation: what the provider bills, at most. A record that ended with no
+        server at the provider (it failed before one was made: no room, a bad type) bills nothing; without
+        this its hours ran on from its creation for ever and filled the monthly budget."""
+        if self.provider_id is None and not self.live:
+            return 0
         end = self.deleted_at or now
         secs = max(0.0, (end - self.created_at).total_seconds())
         return max(1, int(-(-secs // 3600)))
