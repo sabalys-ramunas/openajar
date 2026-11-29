@@ -41,7 +41,7 @@ class OwnProofMixin:
     async def _baseline(self, state: ExecState, step: Any, path: str) -> None:
         """Before the first step a rescue added or moved runs (a removed wait's pause too): read every later
         readback once, and this step's own when it loads another page (the module's docstring)."""
-        if state.baseline_taken or not rescued_step(state, step, path):
+        if getattr(state, "baseline_taken", True) or not rescued_step(state, step, path):
             return
         state.baseline_taken = True
         met = static_path(path.split(".before.")[0].split(".int")[0])
