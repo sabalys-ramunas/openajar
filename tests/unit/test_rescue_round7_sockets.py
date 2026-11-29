@@ -305,3 +305,13 @@ def test_a_message_the_runs_window_saw_leave_after_the_last_step_makes_a_done_ru
     assert state.window_blocked and _left_between(state) is None  # told once
     failed = Outcome("finish", RunStatus.FAILED)
     assert RescueWindowMixin._left_outcome(state, failed) is failed
+
+
+async def test_a_lane_keeps_only_the_unheld_sockets_still_open(tmp_path):
+    ctx = CamoufoxContext()
+    guard = guard_on(tmp_path, ctx)
+    page = adopted(ctx)
+    for _ in range(50):  # a site that reconnects all day
+        open_socket(page).closed = True
+    open_socket(page)
+    assert len(guard._ws_unheld) == 1 and guard.unheld_sockets() == [WS_URL]

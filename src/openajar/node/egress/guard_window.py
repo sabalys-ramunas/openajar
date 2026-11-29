@@ -221,7 +221,7 @@ class GuardWindow:
             if seen.get(url, 0) > 0:
                 seen[url] -= 1
                 return
-            self_._ws_unheld.append(ws)
+            self_._ws_unheld[:] = [*(w for w in self_._ws_unheld if not _socket_closed(w)), ws]  # a long-lived lane
             log.info("%s: a WebSocket the browser does not hold opened (%s)", self_.lane_id, host_of(url) or "?")
             with contextlib.suppress(Exception):
                 ws.on("framesent", lambda payload: self._socket_sent(url, payload))
