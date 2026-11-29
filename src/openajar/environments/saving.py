@@ -370,6 +370,9 @@ class Saving:
                             "Leave build output and large files out (gitignore them), or forget older saves")
         if res.exit_code != 0 or not found["ok"]:
             why = found["error"] or (res.stderr or res.stdout or "").strip()[-300:] or f"exit {res.exit_code}"
+            if res.exit_code == 6:  # tar refused a file it lists: the first line of tar's that names it
+                why += (" (make that file readable, or move it out of /work and the kept folders, then save "
+                        "again)")
             raise SaveFailed(f"saving environment {env.id} failed on its machine: {why}. Its machine is kept")
         archive = tmp / ".payload.tar"
         await get_archive(envs, env.terminal_lane, posixpath.join(root, stage), archive, gzip=False,

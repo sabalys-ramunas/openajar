@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import secrets
+import shlex
 import shutil
 import struct
 import tarfile
@@ -433,25 +434,77 @@ def open_payload(manifest: SaveManifest, path: Path, out: Path, key: bytes | Non
     return files
 
 
+LINK_HOPS = 40  # links followed to resolve one path, as the kernel's limit: past it, a loop
+
+
 def check_files_tar(path: Path, roots: list[str], names: set[str] | None = None) -> int:
     """The file part's tarball: it opens, every member is a plain file, link or folder under one of
-    `roots` (work/, a keep_paths folder) with no `..`. Returns how many files it holds (and adds each
-    member's name to `names`)."""
+    `roots` (work/, a keep_paths folder) with no `..`, and every link ends inside those folders once
+    the archive's own links on its way are followed (a repository's relative link to another of its
+    files is saved as the link it is; one that leaves the saved folders is refused, naming it).
+    Returns how many files it holds (and adds each member's name to `names`)."""
     n = 0
+    links: dict[str, str] = {}
     with tarfile.open(path, "r:*") as tf:
         for m in tf:
             name = m.name.removeprefix("./")
-            if name.startswith("/") or ".." in name.split("/") or not any(
-                    name == r or name.startswith(r + "/") for r in roots):
+            if name.startswith("/") or ".." in name.split("/") or not _under(name, roots):
                 raise SaveCorrupt(f"the file part holds {name[:120]!r}, outside the saved folders")
             if not (m.isreg() or m.isdir() or m.issym()):
                 raise SaveCorrupt(f"the file part holds {name[:120]!r}, which is not a plain file")
-            if m.issym() and (m.linkname.startswith("/") or ".." in m.linkname.split("/")):
-                raise SaveCorrupt(f"the file part holds a link that leaves its folder: {name[:120]!r}")
+            if m.issym():
+                links[name.rstrip("/")] = m.linkname
             n += m.isreg() or m.issym()
             if names is not None:
                 names.add(name)
+    for name, target in links.items():
+        end = resolve_in(name, links)
+        if end is None or not _under(end, roots):
+            raise SaveCorrupt(link_leaves(name, target))
     return n
+
+
+def _under(name: str, roots: list[str]) -> bool:
+    return any(name == r or name.startswith(r + "/") for r in roots)
+
+
+def resolve_in(name: str, links: dict[str, str]) -> str | None:
+    """Where `name` (a path from the machine's root, no leading slash) ends once every link of the archive
+    on its way is followed, as the machine resolves it after a restore: an absolute target starts again at
+    the root, a relative one at the link's folder. None when it climbs above the root or loops."""
+    parts: list[str] = []
+    todo = name.split("/")
+    hops = 0
+    while todo:
+        part = todo.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+            continue
+        parts.append(part)
+        target = links.get("/".join(parts))
+        if target is None:
+            continue
+        hops += 1
+        if hops > LINK_HOPS:
+            return None
+        parts.pop()
+        if target.startswith("/"):
+            parts = []
+        todo = target.split("/") + todo
+    return "/".join(parts)
+
+
+def link_leaves(name: str, target: str) -> str:
+    """The refusal of a link that ends outside the saved folders: the link, where it points, and the fix."""
+    where = "/" + name[:200]
+    q = shlex.quote(where)
+    return (f"the file part holds a link that leaves the saved folders: {where} -> {target[:200]}. A save keeps a "
+            "link only when it points inside /work (or a kept folder). Put a copy of the file in its place "
+            f"(cp --remove-destination \"$(readlink -f {q})\" {q}) or remove the link (rm {q}), then save again")
 
 
 def check_bundle(path: Path) -> None:
