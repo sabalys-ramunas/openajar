@@ -244,12 +244,23 @@ class ExecState:
     marked_added: frozenset[str] = frozenset()
     was: dict[str, Locator] = field(default_factory=dict)  # per relocated step, its locator before (its mark)
     window_blocked: list[dict[str, Any]] = field(default_factory=list)
+    # rescue.window (round 7, R7.3): once a rescue's step acted, the run's own window stays open until the run ends
+    # (an AsyncExitStack); rescue.form_guard (R7.2): the commit's form as it was before the first rescue step acted,
+    # and the anchor it was read in; rescue.window (R7.1): the commit requests recorded for this flow (static path:
+    # shape) and those this run's commit sent (stored when it is verified)
+    run_window: Any = None
+    rescue_acted: bool = False
+    form_snap: dict[str, Any] | None = None
+    form_anchor: Any = None
+    commit_shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    seen_shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
     # rescue.own_proof (D7.2): the later readbacks were read before the first step a rescue added or moved acted
     # (that step's static path), and those that did not hold then (a pass after it is this run's own proof)
     baseline_taken: bool = False
     first_rescued: str | None = None
     own_paths: set[str] = field(default_factory=set)
     read_before: dict[str, bool | None] = field(default_factory=dict)  # each check read before it, read once
+    side_read: set[str] = field(default_factory=set)  # those read in a side tab that did not hold there (R7.4)
     # runner.inputs: what the field held right after the last fill or type (normalised), and the typed steps that are
     # entered again as a fill (a password, whose value cannot be read: cleared first)
     last_held: str | None = None

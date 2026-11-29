@@ -75,6 +75,7 @@ from openajar.core.models import NavigateResult, Signal, parse_lane_id
 from openajar.core.text import first_line
 from openajar.node import egress, human, human_fields
 from openajar.node.flow_bodies import _bare, _ChromiumBodies, _on_chromium
+from openajar.node.flow_form import FormReads
 from openajar.node.flow_lanes import (
     Gate,
     LaneAgentPaused,
@@ -312,8 +313,9 @@ class JsonWatch:
 # ---------------------------------------------------------------- the driver
 
 
-class PlaywrightFlowDriver:
-    """FlowDriver over one lane page. `gate` raises when a human holds the lane."""
+class PlaywrightFlowDriver(FormReads):
+    """FlowDriver over one lane page. `gate` raises when a human holds the lane. The commit's form reads of a rescue
+    (form_state, settle) are flow_form's."""
 
     def __init__(self, page: Page, *, lane_id: str, files_dir: Path | str | None = None,
                  interaction: Any = None, gate: Gate | None = None, files: Any = None,

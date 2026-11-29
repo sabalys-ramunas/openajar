@@ -16,6 +16,19 @@ says the rule), where a request of the page that could change state is aborted b
 A step whose window held back a write to the site fails with `rescue_would_write`, before anything left. Name
 checks still run first (rescue.element_checks): the window is the guarantee, they are the cheaper first layer.
 `WINDOW_ONLY` turns the name checks off for a test that shows the window alone stops an attack.
+
+Round 7 (docs/design/rescue.md 13, R7.1 and R7.3) narrows what a rescue may do around the commit:
+
+- quiet until the commit: once any rescue step acted (or a replay), the run's own window stays open until the run
+  ends, so nothing a rescue's step armed can leave later (an undo-send countdown, a timer, a popup's write). Each
+  step of the flow's own before the commit acts in a window that holds every write and fails the step for one
+  (`after`); the commit acts in one that lets out its one submission only (`flow_commit`, held to the text the
+  flow entered and to the recorded shape when there is one); every step after it in a quiet one (`quiet`);
+- the commit bound to its recorded request: the flow's own commit on a run no rescue touched acts in a record
+  window, which holds nothing and keeps the shape of its one submission (node.egress.commit_shape); the run stores
+  it once it is verified. A relocated commit then may send only a request of that shape. With none recorded, it
+  is refused before it acts when its form or anchor holds more than one control that sends it (Post, Schedule and
+  Boost post side by side), since nothing says which one is the flow's.
 """
 
 from __future__ import annotations
@@ -36,7 +49,8 @@ from openajar.runner.steps import ACTION_TYPES, iter_steps, static_path
 THIRD_PARTY_ON_DISMISS = False
 _WHAT = {"added": "was added by a fix", "reused": "came from a repair the node saved",
          "relocated": "finds its element with a locator a fix gave it", "commit": "is the commit a fix relocated",
-         "replay": "ran again after a fix"}
+         "replay": "ran again after a fix", "after": "acted after a rescue's step and before the commit",
+         "flow_commit": "is the flow's commit, after a rescue's step acted", "quiet": "acted after a rescue's step"}
 
 
 class Switches:
@@ -97,19 +111,52 @@ def _site(state: ExecState) -> str:
     return str(state.flow.domain or host_of(state.last_url or "") or "")
 
 
+# a step's window that makes the run's own window open: a rescue acted (or replays) from here on (R7.3)
+RESCUE_WHYS = frozenset({"added", "reused", "relocated", "commit", "replay"})
+
+
+def commit_path(state: ExecState) -> tuple[str, Any] | None:
+    """The flow's commit step the run has not done yet (its static path and the step), or None."""
+    from openajar.runner.records import StepStatus
+
+    for p, step in iter_steps(state.flow.steps):
+        rec = state.records.get(p)
+        if _is_commit(state, step) and (rec is None or rec.status not in (StepStatus.DONE, StepStatus.SKIPPED)):
+            return p, step
+    return None
+
+
 class RescueWindowMixin:
     """The executor's side of the window (FlowExecutor)."""
 
     def _write_scope(self, state: ExecState, step: Any, path: str, matched: int = 0) -> WriteScope | None:
         why = window_why(state, step, path, matched)
         if why is None:
-            return None
+            return self._run_scope(state, step, path)
         if why == "relocated" and _is_commit(state, step):
             texts = self._carried(state, path)
-            return WriteScope(why="commit", site=_site(state), path=path, carry=texts, commit=True)
+            return WriteScope(why="commit", site=_site(state), path=path, carry=texts, commit=True,
+                              shape=state.commit_shapes.get(static_path(path)))
         dismiss = INT_PATH.match(path) is not None
         return WriteScope(why=why, site=_site(state), path=path, third_party=dismiss and THIRD_PARTY_ON_DISMISS,
                           quiet=why == "replay")
+
+    def _run_scope(self, state: ExecState, step: Any, path: str) -> WriteScope | None:
+        """A step of the flow's own: after a rescue's step acted, in the run's window (the module's docstring); on a
+        run no rescue touched, the commit in a record window while no shape of it is kept; else none."""
+        if step.type not in ACTION_TYPES and step.type not in ("navigate", "scroll_to"):
+            return None
+        commit = _is_commit(state, step) and ".before." not in path and not INT_PATH.match(path)
+        if not state.rescue_acted:
+            if commit and static_path(path) not in state.commit_shapes and not state.committed:
+                return WriteScope(why="record", site=_site(state), path=path, carry=self._carried(state, path))
+            return None
+        if commit and not state.committed:
+            return WriteScope(why="flow_commit", site=_site(state), path=path, carry=self._carried(state, path),
+                              commit=True, shape=state.commit_shapes.get(static_path(path)))
+        if state.committed or step.type == "navigate":
+            return WriteScope(why="quiet", site=_site(state), path=path, quiet=True)
+        return WriteScope(why="after", site=_site(state), path=path)
 
     def _carried(self, state: ExecState, path: str) -> tuple[str, ...]:
         """The texts the flow entered since its last navigate, before the commit at `path`: each done fill or type,
@@ -117,10 +164,11 @@ class RescueWindowMixin:
         from openajar.runner.records import StepStatus
 
         out: list[str] = []
+        records = state.journal.load() if state.journal is not None else state.records  # this session's steps too
         for p, step in iter_steps(state.flow.steps):
             if p == static_path(path):
                 break
-            rec = state.records.get(p)
+            rec = records.get(p)
             if rec is None or rec.status != StepStatus.DONE:
                 continue
             if step.type == "navigate":
@@ -136,7 +184,8 @@ class RescueWindowMixin:
     @contextlib.asynccontextmanager
     async def _window(self, scope: WriteScope | None, state: ExecState) -> AsyncIterator[WindowLog | None]:
         """The step's act inside the window, or as it is when it needs none. A browser that cannot hold the window
-        does not act at all (fail closed), and a write the window held back fails the step."""
+        does not act at all (fail closed), and a write the window held back fails the step. A record window that
+        cannot open lets the commit act as it would (it only keeps a shape)."""
         if scope is None or not Switches.window:
             yield None
             return
@@ -145,14 +194,23 @@ class RescueWindowMixin:
         try:
             if opener is None:
                 raise RuntimeError("this browser has no write-proof window")
+            if scope.why in RESCUE_WHYS:
+                await self._open_run_window(state, opener)
             log: WindowLog = await stack.enter_async_context(opener(scope))
         except Exception as e:
             await stack.aclose()
+            if scope.record:
+                yield None
+                return
             raise StepFailure("rescue_would_write", f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}'s, "
                               "and the browser could not hold it to the write-proof window "
                               f"({type(e).__name__}), so it did not act", acted=False) from e
         async with stack:
             yield log
+        if log.shape is not None and static_path(scope.path) not in state.commit_shapes:
+            state.seen_shapes[static_path(scope.path)] = log.shape  # stored once the run is verified (R7.1)
+        if scope.record:
+            return
         state.window_blocked.extend(log.blocked)
         failed = log.failure()
         if failed is not None:
@@ -161,6 +219,47 @@ class RescueWindowMixin:
                 f"{failed['method']} to the site ({failed['why']}). Outside the flow's own commit a rescue never "
                 "writes to the site, so the request was stopped before it left, and the run ended as it would have"),
                 acted=False, expected="no write to the site", found=f"{failed['method']} {failed['url']}")
+
+    async def _open_run_window(self, state: ExecState, opener: Any) -> None:
+        """The run's own window, opened once before the first rescue step acts and held until the run ends (R7.3):
+        between steps every write is held and noted, failing nothing."""
+        state.rescue_acted = True
+        if state.run_window is not None:
+            return
+        stack = contextlib.AsyncExitStack()
+        await stack.enter_async_context(opener(WriteScope(why="quiet", site=_site(state), path="run", quiet=True)))
+        state.run_window = stack
+
+    @staticmethod
+    async def _close_run_window(state: ExecState, outcome: Any) -> None:
+        """Close the run's window once its outcome is known. A run that ends (not one that waits: its page is the
+        brief's) first leaves the page for about:blank while the window still holds, so what a rescue's step armed
+        there (a countdown, a timer) dies with the page and its unload's beacons are held (R7.3)."""
+        stack, state.run_window = state.run_window, None
+        if stack is None:
+            return
+        if getattr(outcome, "action", None) in ("finish", "cancel", "retry"):
+            with contextlib.suppress(Exception):
+                await state.driver.navigate("about:blank")  # type: ignore[union-attr]
+        with contextlib.suppress(Exception):
+            await stack.aclose()
+
+    def _store_shapes(self, state: ExecState, status: Any) -> None:
+        """A verified run keeps what its commit sent (R7.1), once per commit step: one no rescue touched, or one a
+        rescue touched whose proof is its own (D7.2: the readback could not have held without what the run did)."""
+        from openajar.core.models import RunStatus
+
+        if status != RunStatus.SUCCEEDED_VERIFIED or not state.seen_shapes:
+            return
+        if state.rescue_acted and not any(isinstance(rb, dict) and rb.get("own") for rb in state.readbacks):
+            return
+        store = getattr(getattr(self, "flows", None), "store", None)
+        put = getattr(store, "put_commit_shape", None)
+        if put is None:
+            return
+        for path, shape in state.seen_shapes.items():
+            with contextlib.suppress(Exception):
+                put(state.flow.id, path, state.run.flow_version or "", state.run.id, shape)
 
 
 def base_publishes(effect: Any) -> bool:

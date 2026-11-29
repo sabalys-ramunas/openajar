@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS step_state (
   run_id TEXT NOT NULL, path TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (run_id, path));
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS surfaces (id TEXT PRIMARY KEY, site TEXT NOT NULL, lane TEXT NOT NULL, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS commit_shapes (
+  flow_id TEXT NOT NULL, path TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (flow_id, path));
 CREATE TABLE IF NOT EXISTS connector_health (
   operation TEXT NOT NULL, surface TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (operation, surface));
 """
@@ -122,6 +124,34 @@ class RunnerStore:
     def _rows(self, sql: str, args: Iterable[Any] = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._db.execute(sql, tuple(args)).fetchall()
+
+    # ------------------------------------------------------------ commit shapes (rescue, round 7's R7.1)
+
+    def put_commit_shape(self, flow_id: str, path: str, version: str, run_id: str, shape: dict[str, Any]) -> None:
+        """What a flow's commit sent the first time a run of it was verified with no rescue: kept with the version it
+        was seen on and a digest of both, never replaced (the first verified run's is the flow's). Only the node
+        writes it: no flow_save, push or connector carries one in."""
+        import hashlib
+
+        doc = {"shape": shape, "version": version, "run": run_id,
+               "digest": hashlib.sha256(json.dumps([version, shape], sort_keys=True).encode()).hexdigest()}
+        self._exec("INSERT OR IGNORE INTO commit_shapes (flow_id, path, doc) VALUES (?, ?, ?)",
+                   (flow_id, path, json.dumps(doc, sort_keys=True)))
+
+    def commit_shapes(self, flow_id: str) -> dict[str, dict[str, Any]]:
+        """{static path: shape} of a flow's recorded commit requests (a row whose digest does not hold is left out)."""
+        import hashlib
+
+        out: dict[str, dict[str, Any]] = {}
+        for row in self._rows("SELECT path, doc FROM commit_shapes WHERE flow_id=?", (flow_id,)):
+            try:
+                doc = json.loads(row["doc"])
+                want = hashlib.sha256(json.dumps([doc["version"], doc["shape"]], sort_keys=True).encode()).hexdigest()
+            except (ValueError, KeyError, TypeError):
+                continue
+            if doc.get("digest") == want:
+                out[row["path"]] = doc["shape"]
+        return out
 
     # ------------------------------------------------------------ flows
 

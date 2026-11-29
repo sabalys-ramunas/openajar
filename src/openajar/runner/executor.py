@@ -43,6 +43,7 @@ Connector flows (docs/design/connectors.md 4.5):
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import random
 import re
@@ -94,6 +95,7 @@ from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.rescue import stop as rescue_stop
+from openajar.runner.rescue.form_guard import FormGuardMixin
 from openajar.runner.rescue.goes_on import (
     RescueGoesOnMixin,
     added_steps,
@@ -127,7 +129,7 @@ log = logging.getLogger("openajar.runner")
 
 
 class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
-                   RescueGoesOnMixin, RescueWindowMixin, OwnProofMixin):
+                   RescueGoesOnMixin, RescueWindowMixin, OwnProofMixin, FormGuardMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -170,6 +172,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         # D7.3), is a rescue's: checked on the page before it presses, in the write-proof window when it acts, and a
         # relocated step's proof is read before it acts (rescue.goes_on, rescue.window)
         marks = marks_of(flow)
+        state.base_publishes = (fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0)
+        with contextlib.suppress(Exception):  # the commit requests recorded for this flow (rescue.window, R7.1)
+            state.commit_shapes = self.flows.store.commit_shapes(fv.id)
         if (run.patch or {}).get("ops") or marks:
             added, ints = added_steps(fv.definition, flow)
             state.added_before, state.added_ints = added | marks.added, ints | marks.ints
@@ -187,11 +192,15 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             async with factory(run.lane or "") as driver:
                 state.driver = driver
                 await self._scope_commit(state)
-                outcome = await self._run_all(state, journal, control)
+                try:
+                    outcome = await self._run_all(state, journal, control)
+                finally:  # the run's own window, after a rescue's step (rescue.window, R7.3)
+                    await self._close_run_window(state, outcome)
         except Exception as e:  # noqa: BLE001 - every session failure becomes an outcome
             if outcome is None:
                 outcome = self._session_error(e, state)
             # else: the lane failed to close cleanly after the work was done
+        self._store_shapes(state, outcome.status)  # a verified run's commit request (rescue.window, R7.1)
         return self._shown(outcome, state)
 
     @staticmethod
@@ -598,7 +607,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             rb = proves_nothing(rb)
         out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
                **self._matched(locs, matched)}
-        if rb["passed"] is True and self._own(step, path, state):
+        if rb["passed"] is True and await self._own_after(step, path, state):
             out["readback"]["own"] = True  # this run's own proof (rescue.own_proof)
         if step.save_as and step.locator is not None:
             st = await guarded(d.read_state(self._loc(step.locator, state)), "find", step.locator)
@@ -638,6 +647,11 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                 state.own_paths.add(static_path(path))  # it did not hold before it acted (rescue.own_proof)
         held = held or static_path(path) in state.held_before
         scope = self._write_scope(state, step, path, matched)
+        if scope is not None and scope.why == "commit":
+            await self._commit_sends_once(state, path, loc)  # R7.1: no recorded shape, one control sends the form
+        if scope is not None and scope.why in ("commit", "flow_commit"):
+            await self._form_holds(state, path)  # R7.2: the form as it was before the first rescue step
+        await self._form_before(state, scope.why if scope is not None else None)
         async with self._window(scope, state):  # rescue.window, D7.1
             sent = await self._act(step, state, el, loc, path)
         out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
@@ -659,7 +673,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                                   found=rb["found"], readback=public_readback(rb))
             rb = proves_nothing(rb) if held else rb
             out["readback"] = public_readback(rb)
-            if rb["passed"] is True and self._own(step.readback, path, state):
+            if rb["passed"] is True and await self._own_after(step.readback, path, state):
                 out["readback"]["own"] = True  # this run's own proof (rescue.own_proof)
             out["_check"] = rb["_check"]
         return out
