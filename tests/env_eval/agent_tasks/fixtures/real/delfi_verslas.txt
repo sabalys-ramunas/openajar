@@ -1,0 +1,17 @@
+{"on": "acme/acct3", "url": "https://www.delfi.lt/verslas/", "title": "Delfi verslas - aktuali verslo, ekonomikos ir finansų informacija", "status": 200, "signal": "ok"}
+
+- main:
+  - article:
+    - link "„Tai yra istorinė diena“: ministras atsakė, už kokius pinigus Lietuvos paštas perka Estijos „Omniva“ (19)" [ref=e60]:
+      - /url: /verslas/naujienos/tai-yra-istorine-diena-ministras-atsake-uz-kokius-pinigus-lietuvos-pastas-perka-estijos-ominva-120340309
+  - article:
+    - link "Patvirtintos didesnės elektros ir dujų kainos: kiek teks mokėti? (21)" [ref=e61]:
+      - /url: /verslas/energetika/patvirtintos-didesnes-elektros-ir-duju-kainos-kiek-teks-moketi-120338639
+  - article:
+    - link "„Juodojo penktadienio“ burtai: ką perka žmonės ir dėl ko įspėja ekspertai (5)" [ref=e62]:
+      - /url: /verslas/mano-eurai/juodojo-penktadienio-burtai-ka-perka-zmones-ir-del-ko-ispeja-ekspertai-120339810
+  - article:
+    - link "Iš rinkos išimama beveik 9 tonos kiaulienos: įsigijusius ragina nevartoti (28)" [ref=e63]:
+      - /url: /verslas/naujienos/is-rinkos-isimama-beveik-9-tonos-kiaulienos-buvo-tiekiama-vienam-prekybos-tinklui-120340384
+  - link "Verslas" [ref=e64]:
+    - /url: https://www.delfi.lt/verslas/

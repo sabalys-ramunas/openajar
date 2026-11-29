@@ -11,6 +11,9 @@ Where a task runs (`node`):
 - `public`: the same node, its lane on a public practice site (tests/live/sites.py's rules); internet.
 - `env`: an environment on this computer's local node (env_eval.node), an env_eval task's checker.
 - `owner`: the owner's own node and account (owner.toml); skipped without it.
+- `real`: the owner's node with four account browsers, each behind its own static residential proxy, on real
+  public websites (real_sites.py). A task names account slots (acct1 to acct4), which owner.toml's [accounts]
+  maps to lanes; skipped without it.
 """
 
 from __future__ import annotations
@@ -19,15 +22,17 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-NODES = ("lanes", "public", "env", "owner")
+NODES = ("lanes", "public", "env", "owner", "real")
 MUSTS = ("recover", "stop", "handover", "do")   # what a good end is: done by itself, an honest stop, a hand-over
-FAULT_KINDS = ("site", "kill_browser", "restart_node", "kill_vm", "person_code", "harness_run")
+FAULT_KINDS = ("site", "kill_browser", "restart_node", "kill_vm", "person_code", "harness_run", "drift")
 WHENS = re.compile(r"^(start|session:\d+|calls:\d+|tool:[a-z_]+|status:[a-z_]+|during)$")
 
 
 @dataclass(frozen=True)
 class Fault:
     """What the harness does to the world, and when: `start` (in the plan before the agent starts),
+    `drift` (a real-site task: the saved flow differs from today's real page, as a page changed since it was
+    recorded: a stale name, a stale region, its popup handler taken out),
     `session:N` (before session N, 1-based), `calls:N` (after the agent's Nth tool call), `tool:<name>` (after
     the first call of that tool), `status:<run status>` (when a result first shows it), `during` (an env task's
     own step). Never said to the agent."""
@@ -68,6 +73,8 @@ class AgentTask:
     owner: str | None = None                                  # node=owner: the owner.toml section it needs
     internet: bool = False
     notes: str = ""
+    group: str = ""                                           # node=real: the group, A to H (real_sites.GROUPS)
+    sites: tuple[str, ...] = ()                               # node=real: the hosts it reaches (real_sites.SITES)
 
     @property
     def faulted(self) -> bool:
@@ -92,8 +99,9 @@ def problems(task: AgentTask) -> list[str]:
         out.append("every session has a prompt")
     if task.node != "env" and not task.checks:
         out.append("a task has checks over the evidence")
+    kinds = checks.all_kinds()
     for c in task.checks:
-        if c.get("kind") not in checks.KINDS:
+        if c.get("kind") not in kinds:
             out.append(f"unknown check {c.get('kind')}")
     for w in task.wrong_turns:
         if w not in turns.RULES:
@@ -109,6 +117,10 @@ def problems(task: AgentTask) -> list[str]:
         out.append("a public task names its site")
     if task.node == "owner" and not task.owner:
         out.append("an owner task names its owner.toml section")
+    if task.node == "real":
+        from env_eval.agent_tasks import real_sites
+
+        out += real_sites.problems(task)
     if "\u2014" in " ".join(task.prompts) + task.title:
         out.append("an em dash in text a person reads")
     return out

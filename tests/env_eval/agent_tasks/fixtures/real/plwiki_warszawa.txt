@@ -1,0 +1,15 @@
+{"on": "acme/acct2", "url": "https://pl.wikipedia.org/wiki/Warszawa", "title": "Warszawa – Wikipedia, wolna encyklopedia", "status": 200, "signal": "ok"}
+
+- main:
+  - heading "Warszawa" [level=1]
+  - table:
+    - rowgroup:
+      - row "Województwo mazowieckie":
+        - cell "Województwo"
+        - cell "mazowieckie"
+      - row "Powierzchnia 517,2 [1] km²":
+        - cell "Powierzchnia"
+        - cell "517,2 [1] km²"
+      - row "Populacja (30.06.2026) • liczba ludności • gęstość 1 866 929 [2] 3610 [2] os./km²":
+        - cell "Populacja (30.06.2026) • liczba ludności • gęstość"
+        - cell "1 866 929 [2] 3610 [2] os./km²"

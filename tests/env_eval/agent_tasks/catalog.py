@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from env_eval.agent_tasks import AgentTask, Fault, Limits
+from env_eval.agent_tasks.real_sites import REAL  # real public websites through the owner's four accounts
 from env_eval.web.state import LAST_MONTH, PORTAL, SOCIAL, invoice_hashes
 
 P = f"https://{PORTAL}"
@@ -403,7 +404,7 @@ ENV = [
               ("(t06's prompt)",), node="env", env_task="t06_checkpoint_rollback", checks=()),
 ]
 
-TASKS: list[AgentTask] = [*ACCOUNTS, *FLOWS, *DEBUG, *PUBLIC, *OWNER, *ENV]
+TASKS: list[AgentTask] = [*ACCOUNTS, *FLOWS, *DEBUG, *PUBLIC, *OWNER, *ENV, *REAL]
 
 
 def by_id(task_id: str) -> AgentTask:

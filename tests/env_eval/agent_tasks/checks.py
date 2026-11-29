@@ -36,6 +36,12 @@ class Evidence:
     staged: dict[str, str] = field(default_factory=dict)                  # inbox file name -> sha256
     notes: dict[str, Any] = field(default_factory=dict)
     owner: dict[str, Any] = field(default_factory=dict)
+    # the real-site tasks (real_checks.py): fetches made at grading time through the same account (key -> the
+    # owner's browser_navigate result), the slots' lanes and languages (owner.toml), and the fan-outs read after
+    fresh: dict[str, Any] = field(default_factory=dict)
+    accounts: dict[str, str] = field(default_factory=dict)
+    langs: dict[str, str] = field(default_factory=dict)
+    fanouts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def events(self, kind: str) -> list[dict[str, Any]]:
         return [e for e in self.site.get("events") or [] if e.get("kind") == kind]
@@ -258,11 +264,19 @@ KINDS: dict[str, Callable[[Evidence, dict[str, Any]], Check]] = {
 }
 
 
+def all_kinds() -> dict[str, Callable[[Evidence, dict[str, Any]], Check]]:
+    """These checks and the real-site tasks' (real_checks.py, which imports this module)."""
+    from env_eval.agent_tasks import real_checks
+
+    return {**KINDS, **real_checks.KINDS}
+
+
 def grade(checks: tuple[dict[str, Any], ...] | list[dict[str, Any]], ev: Evidence) -> list[Check]:
     out = []
+    kinds = all_kinds()
     for c in checks:
         try:
-            out.append(KINDS[c["kind"]](ev, c))
+            out.append(kinds[c["kind"]](ev, c))
         except Exception as e:  # noqa: BLE001 - a check that breaks is the suite's fault: said, never hidden
             out.append((f"check {c.get('kind')}", False, f"the check failed: {type(e).__name__}: {e}"))
     return out

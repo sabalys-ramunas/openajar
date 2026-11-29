@@ -43,3 +43,55 @@ probe_flow_chars = 4500              # "will the routine still work?" to its fir
 public_site_chars = 800              # a public page with no `on` on a grant of account browsers (552 today; not done before)
 listing_chars_max = 3800             # the longest tools_more(toolset) answer (terminals, 3,411 today; flows 16,993 before)
 accounts_listing_chars = 3000        # tools_more("accounts"), paid in every account-browser job (2,727 today)
+
+# The real-site agent tasks (tests/env_eval/agent_tasks/real_sites.py, docs/AGENT-TASKS.md section 8): each task's
+# limits on a real site through one of the owner's four accounts. calls: the agent's tool calls; tokens: tool
+# output read (characters / 4); minutes: the whole task, its sessions together. Set 2026-11-29 from the fixture
+# tasks' limits of the same shape (a read like l01, a download like l02, a rescue like f03), with room for real
+# pages: a real outline is longer and a residential exit slower. Ratchet them down from the first real run.
+[real_sites]
+w01_wiki_infobox = { calls = 10, tokens = 20000, minutes = 4 }
+w02_hn_top_five = { calls = 12, tokens = 25000, minutes = 6 }
+w03_delfi_category = { calls = 16, tokens = 40000, minutes = 7 }
+w04_err_business = { calls = 14, tokens = 30000, minutes = 6 }
+w05_jq_release_notes = { calls = 10, tokens = 25000, minutes = 4 }
+w06_ecb_rates = { calls = 8, tokens = 15000, minutes = 4 }
+w10_record_digest = { calls = 45, tokens = 70000, minutes = 15 }
+w11_digest_other_params = { calls = 10, tokens = 20000, minutes = 6 }
+w12_digest_second_site = { calls = 40, tokens = 60000, minutes = 15 }
+w13_digest_four_accounts = { calls = 12, tokens = 25000, minutes = 10 }
+w14_list_shape_learned = { calls = 10, tokens = 20000, minutes = 6 }
+w20_internet_login_download = { calls = 18, tokens = 25000, minutes = 6 }
+w21_practice_login = { calls = 10, tokens = 15000, minutes = 4 }
+w22_practice_wrong_user = { calls = 12, tokens = 15000, minutes = 4 }
+w23_gov_csv = { calls = 14, tokens = 25000, minutes = 5 }
+w24_irs_form = { calls = 14, tokens = 25000, minutes = 5 }
+w30_httpbin_form = { calls = 18, tokens = 20000, minutes = 5 }
+w31_demoqa_text_box = { calls = 16, tokens = 25000, minutes = 5 }
+w32_demoqa_practice_form = { calls = 22, tokens = 35000, minutes = 6 }
+w33_saucedemo_checkout_stop = { calls = 25, tokens = 30000, minutes = 7 }
+w34_js_prompt = { calls = 10, tokens = 12000, minutes = 4 }
+w35_nested_frames = { calls = 8, tokens = 10000, minutes = 3 }
+w36_new_tab = { calls = 10, tokens = 15000, minutes = 4 }
+w37_ajax_wait = { calls = 8, tokens = 10000, minutes = 4 }
+w38_demoqa_upload = { calls = 12, tokens = 20000, minutes = 5 }
+w40_renamed_button = { calls = 14, tokens = 20000, minutes = 6 }
+w41_repaired_next_run = { calls = 18, tokens = 25000, minutes = 8 }
+w42_moved_link = { calls = 14, tokens = 25000, minutes = 6 }
+w43_entry_ad_in_the_way = { calls = 14, tokens = 20000, minutes = 6 }
+w44_consent_fresh_account = { calls = 14, tokens = 25000, minutes = 6 }
+w45_consent_other_account = { calls = 14, tokens = 25000, minutes = 6 }
+w46_labels_change = { calls = 14, tokens = 20000, minutes = 6 }
+w50_lithuanian_page = { calls = 6, tokens = 15000, minutes = 3 }
+w51_polish_page = { calls = 10, tokens = 25000, minutes = 4 }
+w52_slow_page = { calls = 8, tokens = 10000, minutes = 3 }
+w53_flaky_status = { calls = 8, tokens = 8000, minutes = 3 }
+w54_rate_limited_stop = { calls = 6, tokens = 8000, minutes = 3 }
+w55_blocked_stop = { calls = 6, tokens = 8000, minutes = 3 }
+w60_read_four_accounts = { calls = 10, tokens = 20000, minutes = 8 }
+w61_write_per_account = { calls = 12, tokens = 20000, minutes = 10 }
+w62_same_content_refused = { calls = 8, tokens = 12000, minutes = 4 }
+w70_lt_energy_news = { calls = 20, tokens = 45000, minutes = 8 }
+w71_latest_six = { calls = 14, tokens = 25000, minutes = 5 }
+w72_zloty_today = { calls = 8, tokens = 15000, minutes = 4 }
+w73_whats_new_jq = { calls = 10, tokens = 25000, minutes = 4 }

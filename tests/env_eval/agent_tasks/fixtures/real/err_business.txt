@@ -1,0 +1,15 @@
+{"on": "acme/acct1", "url": "https://news.err.ee/k/business", "title": "Business | ERR News", "status": 200, "signal": "ok"}
+
+- main:
+  - link "Entrepreneurs want gambling tax changes to bring stability" [ref=e70]:
+    - /url: https://news.err.ee/1610210350/entrepreneurs-want-gambling-tax-changes-to-bring-stability
+  - link "Shoppers buying fewer gifts from Asian online stores this Christmas" [ref=e71]:
+    - /url: https://news.err.ee/1610210341/shoppers-buying-fewer-gifts-from-asian-online-stores-this-christmas
+  - link "Owners seeking buyers and tenants for historic nightclub venue in central Tallinn" [ref=e72]:
+    - /url: //news.err.ee/1610209015/owners-seeking-buyers-and-tenants-for-historic-nightclub-venue-in-central-tallinn
+  - link "Nordea employees suspect return-to-office mandate is aimed at cutting staff" [ref=e73]:
+    - /url: https://news.err.ee/1610209888/nordea-employees-suspect-return-to-office-mandate-is-aimed-at-cutting-staff
+  - link "Competition Authority to investigate draconian grid connection fees" [ref=e74]:
+    - /url: https://news.err.ee/1610209174/competition-authority-to-investigate-draconian-grid-connection-fees
+  - link "Business" [ref=e75]:
+    - /url: https://news.err.ee/k/business

@@ -1,0 +1,7 @@
+{"on": "acme/acct2", "url": "https://www.mozilla.org/pl/", "title": "Mozilla — Internet dla ludzi, nie dla zysku", "status": 200, "signal": "ok"}
+
+- main:
+  - heading "Witamy w Mozilli" [level=1]
+  - heading "Pomóż nam ulepszyć jakość Mozilli" [level=2]
+  - heading "Przeglądarki Firefox" [level=2]
+  - heading "Mozilla VPN" [level=2]
