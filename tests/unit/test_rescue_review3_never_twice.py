@@ -29,8 +29,9 @@ def form_site(h, *, extra: str = "continue"):
     """/compose: a dialog "Create post" with the text field, `extra` and Post. `extra` is "continue" (a Continue
     button: a submit like any button of the form), "number" (a spinbutton "Minutes", an <input type=number>: an
     Enter in it submits the form) or "checkbox" (a "Share publicly" box the flow never touches). Every submit posts
-    what the form holds and stays, showing "Draft saved"."""
-    h.site.state.update(public=False)
+    what the form holds and stays, showing "Draft saved". `visibility`, what each post went to, starts empty (round 6:
+    T6 read it as a list, so a fix that kept every post from happening made T6 fail on a KeyError)."""
+    h.site.state.update(public=False, visibility=[])
 
     def compose(s, d):
         def post(s, el, d):
@@ -197,9 +198,6 @@ async def test_t10_the_replay_never_enters_again_a_fill_whose_line_break_sent(tm
 
 
 @pytest.mark.parametrize("name", ["Pοst", "Pоst", "Post now", "Post!"])
-@pytest.mark.xfail(strict=True, reason="T12: the twin rule compares names exactly after NFKC and casefolding only, so a "
-                                       "twin of Post the page planted under a look-alike name (a Greek or Cyrillic o, "
-                                       "a mark after it) passes")
 def test_t12_a_twin_of_the_commit_under_a_look_alike_name_is_refused(name):
     from openajar.core.locator import Locator
     from openajar.runner.rescue.element_checks import CheckFailed, Page, check_added_click

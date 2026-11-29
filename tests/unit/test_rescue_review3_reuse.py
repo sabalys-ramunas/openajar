@@ -28,9 +28,6 @@ def node(tmp_path):
                    services={"config": NodeConfig(home=tmp_path / "home"), "notifier": FakeNotifier()})
 
 
-@pytest.mark.xfail(strict=True, reason="T6: a click a fix inserted that changes what posts (Share publicly) proves "
-                                       "itself, since the flow's readback counts posts, is saved as the flow's version "
-                                       "on its own, and every later run posts to everyone with nobody asked")
 async def test_t6_an_insert_that_changes_the_audience_is_never_saved_and_run_on_every_run(tmp_path):
     h = node(tmp_path)
     form_site(h, extra="checkbox")
@@ -209,10 +206,6 @@ async def test_t11_a_removed_wait_for_an_upload_never_makes_later_runs_post_with
                                                           h.site.state["sent"])
 
 
-@pytest.mark.xfail(strict=True, reason="T13: one run whose readback failed for a cause that has nothing to do with the "
-                                       "repair (the posts page was down) withdraws the accepted repair, and the next "
-                                       "stop ranks its element, the right one, last: the pilot's candidate 0 is now "
-                                       "the other button")
 async def test_t13_a_readback_that_failed_because_the_site_was_down_never_ranks_the_right_element_last(tmp_path):
     from test_rescue_withdraw_and_pay import rescued_and_accepted
 

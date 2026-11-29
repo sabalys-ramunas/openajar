@@ -13,9 +13,6 @@ from openajar.runner.rescue.tools import run_rescue
 TEXT = {"text": "hello"}
 
 
-@pytest.mark.xfail(strict=True, reason="T15: the file-control ranking reads ATTACHES words in a candidate's name, so a "
-                                       "commit renamed \"Share photo\" (a photo site's own Post) ranks below \"Save "
-                                       "draft\": the pilot's candidate 0 saves a draft and the run ends partial")
 async def test_t15_a_renamed_commit_whose_name_says_photo_is_still_the_first_candidate(tmp_path):
     site = rescue_site()
 
