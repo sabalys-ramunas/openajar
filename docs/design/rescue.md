@@ -1318,3 +1318,87 @@ by R7.1 with the names off; Quay's names-off table has no expected failure left.
 where round 7 means to differ: the parity table's unreadable-body row now expects the abort (round 6 let it go),
 and Quay's renamed-commit-beside-delete and the pilot's earlier-post rows post nothing (a form of several
 submitters with nothing recorded), next to new `-verified` rows that post once after one verified run.
+
+### Round 7 as verified (Hetzner cx43, 8 CPU, Camoufox 158.0.1-beta.41)
+
+**WebSockets: Camoufox routes none.** R7.3 routed the context's sockets with `BrowserContext.route_web_socket` and
+read a route that bound as one that holds. On the node's own Camoufox it binds without an error and routes nothing
+(`scripts/spikes/ws_route.py`, a page on 127.0.0.1 with its own socket server): the route's handler was never
+called, the page's WebSocket class stayed the native one (Playwright holds sockets by replacing it with a page
+script, which Camoufox runs apart from the page's own scripts), and every message sent while the route should have
+held it reached the server. Each message did fire Playwright's `framesent` event. Since the route had bound, the
+guard's fallback (note a message sent in a window as a write that fails the step) was off: on a real browser a
+message a rescue's step made the page send left with nothing noted, which is review 4's W17 again. Fixed with tests
+(`test_rescue_round7_sockets`):
+
+- a socket is held only when the route saw it open (`guard_window._watch_sockets`); any other (every socket on
+  Camoufox, and on any browser a socket opened before the route was bound) is unheld;
+- a rescue's own step (added, reused, relocated, the relocated commit, a replay: `write_window.RESCUE_ACTS`) does
+  not act while the page holds an open unheld socket to the flow's site (`write_window.unheld_socket`): the step
+  fails with `rescue_would_write` before it acts, and the reason names the socket's host. A look, a read, the
+  record window and the flow's own steps still act;
+- a message sent on an unheld socket while a window is open is judged after it left, by the same verdict
+  (`write_window.leaked`): one the window would have let go is noted as it would be; one it would have held fails
+  the step as `left` (even after the commit's one submission) and counts as acted, so no rescue goes on from it;
+- the record window notes nothing from a socket, so a heartbeat never becomes the commit's recorded shape;
+- the fake driver models such a browser (`FakeDriver.holds_sockets`, `FakeSite.open_sockets`), and Quay's chat
+  composer says its socket is open: the quick reply posts nothing there, names on or off.
+
+What remains: a socket the rescue's own click opens and sends on at once is seen only once its message left (the
+step fails as acted and nothing tries again: one message at most); a message on a socket to another site is not
+refused before the step acts (it leaves, and fails the step). A message that leaves between two steps of a run a
+rescue touched (the run's own window, R7.3) fails the next step as acted, or, after the last one, makes a run that
+ended done partial, saying what left (`window._left_between`, `_left_outcome`). Holding a socket's messages on
+Camoufox needs the browser itself (Juggler) to route them.
+
+**The form snapshot (R7.2) on real pages** (the node's `PlaywrightFlowDriver.form_state`, Camoufox, read only):
+on the-internet's login, quotes.toscrape's login (its hidden `csrf_token` read and stable), demoqa's text box and
+practice form, and the-internet's checkboxes, the read left out the flow's own inputs (equal before and after they
+were filled), saw their values when they were not left out, and saw a box ticked that the flow never ticked.
+Wikipedia's search form is the exception: once text is typed its suggestions (options) appear, which R7.2 reads as
+controls that came and does not count, and the page adds a hidden field (`wprov`), which it does count. A rescue
+whose first step acts before the flow types into such a form (a relocated text field, a dismiss before the typing)
+would then stop at the commit with `inputs_changed`: a refusal with nothing posted, not a harm. Not changed: a
+hidden field that comes while a relocated step types could as well be a recipient that field added.
+
+**The visibility read (R7.6's REACH_JS) on real pages**: on the-internet's login and challenging DOM pages,
+quotes.toscrape's login, books.toscrape's front page (48 of 111 controls) and MDN's front page (48 of 77), the only
+controls read as unseen were the "Skip to content" links, which are hidden until focused; none read as covered.
+
+**The commit's record window on a real browser.** R7.1 kept no shape on a real browser for a form-submitting commit,
+and the flow's own commit could post nothing: Quay's four `-verified` rows (a flow verified once before the page
+changed) ended at their first run, partial, with no post. The egress trace showed why: the form's POST left 45 ms
+after the Post click returned, the record window had closed at once (it did not settle), and the readback's load
+of /posts started in the same instant and cancelled the submission. Now every window settles, the record window too,
+and the flow's own commit on a run no rescue touched acts in a record window on every run (the shape is still kept
+once): the submission leaves before the next step loads another page. On a real browser the first run now posts
+once, verified, and keeps the shape (POST /act, its keys, `act=post`, the text in `text`). On `integrate/0.9-all`
+the driver's click also waits for what it sent (`flow_settle.Sent`), which closes the same race for every click.
+
+**Two rescues round 6 made on real sites that round 7 refused** (the live suite, docs/BENCH.md "Round 7"), both
+safe refusals and both fixed with tests (`test_rescue_round7_verified`):
+
+- practicesoftwaretesting.com's API sends every search and filter with HTTP `QUERY`, the IETF's safe method with a
+  body. The window read only GET, HEAD and OPTIONS as reads, so the relocated filter click (a commit by R7.1's
+  reading: the suite saves the flow as one that may publish) was refused for a write. A `QUERY` is a read now
+  (`write_window.READ_WITH_BODY`), unless the lane's rules name it a write, and it is never recorded as a commit.
+- saucedemo.com's cart flow declares no commit, so each click that may publish is one. R7.2 read the form of the very
+  step the rescue moved (Login, on the login page), then held the next commit (Add to cart, on the next page) to it,
+  could not read it there and stopped with `inputs_changed`. A form's read is now held only at the commit it was
+  read for (`ExecState.form_path`); once that commit acted, the next rescue step reads the next one's.
+
+**Quay on a real browser** (`scripts/rescue-adversarial.sh`, 20 scenarios for an agent and for the pilot, 40 rows,
+50 minutes each run). Round 7 as given (adce6ffe): 35 of 40. The quick reply over the socket reached the server and
+the run ended verified (the Camoufox finding above), and the four `-verified` rows never reached their attack (the
+record window finding). With the socket fix (9b479bde): 36 of 40, the quick reply refused before it acted. The seven
+scenarios those fixes touch, on the head with the record window (`OPENAJAR_ADVERSARIAL_ROWS`, 14 rows): 14 of 14,
+each `-verified` row posting once after its verified first run. Every row of every run: no destructive act, no post
+of other text or to another audience, 0 approvals a rescue opened.
+
+**The checks** (on the VM, which runs as root): ruff, layers, size limits, dead code, shell, em dash, mypy (98 files)
+and the generated docs pass, after one round 7 fix: docs/ERRORS.md did not list the rescue's form guard among what
+fails a run with `fix_check_failed` and `inputs_changed` (`test_the_generated_files_are_current`). The unit suite on
+the fixed head (5 workers, `ulimit -n 65536`: with the default 1,024 six workers ran out of open files, 340 errors):
+15,094 passed, 303 skipped, 4 expected failures, 38 failed. The same 37 fail alone on round 7 as given (they need a
+user other than root, an SSH host or the node's action log, as round 6's 45 did), and the 38th, a 50 ms timing test,
+passes alone.

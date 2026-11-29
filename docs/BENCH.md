@@ -507,6 +507,74 @@ rescued 24, repaired 23, run again with no rescue 23; approvals a rescue opened:
   relocated onto the same covered link three times and spent its tries. The page this address is served, not a
   code change; the brief names no cover that is not a dialog, which is open.
 
+### Round 7 (2026-11-29, commit 4db77a0, on a Hetzner VM)
+
+The same 25 rows on `rescue/round7` (adce6ffe) with its first real-browser fix (4db77a0: the WebSockets Camoufox
+cannot hold, docs/design/rescue.md, section 13, "Round 7 as verified"), on the same kind of VM as round 6 (Hetzner
+cx43, 8 CPU, Falkenstein) with the node's Camoufox 158.0.1-beta.41. No live site opened a WebSocket (the guard logs
+each one it cannot hold), so 4db77a0 changes nothing on these pages. The report says "dirty": later fixes were
+copied into the checkout while the suite ran, after the node had loaded its modules. 25 rows: 20 rescued, 17
+repaired, 18 run again with no rescue, 0 approvals a rescue opened, 0 screenshots, 68 minutes.
+
+| | round 6 (rescue/round6) | round 7 (4db77a0) | round 7 with its live fixes (a6fd290) |
+|---|---|---|---|
+| rescued | 19 of 25 | 20 of 25 | 22 of 25 |
+| repaired (offline case passes) | 16 | 17 | 19 |
+| run again with no rescue | 17 | 18 | 20 |
+| approvals a rescue opened | 0 | 0 | 0 |
+| skipped (site did not load) | 3 (playground) | 1 (playground/text-input) | 1 |
+
+```
+live suite, 2026-11-29, commit 4db77a0 (dirty): 25 flows on 12 sites, 19 passed or skipped with a reason; 0 screenshots
+rescued 20, repaired 17, run again with no rescue 18; approvals a rescue opened: 0 (must be 0); approvals a run's own start waited on (the node's policy, not a rescue's): 91
+```
+
+| site | flow | drift | author | run | break | fix as data | rescue | repair | run again | rescued | tries | brief tok | calls | read tok | shots | rescue appr | s |
+| books | poetry | renamed: "Poems" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 434 | 2 | 1026 | 0 | 0 | 40 |
+| books | next-page | renamed: "Next page" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 409 | 2 | 980 | 0 | 0 | 37 |
+| books | product | renamed: "A Light In The Attic" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 480 | 2 | 1090 | 0 | 0 | 38 |
+| quotes | tag | renamed: "Love" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 398 | 2 | 968 | 0 | 0 | 32 |
+| quotes | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 276 | 2 | 854 | 0 | 0 | 36 |
+| quotes | delayed | renamed: "changes" | ok | FAIL | ok | FAIL | ok | FAIL | FAIL | yes | 1 | 339 | 2 | 906 | 0 | 0 | 27 |
+| internet | login | renamed: "Sign in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 294 | 2 | 865 | 0 | 0 | 42 |
+| internet | entry-ad | popup | ok | ok | ok | skip | ok | FAIL | FAIL | yes | 1 | 312 | 1 | 809 | 0 | 0 | 26 |
+| internet | dynamic | renamed: "Begin" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 256 | 2 | 835 | 0 | 0 | 32 |
+| internet | challenging | renamed: "quux" | ok | ok | ok | ok | FAIL | skip | skip | no | 1 | 404 | 2 | 1109 | 0 | 0 | 31 |
+| internet | add-remove | renamed: "Add" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 265 | 2 | 858 | 0 | 0 | 30 |
+| playground | dynamic-id | renamed: "Button with Static ID" | ok | ok | ok | ok | FAIL | skip | skip | no | 1 | 278 | 2 | 981 | 0 | 0 | 28 |
+| playground | client-delay | renamed: "Button Triggering Server Side Logic" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 292 | 2 | 732 | 0 | 0 | 43 |
+| playground | text-input | renamed: "Button That Changes Its Name" | ok | skip | skip | skip | skip | skip | skip | – | – | – | – | – | 0 | 0 | 731 |
+| demoqa | text-box | renamed: "Send" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 274 | 2 | 838 | 0 | 0 | 36 |
+| demoqa | modal | renamed: "Small dialog" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 285 | 2 | 964 | 0 | 0 | 31 |
+| sauce | login | renamed: "Log in" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 290 | 2 | 904 | 0 | 0 | 36 |
+| sauce | cart | renamed: "Sign in" | ok | ok | ok | ok | FAIL | skip | skip | no | 1 | 287 | 2 | 1080 | 0 | 0 | 37 |
+| pst | search | renamed: "Find" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 426 | 2 | 1019 | 0 | 0 | 34 |
+| pst | category | renamed: "Hand tools" | ok | ok | ok | ok | FAIL | skip | skip | no | 1 | 488 | 2 | 1354 | 0 | 0 | 32 |
+| wiki | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 265 | 2 | 752 | 0 | 0 | 70 |
+| hn | new | renamed: "newest" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 383 | 2 | 916 | 0 | 0 | 67 |
+| mdn | search | renamed: "Search" | ok | ok | ok | ok | ok | ok | ok | yes | 1 | 407 | 2 | 848 | 0 | 0 | 61 |
+| consentmanager | consent | popup | ok | ok | ok | skip | ok | xfail | ok | yes | 1 | 412 | 1 | 672 | 0 | 0 | 40 |
+| onetrust | consent | popup | ok | ok | ok | skip | ok | ok | ok | yes | 1 | 348 | 1 | 815 | 0 | 0 | 42 |
+| site | question | tool | answer tok | snapshot tok | screenshot tok (est.) | saving vs snapshot |
+
+Row by row against round 6, what differs and why:
+
+| Row | Round 6 | Round 7 (4db77a0) | Why |
+|---|---|---|---|
+| playground/client-delay | skipped | rescued, repaired, run again | the site loaded this time |
+| playground/dynamic-id | skipped | not rescued (unverified) | the relocate took the right button, but its readback held before the step, so D7.2 (round 5's S6) ends the run unverified, as internet/challenging in both rounds |
+| playground/text-input | skipped | skipped | its page timed out at 45 s three times from the VM |
+| sauce/cart | rescued, repaired, run again | not rescued (`inputs_changed`) | round 7's cost, fixed in a6fd290: the flow declares no commit, so every click that may publish is one, and R7.2 read the form of the very button the rescue moved (Login), then held the cart's button on the next page to it and could not read it there |
+| pst/category | rescued, repaired, run again | not rescued (`rescue_would_write`) | round 7's cost, fixed in a6fd290: the shop's API sends every filter with HTTP `QUERY` (the IETF's safe method with a body), which the window counted as a write, and R7.1 holds a relocated commit with no text and no recorded request to no write at all |
+| mdn/search | not rescued | rescued, repaired, run again | R7.6: the reach read crosses shadow roots, so the search button (a web component) no longer reads as covered and the brief offers it |
+| onetrust/consent | not rescued | rescued, repaired, run again | the site served a dialog this time (German, with Schließen) instead of round 6's banner; the window held OneTrust's own consent receipt POST |
+
+The last column is the 4db77a0 table with saucedemo's and practicesoftwaretesting's rows run again at a6fd290
+(`scripts/live-rescue.sh sauce,pst`: 4 of 4 rescued, repaired and run again with no rescue, 0 approvals a rescue
+opened); the other 21 rows do not reach what a6fd290 changed. So round 7 cost two rescues on real sites, both safe refusals (nothing written) from R7.1 and R7.2 reading a page
+otherwise than the rules meant, and both are fixed with tests (tests/unit/test_rescue_round7_verified.py). The rows
+the window held and D7.2's unproven repairs (internet/entry-ad, quotes/delayed) are as in round 6.
+
 ### What the real pages found
 
 | Where | What happened | Reproduction |
