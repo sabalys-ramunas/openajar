@@ -16,6 +16,10 @@ and the recorder (runner.recorder) turns it into steps here:
   list and that page (the click on the item's link) becomes a `for_each` over the list that visits each item's
   address (`navigate ${vars.item.url}`) and reads the item page's fields there. A for_each only reads, so this
   needs the list's link field; without one, the recorder says so and adds nothing.
+- **A download from each item**: a click on a link in an item that downloaded (the page stayed) becomes a
+  `for_each` over the list that visits that link of every item, each a read. Either order: the list marked and
+  then one link clicked, or the links clicked (the real browser says each loaded no document) and then the list
+  marked on that page.
 - **Outputs** name what the flow returns: the item pages' records when there is a for_each, else the list.
 
 Params at flow_record_stop (`params={"category": "World", "count": 5}`): each name becomes a param whose value
@@ -26,6 +30,7 @@ for_each's `count` (how many items a run takes). `suggest` names the literals wo
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
@@ -36,6 +41,7 @@ MAX_PAGES = 5         # and a list with a next link reads at most this many page
 DIGIT = r"\d"
 NUMERIC_NAMES = ("date", "price", "number", "time", "points", "score", "count", "year", "amount", "total")
 WAIT_MS = 10_000      # a recorded extract waits up to this long for its records to pass
+ACTING = ("click", "type", "fill", "select", "press", "scroll_to", "upload")  # steps that act on the page
 # a field whose values were dates keeps only the date, wherever it sits in the text (runner.listpropose.DATE_RE)
 DATE_CAPTURE = r"(\d{4}-\d{2}-\d{2}|\d{1,2} [A-Z][a-z]{2,8} \d{4}|[A-Z][a-z]{2,8} \d{1,2}, \d{4})"
 
@@ -95,6 +101,7 @@ class ListDrafting:
 
     steps: list[dict[str, Any]]
     notes: list[str]
+    acted: bool
 
     def _lists_init(self) -> None:
         self.lists: dict[str, dict[str, Any]] = {}    # name -> its extract step (the one in the steps)
@@ -102,6 +109,7 @@ class ListDrafting:
         self.loop: dict[str, Any] | None = None       # the for_each the item pages became
         self.outputs: dict[str, str] = {}
         self.skipped_in_loop = 0
+        self.downloads: list[tuple[dict[str, Any], str]] = []  # click steps that downloaded, and the page they were on
 
     def in_loop(self) -> bool:
         return self.loop is not None
@@ -114,15 +122,72 @@ class ListDrafting:
             self._each(ev)
             return
         step = extract_step(ev)
+        clicked: list[dict[str, Any]] = []
         if name in self.list_at:  # marked again (renamed fields, another item): the newest one wins
             self.steps[self.list_at[name]] = step
         else:
             self._load_first(str(ev.get("url") or ""))
+            clicked = self._downloads_before(str(ev.get("url") or ""), step["items"])
             self.list_at[name] = len(self.steps)
             self.steps.append(step)
         self.lists[name] = step
         self.loop = None
         self.outputs = {name: name}
+        if clicked:
+            self._downloads_into_loop(name, clicked)
+
+    def note_download(self, ev: dict[str, Any], step: dict[str, Any]) -> None:
+        """A click step on a link that downloaded: the browser sent a navigation (a GET) that loaded no document,
+        and the page stayed where it was."""
+        loc = step.get("locator") or {}
+        here = str(ev.get("url") or "").split("#")[0]
+        if ev.get("no_document") is True and ev.get("wrote") is False and loc.get("role") == "link" \
+                and here and here == str(ev.get("from") or "").split("#")[0]:
+            self.downloads.append((step, here))
+
+    def _downloads_before(self, url: str, items: dict[str, Any]) -> list[dict[str, Any]]:
+        """The steps since the page's load when they are only clicks that downloaded from inside an item of the list
+        now marked on that same page (and the wait before the first): what a loop of visits does for every item."""
+        last_nav = max((i for i, st in enumerate(self.steps) if st.get("type") == "navigate"), default=-1)
+        tail = self.steps[last_nav + 1:]
+        clicks = [st for st in tail if st.get("type") == "click"]
+        page = url.split("#")[0]
+        if not clicks or not all(any(st is d and at == page for d, at in self.downloads) for st in clicks):
+            return []
+        if not all(_inside(st.get("locator") or {}, items) for st in clicks):
+            return []
+        locs = {json.dumps(st.get("locator"), sort_keys=True) for st in clicks}
+        waits_ok = all(st.get("type") == "click" or (st.get("type") == "wait_for" and json.dumps(
+            st.get("locator"), sort_keys=True) in locs) for st in tail)
+        return tail if waits_ok else []
+
+    def _downloads_into_loop(self, name: str, clicked: list[dict[str, Any]]) -> None:
+        loop = self._download_loop(name)
+        if loop is None:
+            return  # the clicks stay clicks (the note says why)
+        n = sum(1 for st in clicked if st.get("type") == "click")
+        self.steps[:] = [st for st in self.steps if not any(st is c for c in clicked)]
+        self.list_at[name] = next(i for i, st in enumerate(self.steps) if st is self.lists[name])
+        self.loop = loop
+        self.steps.append(loop)
+        self.acted = any(st.get("type") in ACTING for st in self.steps)  # the clicks were the acts: now it only reads
+        self.notes.append(f"the {n} click(s) on a link in an item of {name!r} that downloaded before the list was "
+                          "marked became a visit to that link of every item")
+
+    def _download_loop(self, outer: str) -> dict[str, Any] | None:
+        """A for_each over the list that visits its items' link field (a download each), or None with a note."""
+        lst = self.lists[outer]
+        links = [n for n, f in lst["fields"].items() if f.get("attr") == "href"]
+        same = [n for n in links if (lst["fields"][n].get("locator") or {}).get("role") == "link"]
+        pick = (same or links)[:1]
+        if not pick or len(links) > 1 and len(same) != 1:
+            self.notes.append(f"a link in an item of {outer!r} was clicked, but which of its address fields it is "
+                              "is unclear: the click stays one click")
+            return None
+        return {"type": "for_each", "over": outer, "as": "item",
+                "max_items": max(1, min(MAX_EACH, int(lst.get("max_items") or MAX_EACH))),
+                "steps": [{"type": "navigate", "url": "${vars.item." + pick[0] + "}",
+                           "label": f"get the file of one of the {outer}"}]}
 
     def _load_first(self, url: str) -> None:
         """A list marked on the page the browser already showed when the recording started: the flow loads that page
@@ -175,21 +240,13 @@ class ListDrafting:
         if self.loop is not None or not self.list_at or loc.get("role") != "link" or ev.get("wrote") is not False:
             return False
         outer = next(reversed(list(self.list_at)))
-        lst = self.lists[outer]
         if len(self.steps) != self.list_at[outer] + 1 or str(ev.get("url") or "").split("#")[0] != str(
                 ev.get("from") or "").split("#")[0]:
             return False  # something came between, or the page went elsewhere (an item's page: each=true)
-        links = [n for n, f in lst["fields"].items() if f.get("attr") == "href"]
-        same = [n for n in links if (lst["fields"][n].get("locator") or {}).get("role") == "link"]
-        pick = (same or links)[:1]
-        if not pick or len(links) > 1 and len(same) != 1:
-            self.notes.append(f"a link in an item of {outer!r} was clicked, but which of its address fields it is "
-                              "is unclear: the click stays one click")
+        loop = self._download_loop(outer)
+        if loop is None:
             return False
-        self.loop = {"type": "for_each", "over": outer, "as": "item",
-                     "max_items": max(1, min(MAX_EACH, int(lst.get("max_items") or MAX_EACH))),
-                     "steps": [{"type": "navigate", "url": "${vars.item." + pick[0] + "}",
-                                "label": f"get the file of one of the {outer}"}]}
+        self.loop = loop
         self.steps.append(self.loop)
         self.notes.append(f"a click on a link in one item of {outer!r} that left the page where it was (a download) "
                           "became a visit to that link of every item")
@@ -207,6 +264,17 @@ class ListDrafting:
         if ev.get("required", True):
             f["required"] = True
         step["fields"][name] = f
+
+
+def _inside(loc: dict[str, Any], items: dict[str, Any]) -> bool:
+    """Is a locator anchored inside an element of the list items' kind (`link within row #2`, items `row`)?"""
+    role = items.get("role")
+    node = loc.get("within")
+    while isinstance(node, dict):
+        if role and node.get("role") == role:
+            return True
+        node = node.get("within")
+    return False
 
 
 # ---------------------------------------------------------------- params at the stop

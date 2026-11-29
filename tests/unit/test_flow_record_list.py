@@ -214,3 +214,37 @@ async def test_each_on_an_items_page_needs_no_ref_and_takes_a_field_with_it(node
     assert out["list"] == "article" and "title" in out["fields"]
     out = await record_tools.flow_record_list(rl, on=LANE, each=True, ref=ref_of(item, '"Writer 1"'), field="writer")
     assert "writer" in out["fields"]
+
+
+def _download(n: int, **over: Any) -> dict[str, Any]:
+    return {"action": "click", "url": f"{NEWS}/billing", "from": f"{NEWS}/billing", "ok": True, "wrote": False,
+            "sent": True, "no_document": True,
+            "locator": {"role": "link", "name": "Download", "within": {"role": "row", "nth": n}}, **over}
+
+
+def test_links_that_downloaded_before_the_list_was_marked_become_a_loop_of_visits(tmp_path: Any) -> None:
+    """The agent clicked each invoice's Download, then marked the list (the real browser's u04 session): the flow
+    visits every item's link, a read, instead of three fixed clicks that ask the owner on every run."""
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [{"action": "navigate", "url": f"{NEWS}/billing", "ok": True}, _download(1), _download(2),
+              _download(3), _invoices()]
+    draft, notes, problem = rec.build_checked(events, lane=LANE)
+    assert problem is None
+    defn = parse_definition(draft)
+    assert [s.type for s in defn.steps] == ["navigate", "extract", "for_each"]
+    assert [s.url for s in defn.steps[-1].steps] == ["${vars.item.url}"]
+    assert defn.effective_effect(owner_saved=False)[0] == Effect.READ
+    assert any("3 click(s)" in n and "downloaded" in n for n in notes)
+
+
+@pytest.mark.parametrize("why,click", [
+    ("it loaded a page", _download(1, no_document=False)),
+    ("it sent a write", _download(1, wrote=True)),
+    ("it is no item's", _download(1, locator={"role": "link", "name": "Download all"})),
+])
+def test_a_click_before_a_list_stays_a_click_unless_it_downloaded_from_an_item(tmp_path: Any, why: str,
+                                                                              click: dict[str, Any]) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [{"action": "navigate", "url": f"{NEWS}/billing", "ok": True}, click, _invoices()]
+    draft, _notes, _problem = rec.build_checked(events, lane=LANE)
+    assert [s["type"] for s in draft["steps"]][-2:] == ["click", "extract"], why
