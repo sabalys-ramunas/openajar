@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 from pathlib import Path
 
@@ -29,7 +30,7 @@ def free_port() -> int:
 
 
 INFO = Path(__file__).resolve().parents[2] / ".node-home" / "universal" / "rehearse.json"
-CHECKER_PORT = 7832
+CHECKER_PORT = int(os.environ.get("BENCH_CHECKER_PORT", "7832"))
 
 
 async def main() -> None:
@@ -49,7 +50,17 @@ async def main() -> None:
     ready: asyncio.Future = asyncio.get_running_loop().create_future()
     stop = asyncio.Event()
 
+    lanes_made: list[str] = []
+
     def announce(n: devnode.DevNode) -> None:
+        from openajar.core.models import LaneSpec
+
+        async def more() -> None:  # a clean browser per task, so no session finds another's flow on its own
+            for t in ("u01", "u02", "u03", "u04", "u05", "u06"):
+                await n.lanes.create(LaneSpec(id=f"biz-a/{t}"))
+                lanes_made.append(f"biz-a/{t}")
+
+        asyncio.get_running_loop().create_task(more())
         INFO.parent.mkdir(parents=True, exist_ok=True)
         INFO.write_text(json.dumps({"mcp_port": n.port, "agent_token": n.agent_token, "site": fakeweb.BASE,
                                     "checker_port": CHECKER_PORT, "checker_token": token, "home": str(n.home)}))

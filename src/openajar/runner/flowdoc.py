@@ -302,10 +302,10 @@ def _check_outputs(d: FlowDefinition) -> None:
     for_each's count names an integer param."""
     props = d.params.get("properties", {})
     for _, step in iter_steps(d.steps):
-        if isinstance(step, ForEachStep) and step.count is not None:
+        if isinstance(step, ForEachStep | ExtractStep) and step.count is not None:
             prop = props.get(step.count)
             if not isinstance(prop, dict) or prop.get("type") != "integer":
-                raise ValueError(f"for_each count {step.count!r} is not a declared integer param")
+                raise ValueError(f"{step.type} count {step.count!r} is not a declared integer param")
     if not d.outputs:
         d.outputs = None  # an empty map is no map: the canonical form stays the same
         return

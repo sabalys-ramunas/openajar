@@ -442,6 +442,7 @@ class ExtractStep(_StepBase):
     timeout_ms: int | None = Field(default=None, ge=0, le=MAX_EXTRACT_WAIT_MS)
     alternates: list[ListShape] | None = Field(default=None, max_length=MAX_LIST_ALTERNATES)
     more: ListMore | None = None
+    count: str | None = None  # an integer param: how many records this run reads (never more than max_items)
 
     @model_validator(mode="after")
     def _names(self) -> ExtractStep:

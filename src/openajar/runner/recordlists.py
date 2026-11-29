@@ -32,6 +32,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 MAX_LIST_ITEMS = 50   # an extract the recorder writes reads at most this many records
 MAX_EACH = 20         # and a for_each visits at most this many item pages
+MAX_PAGES = 5         # and a list with a next link reads at most this many pages
 DIGIT = r"\d"
 NUMERIC_NAMES = ("date", "price", "number", "time", "points", "score", "count", "year", "amount", "total")
 WAIT_MS = 10_000      # a recorded extract waits up to this long for its records to pass
@@ -62,6 +63,9 @@ def extract_step(ev: dict[str, Any], *, single: bool = False) -> dict[str, Any]:
                             "timeout_ms": WAIT_MS}
     if ev.get("pick"):
         step["pick"] = ev["pick"]
+    if ev.get("next") and not single:  # the list goes on over further pages: follow its next link
+        step["more"] = {"next": ev["next"], "max_pages": MAX_PAGES}
+        step["max_items"] = max(step["max_items"], MAX_LIST_ITEMS)
     return step
 
 
@@ -136,6 +140,33 @@ class ListDrafting:
         self.lists[name] = body[1]
         self.outputs = {outer: name}
 
+    def click_in_list(self, ev: dict[str, Any]) -> bool:
+        """A click on a link inside the marked list's item that left the page where it was (a download): the flow
+        visits that link of every item instead (a for_each of visits, each a read). True when it became one."""
+        loc = ev.get("locator") or {}
+        if self.loop is not None or not self.list_at or loc.get("role") != "link" or ev.get("wrote") is not False:
+            return False
+        outer = next(reversed(list(self.list_at)))
+        lst = self.lists[outer]
+        if len(self.steps) != self.list_at[outer] + 1 or str(ev.get("url") or "").split("#")[0] != str(
+                ev.get("from") or "").split("#")[0]:
+            return False  # something came between, or the page went elsewhere (an item's page: each=true)
+        links = [n for n, f in lst["fields"].items() if f.get("attr") == "href"]
+        same = [n for n in links if (lst["fields"][n].get("locator") or {}).get("role") == "link"]
+        pick = (same or links)[:1]
+        if not pick or len(links) > 1 and len(same) != 1:
+            self.notes.append(f"a link in an item of {outer!r} was clicked, but which of its address fields it is "
+                              "is unclear: the click stays one click")
+            return False
+        self.loop = {"type": "for_each", "over": outer, "as": "item",
+                     "max_items": max(1, min(MAX_EACH, int(lst.get("max_items") or MAX_EACH))),
+                     "steps": [{"type": "navigate", "url": "${vars.item." + pick[0] + "}",
+                                "label": f"get the file of one of the {outer}"}]}
+        self.steps.append(self.loop)
+        self.notes.append(f"a click on a link in one item of {outer!r} that left the page where it was (a download) "
+                          "became a visit to that link of every item")
+        return True
+
     def add_list_field(self, ev: dict[str, Any]) -> None:
         step = self.lists.get(str(ev.get("list") or ""))
         name, spec = str(ev.get("field") or ""), ev.get("spec")
@@ -203,13 +234,19 @@ def apply_params(draft: dict[str, Any], params: dict[str, Any], notes: list[str]
 def _count_param(draft: dict[str, Any], name: str, value: int, notes: list[str]) -> None:
     loops = [s for s in _walk(draft["steps"]) if s.get("type") == "for_each"]
     if not loops:
-        notes.append(f"param {name!r}: a number says how many items a for_each takes, and this flow has none "
-                     "(mark a list, open one item and mark its page with each=true)")
-        return
-    loop = loops[0]
+        lists = [s for s in draft["steps"] if s.get("type") == "extract"]
+        if not lists:
+            notes.append(f"param {name!r}: a number says how many items to take, and this flow reads no list "
+                         "(mark one with flow_record_list)")
+            return
+        loop = lists[-1]  # how many records the list reads
+    else:
+        loop = loops[0]
     most = int(loop["max_items"])
     if value > most:
-        loop["max_items"] = most = min(MAX_EACH, value)
+        loop["max_items"] = most = min(MAX_EACH if loop["type"] == "for_each" else MAX_LIST_ITEMS * MAX_PAGES, value)
+    if loop["type"] == "extract":
+        loop["min_items"] = min(int(loop.get("min_items") or 1), value)
     loop["count"] = name
     draft["params"]["properties"][name] = {"type": "integer", "minimum": 1, "maximum": most,
                                             "default": max(1, min(value, most)),

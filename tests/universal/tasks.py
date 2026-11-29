@@ -226,4 +226,10 @@ def records_of(output: dict[str, Any] | None) -> list[dict[str, Any]]:
     data = (output or {}).get("data") or {}
     lists = [v.get("items") for v in data.values() if isinstance(v, dict) and isinstance(v.get("items"), list)]
     lists += [v for v in data.values() if isinstance(v, list)]
-    return max(lists, key=len) if lists else []
+    if not lists:
+        return []
+    joined = [rec for name in sorted(data) for rec in ((data[name] or {}).get("items") or [] if isinstance(data[name], dict)
+                                                       else data[name] if isinstance(data[name], list) else [])]
+    longest = max(lists, key=len)
+    same = all(set(lst[0]) == set(longest[0]) for lst in lists if lst) if longest else False
+    return joined if len(lists) > 1 and same else longest  # a list read page by page, in its outputs' order

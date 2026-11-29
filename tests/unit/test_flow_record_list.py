@@ -149,3 +149,34 @@ def test_a_link_that_only_went_somewhere_is_recorded_as_a_visit(tmp_path: Any) -
     assert draft["steps"][0] == {"type": "navigate", "url": f"{NEWS}/c/${{category}}"}  # the home page's load merged
     assert draft["steps"][-1]["type"] == "click"  # a button that sent a write stays a click
     assert draft["params"]["properties"]["category"]["examples"] == ["world"]
+
+
+def _invoices() -> dict[str, Any]:
+    return {"action": "list", "name": "invoices", "url": f"{NEWS}/billing", "kind": "list", "count": 3,
+            "items": {"role": "row", "within": {"role": "table", "name": "Invoices"}},
+            "fields": {"number": {"locator": {"role": "cell", "nth": 0}, "read": "text"},
+                       "url": {"locator": {"role": "link"}, "attr": "href", "format": "uri"}},
+            "present": {"number": 1.0, "url": 1.0}}
+
+
+def test_a_click_on_an_items_link_that_stays_on_the_page_becomes_a_loop_of_visits(tmp_path: Any) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    click = {"action": "click", "url": f"{NEWS}/billing", "from": f"{NEWS}/billing", "ok": True, "wrote": False,
+             "locator": {"role": "link", "name": "Download", "within": {"role": "row", "nth": 1}}}
+    events = [{"action": "navigate", "url": f"{NEWS}/billing", "ok": True}, _invoices(), click, dict(click)]
+    draft, notes, problem = rec.build_checked(events, lane=LANE)
+    assert problem is None
+    defn = parse_definition(draft)
+    loop = defn.steps[-1]
+    assert loop.type == "for_each" and [s.url for s in loop.steps] == ["${vars.item.url}"]
+    assert defn.effective_effect(owner_saved=False)[0] == Effect.READ and any("download" in n for n in notes)
+
+
+def test_a_list_with_a_next_link_reads_its_pages_and_a_number_caps_it(tmp_path: Any) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    ev = {**_invoices(), "next": {"role": "link", "name": "Next"}}
+    draft, _, _ = rec.build_checked([{"action": "navigate", "url": f"{NEWS}/billing", "ok": True}, ev], lane=LANE,
+                                    params={"count": 12})
+    step = parse_definition(draft).steps[1]
+    assert step.more is not None and step.more.next.name == "Next" and step.count == "count"
+    assert draft["params"]["properties"]["count"]["default"] == 12

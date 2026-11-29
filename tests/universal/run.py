@@ -32,6 +32,8 @@ import httpx
 
 from universal import tasks as T
 
+BY_ID_DRIFT = {t.id: T.BY_ID[t.drift_of] for t in T.DRIFT if t.drift_of}
+
 REPO = Path(__file__).resolve().parents[2]
 HOME = REPO / ".node-home" / "universal"
 INFO = Path(os.environ.get("BENCH_INFO", HOME / "info.json"))
@@ -120,7 +122,11 @@ async def node_session():
 
 def lane_of(task: T.UniversalTask) -> str:
     """The task's browser; a rehearsal on the dev node names its own (BENCH_LANE) for the fixture's tasks."""
-    return (os.environ.get("BENCH_LANE") or task.lanes[0]) if task.node == "fixture" else task.lanes[0]
+    lane = os.environ.get("BENCH_LANE")
+    if task.node != "fixture" or not lane:
+        return task.lanes[0]
+    source = BY_ID_DRIFT.get(task.id, task)
+    return f"{lane}/{source.id[:3]}" if "/" not in lane else lane
 
 
 def prompt_of(task: T.UniversalTask, info: dict[str, Any]) -> str:

@@ -327,6 +327,8 @@ class _Draft(ListDrafting):
         if self.in_loop() and action in ("navigate", *ACTIONS):
             self.skipped_in_loop += 1  # the loop visits each item: what the agent did after it is not a step
             return
+        if action == "click" and self.click_in_list(ev):
+            return
         if action == "click" and _visit(ev, loc_data):
             ev = {"action": "navigate", "url": ev["url"], "ok": True}  # a link that only took the page somewhere
             action = "navigate"

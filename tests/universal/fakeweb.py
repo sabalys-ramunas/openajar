@@ -57,7 +57,10 @@ class _Tree(HTMLParser):
         if role == "link" and a.get("href"):
             target = urljoin(self.url, a["href"])
             el.attrs["href"] = a["href"]
-            el.on_click = lambda s, e, d, target=target: target
+            if target.endswith(".pdf"):  # a file: the browser keeps it and stays on the page, as a real one does
+                el.on_click = lambda s, e, d, target=target: _download(target)
+            else:
+                el.on_click = lambda s, e, d, target=target: target
         if role == "button" and self.stack and any(r == "search" for r, _ in self.stack):
             el.on_click = lambda s, e, d: f"{BASE}/search?q={quote_plus(d.values.get('q', ''))}"
         parent.add(el)
@@ -83,6 +86,14 @@ class _Tree(HTMLParser):
         self.stack[-1][1].add(El("text", text=" ".join(data.split())))
 
 
+CLIENTS: list[Any] = []
+
+
+def _download(url: str) -> None:
+    if CLIENTS:
+        CLIENTS[0].get(url[len(BASE):])  # the site's own log records it, as a real download does
+
+
 def _text(el: El) -> str:
     return " ".join([el.text] + [_text(c) for c in el.children]).strip()
 
@@ -98,6 +109,7 @@ def page_of(html: str, url: str) -> El:
 
 def site(daybreak: Daybreak) -> FakeSite:
     client = TestClient(build(daybreak))
+    CLIENTS[:] = [client]
     fake = FakeSite()
 
     def render(s: FakeSite, d: Any) -> El:
@@ -105,8 +117,8 @@ def site(daybreak: Daybreak) -> FakeSite:
         if not path.startswith("/"):
             return El("document", name="Not found")
         r = client.get(path)
-        if r.headers.get("content-type", "").startswith("application/pdf"):
-            return El("document", name="Download", children=[El("main", children=[El("text", text="Downloaded.")])])
+        if r.headers.get("content-type", "").startswith("application/pdf"):  # a visit to a file: it is kept
+            return El("document", name="Downloaded", children=[El("main", children=[El("text", text="Downloaded.")])])
         if r.status_code >= 400:
             return El("document", name="Not found")
         return page_of(r.text, d.url)

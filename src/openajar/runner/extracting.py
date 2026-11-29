@@ -174,7 +174,7 @@ class ExtractingMixin:
                                                 "attr": where.attr, "read": where.read})
         loc = self._loc(shape.items, state)
         pick = {"pick": shape.pick} if shape.pick else {}
-        room = step.max_items - len(got.items)
+        room = _most(step, state) - len(got.items)
         try:
             rows, total = await guarded(d.extract_items(loc, fields, room, **pick), "find", loc)
         except StepFailure as f:
@@ -207,7 +207,7 @@ class ExtractingMixin:
         d = state.driver
         nxt = shape.next or (step.more.next if step.more else None)
         pages = (step.more.max_pages if step.more else None) or 1
-        while nxt is not None and got.pages < pages and len(got.items) < step.max_items and not got.problems:
+        while nxt is not None and got.pages < pages and len(got.items) < _most(step, state) and not got.problems:
             url = await self._next_url(nxt, state)
             if url is None:
                 return
@@ -247,7 +247,7 @@ class ExtractingMixin:
         times = step.more.scroll if step.more else 0
         loc = self._loc(shape.items, state)
         for _ in range(times or 0):
-            if len(got.items) >= step.max_items or got.problems:
+            if len(got.items) >= _most(step, state) or got.problems:
                 return
             seen = got.total
             try:
@@ -267,6 +267,16 @@ class ExtractingMixin:
             if fresh.total <= seen:
                 return
             got.items, got.total, got.clipped, got.problems = fresh.items, fresh.total, fresh.clipped, fresh.problems
+
+
+def _most(step: ExtractStep, state: ExecState) -> int:
+    """How many records this run reads: the step's max_items, or fewer when its `count` param says so."""
+    if step.count is None:
+        return step.max_items
+    wanted = state.scope.get(step.count)
+    if isinstance(wanted, bool) or not isinstance(wanted, int):
+        raise StepFailure("missing_param", f"param {step.count!r} is not a whole number", acted=False)
+    return max(1, min(wanted, step.max_items))
 
 
 def _address(url: str) -> str:

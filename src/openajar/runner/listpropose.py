@@ -114,8 +114,20 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
         first = {k: _clip(_field_value(page, holder, spec)) for k, spec in fields.items()}
         return {"name": field_name(name, cand["name"]) if name else cand["name"], "kind": "list",
                 "items": cand["items"], "pick": cand.get("pick"), "fields": fields, "count": len(hits),
-                "present": present, "first": first, "kinds": kinds}
+                "present": present, "first": first, "kinds": kinds, "next": _next_link(outline, page, hits)}
     return _one_record(page, at, name=name)
+
+
+def _next_link(outline: str, page: Any, hits: list[int]) -> dict[str, Any] | None:
+    """The page's link to the next page of the list (outside its items), when it has one."""
+    from openajar.runner.rescue.lists import next_links
+
+    for loc in next_links(outline):
+        found = _matches(page, loc.model_copy(update={"nth": None}))
+        at = found[loc.nth or 0] if found else None
+        if at is not None and not any(at == h or page.inside(h, at) for h in hits):
+            return loc.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+    return None
 
 
 def _byline(page: Any, i: int) -> bool:

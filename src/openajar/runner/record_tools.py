@@ -75,6 +75,8 @@ def _reply(ev: dict[str, Any], first: dict[str, Any] | None) -> dict[str, Any]:
                "Otherwise flow_record_stop.")
     out: dict[str, Any] = {"list": ev["name"], "items": ev.get("count"), "found_by": items, "fields": fields,
                            "next": nxt}
+    if ev.get("next"):
+        out["pages"] = f"it goes on: the flow follows {Locator.model_validate(ev['next']).describe()} for more"
     if first:
         out["first"] = first
         out["untrusted"] = UNTRUSTED
@@ -135,7 +137,7 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
     got = propose(outline, url, ref, name=name or (_single(events) if each else None), single=bool(each))
     ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": got.get("pick"),
           "fields": got["fields"], "count": got["count"], "present": got["present"], "each": bool(each),
-          "kind": got["kind"], "kinds": got.get("kinds") or {}}
+          "kind": got["kind"], "kinds": got.get("kinds") or {}, "next": got.get("next")}
     if fields:
         ev = _renamed(ev, fields)
     recorder.observe(on, ev)
