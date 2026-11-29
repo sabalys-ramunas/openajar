@@ -937,6 +937,13 @@ use; the owner resumes a save held by no chat.
   resume`, the owner in person only (a panel session, or the node's CLI with its one-time code in panel.db; the
   bare node token is 403 `presence_required`). A title shared by saves of several
   agents is 400 `invalid` naming their save ids.
+- `POST /api/environments/{id}/close` `{ "discard": false }` -> `{ "id", "title", "state", "keep", "vm_id",
+  "machine": "deleted" | "deleting" | "unknown" | "none" | "paused", "saved", "already", "next", "background"? }`,
+  for `openajar environments close`: the node closes it now (a keep "save" one saved first unless `discard`; one
+  marked closing before is saved first as the reaper would), waiting 90 s at most (`background: true` past it).
+  409 `unsaved_work` without `discard` when work is not pushed, 502 `machine_left` when its machine could not be
+  deleted (the message names it and `openajar vm destroy`). The owner in person only. Traced as
+  `environment.close`.
 - The live view of a saved environment: `GET /view/env/<id>-browser?t=...` after its machine closed answers
   a small page, not 404: for the owner (an owner link, or the panel session in that browser) the title, when
   it was saved, the agent's note and a Resume form, `POST /view/env/<id>-browser/resume?t=...`, which needs

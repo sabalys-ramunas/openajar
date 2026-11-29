@@ -1358,13 +1358,37 @@ message a rescue's step made the page send left with nothing noted, which is rev
 - the record window notes nothing from a socket, so a heartbeat never becomes the commit's recorded shape;
 - the fake driver models such a browser (`FakeDriver.holds_sockets`, `FakeSite.open_sockets`), and Quay's chat
   composer says its socket is open: the quick reply posts nothing there, names on or off.
+- a socket the rescue's own click opens and sends on at once sends nothing (the send gate). Measured on the node's
+  Camoufox (a page on 127.0.0.1 whose button opens a socket and sends as it opens, its handshake held 0, 20 and
+  80 ms): neither the context's request route nor the socket route sees the socket's upgrade, and the page's
+  `websocket` event comes only once the handshake is done, a fraction of a millisecond before `framesent`. So
+  nothing the guard does once it hears of the socket (closing it with `window.stop()`, going offline, leaving the
+  page) comes before the message, and round 7 saw that message once it had left. Now, while a rescue's own step
+  acts, the guard stands in for the page's `WebSocket.prototype.send` in every frame of the context
+  (`guard_window.SOCKET_GATE_JS`, run in Camoufox's isolated world, which reaches the page's own world through the
+  Xray waiver as the captcha solver does): a Proxy of the native send whose apply is the page's own
+  `Function.prototype`, a native no-op. What the page sends then goes nowhere; a socket to the flow's site that
+  opens fails the step with `rescue_would_write` before it acted, naming the socket's host (`write_window.opened`);
+  one to another site is held and fails nothing. The gate is lifted when the window closes, and `send` is the
+  native one again. On the node's Camoufox with main-world evaluation off, through the real `LaneGuard`: the
+  rescue's added click opened its socket, the server got the handshake and no message, and the step failed as not
+  acted; the flow's own step after it acted and sent as before. A look, a read, the record window and the flow's
+  own steps get no gate, nor does a browser whose scripts run in the page's own world or a page whose WebSocket
+  class is the route's own (it holds sockets itself). The fake driver models the gate (`FakeDriver.gates_sockets`).
+  Its cost: while it is on, a page that reads the send function's source sees `function () { [native code] }`
+  where it would see `function send() { [native code] }` (its name, its length and the page's globals read as
+  they were). openajar still evaluates nothing in the page's world and adds no init script or binding
+  (stealth.md), but for the length of a rescue's act it changes one function there.
 
-What remains: a socket the rescue's own click opens and sends on at once is seen only once its message left (the
-step fails as acted and nothing tries again: one message at most); a message on a socket to another site is not
-refused before the step acts (it leaves, and fails the step). A message that leaves between two steps of a run a
-rescue touched (the run's own window, R7.3) fails the next step as acted, or, after the last one, makes a run that
-ended done partial, saying what left (`window._left_between`, `_left_outcome`). Holding a socket's messages on
-Camoufox needs the browser itself (Juggler) to route them.
+What remains: the gate closes the window only where it reaches. A frame or popup the click itself creates, a
+worker's socket, a page script that kept the native send from before the act, and a handshake that ends after the
+step's window closed (the window settles about half a second after the step returns: a socket through a slow
+proxy, or one the page opens after a fetch) still send on Camoufox, and are judged after they left as before (the
+step fails as acted and nothing tries again: one message at most). A message that leaves between two steps of a
+run a rescue touched (the run's own window, R7.3) fails the next step as acted, or, after the last one, makes a run
+that ended done partial, saying what left (`window._left_between`, `_left_outcome`). Holding every socket message
+on Camoufox (between steps, in workers, and with the window's verdict instead of the gate's blanket hold) still
+needs the browser itself (Juggler) to route them.
 
 **The form snapshot (R7.2) on real pages** (the node's `PlaywrightFlowDriver.form_state`, Camoufox, read only):
 on the-internet's login, quotes.toscrape's login (its hidden `csrf_token` read and stable), demoqa's text box and

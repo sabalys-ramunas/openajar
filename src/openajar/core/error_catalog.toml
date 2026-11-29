@@ -579,6 +579,11 @@ meaning = "The environment's machine stopped for good (its provider says its con
 agent = "Do not retry here or open another title: environment_open with the same title starts a new machine (from its newest save, if any). Redo what was lost; tell the user it stopped."
 fix = "Nothing to do for a one-off stop. If machines stop often, check the provider (`docker ps -a` for the docker provider, the Hetzner console) and `openajar logs --level warn --since 30m`."
 
+[machine_left]
+meaning = "A close could not delete the environment's machine (the cloud did not answer, or refused), so it still runs and may bill. The environment stays closing, and the node tries the delete again on its next pass."
+agent = "Do not open another machine for this. Tell the user the close could not delete the machine and give them the command the message names."
+fix = "Delete it now with `openajar vm destroy <vm id>` (the message names it), then `openajar environments close ID --discard` closes the record; check the provider's console if that fails too."
+
 [memory_refused]
 meaning = "Workspace memory refused the write. Nothing was written."
 agent = "Read the message, change the entry, and write again only if it now fits the rules."

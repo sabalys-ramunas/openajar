@@ -12,6 +12,17 @@ held only when the route saw it open: Camoufox (Juggler) takes the route without
 routed on any browser. So the guard watches every page's sockets: a message sent on one the route did not see is
 judged after it left (write_window.leaked), one the window would have held fails the step and counts as acted, and
 a rescue's own step does not act at all while such a socket to the flow's site is open (write_window.unheld_socket).
+
+A socket the rescue's own click opens is heard of only once its handshake is done, about when its first message
+goes (measured on Camoufox: the page's "websocket" event, then framesent a fraction of a millisecond later), and
+neither the context's route nor the socket route sees its upgrade. So while a rescue's own step acts (RESCUE_ACTS)
+the send gate (SOCKET_GATE_JS) stands in for the page's `WebSocket.prototype.send` in every frame of the context,
+from Camoufox's isolated world: a message the page sends then goes nowhere, and a socket to the flow's site that
+opened fails the step before it acted (write_window.opened). The gate is lifted when the window closes. It closes
+the window only where it reached: a frame or popup the click created, a worker's socket, a page script that kept
+the native send from before, and a handshake that ends after the window closed send as before, and are judged
+after they left. While it is on, a page that reads the send function's source sees `function () { [native code] }`
+where it would see `function send() { [native code] }` (its name and length read as they were).
 """
 
 from __future__ import annotations
@@ -37,7 +48,39 @@ log = logging.getLogger("openajar.node.egress")
 WINDOW_GRACE_S = 0.3  # a press's own request starts within this after the press returns
 WINDOW_QUIET_S = 0.5  # and the window closes once nothing new came for this long, counted from the step's return
 WINDOW_MAX_S = 3.0  # at most this long after the step
+SOCKET_GATE_S = 1.0  # a frame that has not answered the send gate by then acts as it is (module docstring)
 _EVERY_SOCKET = re.compile(r".*")
+
+# The send gate, run in each frame's isolated world (Camoufox), on (true) or off (false). It reaches the page's own
+# world through the Xray waiver (wrappedJSObject, as solver.widgets does) and swaps WebSocket.prototype.send for a
+# Proxy of it whose apply is the page's own Function.prototype: a native no-op, so a send returns undefined as it
+# does and nothing is sent, the function's name and length read as before, and nothing the page can see is added
+# (the original is kept in this isolated world). "main": the script runs in the page's own world (a browser whose
+# route holds sockets itself, or none to stand in from); "routed": the page's WebSocket class is the route's own.
+SOCKET_GATE_JS = r"""(on) => {
+  const page = window.wrappedJSObject;
+  if (!page) return 'main';
+  const WS = page.WebSocket;
+  if (typeof WS !== 'function') return 'none';
+  const proto = WS.prototype;
+  const kept = window.__openajarSocketGate;
+  if (!on) {
+    if (!kept) return 'none';
+    delete window.__openajarSocketGate;
+    if (proto.send !== kept.gate) return 'none';
+    proto.send = kept.send;
+    return 'lifted';
+  }
+  if (kept) return 'gated';
+  if (!/\[native code\]/.test(page.Function.prototype.toString.call(WS))) return 'routed';
+  const send = proto.send;
+  const trap = new page.Object();
+  trap.apply = page.Function.prototype;
+  const gate = new page.Proxy(send, trap);
+  proto.send = gate;
+  window.__openajarSocketGate = {send, gate};
+  return 'gated';
+}"""
 
 
 class GuardWindow:
@@ -52,7 +95,8 @@ class GuardWindow:
         """Open the window for one step: the guard's route on every URL (bound here; when it cannot be, this
         raises EngineError and the step does not act), the context's requests judged by write_window.window_verdict,
         and on the way out a settle that waits for quiet counted from when the step returned (W12), so a request
-        the step set off a moment after it returned is judged too."""
+        the step set off a moment after it returned is judged too. A rescue's own step acts with the send gate on
+        (module docstring), lifted on the way out."""
         self_: Any = self
         wlog = ww.WindowLog(scope)
         await self.route_sockets()
@@ -63,13 +107,19 @@ class GuardWindow:
         wlog.sockets = not self.unheld_sockets()
         previous, self_._write_log = getattr(self_, "_write_log", None), wlog
         self_._window_last = time.monotonic()
+        lift: list[Any] = []
         try:
+            if scope.why in ww.RESCUE_ACTS and not self_._human():
+                lift, wlog.gated = await self._gate_on()
             yield wlog
             # every window settles, a record window too: on a real browser a form's submission leaves after the click
             # returned, so a window closed at once never sees it (no shape is kept), and a readback that loads
             # another page next cancels it (the commit posts nothing)
             await self._window_settle()
         finally:
+            if lift:
+                with contextlib.suppress(Exception):
+                    await self._gate_off(lift)
             self_._write_log = previous
             with contextlib.suppress(Exception):
                 await self_.dispatcher.remove_guard(self_._route_handler, GUARD_PATTERN)
@@ -204,6 +254,46 @@ class GuardWindow:
         self_._window_last = time.monotonic()
         ww.leaked(wlog, "WS", url, lambda: raw)
 
+    def _socket_opened(self, url: str) -> None:
+        """A socket the route does not hold opened: while a rescue's own step acts, one to the flow's site fails the
+        step before it acted (write_window.opened), the send gate having held what the page sent on it."""
+        self_: Any = self
+        wlog = getattr(self_, "_write_log", None)
+        if wlog is None or self_._human():
+            return
+        self_._window_last = time.monotonic()
+        ww.opened(wlog, url)
+
+    def _gate_frames(self) -> list[Any]:
+        """Every frame of the context's pages, the main frame alone for a page that cannot list them."""
+        self_: Any = self
+        out: list[Any] = []
+        for page in list(getattr(getattr(self_, "_context", None), "pages", None) or ()):
+            try:
+                out.extend(page.frames)
+            except Exception:  # noqa: BLE001 - a page that is gone, or one that names only its main frame
+                main = getattr(page, "main_frame", None)
+                out.extend([main] if main is not None else [])
+        return out
+
+    async def _gate_eval(self, frame: Any, on: bool) -> str | None:
+        """SOCKET_GATE_JS in one frame: its answer, or None when the frame is gone or did not answer in time."""
+        try:
+            return str(await asyncio.wait_for(frame.evaluate(SOCKET_GATE_JS, on), SOCKET_GATE_S))
+        except Exception:  # noqa: BLE001 - such a frame acts as it is: its messages are judged after they left
+            return None
+
+    async def _gate_on(self) -> tuple[list[Any], bool]:
+        """Put the send gate on in every frame of the context (module docstring): (the frames to lift it from, did any
+        frame take it). A frame that did not answer is lifted too, since its gate may still come: the browser runs a
+        frame's scripts in order, so the lift comes after it."""
+        frames = self._gate_frames()
+        said = await asyncio.gather(*(self._gate_eval(f, True) for f in frames))
+        return [f for f, s in zip(frames, said, strict=True) if s in ("gated", None)], "gated" in said
+
+    async def _gate_off(self, frames: list[Any]) -> None:
+        await asyncio.gather(*(self._gate_eval(f, False) for f in frames))
+
     def unheld_sockets(self) -> list[str]:
         """The URLs of the context's open WebSockets that the route does not hold (_watch_sockets)."""
         self_: Any = self
@@ -214,7 +304,8 @@ class GuardWindow:
     def _watch_sockets(self, page: Any) -> None:
         """Every page's sockets: one the route saw open (_socket_route) is held; any other (a browser that takes the
         route and routes nothing, as Camoufox does, or a socket opened before the route) is unheld: its messages are
-        judged after they left (_socket_sent) and it keeps a rescue's step from acting while it is open."""
+        judged after they left (_socket_sent), it keeps a rescue's step from acting while it is open, and one that
+        opens while a rescue's step acts fails that step (_socket_opened)."""
         self_: Any = self
 
         def opened(ws: Any) -> None:
@@ -227,6 +318,7 @@ class GuardWindow:
             log.info("%s: a WebSocket the browser does not hold opened (%s)", self_.lane_id, host_of(url) or "?")
             with contextlib.suppress(Exception):
                 ws.on("framesent", lambda payload: self._socket_sent(url, payload))
+            self._socket_opened(url)
 
         with contextlib.suppress(Exception):
             page.on("websocket", opened)

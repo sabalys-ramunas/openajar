@@ -16,6 +16,7 @@ from typing import Annotated, Any
 import typer
 
 from openajar.core.errors import InvalidRequest
+from openajar.environments import close_cli as _close  # noqa: F401  (its command joins the same app)
 from openajar.environments import prepared_cli as _prepared  # noqa: F401  (its commands join the same app)
 from openajar.environments.cli import _daemon_base, _daemon_error, _fail, _home, _http_client, app
 

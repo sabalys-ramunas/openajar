@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<!--
+  Trimmed from https://practicetestautomation.com/practice-test-login/ as fetched on 2026-11-29: the header's two
+  menu buttons (their icons left out), the login section and its script, as the site serves them. Styles, images,
+  the menu links, the test case lists and the footer are left out. The login fields have no <form>: a click on
+  #submit checks them and sets location.href, and Enter in either field does nothing.
+-->
+<html lang="en-US">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Test Login | Practice Test Automation</title>
+</head>
+<body id="modern-store-modified">
+<header class="site-header" id="site-header" role="banner">
+	<div id="close-mobile-menu" class="close-mobile-menu">
+		<button>x</button>
+	</div>
+	<div id="toggle-container" class="toggle-container">
+		<button id="toggle-navigation" class="toggle-navigation" name="toggle-navigation" aria-expanded="false">
+			<span class="screen-reader-text">open menu</span>
+		</button>
+	</div>
+</header>
+<section id="main-container" class="main-container" role="main">
+
+<section id="login">
+	<h2>Test login</h2>
+	<ul>
+		<li>This is a simple Login page. Students can use this page to practice writing simple positive and negative LogIn tests. Login functionality is something that most of the test automation engineers need to automate.</li>
+		<li>Use next credentials to execute Login:
+		<br>Username: <b>student</b>
+		<br>Password: <b>Password123</b>
+		</li>
+	</ul>
+	<div id="form">
+		<div>
+			<label for="username">Username</label>
+			<input type="text" name="username" id="username">
+		</div>
+		<div>
+			<label for="password">Password</label>
+			<input type="password" name="password" id="password">
+		</div>
+		<button id="submit" class="btn">Submit</button>
+	</div>
+	<div id="error">Your username is invalid!</div>
+	</section>
+	<script>
+		document.addEventListener("DOMContentLoaded", function () {
+			const username = document.querySelector("#username"),
+				password = document.querySelector("#password"),
+				submit = document.querySelector("#submit"),
+				error = document.querySelector("#error");
+
+			submit.addEventListener("click", function () {
+				let us_name = username.value,
+					us_pass = password.value;
+
+				if(us_name == "student" && us_pass == "Password123"){
+					window.location.href = "https://practicetestautomation.com/logged-in-successfully";
+				}else if(us_name == "student" && us_pass != "Password123"){
+					error.innerHTML = "Your password is invalid!";
+					error.classList.add("show");
+					username.value = "";
+					password.value = "";
+				}else{
+					error.innerHTML = "Your username is invalid!";
+					error.classList.add("show");
+					username.value = "";
+					password.value = "";
+				}
+			})
+		})
+	</script>
+
+</section> <!-- .main-container -->
+</body>
+</html>
