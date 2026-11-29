@@ -253,6 +253,9 @@ def fake_site(quay: Quay, base: str = f"http://{HOST}") -> FakeSite:
 
     for path in ("/compose", "/feed", "/cart", "/posts"):
         site.route(f"{base}{path}", builder(path))
+    # `chat`'s composer opens its socket as it loads (render): what a browser that cannot hold sockets reads
+    site.open_sockets = lambda s, d: [f"ws://{HOST}/ws"] if quay.variant == "chat" and d.url.startswith(
+        f"{base}/compose") else []
     return site
 
 

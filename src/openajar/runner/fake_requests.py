@@ -14,7 +14,10 @@ screen shown, a list loaded with a GET). A page can also send a request itself (
 or to another one (a consent vendor), with any method (a GET that logs out) and any body (one that is not text).
 
 The keys in `FakeSite.sockets` (SOCKET_KEYS unless a test names others) that are not the server's travel on the
-page's open WebSocket: a change of one is a message (method "WS") the window judges like any write (R7.3). A click
+page's open WebSocket: a change of one is a message (method "WS") the window judges like any write (R7.3). With
+`FakeDriver.holds_sockets` False the driver is a browser that cannot hold them (Camoufox takes route_web_socket and
+routes nothing): a message leaves and the window judges it after the fact (write_window.leaked), and a rescue's step
+does not act while the page holds one open to the site (`FakeSite.open_sockets`, write_window.unheld_socket). A click
 that sends the page to another URL is a navigation (a GET the window reads: one a rescue's added step sets off is
 aborted, and the page stays). A write a hook makes later, when the driver next acts, is a delayed write.
 
@@ -70,6 +73,7 @@ class FakeRequestsMixin:
         self.requests: list[FakeRequest] = []  # every write that left
         self.held: list[FakeRequest] = []  # every write a window held back
         self.window: Any = None  # the open write_window.WindowLog, or None
+        self.holds_sockets = True  # False: a browser that cannot hold what the page sends on a socket (the docstring)
 
     def _server_keys(self) -> frozenset[str]:
         keys = getattr(self.site, "server", None)
@@ -104,7 +108,9 @@ class FakeRequestsMixin:
     def _leave(self, req: FakeRequest) -> bool:
         from openajar.node.egress import write_window as ww
 
-        if self.window is not None:
+        if self.window is not None and req.method == "WS" and not self.holds_sockets:
+            ww.leaked(self.window, req.method, req.url, lambda: req.body)  # it left: judged after the fact
+        elif self.window is not None:
             headers = {"content-type": "application/json"} if (req.body or b"")[:1] == b"{" else {}
             verdict = ww.decide(self.window, req.method, req.url, lambda: req.body, nav=req.nav, headers=headers)
             if verdict in (ww.ABORT, ww.DROP):
@@ -198,9 +204,15 @@ class FakeRequestsMixin:
 
     @contextlib.asynccontextmanager
     async def write_window(self, scope: Any) -> AsyncIterator[Any]:
-        """FlowDriver.write_window: the window for one step, judged as the lane's guard judges it."""
+        """FlowDriver.write_window: the window for one step, judged as the lane's guard judges it. A browser that cannot
+        hold sockets opens none for a rescue's step while the page holds one open to the site (EngineError)."""
+        from openajar.core.errors import EngineError
         from openajar.node.egress import write_window as ww
 
+        if not self.holds_sockets:
+            refused = ww.unheld_socket(scope, self._open_sockets())
+            if refused is not None:
+                raise EngineError(refused)
         log, previous = ww.WindowLog(scope), self.window
         self.window = log
         try:
@@ -208,13 +220,18 @@ class FakeRequestsMixin:
         finally:
             self.window = previous
 
+    def _open_sockets(self) -> list[str]:
+        """The sockets the page holds open now (FakeSite.open_sockets: a list, or (site, driver) -> a list)."""
+        found = getattr(self.site, "open_sockets", None) or ()
+        return list(found(self.site, self) if callable(found) else found)
+
     @contextlib.asynccontextmanager
     async def elsewhere(self) -> AsyncIterator[Any]:
         """FlowDriver.elsewhere: a page of its own on the same site (a side tab), for a readback on another page read
         before a rescue's step acts (rescue.own_proof). It shares the site and the window, never this page's
         fields, hooks or log."""
         other = type(self)(self.site)
-        other.window = self.window
+        other.window, other.holds_sockets = self.window, self.holds_sockets
         try:
             yield other
         finally:

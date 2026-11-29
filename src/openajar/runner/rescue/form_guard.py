@@ -77,23 +77,27 @@ class FormGuardMixin:
         """R7.2: the commit's form, read right before the first rescue step that finds it on the page acts."""
         from openajar.runner.rescue.window import commit_path
 
-        if why not in ("added", "reused", "relocated", "commit") or state.form_snap is not None or state.committed:
+        if why not in ("added", "reused", "relocated", "commit") or state.committed:
             return
         found = commit_path(state)
         if found is None:
             return
-        _, step = found
+        path, step = found
+        if state.form_snap is not None and state.form_path == path:
+            return  # read already for this commit; one read for a commit that acted since gives way to the next's
         try:
             locs = self._locs(step, state)  # type: ignore[attr-defined]
         except StepFailure:
             return
         got = await self._read_form(state, _anchors(locs))
         if got is not None:
-            state.form_anchor, state.form_snap = got[0], got[1]
+            state.form_anchor, state.form_snap, state.form_path = got[0], got[1], path
 
     async def _form_holds(self, state: ExecState, path: str) -> None:
-        """R7.2: right before the commit acts, its form holds what it held before the first rescue step acted."""
-        if state.form_snap is None:
+        """R7.2: right before the commit acts, its form holds what it held before the first rescue step acted. Only
+        the commit it was read for is held to it: on a flow that declares no commit every click that may publish is
+        one, and the form of a commit that acted (the login button a rescue moved) is not on the next one's page."""
+        if state.form_snap is None or state.form_path != static_path(path):
             return
         before = state.form_snap["controls"]
         got = await self._read_form(state, [state.form_anchor])

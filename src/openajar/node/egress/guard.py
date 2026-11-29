@@ -128,6 +128,8 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         self._flow_commit_route: re.Pattern[str] | None = None
         self._write_log: Any = None  # the write-proof window open now (guard_window.GuardWindow), its log
         self._ws_routed: bool | None = None  # the context's WebSockets routed through the guard (None: not tried)
+        self._ws_seen: dict[str, int] = {}  # sockets the route saw open that no page socket claimed yet, by URL
+        self._ws_unheld: list[Any] = []  # the pages' sockets the route does not hold (guard_window._watch_sockets)
         self._approved_until: float | None = None  # person_approved()
         self._told_at: float | None = None
         self._notice_keys: dict[tuple[str, str, str], list[float]] = {}  # key -> [last notice, folded]

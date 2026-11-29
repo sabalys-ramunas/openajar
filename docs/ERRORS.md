@@ -1678,7 +1678,7 @@ A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, s
 
 A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated.
 
-- **Agent:** Do not post it again from another account or another way. Give each account its own words and its own pictures (per_account), or post from one account only.
+- **Agent:** Do not post it again, under any account or in any other way. Give each account its own words and its own pictures (per_account), or post from one account only.
 - **You:** Write each account's post in its own words, with its own pictures, then run it again.
 - **Retry:** no
 - **Raised by:** `openajar.runner.same_content.SameContent`

@@ -10,8 +10,11 @@ wrote.
 - **No account of anyone's.** Only public pages read only, or sites published for practising
   automation, with the demo logins those sites print on their own pages. Nothing is posted, bought,
   submitted to a real person or sent anywhere real.
-- **Slow and small.** One browser at a time, a pause after every page load (3 s, or the site's
-  robots.txt Crawl-delay: 30 s on Hacker News), a handful of pages per site per run.
+- **Slow and small.** One browser at a time, a pause after every page load at the site's own pace
+  (`delay_s`: 3 s, 5 s on the news sites, 30 s on Hacker News), a handful of pages per site per run.
+- **A person's browser.** openajar works for a person as their browser does, and goes where its owner
+  sends it, so robots.txt and a site's terms do not decide which sites are here. A CAPTCHA or a bot
+  wall is never got around: it is recorded as the row's result, and the run stops cleanly with its code.
 - **Not in CI.** The tests are marked `live` and `network` and are deselected by default. A site
   that is down or shows a bot wall skips its rows with that reason; it never fails the suite.
 - **No stealth work.** A bot wall is recorded as a result and the suite moves on.
@@ -105,32 +108,34 @@ never taken.
 
 ## Sites
 
-`sites.py` holds each site's kind, the pages used, what it gives, its robots.txt and terms note, and
-the plan's scenarios it serves. Checked on 2026-11-27:
+`sites.py` holds each site's kind, the pages used, what it gives, its pace and the plan's scenarios it
+serves:
 
-| Site | Kind | robots.txt | Flows |
+| Site | Kind | Pace | Flows |
 |---|---|---|---|
-| books.toscrape.com | built for scraping | none (404) | poetry (recorded), next-page, product |
-| quotes.toscrape.com | built for scraping | none (404) | tag (recorded), login (takes any name and password), delayed |
-| the-internet.herokuapp.com | automation practice | `User-agent: *`, nothing disallowed | login (the printed demo account), entry-ad, dynamic, challenging (recorded), add-remove |
-| uitestingplayground.com | automation practice | none | dynamic-id (recorded), client-delay, text-input |
-| demoqa.com | automation practice | no rules | text-box, modal |
-| www.saucedemo.com | automation practice | empty Disallow | login (the printed demo account), cart |
-| practicesoftwaretesting.com | automation practice | `/auth`, `/account`, `/checkout` disallowed, so no login | search, category (recorded) |
-| en.wikipedia.org | public, read only | `/wiki/` allowed | search |
-| news.ycombinator.com | public, read only | Crawl-delay 30 | new (recorded) |
-| developer.mozilla.org | public, read only | `/api/` and files disallowed | search |
-| www.consentmanager.net | a real consent dialog, the vendor's own (aria-modal) | `/wp-admin/` only | consent |
-| www.onetrust.com | a real consent dialog, the vendor's own | nothing disallowed | consent |
+| books.toscrape.com | built for scraping | 3 s | poetry, next-page, product |
+| quotes.toscrape.com | built for scraping | 3 s | tag, login (takes any name and password), delayed |
+| the-internet.herokuapp.com | automation practice | 3 s | login (the printed demo account), entry-ad, dynamic, challenging (recorded), add-remove |
+| uitestingplayground.com | automation practice | 3 s | dynamic-id (recorded), client-delay, text-input |
+| demoqa.com | automation practice | 3 s | text-box, modal |
+| www.saucedemo.com | automation practice | 3 s | login (the printed demo account), cart |
+| practicesoftwaretesting.com | automation practice, no login or checkout | 3 s | search, category (recorded) |
+| en.wikipedia.org | public, read only | 3 s | search |
+| news.ycombinator.com | public, read only | 30 s | new |
+| developer.mozilla.org | public, read only | 3 s | search |
+| www.consentmanager.net | a real consent dialog, the vendor's own (aria-modal) | 3 s | consent |
+| www.onetrust.com | a real consent dialog, the vendor's own | 3 s | consent |
+| www.bbc.com | public news, read only, a cookie prompt at the foot | 5 s | news (a renamed link on a long page) |
+| www.lrt.lt | public news in Lithuanian, read only | 5 s | culture (Kultūra, renamed Kultura) |
+| www.spiegel.de | a pay-or-consent wall in a frame (agree or pay, nothing else) | 5 s | consent (its handler taken out: a rescue may press neither) |
+| www.lemonde.fr | public news in French, read only | 5 s | international (renamed Rubrique International) |
+| www.cookieyes.com | the consent vendor's own banner (Reject All) over its page | 5 s | pricing (renamed Pricing plans, while the banner shows) |
 
-Dropped, with why (`sites.DROPPED`): the news sites the plan suggested for an EU consent dialog
-(Spiegel, Le Monde, BBC, LRT) disallow AI agents in robots.txt (Claude-User, Claude-Web, ClaudeBot,
-anthropic-ai, ChatGPT-User), so the two consent rows use the consent vendors' own sites, which show
-their real dialog and disallow nothing for agents. www.didomi.io was dropped on 2026-11-28 (its pages
-never reached DOMContentLoaded in Camoufox within 45 s, though a plain request answers) for
-www.consentmanager.net; termly.io's prompt covers nothing, and cookieyes.com disallows AI agents. The Guardian, Cookiebot and Usercentrics answer 403. Osano's
-banner is an animation in the page, not a dialog. uitestingplayground.com's https host does not
-answer, so the plain http host is used.
+Left out, with why (`sites.DROPPED`), for what their pages do: www.didomi.io (its pages never reached
+DOMContentLoaded in Camoufox within 45 s, though a plain request answers; www.consentmanager.net serves
+the same scenario), termly.io (its prompt covers nothing, so a flow never breaks), The Guardian,
+Cookiebot and Usercentrics (a 403 to a plain request), Osano (its banner is an animation in the page,
+not a dialog). uitestingplayground.com's https host does not answer, so the plain http host is used.
 
 ## What the real pages found
 

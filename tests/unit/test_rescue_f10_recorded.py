@@ -175,3 +175,26 @@ async def test_a_step_whose_own_readback_names_the_runs_text_proves_its_relocate
     done = h.runner.get(run.id)
     assert done.status == RunStatus.SUCCEEDED_VERIFIED and done.proof.get("own") and h.site.state["posts"] == [TEXT], (
         done.status, done.error, h.site.state["posts"])
+
+
+async def test_a_proven_repair_of_a_version_saved_before_the_rule_stays_open_and_the_head_is_unchanged(tmp_path):
+    """Merge review (integrate/0.9-all): flow_save now refuses a click's readback that looks for the typed text on the
+    button itself (flowdoc.check_own_target_readbacks), at save only, so an older version holding one still runs. Its
+    repair, proven by the run's own proof, would be a new version holding the same readback: the node's accept is
+    refused at save, and the repair stays open (proven, never accepted). Nothing else changes: the run that proved it
+    posted once and is verified, and no version with the refused readback is saved."""
+    h = node(tmp_path)
+    h.site.state["sent_label"] = True
+    draft = recorded(h, None)
+    param = next(iter(draft["params"]["properties"]))
+    draft["steps"][-1]["readback"] = {"condition": {"kind": "text", "contains": "${" + param + "}"}}
+    fv, _, run, brief, _ = await _renamed_and_stopped(h, draft, before_the_rule=True)
+    ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
+    await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
+    await h.runner.run_until_idle()
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.SUCCEEDED_VERIFIED and done.proof.get("own") and h.site.state["posts"] == [TEXT]
+    await settle()
+    (repair,) = h.runtime.require("repairs").list(flow=fv.id)
+    assert repair["state"] == "proven", repair["state"]  # open: the node's accept was refused at save
+    assert h.runtime.require("flows").get(fv.id).version == fv.version  # no new version holds the readback

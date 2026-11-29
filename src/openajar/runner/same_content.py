@@ -229,13 +229,20 @@ def recent_posts(runner: Any, site: str | None, now: datetime, *, skip: Iterable
             break
         if run.id in skipped or run.kind != "flow" or (run.status == RunStatus.CANCELLED and run.started_at is None):
             continue
-        if run.status == RunStatus.FAILED:  # failed is nothing acted or written (else partial): it posted nothing
+        if posted_nothing(run):
             continue
         run_site, fv = _site_of(runner.flows, run, cache)
         if run_site != site or fv is None:
             continue
         out.append(content_of(runner.runtime, fv, run.surface or run.lane or "", run.lane, run.params))
     return out
+
+
+def posted_nothing(run: Any) -> bool:
+    """A failed run posted nothing: failed is nothing acted or written (else partial). Except one the owner failed at a
+    step that was running when the node stopped (in_flight_unknown, its decision "fail"): that step may have happened,
+    and a post it made still counts."""
+    return run.status == RunStatus.FAILED and (getattr(run, "decision", None) or {}).get("choice") != "fail"
 
 
 def check_recent(runner: Any, posts: Iterable[Content], site: str | None, now: datetime) -> None:
