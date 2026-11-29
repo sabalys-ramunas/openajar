@@ -319,15 +319,20 @@ def check_added_click(page: Page, loc: Locator, *, attributes: dict[str, str] | 
 
 SUBMIT_KEYS = frozenset({"Enter"})
 TEXT_ROLES = frozenset({"textbox", "searchbox", "combobox"})  # an Enter in one submits the form it is in
-CONTROL_ROLES = frozenset({"button", "link"})  # what an added click or Enter may act on before a publishing step
+CONTROL_ROLES = frozenset({"button", "link"})  # what an added Enter may act on before a publishing step
+# what an added click never acts on before a publishing step: a control that changes what the step posts (its audience,
+# a choice, a number), or takes text. A paragraph that closes an overlay changes none of it (the live suite's
+# the-internet entry ad: its Close is a paragraph)
+FORM_ROLES = frozenset({"checkbox", "radio", "switch", "option", "combobox", "listbox", "spinbutton", "slider",
+                        "textbox", "searchbox", "menuitemcheckbox", "menuitemradio", "tab", "treeitem"})
 
 
 def _a_control(page: Page, i: int, key: str | None, close_ref: str | None) -> None:
     """`control` (D7.5): a click on the brief's own close only when its name closes without agreeing; and before
-    a step that may publish, an added click or press (an Enter included) only on a button or a link (never a
-    checkbox, a radio, a switch, an option, a select or a number field: each changes what the commit posts, and an
-    Enter in a field submits its form), and never on a button that submits a form unless its name only closes
-    something. With nothing that may publish ahead, an Enter in a search box still runs a search."""
+    a step that may publish, an added Enter only on a button or a link (an Enter in a field submits its form), an
+    added click never on a form control (a checkbox, a radio, a switch, an option, a select, a number field, a text
+    field: each changes what the commit posts), and never on a button that submits a form unless its name only
+    closes something. With nothing that may publish ahead, an Enter in a search box still runs a search."""
     node = page.outline.nodes[i]
     line = page.outline.line(i, ref=False)
     name = node.name or node.text
@@ -339,9 +344,9 @@ def _a_control(page: Page, i: int, key: str | None, close_ref: str | None) -> No
     if key in SUBMIT_KEYS and node.role not in CONTROL_ROLES:
         raise CheckFailed("control", f"an Enter on {line} may submit the form it is in, and a step that may publish "
                                      "comes later: a fix presses Enter only on a button or a link")
-    if node.role not in CONTROL_ROLES:
-        raise CheckFailed("control", f"{line} is a {node.role or 'piece of text'}: before a step that may publish, a "
-                                     "fix acts only on a button or a link, never on what changes what the step posts")
+    if node.role in FORM_ROLES:
+        raise CheckFailed("control", f"{line} is a {node.role}: before a step that may publish, a fix never acts on a "
+                                     "control that changes what the step posts (a box, a choice, a number, a field)")
     if node.ref in page.submit_refs and not closes_only(name):
         raise CheckFailed("control", f"{line} submits a form, and a step that may publish comes later: a fix never "
                                      "submits before it")

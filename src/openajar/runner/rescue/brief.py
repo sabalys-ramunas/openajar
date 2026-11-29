@@ -124,7 +124,7 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         # is: nothing in a frame, unseen, outside the step's anchor or of another role
         found_candidates = [c.as_dict() for c in candidates(target, page, action=step.type,
                                                             near=_last_acted(state, page), publishing=True)]
-    stood = blocking(page, skip=_own_dialogs(state)) if page else None
+    stood = _closing_only(page, blocking(page, skip=_own_dialogs(state))) if page else None
     if stood is None and cover:
         stood = cover_blocker(page, cover)
     template = getattr(step, "locator", None)
@@ -147,6 +147,31 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         "untrusted": list(UNTRUSTED),
     }
     return capped(state.scrub(out))
+
+
+def _closing_only(page: Any, stood: Any) -> Any:
+    """The blocker with, as its close, an element inside it whose name closes without agreeing (Reject all, Close,
+    Not now: words.closes_only) when there is one, before one the outline's close words name that agrees (Accept
+    all, OK, Continue). An added click on the brief's close is held to that rule (element_checks `control`, D7.5);
+    with no such element the outline's guess stays, and the check decides."""
+    from dataclasses import replace
+
+    from openajar.node.locate import Candidate, Outline
+    from openajar.runner.rescue.words import closes_only
+
+    page = Outline.parse(page) if isinstance(page, str) else page
+    if stood is None or stood.ref is None or (stood.close is not None and closes_only(
+            stood.close.text.split('"')[1] if '"' in stood.close.text else stood.close.text)):
+        return stood
+    top = next((n for n in page.nodes if n.ref == stood.ref), None)
+    if top is None:
+        return stood
+    for i in page.descendants(top.index):
+        n = page.nodes[i]
+        if n.ref is not None and n.role in ("button", "link") and closes_only(n.name or n.text):
+            return replace(stood, close=Candidate(ref=n.ref, text=page.line(n.index, ref=False),
+                                                  why="closes it without agreeing"))
+    return stood
 
 
 def _shown_blocker(stood: Any) -> dict[str, Any] | None:

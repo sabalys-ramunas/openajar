@@ -200,3 +200,31 @@ async def test_a_repairs_test_case_runs_on_its_version_with_the_marks_and_passes
     passed = await run_case(marked, Case.model_validate(case_for(row, "r.recording.yaml")),
                             Recording.model_validate(row["recording"]), tmp_path / "case")
     assert passed.passed, passed.problems
+
+
+def test_the_live_entry_ads_paragraph_close_is_pressed_and_a_box_never_is():
+    """The live suite (the-internet entry ad): an overlay's Close is a paragraph. Before a step that may publish, an
+    added click never acts on a form control (review 3's T4), and a paragraph is none."""
+    from openajar.core.locator import Locator
+    from openajar.runner.rescue.element_checks import CheckFailed, Page, check_added_click
+
+    outline = ('- dialog "This is a modal window" [ref=e1]:\n  - paragraph [ref=e2]: Close\n'
+               '  - checkbox "Share publicly" [ref=e3]\n- link "click here" [ref=e4]\n')
+    page = Page.of(outline, ahead_publishes=True)
+    when = Locator(role="dialog", name="This is a modal window")
+    assert check_added_click(page, Locator(role="paragraph"), when=when, dismiss=True) == 1
+    with pytest.raises(CheckFailed, match="control"):
+        check_added_click(page, Locator(role="checkbox", name="Share publicly"))
+
+
+def test_the_briefs_close_is_one_that_closes_without_agreeing_when_the_dialog_has_one():
+    """The live suite (consentmanager.net): the outline's close words named Accept all, which an added click may not
+    press; the dialog's Reject all is offered instead. With no such element the outline's guess stays (T2)."""
+    from openajar.node.locate import Outline, blocking
+    from openajar.runner.rescue.brief import _closing_only
+
+    page = Outline.parse('- dialog "Consent to Cookies" [ref=e1]:\n  - button "Accept all" [ref=e2]\n'
+                         '  - button "Reject all" [ref=e3]\n')
+    assert _closing_only(page, blocking(page)).close.ref == "e3"
+    alone = Outline.parse('- dialog "Create post" [ref=e1]:\n  - button "Continue" [ref=e2]\n')
+    assert _closing_only(alone, blocking(alone)).close.ref == "e2"
