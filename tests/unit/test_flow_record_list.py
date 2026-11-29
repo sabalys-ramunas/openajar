@@ -5,6 +5,7 @@ item and mark its page for each item, make literals params at the stop, and read
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -111,6 +112,9 @@ async def test_each_item_becomes_a_for_each_and_params_come_from_literals(node: 
     assert loop.type == "for_each" and loop.count == "count" and loop.steps[0].url == "${vars.item.url}"
     assert defn.outputs == {"articles": "article"} and defn.effective_effect(owner_saved=False)[0] == Effect.READ
     assert defn.steps[1].type == "extract" and defn.steps[1].checked
+    assert defn.steps[1].count == "count"  # the list reads as many as the loop takes, not all it could
+    required = sorted(n for n, f in defn.steps[1].fields.items() if f.required)
+    assert required == ["title", "url"]  # what the visits need: the other fields are not what the flow returns
 
 
 async def test_a_field_is_added_by_pointing_and_renamed_or_dropped(node: Any) -> None:
@@ -260,3 +264,110 @@ def test_clicks_that_downloaded_with_no_list_marked_say_what_they_cost_and_the_f
     marked = [*events, _invoices()]
     _draft, notes, _problem = rec.build_checked(marked, lane=LANE)
     assert not any("stay clicks" in n for n in notes)  # made a loop of visits: nothing to say
+
+
+SHOP = f"{NEWS}/shop"
+
+
+def _choose(name: str, option: str, value: str | None, **over: Any) -> dict[str, Any]:
+    """A choice in one of the shop's menus, as the real browser records it (node.flow_recorder.record_act)."""
+    return {"action": "select", "url": SHOP, "from": SHOP, "ok": True, "wrote": False, "sent": False,
+            "option": option, "choice": {"name": name, "value": value},
+            "locator": {"role": "combobox", "name": name.capitalize()},
+            "state_after": {"attributes": {"name": name}, "value": option}, **over}
+
+
+def _products(url: str = f"{SHOP}?cat=lamp&sort=price_asc") -> dict[str, Any]:
+    return {"action": "list", "name": "products", "url": url, "kind": "list",
+            "count": 8, "items": {"role": "listitem", "within": {"role": "list", "name": "Products"}},
+            "fields": {"name": {"locator": {"role": "heading"}, "read": "text"},
+                       "price": {"locator": {"role": "paragraph"}, "read": "text"}},
+            "present": {"name": 1.0, "price": 1.0}}
+
+
+@pytest.mark.parametrize("how", ["show", "navigate"])
+def test_menu_choices_the_next_address_carries_become_part_of_the_visit(tmp_path: Any, how: str) -> None:
+    """The real browser's u03: Haiku chose the category and the sort in the shop's menus, then went to the filtered
+    address (pressing Show, a GET form, or by browser_navigate). Both choices were kept as select steps, which
+    count as input, so every run asked the owner. The address carries them: the flow only visits it and reads."""
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    filtered = f"{SHOP}?cat=lamp&sort=price_asc"
+    go = ({"action": "click", "url": filtered, "from": SHOP, "ok": True, "wrote": False, "sent": True,
+           "locator": {"role": "button", "name": "Show"}} if how == "show" else
+          {"action": "navigate", "url": filtered, "ok": True})
+    events = [{"action": "navigate", "url": SHOP, "ok": True}, _choose("cat", "Lamps", "lamp"),
+              _choose("sort", "Price, low to high", "price_asc"), go, _products()]
+    draft, notes, problem = rec.build_checked(events, lane=LANE, params={"cat": "lamp"})
+    assert problem is None
+    assert [s["type"] for s in draft["steps"]] == ["navigate", "extract"]
+    assert draft["steps"][0]["url"] == f"{SHOP}?cat=${{cat}}&sort=price_asc"
+    assert draft["effect"] == "read" and any("became part of the address" in n for n in notes)
+    assert parse_definition(draft).effective_effect(owner_saved=False)[0] == Effect.READ
+
+
+@pytest.mark.parametrize("why,choice", [
+    ("the address has no such field", _choose("layout", "Grid", "grid")),
+    ("the address holds another value", _choose("sort", "Newest", "new")),
+    ("the menu has no name and its value is not in the address", _choose("", "Large", "xl", choice={})),
+])
+def test_a_menu_choice_the_address_does_not_carry_stays_a_step(tmp_path: Any, why: str, choice: dict[str, Any]) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    if why.startswith("the menu has no name"):
+        choice["state_after"] = {"attributes": {}, "value": "Large"}
+    events = [{"action": "navigate", "url": SHOP, "ok": True}, _choose("cat", "Lamps", "lamp"), choice,
+              {"action": "navigate", "url": f"{SHOP}?cat=lamp&sort=price_asc", "ok": True}, _products()]
+    draft, _notes, _problem = rec.build_checked(events, lane=LANE)
+    kinds = [s["type"] for s in draft["steps"]]
+    assert kinds.count("select") == 1, why  # the category went into the address; this one did not
+    assert next(s for s in draft["steps"] if s["type"] == "select")["option"] == choice["option"]
+    assert parse_definition(draft).effective_effect(owner_saved=False)[0] != Effect.READ
+
+
+def test_a_menu_that_opens_its_own_filtered_address_is_a_visit(tmp_path: Any) -> None:
+    """A menu whose choice loads the page at once (onchange): the address it opened carries the choice."""
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [{"action": "navigate", "url": SHOP, "ok": True},
+              _choose("cat", "Lamps", "lamp", url=f"{SHOP}?cat=lamp", sent=True), _products(f"{SHOP}?cat=lamp")]
+    draft, _notes, problem = rec.build_checked(events, lane=LANE)
+    assert problem is None and [s["type"] for s in draft["steps"]] == ["navigate", "extract"]
+    assert draft["steps"][0]["url"] == f"{SHOP}?cat=lamp" and draft["effect"] == "read"
+
+
+DELFI = Path(__file__).resolve().parents[1] / "fixtures" / "outlines" / "delfi_en_business.txt"
+DELFI_URL = "https://www.delfi.lt/en/business/"
+
+
+def test_a_section_split_into_unnamed_blocks_is_one_list():
+    """The real-site task w10: Delfi's English section lists its stories as articles in blocks of five that nothing
+    names (a saved copy of the page's outline, three of its ten blocks). Each block alone was refused, as `article
+    within main` reads more than the block, so no list was found and the agent was told the article "is not the only
+    one on the page". The blocks are siblings of one shape: one list of all of them."""
+    from openajar.runner.listpropose import propose
+    from openajar.runner.siteapis.discover import discover
+
+    outline = DELFI.read_text()
+    cands = discover(outline.replace("-> /", "-> https://www.delfi.lt/"), DELFI_URL)["candidates"]
+    assert [(c["items"], c["count"]) for c in cands] == [({"role": "article", "within": {"role": "main"}}, 15)]
+    got = propose(outline, DELFI_URL, "e215")  # the third story's headline link
+    assert got["kind"] == "list" and got["count"] == 15
+    assert got["fields"]["title"]["locator"] == {"role": "heading"}  # not the "Business" label every story shows
+    assert got["first"]["title"].startswith("Rising fuel prices expected")  # the story pointed at
+    assert got["fields"]["url"] == {"locator": {"role": "link", "nth": 0}, "attr": "href", "format": "uri"}
+    assert not any(f.get("read") and f["locator"] == {"role": "link", "nth": 0} for f in got["fields"].values())
+
+
+def test_a_record_that_repeats_but_forms_no_list_is_refused_plainly():
+    """When the blocks are not one list (one sits elsewhere), the refusal says that no list was found, what was looked
+    for, and what to try, instead of reading the page as one article that "is not the only one on the page"."""
+    from openajar.runner.listpropose import propose
+
+    lines = DELFI.read_text().splitlines()
+    third = [i for i, ln in enumerate(lines) if ln == "          - generic:"][2]
+    block_end = next(i for i in range(third + 1, len(lines)) if not lines[i].startswith("           "))
+    moved = lines[:third] + ["          - generic:"] + ["  " + ln for ln in lines[third:block_end]] + lines[block_end:]
+    with pytest.raises(InvalidRequest) as e:
+        propose("\n".join(moved), DELFI_URL, "e215")
+    msg = e.value.message
+    assert msg.startswith("no list was found around that element") and "15 article elements" in msg
+    assert "looked for a list, a table, or items of one shape" in msg and "article within main" in msg
+    assert "not the only one" not in msg and "—" not in msg

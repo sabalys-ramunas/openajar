@@ -89,7 +89,7 @@ MAKE = [
     UniversalTask("u04_invoices_month", "downloads-loop", "Every invoice of a month downloaded",
                   one(f"Download all the October 2026 invoices from Daybreak billing ({SITE}/billing). {ASK}"),
                   start="/billing", truth={"what": "invoices", "month": "2026-10"}, params={"month": "2026-10"},
-                  checks=({"kind": "downloads"},)),
+                  checks=({"kind": "downloads"},), next_day=True),
     UniversalTask("u05_report_pages", "table-pages", "A table read across all its pages",
                   one(f"Read every order in the Daybreak orders report ({SITE}/reports), all pages: order number, customer "
                    f"and total. {ASK}"),

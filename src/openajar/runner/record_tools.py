@@ -43,18 +43,35 @@ def _renamed(ev: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
     from openajar.runner.siteapis.discover import field_name
 
     out = dict(ev)
-    specs, present = dict(ev.get("fields") or {}), dict(ev.get("present") or {})
+    specs = {k: dict(v) for k, v in (ev.get("fields") or {}).items()}
+    present = dict(ev.get("present") or {})
+    renames: dict[str, str | None] = {}
     for old, new in fields.items():
         if old not in specs:
             raise InvalidRequest(f"list {ev.get('name')!r} has no field {old!r}: its fields are {', '.join(specs)}")
         spec, have = specs.pop(old), present.pop(old, 0.0)
+        renames[old] = None
         if new:
             name = field_name(str(new), old, specs)
             specs[name], present[name] = spec, have
+            renames[old] = name
     if not specs:
         raise InvalidRequest("a list keeps at least one field")
+    for spec in specs.values():  # what a field's place counts past names the others: by their names now
+        if spec.get("past"):
+            past = {renames.get(k, k): v for k, v in spec["past"].items() if renames.get(k, k)}
+            spec["past"] = {k: v for k, v in past.items() if k in specs}
+            if not spec["past"]:
+                del spec["past"]
     out["fields"], out["present"] = specs, present
     return out
+
+
+def _anchored(outline: str, items: dict[str, Any], fields: dict[str, Any], pick: str | None) -> dict[str, Any]:
+    """Every field's `past` for the list's fields as they now are (runner.listanchors)."""
+    from openajar.runner.listanchors import anchors_from
+
+    return anchors_from(outline, items, fields, pick=pick)
 
 
 def _reply(ev: dict[str, Any], first: dict[str, Any] | None) -> dict[str, Any]:
@@ -131,10 +148,11 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
 
         fname = field_name(field, "field", ())
         spec, value = field_at(outline, ref, target["items"], field=fname)
-        ev = {"action": "list_field", "list": target["name"], "field": fname, "spec": spec, "url": url}
+        all_fields = {**(target.get("fields") or {}), fname: spec}
+        ev = {"action": "list_field", "list": target["name"], "field": fname, "spec": spec, "url": url,
+              "anchors": _anchored(outline, target["items"], all_fields, target.get("pick"))}
         recorder.observe(on, ev)
-        updated = {**target, "fields": {**(target.get("fields") or {}), fname: spec},
-                   "present": {**(target.get("present") or {}), fname: 1.0}}
+        updated = {**target, "fields": all_fields, "present": {**(target.get("present") or {}), fname: 1.0}}
         return _reply(updated, {fname: value})
     got = propose(outline, url, ref, name=name)
     ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": got.get("pick"),
@@ -179,6 +197,9 @@ async def _each_page(ctx: ToolContext, on: str, recorder: Any, events: list[dict
         fname = field_name(field, "field", ())
         spec, value = field_at(outline, ref, ev["items"], field=fname)
         ev["fields"][fname], ev["present"][fname], first[fname] = spec, 1.0, value
+        found = _anchored(outline, ev["items"], ev["fields"], None)
+        ev["fields"] = {k: {**{a: b for a, b in v.items() if a != "past"}, **({"past": found[k]} if k in found else {})}
+                        for k, v in ev["fields"].items()}
     if fields:
         ev = _renamed(ev, fields)
     recorder.observe(on, ev)
@@ -192,9 +213,10 @@ async def _add_field(on: str, recorder: Any, target: dict[str, Any], outline: st
 
     fname = field_name(field, "field", ())
     spec, value = field_at(outline, ref, target["items"], field=fname)
-    recorder.observe(on, {"action": "list_field", "list": target["name"], "field": fname, "spec": spec, "url": url})
-    updated = {**target, "fields": {**(target.get("fields") or {}), fname: spec},
-               "present": {**(target.get("present") or {}), fname: 1.0}}
+    all_fields = {**(target.get("fields") or {}), fname: spec}
+    recorder.observe(on, {"action": "list_field", "list": target["name"], "field": fname, "spec": spec, "url": url,
+                          "anchors": _anchored(outline, target["items"], all_fields, target.get("pick"))})
+    updated = {**target, "fields": all_fields, "present": {**(target.get("present") or {}), fname: 1.0}}
     return _reply(updated, {fname: value})
 
 

@@ -14,6 +14,10 @@ fitting its field's `pattern` and `format`. So the node answers it itself, with 
    to MAX_TRIES shapes are read through the flow driver, as the step reads; the first whose records pass the
    checks is the lesson `add_list_alternate`. A single record (an article's page) is found again inside the
    element that holds it, field by field. A step that reads further pages also tries the page's own "next" link.
+3. **A list that loads as the reader scrolls.** Every record fits, there are only too few: a step that reads only
+   its first screen learns to scroll (`set_extract_scroll`), and a step whose next link is gone from its first
+   page (paging stopped) learns its own shape scrolling in place of the link (`add_list_alternate` with the
+   shape's `scroll`, at most as many loads as it read pages), so its `more` and its checks stay as they were.
 
 What holds it to the rules (docs/design/rescue.md 2), each with a test in tests/unit/test_flow_lists.py:
 
@@ -187,6 +191,9 @@ def describe(op: Any) -> str:
         return f"step {op.path} scrolls {op.scroll} times for more records"
     if getattr(op, "op", None) == "set_extract_wait":
         return f"step {op.path} waits up to {op.timeout_ms // 1000} s for its records"
+    if getattr(op.shape, "scroll", None):
+        return (f"step {op.path} also reads its list as {op.shape.items.describe()}, loading more as it scrolls "
+                f"(at most {op.shape.scroll} times)")
     return f"step {op.path} also reads its list as {op.shape.items.describe()}"
 
 
@@ -248,11 +255,33 @@ async def learn(ex: Any, step: ExtractStep, path: str, state: ExecState, failed:
         got = await _wait_longer(ex, step, path, state, shapes, start)
         if got is not None:
             return got
-    if failed.items and step.more is None and all(p.startswith("found ") for p in failed.problems):
+    too_few = bool(failed.items) and all(p.startswith("found ") for p in failed.problems)
+    if too_few and step.more is None:
         got = await _scroll_more(ex, step, path, state, start)  # every record fits, there are only too few
         if got is not None:
             return got
+    if too_few and step.more is not None and step.more.next is not None and failed.pages == 1:
+        got = await _scrolled_shape(ex, step, path, state, start)  # paging stopped on the first page
+        if got is not None:
+            return got
     return await _new_shape(ex, step, path, state, failed, start)
+
+
+async def _scrolled_shape(ex: Any, step: ExtractStep, path: str, state: ExecState, start: str) -> ListRead | None:
+    """Too few records on the first page and no next page to follow: the list may load more as the reader
+    scrolls now. The step's own shape that scrolls in place of its next link, up to as many loads as it read pages,
+    is an alternate, so the step's `more` and every check stay as they were."""
+    pages = step.more.max_pages if step.more is not None and step.more.max_pages else SCROLLS
+    shape = shape_of(step).model_copy(update={"next": None, "scroll": min(MAX_SCROLLS, pages)})
+    if shape in (step.alternates or []):
+        return None
+    got = await ex._read_list(step, shape, state, start)
+    if not got.ok:
+        return None
+    state.learned[static_path(path)] = shape
+    _keep(state, step, path, AddListAlternate(op="add_list_alternate", path=path, shape=shape),
+          f"{len(got.items)} records once the page was scrolled, with no next page to follow", got.url)
+    return got
 
 
 async def _scroll_more(ex: Any, step: ExtractStep, path: str, state: ExecState, start: str) -> ListRead | None:
@@ -393,7 +422,7 @@ def _mapped(step: ExtractStep, cand: dict[str, Any]) -> ListShape | None:
         if best is None:
             if f.required:
                 return None
-            fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read)  # kept where it was
+            fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read, past=f.past)  # kept where it was
             continue
         taken.add(best)
         spec = specs[best]
@@ -408,6 +437,8 @@ def _score(name: str, f: ExtractField, cname: str, spec: dict[str, Any], values:
     ckind = "link" if spec.get("attr") == "href" else ("attr" if spec.get("attr") else "text")
     if ckind != _kind(f):
         return 0.0
+    if spec.get("locator") is None and f.locator is not None and not f.capture:
+        return 0.0  # the item's whole text: only for a field that keeps its own part of it (a date by its capture)
     if not _fits(f, values):
         return 0.0
     s = 1.0
@@ -478,7 +509,12 @@ def _one_record(step: ExtractStep, outline: str, bad: set[str] | None = None) ->
                 taken.add(found[1])
                 fields[name] = found[0]
             else:
-                fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read)
+                fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read, past=f.past)
+        from openajar.runner.listanchors import anchors
+
+        fresh = anchors(page, [idx], {n: fields[n] for n in fields})  # a field found again by its place keeps its
+        for name in redo & set(fresh):                                   # own anchors from the page as it is now
+            fields[name] = fields[name].model_copy(update={"past": fresh[name]})
         out.append(ListShape(items=holder, fields=fields))
     return out
 

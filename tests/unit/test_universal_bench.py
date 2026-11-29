@@ -71,6 +71,19 @@ def test_a_download_is_in_the_sites_own_log(daybreak):
     assert [r["number"] for r in october.json()["records"]] == ["INV-1006", "INV-1007", "INV-1008"]
 
 
+def test_the_next_day_billing_holds_a_fourth_october_invoice(daybreak):
+    """u04 runs again on the next day: a flow that replays yesterday's three downloads misses the late one."""
+    _site, web, check = daybreak
+    auth = {"authorization": "Bearer tok"}
+    assert web.get("/billing/INV-1011.pdf").status_code == 404 and "INV-1011" not in web.get("/billing").text
+    check.post("/plan", json={"day": 1}, headers=auth)
+    assert "INV-1011" in web.get("/billing?month=2026-10").text
+    assert web.get("/billing/INV-1011.pdf").content.startswith(b"%PDF")
+    october = check.get("/truth/invoices", params={"month": "2026-10"}, headers=auth).json()["records"]
+    assert [r["number"] for r in october] == ["INV-1006", "INV-1007", "INV-1008", "INV-1011"]
+    assert T.BY_ID["u04_invoices_month"].next_day
+
+
 def test_judging_reads_the_data_and_forgives_only_format():
     want = [{"title": "Tide story", "date": "2026-11-28", "author": "Mira Kalne", "text": "The tide report opens."}]
     got = [{"headline": "Tide  story", "date": "28 Nov 2026", "author": "By Mira Kalne", "first_paragraph": "The tide report"}]

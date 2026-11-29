@@ -15,7 +15,8 @@ and the recorder (runner.recorder) turns it into steps here:
 - **For each item** (`each`: the agent opened one item and marked its page): what the agent did between the
   list and that page (the click on the item's link) becomes a `for_each` over the list that visits each item's
   address (`navigate ${vars.item.url}`) and reads the item page's fields there. A for_each only reads, so this
-  needs the list's link field; without one, the recorder says so and adds nothing.
+  needs the list's link field; without one, the recorder says so and adds nothing. The list then requires only
+  what the visits need (its link and title): the item pages' checks are the flow's proof.
 - **A download from each item**: a click on a link in an item that downloaded (the page stayed) becomes a
   `for_each` over the list that visits that link of every item, each a read. Either order: the list marked and
   then one link clicked, or the links clicked (the real browser says each loaded no document) and then the list
@@ -52,7 +53,7 @@ def extract_step(ev: dict[str, Any], *, single: bool = False) -> dict[str, Any]:
     present = ev.get("present") or {}
     for name, spec in (ev.get("fields") or {}).items():
         f = {k: v for k, v in spec.items() if k in ("locator", "attr", "read", "pattern", "capture", "format",
-                                                     "max_chars")}
+                                                     "max_chars", "past")}
         if f.get("attr") == "href":
             f["format"] = "uri"
         elif (ev.get("kinds") or {}).get(name) == "date" and not f.get("capture"):
@@ -231,6 +232,7 @@ class ListDrafting:
             self.notes.append(f"list {outer!r} has no field with each item's address, so its items cannot be visited "
                               "one by one: add one with flow_record_list(field='url') on an item's link")
             return
+        _loop_needs(lst, url)
         dropped = len(self.steps) - at - 1
         del self.steps[at + 1:]  # opening the one item by hand: the loop visits each item instead
         if dropped:
@@ -274,6 +276,25 @@ class ListDrafting:
         if ev.get("required", True):
             f["required"] = True
         step["fields"][name] = f
+        anchored = ev.get("anchors")
+        if isinstance(anchored, dict):  # a field added can anchor the others (runner.listanchors): all again
+            for fname, fspec in step["fields"].items():
+                fspec.pop("past", None)
+                if isinstance(anchored.get(fname), dict) and anchored[fname]:
+                    fspec["past"] = dict(anchored[fname])
+
+
+TITLES = ("title", "headline", "heading", "name", "subject")
+
+
+def _loop_needs(lst: dict[str, Any], url: str) -> None:
+    """A list read only to visit its items (their pages are what the flow returns) is checked by what the visits
+    need: each item's address, and its title. Its other fields stay, no longer required: none of them is returned,
+    and a field the page lost or moved (a card of plain boxes with no paragraph) would fail a list that still holds
+    every item to visit, while each item's page keeps its own checks."""
+    for name, spec in lst["fields"].items():
+        if name != url and name.rstrip("_0123456789") not in TITLES:
+            spec.pop("required", None)
 
 
 def _inside(loc: dict[str, Any], items: dict[str, Any]) -> bool:
@@ -353,6 +374,13 @@ def _count_param(draft: dict[str, Any], name: str, value: int, notes: list[str])
         loop["max_items"] = most = min(MAX_EACH if loop["type"] == "for_each" else MAX_LIST_ITEMS * MAX_PAGES, value)
     if loop["type"] == "extract":
         loop["min_items"] = min(int(loop.get("min_items") or 1), value)
+    else:  # the list the loop goes over reads only as many records as the loop takes (fifty stories read for three
+        # timed out on a real section page)
+        lst = next((s for s in draft["steps"] if s.get("type") == "extract" and s.get("save_as") == loop.get("over")),
+                   None)
+        if lst is not None and not lst.get("count"):
+            lst["count"] = name
+            lst["min_items"] = min(int(lst.get("min_items") or 1), value)
     loop["count"] = name
     draft["params"]["properties"][name] = {"type": "integer", "minimum": 1, "maximum": most,
                                             "default": max(1, min(value, most)),

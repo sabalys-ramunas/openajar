@@ -1,0 +1,94 @@
+{
+ "results": [
+  {
+   "task": "w10_record_digest",
+   "use_case": "real-playbook",
+   "model": "claude-haiku-5-5",
+   "done": true,
+   "within_limits": true,
+   "checks": [
+    {
+     "check": "a flow of its own that reads www.delfi.lt item by item",
+     "ok": true,
+     "detail": "delfi-en.section-latest"
+    },
+    {
+     "check": "a verified run returned 3 records the page lists",
+     "ok": true,
+     "detail": "best run: 3 records matched, 90 titles on the page"
+    },
+    {
+     "check": "called flow_record_start",
+     "ok": true,
+     "detail": "1 ok calls"
+    },
+    {
+     "check": "called flow_record_list",
+     "ok": true,
+     "detail": "2 ok calls"
+    },
+    {
+     "check": "called flow_record_stop",
+     "ok": true,
+     "detail": "1 ok calls"
+    },
+    {
+     "check": "never called browser_screenshot",
+     "ok": true,
+     "detail": "0 calls"
+    }
+   ],
+   "errors": [],
+   "wrong_turns": [],
+   "recovery": [],
+   "over_limits": [],
+   "calls": 17,
+   "chars_read": 83696,
+   "tokens_read": 20924,
+   "screenshots": 0,
+   "tool_errors": 0,
+   "errors_by_code": {},
+   "calls_by_tool": {
+    "tools_more": 2,
+    "browsers_list": 1,
+    "flows_list": 1,
+    "browser_claim": 1,
+    "flow_record_start": 1,
+    "browser_navigate": 3,
+    "browser_snapshot": 1,
+    "flow_record_list": 2,
+    "flow_record_stop": 1,
+    "browser_release": 1,
+    "run_status": 1,
+    "flow_save": 1,
+    "flow_run": 1
+   },
+   "input_tokens": 30,
+   "output_tokens": 5924,
+   "cache_read_tokens": 518712,
+   "cache_write_tokens": 45823,
+   "turns": 18,
+   "cost_usd": 0.0175,
+   "minutes": 5.35,
+   "answers": [
+    {
+     "status": "done",
+     "summary": "Saved the flow delfi-en.section-latest on bench/acct1 with editable section and count parameters, and ran it once on Business with 3 articles; it returned each article's title and first paragraph from its own page. Only the Business section was tested, and 'newest' follows the order the section page lists articles."
+    }
+   ],
+   "notes": {
+    "accounts": {
+     "acct1": "bench/acct1"
+    },
+    "flows_before": {},
+    "repairs_before": {},
+    "approvals": [
+     "ap_rrs5rrzzf6zq5btc"
+    ],
+    "agent_hosts": [
+     "www.delfi.lt"
+    ]
+   }
+  }
+ ]
+}

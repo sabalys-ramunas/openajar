@@ -15,7 +15,8 @@ Plain HTML a person would read, with the drift a real site shows switched on by 
 - `scroll`: a section shows 5 stories, and more come as the reader scrolls (no next link).
 
 `day` moves time on: each day three new stories open every section, so a flow that returns "the newest" must
-return the new ones. The checker (a second app on a port no lane lists, behind a token) sets the plan, reads
+return the new ones, and from the next day billing holds a fourth October invoice, so a flow that downloads
+yesterday's three rows misses it. The checker (a second app on a port no lane lists, behind a token) sets the plan, reads
 the site's own event log (pages, downloads) and answers what the true records are (`/truth/<what>`): a run is
 judged by the data it returned against these, never by what an agent says.
 
@@ -97,6 +98,14 @@ PRODUCTS = tuple((f"{kind.capitalize()} {name}", kind, round(19 + (i * 37 % 211)
                                                             "Haze", "Iris", "Juniper")))
 INVOICES = tuple((f"INV-{1000 + i}", (date(2026, 8, 3) + timedelta(days=11 * i)).isoformat(),
                   f"{(40 + i * 23 % 400):.2f}") for i in range(11))
+LATE_INVOICE = ("INV-1011", "2026-10-31", "87.40")  # issued on the next day for October: a fourth October invoice
+
+
+def invoices(day: int) -> tuple[tuple[str, str, str], ...]:
+    """The billing page's invoices on `day`, by date: from the next day on, a late invoice for October too, so a
+    flow that replays yesterday's three downloads misses it."""
+    rows = INVOICES + ((LATE_INVOICE,) if day >= 1 else ())
+    return tuple(sorted(rows, key=lambda r: r[1]))
 ORDERS = tuple((f"SO-{5000 + i}", PEOPLE[i % len(PEOPLE)], f"{(12 + i * 17 % 300):.2f}") for i in range(34))
 
 
@@ -265,8 +274,9 @@ class Daybreak:
     # ---- billing ----
     async def billing(self, request: Request) -> Response:
         month = request.query_params.get("month") or ""
-        rows = [r for r in INVOICES if not month or r[1].startswith(month)]
-        months = sorted({r[1][:7] for r in INVOICES}, reverse=True)
+        every = invoices(self.plan.day)
+        rows = [r for r in every if not month or r[1].startswith(month)]
+        months = sorted({r[1][:7] for r in every}, reverse=True)
         links = " ".join(f'<a href="/billing?month={m}">{m}</a>' for m in months)
         trs = "".join(f'<tr><td>{n}</td><td>{d}</td><td>€{a}</td><td><a href="/billing/{n}.pdf">Download</a></td></tr>'
                       for n, d, a in rows)
@@ -276,7 +286,7 @@ class Daybreak:
 
     async def invoice(self, request: Request) -> Response:
         num = request.path_params["num"]
-        if not any(r[0] == num for r in INVOICES):
+        if not any(r[0] == num for r in invoices(self.plan.day)):
             return HTMLResponse("not found", status_code=404)
         self.plan.events.append({"kind": "download", "invoice": num})
         body = b"%PDF-1.4\n% Daybreak invoice " + num.encode() + b"\n%%EOF\n"
@@ -326,7 +336,7 @@ def truth(what: str, params: dict[str, Any], plan: Plan) -> list[dict[str, Any]]
         rows = shop_rows(str(params.get("cat") or ""), str(params.get("sort") or "new"))[: int(params.get("count", 6))]
         return [{"name": n, "price": f"{p:.2f}"} for n, _, p, _ in rows]
     if what == "invoices":
-        return [{"number": n} for n, d, _ in INVOICES if d.startswith(str(params["month"]))]
+        return [{"number": n} for n, d, _ in invoices(day) if d.startswith(str(params["month"]))]
     if what == "orders":
         return [{"order": n, "customer": c, "total": t} for n, c, t in ORDERS]
     raise KeyError(what)

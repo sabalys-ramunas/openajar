@@ -42,7 +42,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit, urlunsplit
 from openajar.core.errors import InvalidRequest, NotFound
 from openajar.core.locator import Locator
 from openajar.core.models import Effect, parse_lane_id
-from openajar.runner.recordlists import ListDrafting, apply_params, trim_trailing_loads
+from openajar.runner.recordlists import ACTING, ListDrafting, apply_params, trim_trailing_loads
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, clip_text
 
@@ -299,6 +299,8 @@ class _Draft(ListDrafting):
     lost_inputs: list[str] = field(default_factory=list)   # inputs among them (typing, a choice, a file)
     sent_without: list[str] = field(default_factory=list)  # those lost before an action that sends was recorded
     last_send: dict[str, Any] | None = None  # the click or key press the last step came from, if it sent something
+    choices: list[tuple[dict[str, Any], str | None, str | None]] = field(default_factory=list)  # select steps:
+    # (the step, its form field's name, the option's value), for a visit whose address carries the choice
 
     def __post_init__(self) -> None:
         self._lists_init()
@@ -315,9 +317,9 @@ class _Draft(ListDrafting):
         if label:
             for step in self.steps[start:]:
                 step["label"] = label
-            if ev.get("action") == "navigate" and len(self.steps) == start and self.steps \
-                    and self.steps[-1]["type"] == "navigate" and ev.get("url"):
-                self.steps[-1]["label"] = label  # a navigate that replaced the one before it
+            if ev.get("action") in ("navigate", *SEND_ACTIONS, "select") and len(self.steps) <= start \
+                    and self.steps and self.steps[-1]["type"] == "navigate" and ev.get("url"):
+                self.steps[-1]["label"] = label  # a load that replaced the one before it, or the steps it carries
 
     def _add(self, ev: dict[str, Any]) -> None:
         action = ev.get("action")
@@ -332,6 +334,10 @@ class _Draft(ListDrafting):
             self.skipped_in_loop += 1  # the loop visits each item: what the agent did after it is not a step
             return
         if action == "click" and self.click_in_list(ev):
+            return
+        if action == "select" and _visit(ev, loc_data) and _carried(str(ev.get("url")), *_choice(ev)):
+            self._navigate({"action": "navigate", "url": ev["url"], "ok": True})  # the menu took the page there
+            self.notes.append(f"the choice {_phrase(ev.get('option'), 40)!r} became part of the address it opened")
             return
         if action in SEND_ACTIONS and _visit(ev, loc_data):
             ev = {"action": "navigate", "url": ev["url"], "ok": True}  # it only took the page somewhere (a GET)
@@ -404,6 +410,38 @@ class _Draft(ListDrafting):
         else:
             self.steps.append(step)
         self.last_nav_index = len(self.steps) - 1
+        self._choices_into_url()
+
+    def _choices_into_url(self) -> None:
+        """Choices from a menu (a select) since the page before, whose effect the address just visited carries: its
+        query has the menu's field with the chosen value (a filter or a sort sent with GET). The address does the
+        choosing now, so the choices go, with the waits for their menus and the plain load of the page they were
+        on; for a filter that only reads, they were the flow's only input steps. A choice the address does not
+        carry stays a step."""
+        nav = self.steps[-1] if self.steps and self.steps[-1]["type"] == "navigate" else None
+        if nav is None or not self.choices:
+            return
+        before = self.steps[:-1]
+        since = max((i for i, st in enumerate(before) if st["type"] == "navigate"), default=-1) + 1
+        tail = before[since:]
+        carried = [(st, ev_name) for st, ev_name, value in self.choices
+                   if any(st is t for t in tail) and _carried(nav["url"], ev_name, value)]
+        if not carried:
+            return
+        gone = [st for st, _ in carried]
+        menus = {json.dumps(st.get("locator"), sort_keys=True) for st in gone}
+        keep_tail = [st for st in tail if not any(st is g for g in gone) and not (
+            st["type"] == "wait_for" and json.dumps(st.get("locator"), sort_keys=True) in menus)]
+        head = before[:since]
+        if not keep_tail and head and head[-1]["type"] == "navigate":
+            head = head[:-1]  # the page the menus were on: the visit to the filtered address loads it itself
+        self.steps[:] = [*head, *keep_tail, nav]
+        self.last_nav_index = len(self.steps) - 1
+        self.choices = [c for c in self.choices if not any(c[0] is g for g in gone)]
+        names = ", ".join(sorted({str(n) for _, n in carried if n})) or "a menu"
+        self.notes.append(f"the choice{'s' if len(gone) != 1 else ''} in {names} became part of the address "
+                          f"{_address(nav['url'])} visits: it carries {'them' if len(gone) != 1 else 'it'}")
+        self.acted = any(st["type"] in ACTING for st in self.steps)
 
     def _act(self, ev: dict[str, Any], action: str, loc: dict[str, Any] | None) -> None:
         if action == "click":
@@ -413,6 +451,7 @@ class _Draft(ListDrafting):
             self._typing(ev, action, loc)
         elif action == "select":
             self.steps.append({"type": "select", "locator": loc, "option": str(ev.get("option") or ev.get("text") or "")})
+            self.choices.append((self.steps[-1], *_choice(ev)))
         elif action == "press":
             step = {"type": "press", "key": str(ev.get("key") or ev.get("text") or "Enter")}
             if loc:
@@ -457,6 +496,33 @@ class _Draft(ListDrafting):
                     "so the flow would send without them and nothing was saved. Record again (see the notes), "
                     "or save it with flow_save once the steps are whole")
         return None
+
+
+def _choice(ev: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(the menu's form field name, the chosen option's value) of a select event, as far as it says: the choice the
+    node read after it was made, else the element's name attribute."""
+    got = ev.get("choice") if isinstance(ev.get("choice"), dict) else {}
+    attrs = [((ev.get(k) or {}).get("attributes") or {}) for k in ("state_after", "state_before")]
+    name = got.get("name") or next((a.get("name") for a in attrs if a.get("name")), None)
+    value = got.get("value")
+    return (str(name) if name else None), (str(value) if value is not None and str(value) != "" else None)
+
+
+def _carried(url: str, name: str | None, value: str | None) -> bool:
+    """Does the address carry a menu's choice: its query names the menu's field with the chosen value (any value
+    when the value is not known), or, for a menu with no field name, holds the value as a whole query value or path
+    segment?"""
+    parts = urlsplit(url)
+    query: dict[str, str] = {}
+    for pair in parts.query.split("&") if parts.query else []:
+        key, eq, raw = pair.partition("=")
+        if eq:
+            query.setdefault(unquote_plus(key), unquote_plus(raw))
+    if name:
+        return name in query and (value is None or query[name] == value)
+    if not value:
+        return False
+    return value in query.values() or value in {unquote(seg) for seg in parts.path.split("/") if seg}
 
 
 def _visit(ev: dict[str, Any], loc: Any) -> bool:

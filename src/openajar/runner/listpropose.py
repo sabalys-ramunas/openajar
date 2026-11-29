@@ -10,7 +10,8 @@
   (text). The agent adds others by pointing at them (`field_at`).
 
 What leaves is structure: roles, positions, plain labels (discover.plain_label), field names through
-discover.field_name. Values go only into `first`, clipped and marked untrusted, for the agent to see what it
+discover.field_name, and for a field found by its place what the elements before it hold (`past`,
+runner.listanchors). Values go only into `first`, clipped and marked untrusted, for the agent to see what it
 marked.
 """
 
@@ -114,6 +115,8 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
         fields = {k: _plain(v) for k, v in (cand.get("fields") or {}).items()}
         if len(fields) > 2:  # the item's whole text, beside fields of their own, says nothing they do not
             fields = {k: v for k, v in fields.items() if v.get("locator") is not None or v.get("capture")}
+        if cand.get("pick") != "card":  # a card's record is climbed to in the page itself: no outline to anchor on
+            fields = with_anchors(page, hits, fields)
         values = {k: [_field_value(page, h, spec) for h in hits] for k, spec in fields.items()}
         present = {k: sum(1 for v in vs if v) / len(hits) for k, vs in values.items()}
         kinds = {k: "date" for k, vs in values.items() if fields[k].get("attr") is None and _dates(vs)}
@@ -121,7 +124,53 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
         return {"name": field_name(name, cand["name"]) if name else cand["name"], "kind": "list",
                 "items": cand["items"], "pick": cand.get("pick"), "fields": fields, "count": len(hits),
                 "present": present, "first": first, "kinds": kinds, "next": _next_link(outline, page, hits)}
-    return _one_record(page, at, name=name)
+    try:
+        return _one_record(page, at, name=name)
+    except InvalidRequest:
+        _no_list(page, at)  # a record that repeats on the page: a list the rules could not name, said plainly
+        raise
+
+
+LIST_RULES = ("a list, a table, or items of one shape (list items, rows, articles, cards) that one locator finds "
+              "and nothing else on the page")
+
+
+def _no_list(page: Any, at: int) -> None:
+    """Nothing repeats around the element, yet the record it sits in (an article, a list item) is one of several on
+    the page: a list the rules could not name, not one record. Say what was looked for and what to try, instead of
+    reading the page as one record."""
+    from openajar.runner.siteapis.discover import plain_label
+
+    holder = next((a for role in ("article", "listitem", "row") for a in page.ancestors(at) if a.role == role), None)
+    if holder is None:
+        return
+    same = [n.index for n in page.nodes if n.role == holder.role]
+    if len(same) < 3:
+        return  # one record, or two: the page's own article and its like
+    common = next((a for a in page.ancestors(same[0]) if all(page.inside(a.index, i) for i in same)), None)
+    landmark = next((a for a in ([common] if common else []) + list(page.ancestors(common.index) if common else [])
+                     if a is not None and a.role in ("main", "region", "list", "table", "feed", "article")), None)
+    within = ""
+    if landmark is not None:
+        named = f' "{landmark.name}"' if plain_label(landmark.name) else ""
+        within = f" within {landmark.role}{named}"
+    raise InvalidRequest(
+        f"no list was found around that element: it sits in one of {len(same)} {holder.role} elements on the page, "
+        f"but they do not repeat as one list (looked for {LIST_RULES}). Try: write the list step yourself with "
+        f"flow_save, an extract whose items are {holder.role}{within} (it reads all {len(same)}, so cap it with "
+        f"max_items or a count param); to read one item's own page, open it and use each=true there")
+
+
+def with_anchors(page: Any, items: list[int], fields: dict[str, Any]) -> dict[str, Any]:
+    """The fields with `past` set on each one found by its place (runner.listanchors), and taken off the others."""
+    from openajar.runner.listanchors import anchors
+
+    found = anchors(page, items, fields)
+    out = {}
+    for name, spec in fields.items():
+        rest = {k: v for k, v in spec.items() if k != "past"}
+        out[name] = {**rest, "past": found[name]} if name in found else rest
+    return out
 
 
 def _next_link(outline: str, page: Any, hits: list[int]) -> dict[str, Any] | None:
@@ -212,6 +261,7 @@ def _one_record(page: Any, at: int, *, name: str | None) -> dict[str, Any]:
         raise InvalidRequest("that part of the page has no heading, time or paragraph to read: point at the element "
                              "to read with field=")
     holder_at = holder.index
+    fields = with_anchors(page, [holder_at], fields)
     first = {k: _clip(_field_value(page, holder_at, spec)) for k, spec in fields.items()}
     return {"name": field_name(name, "page") if name else "page", "kind": "record", "items": loc, "pick": None,
             "fields": fields, "count": 1, "present": {k: 1.0 if first[k] else 0.0 for k in fields}, "first": first}
