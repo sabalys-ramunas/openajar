@@ -772,3 +772,32 @@ async def test_any_other_failure_of_an_http_address_is_not_retried(quiet_report)
     with pytest.raises(EngineError, match="NS_ERROR_CONNECTION_REFUSED"):
         await PlaywrightInteraction().navigate(page, "http://playground.example/home")
     assert page.gotos == ["http://playground.example/home"]
+
+
+async def test_navigate_to_a_file_says_it_downloaded_and_where_the_tab_stayed(monkeypatch, quiet_report):
+    from openajar.node.camoufox import pages
+
+    class Tracker:
+        def mark(self, *, saves=False):
+            return (7, False)
+
+        async def notes_since(self, mark):
+            assert mark == (7, False)
+            return ["a download started: eurofxref-daily.xml; it finished (1.5 KB): out_1 in browser_files"]
+
+    page = _SitePage("https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+                     goto_fails="Page.goto: Download is starting")
+    monkeypatch.setattr(pages, "tracker_for", lambda p: Tracker())
+    result = await PlaywrightInteraction().navigate(page, "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
+    assert result.url == "https://github.com/jqlang/jq/releases/tag/jq-1.8.2" and result.status is None
+    assert "eurofxref-daily.xml is a file, not a page" in result.download
+    assert "out_1 in browser_files" in result.download and "The tab stayed on https://github.com/" in result.download
+
+
+async def test_navigate_to_a_page_says_nothing_of_a_download(monkeypatch, quiet_report):
+    page = _SitePage("https://site.example/feed")
+    result = await PlaywrightInteraction().navigate(page, "https://site.example/about")
+    assert result.download is None
+    from openajar.node.tools.outline import page_result
+
+    assert "download" not in page_result("acme/acct2", result)

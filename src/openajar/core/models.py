@@ -514,6 +514,8 @@ class NavigateResult(BaseModel):
     signal: Signal = Signal.UNKNOWN
     signal_detail: str | None = None     # which rule matched: "instagram challenge URL", "DataDome frame"
     account: dict[str, Any] | None = None  # {site, user_id, source, status: match|wrong_account|unpinned}
+    # the address was a file, not a page: what was downloaded (browser_files), and that the page stayed
+    download: str | None = None
 
 
 class SnapshotResult(BaseModel):

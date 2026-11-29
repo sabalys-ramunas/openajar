@@ -224,6 +224,9 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
   has passed, so its runs resume on the same exit by themselves when the proxy is back. Before, nothing
   reopened it but `browser_open`, and its runs were deferred until they gave up. A quarantine a person
   clears is never retried.
+- `browser_navigate` to an address that is a file (an XML feed, a release asset) said nothing of it and answered
+  with the page the tab stayed on, as if it were the address asked for. It now says the file was downloaded
+  (`download`: its name, size and id in `browser_files`) and that the tab stayed where it was.
 - A pinned lane's launch asks Camoufox for the pin's own languages, not the lane's default en-US, so a lane
   pinned with its exit's languages no longer logs "Camoufox changed the pinned locale" on every launch.
 - A repair's test case now passes offline when its run followed a link: the page the click led to is kept
