@@ -548,3 +548,43 @@ async def test_record_act_says_when_a_click_sent_a_navigation_that_loaded_no_doc
     await flow_recorder.record_act(runtime_with(recorder), "biz-a/social", page, "e7", "click", None, perform)
     ev = recorder.stop("biz-a/social")["events"][0]
     assert ev["sent"] is True and ev["wrote"] is False and ev["no_document"] is (not loads_a_page)
+
+
+async def test_record_act_keeps_a_menus_field_and_the_options_value(recorder, monkeypatch):
+    """A select's event says which form field it is and the chosen option's value (not its label): what a GET form
+    puts in its address, so the recorder can fold a choice the next visit carries (the real browser's u03)."""
+
+    async def locator_for(page, ref, **kw):
+        return Locator(role="combobox", name="Category")
+
+    class Handle:
+        async def evaluate(self, script, *args):
+            assert "getAttribute('name')" in script
+            return {"name": "cat", "value": "lamp"}
+
+        async def dispose(self):
+            pass
+
+    class FakeTarget:
+        async def element_handle(self, timeout=None):
+            return Handle()
+
+    class ShopPage(Page):
+        url = "https://social.example/shop"
+
+        def locator(self, selector):
+            return FakeTarget()
+
+    async def handle_state(handle):
+        return {"attributes": {"name": "cat"}, "value": "Lamps", "text": "", "sensitive": False}
+
+    monkeypatch.setattr(flow_recorder, "structural_locator_for", locator_for)
+    monkeypatch.setattr(flow_recorder, "_handle_state", handle_state)
+    recorder.start("biz-a/social")
+
+    async def perform():
+        return Result(url="https://social.example/shop")
+
+    await flow_recorder.record_act(runtime_with(recorder), "biz-a/social", ShopPage(), "e4", "select", "Lamps", perform)
+    ev = recorder.stop("biz-a/social")["events"][0]
+    assert ev["option"] == "Lamps" and ev["choice"] == {"name": "cat", "value": "lamp"}
