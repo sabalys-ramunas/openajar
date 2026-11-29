@@ -492,11 +492,16 @@ class FakeLaneManager:
     def _revive(self, info: LaneInfo) -> None:
         if info.spec.id in self.__dict__.get("dead", ()):
             self.dead.discard(info.spec.id)
-            self.pages.pop(info.spec.id, None)
+            gone = self.pages.pop(info.spec.id, None)
+            url = str(getattr(gone, "url", "") or "")
+            self.__dict__.setdefault("was_on", {})[info.spec.id] = url if url and not url.startswith("about:") else None
             self.__dict__.setdefault("restart_counts", Counter())[info.spec.id] += 1
 
     def restarts(self, lane_id: str) -> int:
         return self.__dict__.get("restart_counts", Counter())[lane_id]
+
+    def page_before_restart(self, lane_id: str) -> str | None:
+        return self.__dict__.get("was_on", {}).get(lane_id)
 
     @asynccontextmanager
     async def _using(self, lane_id: str, principal_kind: str) -> AsyncIterator[FakePage]:

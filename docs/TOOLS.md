@@ -174,7 +174,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`browser_view`](#browser_view) | accounts | read | A live-view link for a warm browser, so a human can watch and take over: log in, pass a CAPTCHA or a security check |
 | [`browser_wait`](#browser_wait) | core | read | Wait for the page instead of polling with snapshots: a text appears (for_text) or goes away (gone_text), an element reaches a state (for_ref_state), the network goes quiet (network_quiet_ms) or the URL matches (url_matches) |
 | [`browser_wait_handback`](#browser_wait_handback) | core | read | Wait until the human hands the browser back (or it goes back after a while without human input); use it instead of retrying browser tools |
-| [`browsers_list`](#browsers_list) | accounts | read | Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it is on, and its state |
+| [`browsers_list`](#browsers_list) | accounts | read | Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it is on (or `was_on`: the page before its browser restarted, to go back to), and its state |
 | [`connector_status`](#connector_status) | connectors | read | The health of one connector operation on one surface, and its last run there |
 | [`connectors_list`](#connectors_list) | connectors | read | List installed connector operations: each one's tool (<site>_<op>; none for a learned profile operation, which only the profile sync runs), effect, version and contract hash, and the surfaces you can act as with it, each with its health (healthy, broken, held or unknown) |
 | [`environment`](#environment) | core | read | Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch, ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and the last 10 calls |
@@ -895,7 +895,7 @@ Wait until the human hands the browser back (or it goes back after a while witho
 
 Toolset: `accounts`. Effect: `read`. Needs the `lanes` service.
 
-Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it is on, and its state. The human creates them, tools cannot. Call it once a session, or not at all when the user named the browser. Cheap: reads no page. Effect: read.
+Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it is on (or `was_on`: the page before its browser restarted, to go back to), and its state. The human creates them, tools cannot. Call it once a session, or not at all when the user named the browser. Cheap: reads no page. Effect: read.
 
 ## connector_status
 

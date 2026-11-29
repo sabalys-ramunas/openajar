@@ -177,7 +177,12 @@ async def _first_results(home) -> dict[str, str]:
 
     out: dict[str, str] = {}
     async with dev_node(home) as node:
-        lanes_token, _ = paths._seed(node)
+        lanes_token, lanes = paths._seed(node)
+        async with mcp_client(node.mcp_url, lanes_token) as c:
+            await c.call_tool("browser_navigate", {"on": paths.LANE, "url": f"{paths.BASE}/compose"})
+            lanes.kill(paths.LANE)
+            out["died"] = text_of(await c.call_tool("browser_snapshot", {"on": paths.LANE}))
+            out["list"] = text_of(await c.call_tool("tools_call", {"name": "browsers_list", "arguments": {}}))
         async with mcp_client(node.mcp_url, lanes_token) as c:
             out["instructions"] = c.instructions or ""
             listed = await c.list_tools()
@@ -205,6 +210,10 @@ def test_an_agent_of_the_account_browsers_alone_is_pointed_at_them_from_its_firs
     assert out["navigate"].startswith("no_environment: account_browser: your grant opens no environment")
     assert 'on="biz-a/shop" is the account browser for shop.example' in out["navigate"]
     assert "browsers_list (in the accounts toolset)" in out["open"] and "Do not look for another way" not in out["open"]
+    # 9: the page it was on, in the blank tab's snapshot and in browsers_list
+    assert out["died"].startswith("(the browser of biz-a/social had exited on its own")
+    assert 'it was on https://social.example/compose: browser_navigate(on="biz-a/social", url=' in out["died"]
+    assert '"was_on": "https://social.example/compose"' in out["list"]
 
 
 # ---- 7. no rescue fix waits for a person ----
@@ -223,3 +232,33 @@ def test_the_brief_the_tool_and_the_skill_say_no_fix_waits_for_a_person():
     assert "No fix waits for a person, also on a step that publishes" in " ".join(skill.split())
     for text in (ASKS, RESCUE_WORDS, run_rescue.__doc__, skill):
         assert "—" not in text
+
+
+# ---- 9. the page a browser was on before its process died ----
+
+async def test_the_lane_manager_keeps_the_page_a_dead_browser_was_on(tmp_path):
+    from edge_lanes import make_manager
+
+    mgr, engine, _ = make_manager(tmp_path)
+    await mgr.create(LaneSpec(id="acme/northwind"))
+    try:
+        async with mgr.using("acme/northwind") as page:
+            page.url = "https://portal.example.net/invoices?month=2026-10"
+        assert mgr.page_before_restart("acme/northwind") is None  # it never died
+        engine.sessions[-1].alive = False  # the process died
+        async with mgr.using("acme/northwind") as page:
+            assert page.url == "about:blank" and mgr.restarts("acme/northwind") == 1
+        assert mgr.page_before_restart("acme/northwind") == "https://portal.example.net/invoices?month=2026-10"
+    finally:
+        await mgr.shutdown()
+
+
+def test_the_error_and_the_note_name_the_page_to_go_back_to():
+    from openajar.node.tools.browser import RESTARTED_NOTE, go_back, restarted_error
+
+    url = "https://portal.example.net/invoices"
+    err = restarted_error("acme/northwind", url)
+    assert f'it was on {url}: browser_navigate(on="acme/northwind", url="{url}") goes back' in err.message
+    assert "browser_navigate to the page again" in restarted_error("acme/northwind").message
+    assert "browser_navigate to it again" in RESTARTED_NOTE and go_back("a/b", None) == "browser_navigate to the page again"
+    assert "—" not in err.message

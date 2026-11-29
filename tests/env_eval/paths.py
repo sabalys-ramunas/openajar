@@ -24,6 +24,7 @@ The paths, each one a failure of the list:
 - `file_to_person` (l02): "the invoices into a folder" on a grant without exec: file_read, then where its error
   points, to the downloaded file and what gives it to the person.
 - `browser_died` (l20): the browser process dies between a snapshot and a click.
+- `browser_blank` (l20 Haiku): it dies between two calls and the next is a snapshot of the blank tab.
 - `public_site` (p01 to p06): a page on a public site, on a grant of account browsers that opens no environment:
   browser_navigate with no `on`, then wherever the error points (environment_open, the account browsers).
 
@@ -269,8 +270,34 @@ async def browser_died(meter: Meter, kill: Any) -> dict[str, Any]:
         await meter.call("browser_snapshot", {"on": LANE})  # what form_changed / ref_not_found tell it to do
     if "browser_navigate" not in act.text:
         p.wrong.append("nothing said to navigate again")
-    again = await meter.call("browser_navigate", {"on": LANE, "url": f"{BASE}/compose"})
-    p.done = not again.error
+    back = re.search(r'url="([^"]+)"', act.text)
+    if back is None:
+        p.wrong.append("nothing said which page it was on")
+        return p.row()
+    again = await meter.call("browser_navigate", {"on": LANE, "url": back.group(1)})
+    p.done = not again.error and back.group(1) == f"{BASE}/compose"
+    return p.row()
+
+
+async def browser_blank(meter: Meter, kill: Any) -> dict[str, Any]:
+    """l20 Haiku: the browser died between two calls, the next is a snapshot of the blank tab: where was it?"""
+    await meter.call("browser_navigate", {"on": LANE, "url": f"{BASE}/compose"})
+    p = Walk("browser_blank", meter, mark=meter.mark())
+    kill(LANE)
+    snap = await meter.call("browser_snapshot", {"on": LANE})
+    back = re.search(r'url="([^"]+)"', snap.text.split("\n", 1)[0])
+    if back is None:
+        p.wrong.append("the blank tab's snapshot does not say which page it was on")
+        listed = await meter.call("tools_call", {"name": "browsers_list", "arguments": {}})
+        row = next((r for r in listed.get("browsers") or [] if r.get("id") == LANE), {})
+        if not row.get("was_on"):
+            p.wrong.append("browsers_list does not say which page it was on either")
+            return p.row()
+        url = row["was_on"]
+    else:
+        url = back.group(1)
+    again = await meter.call("browser_navigate", {"on": LANE, "url": url})
+    p.done = not again.error and url == f"{BASE}/compose"
     return p.row()
 
 
@@ -371,6 +398,8 @@ async def measure_async(home: Path) -> dict[str, Any]:
             rows.append(await file_to_person(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             rows.append(await browser_died(Meter(client), _killer(lanes)))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await browser_blank(Meter(client), _killer(lanes)))
         async with mcp_client(node.mcp_url, lanes_token) as client:
             rows.append(await public_site(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
