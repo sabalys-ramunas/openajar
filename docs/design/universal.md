@@ -33,6 +33,8 @@ What stood in the way before this branch (measured in section 4):
 | Visits, not clicks | `runner/recorder._visit`, `node/flow_settle.Sent.writes` | a link, or a search sent with GET, is recorded as a visit to the address (a read); the typed word goes into the address |
 | Downloads in a loop | `recordlists.click_in_list`, `node/interaction/navigation._goto` | a click on an item's link that downloads becomes a loop of visits; a visit that is a download keeps the page |
 | List fixes | `runner/rescue/lists.py` (new) | a longer wait, another shape (discover), the rows narrowed to what each story holds, another next link: proven by the checks, kept as repairs |
+| Anchors | `runner/listanchors.py`, `ExtractField.past` | a field found by its place keeps what the elements before it held when marked (the byline before the first paragraph), and every read checks it, so a field the page shifted fails instead of reading its neighbour |
+| A list that scrolls | `ListShape.scroll`, `extracting._scroll_more`, the drivers' `scroll_down` | reads on down the page as a reader does until new records come; a step whose next link is gone learns its own shape scrolling, as an alternate |
 | The benchmark | `tests/universal/` | Daybreak (news, shop, billing, report, search), eight drifts, a new day, the harness, a rehearsal on the dev node |
 
 ## 3. The rules kept
@@ -45,7 +47,9 @@ Every rule of docs/design/rescue.md section 2 holds; a list fix adds none of its
   `patch.check_fix_scope` refuses any other change to an extract (fields, `min_items`, `max_items`, `save_as`,
   `more`, `count`). A step with no checks is never fixed. A repair is proven only when its run ended
   `succeeded_verified`.
-- **Next to the old.** Shapes are alternates after the step's own (at most 4).
+- **Next to the old.** Shapes are alternates after the step's own (at most 4). A shape may carry how it loads more (`next`, or `scroll` in
+  place of the step's next link), never what a record must be; a field's anchors (`past`) are where too, and are
+  checked like a pattern.
 - **Bounded.** One lesson per step, 3 per run, 6 shapes tried, the wait at most 60 s in all.
 - **Page text is data.** Shapes come from discover's plain labels; a run shows record and field names, never a
   value; outputs are untrusted and label the caller.
@@ -154,6 +158,42 @@ category and the sort in their menus before the visit to the filtered address, a
 as steps, which count as input) and on no run of u04 (Haiku marked the list first, so the downloads became a loop
 of visits). Raw rows: `tests/universal/results/2026-11-29-real-integrated.jsonl`.
 
+**The five open items, fixed** (`fix/universal-open`, on integrate/0.9-all at d58cabd7; one cx33, one node, Haiku
+5.5 as above; pass 1 ran every Daybreak make row and every drift, pass 2 on a fresh node ran u01 to u04 and the three
+drifts that failed, d01, d02 and d08; u04 now runs again on the next day, when billing holds a fourth October
+invoice). Raw rows: `tests/universal/results/2026-11-29-real-open-*.jsonl`.
+
+| item | before (flows/universal passes 1 and 2, integrated) | after (passes 1 and 2) | the fix |
+|---|---|---|---|
+| u03 menus before the visit | right; the owner asked on every run on the integrated branch | right 2 of 2, verified, owner asked 0 and 0 | a select whose field and option value the next visited address carries becomes part of that visit (`runner/recorder._choices_into_url`); one it does not carry stays a step |
+| u04 every invoice | right, owner asked 1, 1 and 0; no next-day check | right 2 of 2, next day 4 of 4 both, owner asked 0 and 0 | no code change: both sessions marked the list (one before its first Download click, one before its three), so the flow visits every row's link |
+| d01 markup, with learning | no, no, no | yes 5 of 5, yes 5 of 5 | discover read a card's plain boxes as nested repeats and dropped them, so the date had no column; now a card's box text is read out of the card, and a list read only to visit its items requires only its link and title |
+| d02 moved, with learning | wrong `text` verified, 3 of 3 | yes 5 of 5, yes 5 of 5, the first paragraph each time | a field found by its place keeps what the elements before it held (`past`), checked on every read (`runner/listanchors.py`) |
+| d08 scroll, with learning | no (5 of 12), all 3 | yes 12 of 12, yes 12 of 12 | the reader scrolls on down the page like a reader when the last record is already in view, and a step whose next link is gone learns its own shape scrolling in place of the link (an alternate, `more` untouched) |
+
+Drift on pass 1, row by row (the unchanged rows once): without learning 2 of 8 right (d03, d04, as before), with
+learning **8 of 8** (before: 5 of 8 on pass 2 and on the integrated branch). d05 to d07 learned what they learned
+before (the rows narrowed to each story's article, a 24 s wait, the next link "Older stories"). Without learning
+d02 now fails: `item 0 text: is not where it was recorded` beside the byline's empty author, where before the run
+read the second paragraph. On pass 2, d01, d02 and d08 again failed without learning and were right with it.
+
+The make rows (10 sessions): right 10 of 10, next day 7 of 7 (u01, u02, u04 and u06 on pass 1; u01, u02 and u04
+on pass 2), at a median of 18.5 calls and 7,479 tokens read, $0.012 a session. u06 asked the owner once on pass 1:
+Haiku replaced the recorder's flow (a visit to `/search?q=${query}`, verified) with its own through `flow_save`, a
+`fill` and a click on Search, which count as input; nothing in the recorder changed there.
+
+How d01 failed, from the raw rows and the code: the real browser writes a card as `generic` with
+`heading [level=3]`, then `generic: 28 Nov 2026 Tomas Brazys` and `generic: <the excerpt>`. discover found the cards
+(their level-3 heading) but `_own_nodes` skipped every box inside a box as "a nested repeat", so the card had only a
+title and a link, the list's required date matched nothing and `_mapped` gave no shape; the fallback read the
+page's main as one record, too few. That was a bug. What stays a design limit: a required field that was its own
+paragraph (the list's excerpt) has no element a role can name in a card of plain boxes, and a field with no
+pattern is never matched to a card's whole text (it would read the title and the date as well), so such a list
+fails honestly. The recorder no longer makes such fields required on a list read only to visit its items.
+
+**Spend.** Models $0.12 for the 10 Haiku sessions, against a cap of $3. VM: one cx33 at EUR 0.016 an hour, 65
+minutes (EUR 0.03) for the bench and the whole unit suite.
+
 ### The rehearsal on the fake tab (28 to 29 Nov 2026)
 
 **What these numbers are, and are not.** The VM pool (2 machines, shared with other builders) stayed full for the
@@ -239,25 +279,33 @@ measure); cost is the stream's `total_cost_usd`.
 
 ## 6. Not done, and what is next
 
-- **The real browser** ran (section 4): two passes of each way, the public rows once, every drift. Not run there:
-  more passes (2 is few), the public rows' drift (none is defined), and the whole unit suite.
-- **The whole unit suite on a cloud computer**, compared with 87be1df: not run. On this computer the suites this
-  branch touches ran: the rescue, flow, recorder, site API, connector, workflow engine, runner tools, dev node,
-  toolsets, front door, error catalog and env_eval selections (about 3,000 tests), all passing; after the real run's
-  fixes, the 27 unit files that read lists or extracts (1,187 tests) passed here, and the touched ones on the VM.
-- **A first paragraph that moved.** A field found by place passes when the drift shifts it, and a list fix keeps
-  every field that did not fail where it was: on the real browser d02 returned the second paragraph as `text`,
-  verified, in both passes. A pattern for long text would not catch it (both paragraphs are long); a field found by
-  what it follows (the first paragraph after the heading) or a fix that re-checks the fields it kept would.
-- **A list that moved from pages to scrolling** (d08): a step with a next link may not learn `more.scroll`, since
-  a fix never changes `more`. A shape alternate that carries its own way to load more would hold it to the rules.
-- **Cards of plain boxes** (d01) fail on the real browser too, and, everywhere, a list fix for a page that needs a
-  click first (a tab, a "Load more" button): a list fix never clicks.
-- **Menu choices a visit's address already carries** (u03 on the integrated branch): the recorder drops the typing a
-  search's address carries, but not a `select` whose choice the next visit's query holds, so such a flow asks the
-  owner on every run. Matching an option to its query value needs the option's value in the recorded event.
-- **Agents that click each download** (u04): Haiku clicked the three Download links and did not mark the list in
-  both real sessions, so the flow asks the owner on every run and fetches three fixed rows. The stop now names
-  this and the fix; whether agents take it is not measured yet.
+- **The real browser** ran (section 4): two passes of each way, the public rows once, every drift, and on
+  `fix/universal-open` two more passes of the rows the open items named.
+- **The whole unit suite on a cloud computer** ran on `fix/universal-open` (the cx33 above, as root, in 8 shards at
+  once): 15,013 passed, 331 skipped, 48 failed. The 20 files that held a failure, run again one at a time: 40
+  fail, and the same 40 fail on d58cabd7 on that machine (the plugins and client CLIs, golden launch files, root's
+  file ownership, the error catalog); the other 8 failed only beside the other shards. None of the 40 is in the
+  code this branch changed; they are not looked into here.
+- **A first paragraph that moved** (d02): fixed for a field found by its place past elements that held other
+  fields (the byline). Not caught: a field whose place counts past nothing another field reads (a new paragraph
+  put before the first one, with no byline in between), and a list field that a fix maps by its name to a
+  paragraph that moved with the drift (a list read only to visit its items returns none of its own fields, so no
+  output carries it). The checks are still only as strong as the fields' own patterns and anchors.
+- **A list that moved from pages to scrolling** (d08): learned as an alternate that scrolls in place of the next
+  link, at most as many loads as the step read pages. A list that loads more behind a button ("Load more") is
+  still not learned: a list fix never clicks.
+- **Cards of plain boxes** (d01): learned when the list's required fields are a link, a title and fields with a
+  capture (a date). A required field that was its own paragraph has no element in a card of plain boxes, and is
+  left to fail honestly (section 4); a list fix for a page that needs a click first (a tab) is not learned.
+- **Agents that click each download** (u04): both sessions on this code marked the list (once before the first
+  click, once after three exploring clicks before the recording), so the flow visited every row's link; when an
+  agent clicks every row and marks nothing, the stop still only names the fix. A stop that marks the list itself
+  when every row's link was clicked would close that; it is not in this branch, since no session needed it.
+- **Menu choices a visit's address already carries** (u03): fixed for a menu whose field and option value the
+  address's query holds (the node now records both). A custom menu that is not a `select` (a list of buttons) is a
+  click, and stays one.
+- **An agent's own flow_save** can still undo what the recorder made: u06 on pass 1 replaced a verified visit with
+  a `fill` and a click, which ask the owner on every run.
+- **More passes** (2 is few), the public rows on this code, and the public rows' drift (none is defined).
 - **Popups over a list** need nothing (an extract reads the page under them); a popup in front of a story's link
   is a click, which the recorder no longer makes for a link.
