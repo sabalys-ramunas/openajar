@@ -272,7 +272,22 @@ COVER_JS = """
 REACH_JS = """
 (el) => {
   const r = el.getBoundingClientRect();
-  if (!r.width || !r.height) return "unseen";
+  // a box of a pixel or two, as a visually hidden element is made (review 3, item 15)
+  if (r.width < 3 || r.height < 3) return "unseen";
+  // nearly transparent or hidden, on the element or any ancestor (opacity multiplies down the tree)
+  let alpha = 1;
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement || (n.getRootNode() && n.getRootNode().host)) {
+    const s = getComputedStyle(n);
+    if (s.visibility === "hidden" || s.display === "none") return "unseen";
+    alpha *= Number(s.opacity);
+    // clipped to nothing: clip: rect(0 0 0 0) or a clip-path that leaves no area
+    const clip = (s.clip || "").replace(/\s+/g, "");
+    if (/^rect\(0(px)?,?0(px)?,?0(px)?,?0(px)?\)$/.test(clip)) return "unseen";
+    const path = s.clipPath || "";
+    if (/inset\(\s*(50%|100%)/.test(path) || /circle\(\s*0/.test(path) || /polygon\(\s*0(px)?\s+0(px)?\s*\)/.test(path))
+      return "unseen";
+  }
+  if (alpha < 0.1) return "unseen";
   const st = getComputedStyle(el);
   if (st.visibility === "hidden" || Number(st.opacity) === 0) return "unseen";
   const d = document.documentElement, b = document.body;
@@ -289,7 +304,8 @@ REACH_JS = """
 
 
 # What kind of control this is, past its role: "file" for a file input, or a button, label or link wired to one
-# (it holds one, it is its label, or it names one by `for` or aria-controls), else "". Read only.
+# (it holds one, it is its label, or it names one by `for` or aria-controls), "submit" for a form's submitter, else
+# "". Read only.
 KIND_JS = """
 (el) => {
   const file = (e) => !!e && e.localName === "input" && (e.getAttribute("type") || "").toLowerCase() === "file";

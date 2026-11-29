@@ -93,12 +93,13 @@ FAR_PX = 2000  # past the end of everything else on the page by more than this: 
 
 
 def unseen(n: Node) -> bool:
-    """A box that shows nothing: zero size, or wholly above or left of the page (off screen). A line with no
-    box says nothing either way. Outline.hidden also reads one far right of or below the page's extent."""
+    """A box that shows nothing: a pixel or two at most (a visually hidden element: review 3, item 15), or wholly
+    above or left of the page (off screen). A line with no box says nothing either way. Outline.hidden also reads
+    one far right of or below the page's extent."""
     if n.box is None:
         return False
     x, y, w, h = n.box
-    return w <= 0 or h <= 0 or x + w <= 0 or y + h <= 0
+    return w < 3 or h < 3 or x + w <= 0 or y + h <= 0
 
 
 class Outline:
