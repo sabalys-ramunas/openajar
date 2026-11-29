@@ -154,10 +154,22 @@ def page_url(lanes: Any, lane: str) -> str | None:
     return url if isinstance(url, str) and url and not url.startswith("about:") else None
 
 
+def page_before_restart(lanes: Any, lane: str) -> str | None:
+    """The address a browser's tab was on when its browser last exited on its own, else None."""
+    read = getattr(lanes, "page_before_restart", None)
+    if not callable(read):
+        return None
+    try:
+        url = read(lane)
+    except Exception:  # noqa: BLE001 - nothing to say then
+        return None
+    return url if isinstance(url, str) and url else None
+
+
 async def lanes_list(ctx: ToolContext) -> dict[str, Any]:
     """Every account browser you may use on this node (the owner's, signed in to real accounts), one row
     each: id (pass it as `on`), `for` (its sites and account: pick the one that fits the job), the page it
-    is on, and its state. The human creates them, tools cannot. Call it once a session, or not at all when
+    is on (or `was_on`: the page before its browser restarted, to go back to), and its state. The human creates them, tools cannot. Call it once a session, or not at all when
     the user named the browser. Cheap: reads no page. Effect: read."""
     await ctx.authorize(Effect.READ, summary="list the account browsers on this node")
     allowed = getattr(ctx, "can_access_lane", None)  # a grant sees only the lanes it covers
@@ -171,6 +183,10 @@ async def lanes_list(ctx: ToolContext) -> dict[str, Any]:
         page = page_url(lanes, info.spec.id) if info.state in (LaneState.WARM, LaneState.ACTIVE) else None
         if page:
             row["page"] = page
+        else:  # a browser that died and came back blank: the page it was on, to go back to (l20)
+            before = page_before_restart(lanes, info.spec.id)
+            if before:
+                row["was_on"] = before
         row.update(lane_summary(info))
         notes = expose.lane_notes(info.spec.id) if expose is not None else []
         if notes:

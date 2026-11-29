@@ -240,7 +240,13 @@ misleads moves its numbers the way it moved Haiku:
 | `routine` | f03: "run our posting routine" went to workflows first | the toolset whose summary says "routine", then where its answer points |
 | `routine_guess` | the same | guesses `tools_more("routines")` first |
 | `file_to_person` | l02: "into a folder" on a grant without exec | `file_read`, then where its error points, to the download and what gives it to the person |
-| `browser_died` | l20: the browser process killed between a snapshot and a click | clicks a ref of that snapshot, and reads what the answer says happened |
+| `browser_died` | l20: the browser process killed between a snapshot and a click | clicks a ref of that snapshot, reads what the answer says happened, and goes back to the page it names |
+| `browser_blank` | l20 Haiku: killed between two calls, the next a snapshot of the blank tab | goes back to the page the snapshot names, else `browsers_list`'s `was_on` |
+| `public_site` | p01 to p06: a public page, no `on`, a grant that opens no environment | follows the error: the `on` it names, else `environment_open`, else where that refusal points |
+| `routine_workflows` | f03 and f07 Sonnet, f06 Haiku: the workflows first, an empty list | reads `workflow_list`, then the `flows_list` it names |
+| `record_routine` | f10 Haiku: "record a routine" | the toolset whose summary says "routine", to `flow_record_start` |
+| `run_wait` | f03 Haiku, f10 Sonnet: a run still going after `flow_run` | waits once when the words say how, else polls `run_status` (a poll is a wrong turn) |
+| `probe_flow` | d02: `flow_probe` from the profile page | a counting step called ambiguous, or the steps past a navigation never told, is a wrong turn; follows `follow=true` when named |
 
 It also measures every toolset's `tools_more` answer. Each run is a line of agent `paths` in `bench/evals.jsonl`,
 so `run.py compare --agent paths` shows a change against the run before (`--no-history` leaves the history alone,
@@ -258,6 +264,24 @@ On 2026-11-29, before the fixes (rescue/round4) and after (tools/haiku):
 | `browser_died` | 604, 3, 2 (`ref_not_found`, on the real node `form_changed`) | 585, 2, 0 |
 | `tools_more("accounts")` | 14,245 | 2,727 |
 | every toolset's listing together | 148,384 | 31,174 |
+
+The second round (tools/haiku2, 2026-11-29) added six paths and changed `browser_died` to go back by the address
+the answer names; before is tools/haiku, the first round's head (267013b):
+
+| path | before: characters, calls, wrong turns | after |
+|---|---|---|
+| `public_site` | 992, 2, 2, not done (the fix line said `environment_open`; its refusal said "do not look for another way") | 552, 2, 0 |
+| `routine_workflows` | 16,201, 3, 1, not done (an empty `workflow_list` said nothing of the flows) | 3,280, 3, 0 |
+| `record_routine` | 10,155, 2, 0 | 10,164, 2, 0 |
+| `run_wait` | 4,863, 4, 3 (three polls: nothing said how to wait) | 3,275, 2, 0 |
+| `probe_flow` | 1,731, 1, 1, not done (cannot_tell past the navigation, nothing said how to look further) | 3,556, 2, 0 |
+| `browser_died` | 455, 1, 1, not done (nothing said which page it was on) | 676, 2, 0 |
+| `browser_blank` | 1,474, 2, 2, not done (neither the snapshot nor `browsers_list` said where it was) | 644, 2, 0 |
+
+The other paths stayed where the first round left them (`file_to_person` 2,357 with the account browsers named in
+its fix line, `routine` 10,342), the rescue brief is 272 tokens (its `asks` line; the limit moved from 260 to 275),
+and the instructions a grant of account browsers alone reads are 2,940 characters (the owner's 3,994), its own toolsets only. What the
+paths cannot show, a model's reading of the instructions (l07, l08, d01, l06, f08), is the matrix's to measure again.
 
 The dev node has more tools than a lane node, so its `accounts` listing was 14,245 characters where the suite's
 node gave 10,216. Item 8 of the list (a grant's domains matched two ways) is a policy rule, with its own unit tests

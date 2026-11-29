@@ -183,7 +183,7 @@ def test_the_dev_node_answers_say_what_happened(tmp_path):
 
 
 def test_haikus_paths_hold_their_budgets():
-    """The five paths with no wrong turn, each within its characters, and every listing within its own."""
+    """Every path with no wrong turn, each within its characters, and every listing within its own."""
     from env_eval import paths
 
     result = paths.measure()

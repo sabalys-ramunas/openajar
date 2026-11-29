@@ -362,7 +362,7 @@ def build_node_app(
     what the MCP server tells an agent when it connects (the node's own by default)."""
     from openajar.mcp.http import build_app
     from openajar.mcp.registry import allow_all_wrap, build_mcp
-    from openajar.node.tools.recipes import INSTRUCTIONS
+    from openajar.node.tools.recipes import INSTRUCTIONS, for_caller
 
     if not runtime.has("config"):
         runtime.register("config", config)
@@ -370,7 +370,8 @@ def build_node_app(
     viewer_app = viewer_app or default_viewer
     hooks = mcp_hooks(runtime)
     mcp = build_mcp(runtime, tool_providers() if providers is None else providers, hooks.wrap or allow_all_wrap,
-                    visible=hooks.visible, instructions=instructions or INSTRUCTIONS, toolsets=config.mcp_toolsets)
+                    visible=hooks.visible, instructions=instructions or INSTRUCTIONS, toolsets=config.mcp_toolsets,
+                    tailor=None if instructions else for_caller)
     runtime.register("mcp", mcp)  # the controller channel runs invokes through this same server
     runtime.register("mcp_hooks", hooks)
     _watch_tools(runtime, mcp)

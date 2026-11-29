@@ -89,6 +89,7 @@ from openajar.core.tools import (
 )
 from openajar.environments import routing as env_routing
 from openajar.mcp import toolsets as ts
+from openajar.mcp.caller_text import Tailor
 from openajar.mcp.callprogress import start_heartbeat, with_notices
 from openajar.node import interrupts
 from openajar.policy.redactor import Redactor
@@ -183,8 +184,20 @@ MACHINE_FILES_HINT = ("{name} works on the files of an environment (your own clo
                       "lists it, and browser_file_get(on, file_id) gives it with `fetch`, the command the person runs "
                       "to copy it to their computer (both in the browser toolset)")
 MACHINE_FILES_FIX = ("fix: For a browser's download, call browser_files and browser_file_get (tools_call works) and give "
-                     "the person its fetch command. For work on a machine of your own, tell the human what the "
-                     "message says.")
+                     "the person its fetch command. A job on a site the owner uses goes in its account browser "
+                     "(browsers_list). For work on a machine of your own, tell the human what the message says.")
+
+
+# environment_open on a grant of the account browsers alone (the task suite's p01 to p06): a page on a site is
+# their job, so the refusal points there rather than at a dead end
+ACCOUNT_BROWSERS_FIX = ("fix: For a page on a site, use an account browser the human made: browsers_list (in the "
+                        "accounts toolset) names them with their sites; pass the one for the site as `on` on the browser "
+                        "tools. For a machine of your own, tell the human what the message says.")
+
+
+def is_environment_tool(spec: ToolSpec) -> bool:
+    """A tool that opens or keeps an environment (the environments special: grant_hint says so)."""
+    return spec.name.startswith("environment")
 
 
 def is_machine_tool(spec: ToolSpec) -> bool:
@@ -202,7 +215,7 @@ def grant_hint(spec: ToolSpec, has_special: bool = False) -> str:
         what = "reads workspace memory" if special == "memory_read" else "writes workspace memory"
         return (f"{spec.name} {what}, which your grant does not include. Tell the human: "
                 f"`openajar connect <node> --special {special} --new-grant` on their computer gives one that does")
-    if spec.name.startswith("environment"):  # the vm special on env/* lanes, as `connect` gives by default
+    if is_environment_tool(spec):  # the vm special on env/* lanes, as `connect` gives by default
         return (f"{spec.name} needs the environments special, which your grant does not include. Tell the "
                 "human: `openajar connect <node> --special environments --new-grant` on their computer gives one "
                 "that does (keep the other --special flags it has)")
@@ -591,7 +604,21 @@ class ToolServer(MCPServer):
         # Connections on the handshake protocol (before 2026-07-28) that listed tools: they hear
         # list_changed on their own stream. Newer clients listen through subscriptions/listen.
         self._listers: weakref.WeakSet[Any] = weakref.WeakSet()
+        self.tailor: Tailor | None = None  # the instructions as one caller's grant sees them (tailor_instructions)
         advertise_tools_changed(self)
+
+    def tailor_instructions(self, tailor: Tailor) -> None:
+        """Serve each client the instructions `tailor` makes of them for its grant (openajar.mcp.caller_text)."""
+        from openajar.mcp.caller_text import serve_tailored
+
+        self.tailor = tailor
+        serve_tailored(self)
+
+    def instructions_for_caller(self) -> str | None:
+        """The instructions for the current request's grant (all of them when no filter or no tailor)."""
+        from openajar.mcp.caller_text import tailored
+
+        return tailored(self)
 
     async def _handle_list_tools(self, ctx: Any, params: Any) -> Any:
         if getattr(ctx, "protocol_version", None) not in MODERN_PROTOCOL_VERSIONS:
@@ -677,7 +704,7 @@ class ToolServer(MCPServer):
         if shown is None:
             return [tool for tool, _ in tools]
         out = [tool for tool, spec in tools if spec is None or ts.toolset_of(spec) in shown]
-        return out + ts.meta_tools()
+        return out + ts.meta_tools({ts.toolset_of(spec) for _, spec in tools if spec is not None})
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if name == ts.TOOLS_MORE:  # register() keeps both names free of feature tools
@@ -699,10 +726,11 @@ class ToolServer(MCPServer):
                 if is_machine_tool(spec):  # the browser's files are where an account job's files are
                     return error_result(f"not_found: no tool named {shown!r} for your grant. "
                                         f"{MACHINE_FILES_HINT.format(name=spec.name)}.\n{MACHINE_FILES_FIX}")
+                fix = (ACCOUNT_BROWSERS_FIX if is_environment_tool(spec) and names is not None and "browsers_list" in names
+                       else "fix: Do not look for another way to do it. Tell the human what the message says, and carry "
+                            "on without it.")
                 return error_result(f"not_found: no tool named {shown!r} for your grant. "
-                                    f"{grant_hint(spec, self._has_same_special(spec, names))}\n"
-                                    "fix: Do not look for another way to do it. Tell the human what the "
-                                    "message says, and carry on without it.")
+                                    f"{grant_hint(spec, self._has_same_special(spec, names))}\n{fix}")
             return error_result(unknown_tool(name, self.specs if names is None else names))
         unknown = unknown_arguments(self.specs[name], self.arg_names.get(name), arguments)
         if unknown is not None:
@@ -952,12 +980,15 @@ def build_mcp(
     instructions: str | None = None,
     name: str = "openajar",
     toolsets: str | Iterable[str] | None = None,
+    tailor: Tailor | None = None,
 ) -> ToolServer:
     """The MCP server with every provider's tools, each call through `wrap`, and their prompts.
     `toolsets` is what tools/list shows a connection that does not ask (openajar.mcp.toolsets);
-    None lists every tool, with no meta tools."""
+    None lists every tool, with no meta tools. `tailor`: the instructions as each caller's grant sees them."""
     server = ToolServer(name, version=__version__, instructions=instructions, log_level="WARNING",
                         visible=visible, toolsets=toolsets)
+    if tailor is not None:
+        server.tailor_instructions(tailor)
     server.providers, server.wrap = list(providers), wrap
     tools, prompts = collect(runtime, server.providers)
     register(server, runtime, tools, wrap)

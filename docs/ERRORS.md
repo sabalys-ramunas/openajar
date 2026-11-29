@@ -1233,6 +1233,7 @@ A terminal or browser call found no machine this chat holds: none is open, the `
 - **Agent:** Open your own with environment_open(title=...) and pass the on it returns on every call, or name the account browser you mean with `on`: one the human made always needs `on` (browsers_list in the accounts toolset lists them).
 - **You:** Nothing to fix on the node: the agent opens an environment first. `openajar environments list` shows the open ones.
 - **Retry:** no
+- **Agent, when the reason is `account_browser`:** Call the same tool again with the `on` the message names: that account browser is the one for this page (when it names several, the one whose sites fit the job). Do not open an environment for it.
 - **Raised by:** `openajar.environments.errors.NoEnvironment`
 
 ## no_sandbox

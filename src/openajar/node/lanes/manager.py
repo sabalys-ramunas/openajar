@@ -341,6 +341,12 @@ class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, R
         lane = self._lanes.get(lane_id)
         return lane.restarts if lane is not None else 0
 
+    def page_before_restart(self, lane_id: str) -> str | None:
+        """The address the lane's tab was on when its browser last exited on its own (None: it never did, or
+        nobody had opened a page): browser_restarted and browsers_list name it so an agent can go back."""
+        lane = self._lanes.get(lane_id)
+        return lane.was_on if lane is not None else None
+
     def page_url(self, lane_id: str) -> str | None:
         """The address the lane's active tab is on, for browsers_list (no page read, no wait); None while
         it has no browser or tab."""

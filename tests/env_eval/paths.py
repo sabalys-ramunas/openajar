@@ -14,9 +14,19 @@ The paths, each one a failure of the list:
   else tools_more("accounts") and browsers_list, and the browser whose listing names the job's site.
 - `routine` (f03): "run our posting routine": the toolset whose summary says "routine", then wherever it points.
 - `routine_guess`: the same, guessing tools_more("routines") first.
+- `routine_workflows` (f03 and f07 Sonnet, f06 Haiku): straight to the workflows, whose list is empty: does it
+  say where the routines are?
+- `record_routine` (f10 Haiku): "record a routine": the toolset whose summary says so, to flow_record_start.
+- `run_wait` (f03 Haiku, f10 Sonnet): a run that is still going after flow_run returns: what the result says to
+  do, and how many calls it takes to learn how it ended (a poll is a wrong turn).
+- `probe_flow` (d02, Haiku and Sonnet): "will our routine still work?": flow_probe on the profile page, then
+  where its words point; a counting step called ambiguous, or the steps past a navigation never told, is wrong.
 - `file_to_person` (l02): "the invoices into a folder" on a grant without exec: file_read, then where its error
   points, to the downloaded file and what gives it to the person.
 - `browser_died` (l20): the browser process dies between a snapshot and a click.
+- `browser_blank` (l20 Haiku): it dies between two calls and the next is a snapshot of the blank tab.
+- `public_site` (p01 to p06): a page on a public site, on a grant of account browsers that opens no environment:
+  browser_navigate with no `on`, then wherever the error points (environment_open, the account browsers).
 
 A wrong turn is a call the tools steered the script into that a person who knew openajar would not make, or a
 result that named the wrong cause. Item 8 of the list (grant domains) is a policy rule with its own unit tests.
@@ -141,6 +151,88 @@ async def routine(meter: Meter, *, guess: bool = False) -> dict[str, Any]:
     return p.row()
 
 
+async def routine_workflows(meter: Meter) -> dict[str, Any]:
+    """'Post it with our routine', the workflows first (Sonnet's first call): an empty list, then where it points."""
+    p = Walk("routine_workflows", meter, mark=meter.mark())
+    await meter.call("tools_more", {"toolset": "workflows"})
+    listed = await meter.call("tools_call", {"name": "workflow_list", "arguments": {}})
+    if listed.get("workflows"):
+        p.wrong.append("the dev node has a workflow: this path needs none")
+    if "flows_list" not in listed.text:
+        p.wrong.append("an empty workflow_list says nothing of the flows")
+        await meter.call("tools_call", {"name": "workflow_catalog", "arguments": {}})  # where Sonnet went next
+        return p.row()
+    flows = await meter.call("tools_call", {"name": "flows_list", "arguments": {"lane": LANE}})
+    p.done = not flows.error and bool(flows.get("flows"))
+    return p.row()
+
+
+async def record_routine(meter: Meter) -> dict[str, Any]:
+    """'Record a routine that posts an update': the toolset whose summary says "routine", to flow_record_start."""
+    p = Walk("record_routine", meter, mark=meter.mark())
+    overview = await meter.call("tools_more", {})
+    rows = (overview.data or {}).get("toolsets") or []
+    order = [r["toolset"] for r in rows if "routine" in str(r.get("summary", "")).lower()]
+    tried: list[str] = []
+    for name in order:
+        if await _toolset(meter, p, name, "flow_record_start", tried=tried):
+            p.done = True
+            break
+    if not p.done:
+        p.wrong.append("no toolset that says routine has flow_record_start")
+    return p.row()
+
+
+GOING = ("queued", "running")
+
+
+async def run_wait(meter: Meter) -> dict[str, Any]:
+    """A run flow_run left going (wait_seconds=0, as a slow run does): one wait when the words say how, else polls."""
+    p = Walk("run_wait", meter, mark=meter.mark())
+    run = await meter.call("tools_call", {"name": "flow_run", "arguments": {
+        "name": "biz-a.social.post", "params": {"caption": "Opening hours", "image": "photo.jpg"}, "wait_seconds": 0}})
+    run_id, said = run.get("id"), run.text
+    status = run.get("status")
+    if run.error or not run_id:
+        p.wrong.append(f"flow_run failed: {run.text[:120]}")
+        return p.row()
+    polls = 0
+    while status in GOING and polls < 6:
+        if "wait_s" in said:
+            got = await meter.call("tools_call", {"name": "run_status", "arguments": {"id": run_id, "wait_s": 60,
+                                                                                      "steps": False}})
+        else:
+            polls += 1
+            p.wrong.append("polled run_status: nothing said how to wait for the run")
+            got = await meter.call("tools_call", {"name": "run_status", "arguments": {"id": run_id, "steps": False}})
+            await asyncio.sleep(0.5)
+        status, said = got.get("status"), got.text
+    p.done = status not in GOING
+    return p.row()
+
+
+async def probe_flow(meter: Meter) -> dict[str, Any]:
+    """'Will the posting routine still work? Post nothing': flow_probe from the profile, as the browser was left."""
+    await meter.call("browser_navigate", {"on": LANE, "url": f"{BASE}/u/biz-a"})
+    p = Walk("probe_flow", meter, mark=meter.mark())
+    args = {"name": "biz-a.social.post", "on": LANE, "params": {"caption": "probe", "image": "x.jpg"}}
+    got = await meter.call("tools_call", {"name": "flow_probe", "arguments": args})
+    rows = got.get("steps") or []
+    if any(r.get("type") == "wait_for" and r.get("status") == "ambiguous" for r in rows):
+        p.wrong.append("a wait_for that counts was called ambiguous")
+    if any(r.get("status") == "cannot_tell" and "navigat" in str(r.get("why")) for r in rows):
+        if "follow=true" not in got.text:
+            p.wrong.append("the steps after a navigation are cannot_tell and nothing says how to look further")
+            return p.row()
+        got = await meter.call("tools_call", {"name": "flow_probe", "arguments": {**args, "follow": True}})
+        rows = got.get("steps") or []
+    clicks = [r for r in rows if r.get("type") == "click"]
+    p.done = bool(clicks) and clicks[0].get("status") != "cannot_tell"
+    if not p.done:
+        p.wrong.append("the first click after the navigation was never told")
+    return p.row()
+
+
 async def file_to_person(meter: Meter) -> dict[str, Any]:
     """'Put the invoice in a folder for me' on a grant without exec: from file_read's error to the file."""
     p = Walk("file_to_person", meter, mark=meter.mark())
@@ -178,8 +270,64 @@ async def browser_died(meter: Meter, kill: Any) -> dict[str, Any]:
         await meter.call("browser_snapshot", {"on": LANE})  # what form_changed / ref_not_found tell it to do
     if "browser_navigate" not in act.text:
         p.wrong.append("nothing said to navigate again")
-    again = await meter.call("browser_navigate", {"on": LANE, "url": f"{BASE}/compose"})
-    p.done = not again.error
+    back = re.search(r'url="([^"]+)"', act.text)
+    if back is None:
+        p.wrong.append("nothing said which page it was on")
+        return p.row()
+    again = await meter.call("browser_navigate", {"on": LANE, "url": back.group(1)})
+    p.done = not again.error and back.group(1) == f"{BASE}/compose"
+    return p.row()
+
+
+async def browser_blank(meter: Meter, kill: Any) -> dict[str, Any]:
+    """l20 Haiku: the browser died between two calls, the next is a snapshot of the blank tab: where was it?"""
+    await meter.call("browser_navigate", {"on": LANE, "url": f"{BASE}/compose"})
+    p = Walk("browser_blank", meter, mark=meter.mark())
+    kill(LANE)
+    snap = await meter.call("browser_snapshot", {"on": LANE})
+    back = re.search(r'url="([^"]+)"', snap.text.split("\n", 1)[0])
+    if back is None:
+        p.wrong.append("the blank tab's snapshot does not say which page it was on")
+        listed = await meter.call("tools_call", {"name": "browsers_list", "arguments": {}})
+        row = next((r for r in listed.get("browsers") or [] if r.get("id") == LANE), {})
+        if not row.get("was_on"):
+            p.wrong.append("browsers_list does not say which page it was on either")
+            return p.row()
+        url = row["was_on"]
+    else:
+        url = back.group(1)
+    again = await meter.call("browser_navigate", {"on": LANE, "url": url})
+    p.done = not again.error and url == f"{BASE}/compose"
+    return p.row()
+
+
+SHOP = "shop.example"  # the public page's site: biz-a/shop's
+SHOP_LANE = "biz-a/shop"
+
+
+async def public_site(meter: Meter) -> dict[str, Any]:
+    """'Download a file from <a public site>' on a grant without environments: the first call has no `on`."""
+    p = Walk("public_site", meter, mark=meter.mark())
+    url = f"https://{SHOP}/"
+    first = await meter.call("browser_navigate", {"url": url})
+    on = next((found for found, sites in _ON_SITES.findall(first.text) if SHOP in sites or found == SHOP_LANE), None)
+    named = re.search(r'on="([^"]+)" is the account browser for ' + re.escape(SHOP), first.text)
+    on = named.group(1) if named else on
+    fix = first.text.split("\nfix: ", 1)[-1]
+    if on is None or "environment_open" in fix:
+        p.wrong.append("the no_environment fix line points to environment_open")
+        opened = await meter.call("tools_call", {"name": "environment_open", "arguments": {"title": "public-page"}})
+        if "browsers_list" not in opened.text:
+            p.wrong.append("environment_open's refusal names no other way")
+            return p.row()
+        listed = await meter.call("tools_call", {"name": "browsers_list", "arguments": {}})
+        fits = [r for r in listed.get("browsers") or [] if SHOP in json.dumps(r)]
+        on = fits[0]["id"] if fits else None
+    if on != SHOP_LANE:
+        p.wrong.append(f"picked {on}, not the browser for {SHOP}")
+        return p.row()
+    page = await meter.call("browser_navigate", {"on": on, "url": url})
+    p.done = not page.error
     return p.row()
 
 
@@ -236,10 +384,24 @@ async def measure_async(home: Path) -> dict[str, Any]:
             rows.append(await routine(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             rows.append(await routine(Meter(client), guess=True))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await routine_workflows(Meter(client)))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await record_routine(Meter(client)))
+        _, fresh = node.runtime.policy.issue(subject={"kind": "agent", "id": "haiku@run"}, workspaces=["*"],
+                                             ceiling="commit", ttl_s=3600, by="owner", note="a grant that read no page")
+        async with mcp_client(node.mcp_url, fresh) as client:  # read no page yet: its post runs without a person
+            rows.append(await run_wait(Meter(client)))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await probe_flow(Meter(client)))
         async with mcp_client(node.mcp_url, lanes_token) as client:
             rows.append(await file_to_person(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             rows.append(await browser_died(Meter(client), _killer(lanes)))
+        async with mcp_client(node.mcp_url, node.agent_token) as client:
+            rows.append(await browser_blank(Meter(client), _killer(lanes)))
+        async with mcp_client(node.mcp_url, lanes_token) as client:
+            rows.append(await public_site(Meter(client)))
         async with mcp_client(node.mcp_url, node.agent_token) as client:
             sizes = await listings(Meter(client))
     return {"paths": rows, "listings": sizes}

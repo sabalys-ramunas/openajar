@@ -32,6 +32,7 @@ from typing import Any
 
 from openajar.core import logs
 from openajar.core.errors import ApprovalPending, NotFound, OpenajarError, PolicyDenied
+from openajar.core.models import Effect
 from openajar.core.presence import Presence
 from openajar.core.tools import ToolSpec
 from openajar.environments import routing
@@ -168,7 +169,8 @@ def wrap_tool(spec: ToolSpec, runtime: Any, *,
         if routing.routes(spec.name) and routing.wants_route(kwargs.get("on"), spec.name):
             try:
                 picked = routing.route(runtime, spec.name, kwargs, session=meta.session, grant_id=grant.id,
-                                       family=grant.root_id, lane_ok=grant.lane_allowed)
+                                       family=grant.root_id, lane_ok=grant.lane_allowed,
+                                       opens=_opens_environments(grant))
             except OpenajarError as e:
                 policy.traces.write(TraceEvent(kind="tool_end", tool=spec.name, effect=spec.effect.value,
                                                status="error", error=f"{e.code}: {e.message}", args=kwargs,
@@ -248,6 +250,15 @@ def wrap_tool(spec: ToolSpec, runtime: Any, *,
     call.__doc__ = spec.description
     call.spec = spec  # type: ignore[attr-defined]
     return call
+
+
+def _opens_environments(grant: Any) -> bool:
+    """Whether the grant may open an environment (environment_open's vm special), so a browser call without
+    `on` hears of an environment only when it could have one."""
+    try:
+        return bool(grant.effect_allowed(Effect.VM))
+    except Exception:  # noqa: BLE001 - a grant that cannot say: the words name both
+        return True
 
 
 def visible_tools(token: str | None, specs: list[ToolSpec], runtime: Any) -> list[ToolSpec]:

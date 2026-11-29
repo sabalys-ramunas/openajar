@@ -16,7 +16,6 @@ import logging
 import secrets
 import shutil
 import time
-from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -52,6 +51,7 @@ from openajar.core.pauses import paused_words
 from openajar.core.signals import QUIET
 from openajar.dev.display import VncServer
 from openajar.dev.image import Raster
+from openajar.dev.lane_deaths import Deaths
 from openajar.node.claims import (
     ACT,
     CLAIM,
@@ -120,7 +120,7 @@ class FakePage:
         self._title = value
 
 
-class FakeLaneManager:
+class FakeLaneManager(Deaths):
     """LaneManager over a dict. `fail_with` makes the next call raise, to test error mapping."""
 
     def __init__(self, config: NodeConfig | None = None):
@@ -484,19 +484,6 @@ class FakeLaneManager:
 
     def page_url(self, lane_id: str) -> str | None:
         return getattr(self.pages.get(lane_id), "url", None)
-
-    def kill(self, lane_id: str) -> None:
-        """The browser process dies: the next call into the lane starts it on a new tab and counts it, as the node does."""
-        self.__dict__.setdefault("dead", set()).add(lane_id)
-
-    def _revive(self, info: LaneInfo) -> None:
-        if info.spec.id in self.__dict__.get("dead", ()):
-            self.dead.discard(info.spec.id)
-            self.pages.pop(info.spec.id, None)
-            self.__dict__.setdefault("restart_counts", Counter())[info.spec.id] += 1
-
-    def restarts(self, lane_id: str) -> int:
-        return self.__dict__.get("restart_counts", Counter())[lane_id]
 
     @asynccontextmanager
     async def _using(self, lane_id: str, principal_kind: str) -> AsyncIterator[FakePage]:

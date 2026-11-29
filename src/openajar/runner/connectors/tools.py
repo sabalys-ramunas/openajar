@@ -43,6 +43,7 @@ from openajar.runner.names import CONNECTOR_PREFIX
 from openajar.runner.tools import (
     DEFAULT_WAIT_S,
     MAX_WAIT_S,
+    STILL_GOING,
     _py_type,
     grant_of,
     pace_row,
@@ -154,7 +155,8 @@ async def _start_operation(ctx: ToolContext, runner: Any, fv: FlowVersion, on: s
     ctx.trace("connector_run", run_id=run.id, operation=dotted(fv), version=fv.version, surface=on,
               lane=target.lane, status=str(run.status))
     if approval_id:
-        return {**runner.describe(run), "message": "Waiting for the owner to approve. Check back with run_status."}
+        return {**runner.describe(run), "message": "Waiting for the owner to approve: approval_wait(approval_id), "
+                                                   "then run_status(id, wait_s=60)."}
     if start is not None and start > runner.clock.now():
         return {**runner.describe(run), "message": f"Queued to start at {start.isoformat()}. Check back with "
                 "run_status."}
@@ -163,7 +165,7 @@ async def _start_operation(ctx: ToolContext, runner: Any, fv: FlowVersion, on: s
     out = runner.describe(run, steps=run.terminal and run.status != RunStatus.SUCCEEDED_VERIFIED)
     label_context(ctx, run.output, source=f"{tool_name(fv)}:{run.id}")
     if not run.terminal:
-        out["message"] = "Still going. Check back with run_status."
+        out["message"] = STILL_GOING
     if not created:
         out["duplicate"] = True
     return out
@@ -287,7 +289,8 @@ async def connectors_list(ctx: ToolContext, *, site: str | None = None) -> dict:
     rows = [_row(runner, fv, allowed) for fv in sorted(ops, key=lambda f: f.id)]
     out: dict[str, Any] = {"operations": rows}
     if not rows:
-        out["hint"] = "No connector is installed on this node (openajar connector install)."
+        out["hint"] = ("No connector is installed on this node (openajar connector install). A job on a site the "
+                       "owner uses goes in its account browser: browsers_list (tools_more(\"accounts\")).")
     elif not any(r["surfaces"] for r in rows):
         out["hint"] = "No surface you can act as is bound to these connectors yet; the owner binds them."
     return out

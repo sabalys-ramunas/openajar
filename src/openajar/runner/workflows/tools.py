@@ -9,7 +9,7 @@ from openajar.core.errors import InvalidRequest, NotFound, PolicyDenied
 from openajar.core.models import Effect
 from openajar.core.tools import ToolContext, ToolSpec, covers_workspace
 from openajar.runner.connectors.taint import label_context
-from openajar.runner.workflows.service import SERVICE_NAME, Actor, for_an_agent
+from openajar.runner.workflows.service import SERVICE_NAME, Actor, WorkflowInvalid, for_an_agent
 
 
 def _svc(ctx: ToolContext) -> Any:
@@ -66,8 +66,24 @@ async def workflow_save(ctx: ToolContext, *, definition: dict, ask_first: bool |
     workspace = definition.get("workspace") if isinstance(definition, dict) else None
     if workspace is not None and not _can_see(ctx, workspace):
         raise PolicyDenied(f"your grant does not cover workspace {str(workspace)[:40]}")
-    return for_an_agent(_svc(ctx).save(definition, _actor(ctx), ask_first=ask_first,
-                                       replaces=lambda ws, saved: _may_replace(ctx, ws, saved)))
+    try:
+        saved = _svc(ctx).save(definition, _actor(ctx), ask_first=ask_first,
+                               replaces=lambda ws, saved_by: _may_replace(ctx, ws, saved_by))
+    except WorkflowInvalid as e:
+        if any(p.get("code") == "unknown_operation" for p in e.problems):
+            told = WorkflowInvalid(f"{e.message} {NO_OPERATION}", [])
+            told.problems = e.problems
+            raise told from None
+        raise
+    return for_an_agent(saved)
+
+
+# A routine is a saved flow (the task suite's f03 and f07 Sonnet, f06 and f10 Haiku built or looked for a workflow
+# around one): the workflow tools say where the flows are, the step that runs one, and how one is recorded
+FLOWS_NOTE = ("The routines a person saved or recorded are flows: flows_list lists them, flow_run runs one now, "
+              "and flow_record_start records a new one (flows toolset). A workflow runs them on a trigger.")
+NO_OPERATION = ("A step that acts on a site runs a saved flow (workflow_catalog lists them as operations); with none "
+                "for it, record one first: flow_record_start (flows toolset), then use its id here.")
 
 
 def _may_replace(ctx: Any, workspace: str | None, saved_by: dict[str, Any]) -> bool:
@@ -98,8 +114,10 @@ async def workflow_discard(ctx: ToolContext, *, id: str) -> dict:
 
 
 async def workflow_list(ctx: ToolContext) -> dict:
-    """List the workflows your grant can see: what each does, whether it is on, what it did last."""
-    return {"workflows": [for_an_agent(row) for row in _svc(ctx).list(allowed=lambda ws: _can_see(ctx, ws))]}
+    """List the workflows your grant can see: what each does, whether it is on, what it did last. A saved
+    routine to run now is a flow (flows_list)."""
+    rows = [for_an_agent(row) for row in _svc(ctx).list(allowed=lambda ws: _can_see(ctx, ws))]
+    return {"workflows": rows} if rows else {"workflows": [], "note": FLOWS_NOTE}
 
 
 async def workflow_get(ctx: ToolContext, *, id: str) -> dict:
@@ -112,8 +130,10 @@ async def workflow_catalog(ctx: ToolContext, *, workspace: str | None = None) ->
     """What a workflow can use here: operations with what they produce, lists by size (never their
     addresses, and only a person reads how many are suppressed), templates, and what each trigger
     hands the steps after it."""
-    return _svc(ctx).catalog(workspace=workspace, allowed=ctx.can_access_lane,
-                             covers=lambda ws: _can_see(ctx, ws))
+    out = _svc(ctx).catalog(workspace=workspace, allowed=ctx.can_access_lane, covers=lambda ws: _can_see(ctx, ws))
+    if any(op.get("lane") for op in out.get("operations") or []):  # a flow's own operation: it runs without a workflow
+        out["flows"] = "An operation with a browser is a saved flow: to run it once now, flow_run(name=<its id>)."
+    return out
 
 
 async def workflow_run(ctx: ToolContext, *, id: str, values: dict | None = None) -> dict:

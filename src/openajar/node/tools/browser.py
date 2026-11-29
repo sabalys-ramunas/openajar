@@ -23,6 +23,7 @@ from openajar.node.tools.inputs import (
     normalize_url,
     url_host,
 )
+from openajar.node.tools.lanes import page_before_restart
 from openajar.node.tools.outline import (
     SnapshotMode,
     active_page,
@@ -71,10 +72,23 @@ def restarts(ctx: ToolContext, on: str) -> int:
         return 0
 
 
-def restarted_error(on: str) -> BrowserRestarted:
+def was_on(ctx: ToolContext, on: str) -> str | None:
+    """The address the browser's tab was on when it last exited on its own (None when not known)."""
+    return page_before_restart(ctx.runtime.lanes, on)
+
+
+def go_back(on: str, url: str | None) -> str:
+    """The way back to the page a restarted browser was on, in words (the task suite's l20: a blank tab and no
+    word of where it had been)."""
+    if url is None:
+        return "browser_navigate to the page again"
+    return f"it was on {url}: browser_navigate(on=\"{on}\", url=\"{url}\") goes back"
+
+
+def restarted_error(on: str, url: str | None = None) -> BrowserRestarted:
     return BrowserRestarted(f"the browser of {on} exited on its own (a crash or a kill) and was started again, so "
-                            "the page and the refs of your last snapshot are gone; nothing was done on the page. "
-                            "browser_navigate to the page again, then take a new snapshot")
+                            "the page and the refs of your last snapshot are gone; nothing was done on the page: "
+                            f"{go_back(on, url)}, then take a new snapshot")
 
 
 def act_summary(on: str, ref: str, action: ActionKind, text: str | None) -> str:
@@ -152,8 +166,9 @@ async def browser_snapshot(ctx: ToolContext, *, on: str, main_only: bool = False
         snap = await interaction.snapshot(page)
         label_page_text(ctx, "browser_snapshot", getattr(snap, "url", None) or getattr(page, "url", None))
         out = render_snapshot(ctx, on, page, snap, "full", labeled=False, main_only=main_only)
-    if restarts(ctx, on) > before:  # a blank tab is not the page the agent left: say why
-        return f"({RESTARTED_NOTE.format(on=on)}.)\n{out}"
+    if restarts(ctx, on) > before:  # a blank tab is not the page the agent left: say why, and where it was
+        note = RESTARTED_NOTE.format(on=on).replace("browser_navigate to it again", go_back(on, was_on(ctx, on)))
+        return f"({note}.)\n{out}"
     return out
 
 
@@ -188,11 +203,11 @@ async def browser_act(
         return await _act(ctx, on=on, ref=ref, action=action, text=text, snapshot=snapshot)
     except OpenajarError as e:
         if e.code in PAGE_CODES and restarts(ctx, on) > before:
-            raise restarted_error(on) from None
+            raise restarted_error(on, was_on(ctx, on)) from None
         raise
     except Exception:
         if restarts(ctx, on) > before:  # the old page's driver calls fail every way once its browser is gone
-            raise restarted_error(on) from None
+            raise restarted_error(on, was_on(ctx, on)) from None
         raise
 
 
