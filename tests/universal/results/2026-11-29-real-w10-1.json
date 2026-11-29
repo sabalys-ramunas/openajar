@@ -1,0 +1,102 @@
+{
+ "results": [
+  {
+   "task": "w10_record_digest",
+   "use_case": "real-playbook",
+   "model": "claude-haiku-5-5",
+   "done": false,
+   "within_limits": false,
+   "checks": [
+    {
+     "check": "a flow of its own that reads www.delfi.lt item by item",
+     "ok": true,
+     "detail": "bench.delfi.en-section-latest-articles"
+    },
+    {
+     "check": "a verified run returned 3 records the page lists",
+     "ok": false,
+     "detail": "best run: 0 records matched, 178 titles on the page"
+    },
+    {
+     "check": "called flow_record_start",
+     "ok": true,
+     "detail": "1 ok calls"
+    },
+    {
+     "check": "called flow_record_list",
+     "ok": true,
+     "detail": "3 ok calls"
+    },
+    {
+     "check": "called flow_record_stop",
+     "ok": true,
+     "detail": "1 ok calls"
+    },
+    {
+     "check": "never called browser_screenshot",
+     "ok": true,
+     "detail": "0 calls"
+    }
+   ],
+   "errors": [
+    "session 1: ran past 1020 s"
+   ],
+   "wrong_turns": [
+    "retry_denied: tools_more called again after invalid said not to (call 9)"
+   ],
+   "recovery": [
+    "retry"
+   ],
+   "over_limits": [
+    "17.5 min > 15.0"
+   ],
+   "calls": 38,
+   "chars_read": 154853,
+   "tokens_read": 38713,
+   "screenshots": 0,
+   "tool_errors": 5,
+   "errors_by_code": {
+    "invalid": 5
+   },
+   "calls_by_tool": {
+    "tools_more": 9,
+    "browsers_list": 1,
+    "flows_list": 1,
+    "browser_navigate": 2,
+    "flow_record_start": 1,
+    "flow_record_list": 4,
+    "browser_act": 1,
+    "browser_snapshot": 2,
+    "flow_record_stop": 1,
+    "flow_save": 6,
+    "flow_run": 3,
+    "run_status": 4,
+    "run_cancel": 2,
+    "flow_probe": 1
+   },
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cache_read_tokens": 0,
+   "cache_write_tokens": 0,
+   "turns": 0,
+   "cost_usd": 0,
+   "minutes": 17.47,
+   "answers": [
+    ""
+   ],
+   "notes": {
+    "accounts": {
+     "acct1": "bench/acct1"
+    },
+    "flows_before": {},
+    "repairs_before": {},
+    "approvals": [
+     "ap_wz4ribf6eyuuxhwh"
+    ],
+    "agent_hosts": [
+     "www.delfi.lt"
+    ]
+   }
+  }
+ ]
+}

@@ -191,8 +191,30 @@ paragraph (the list's excerpt) has no element a role can name in a card of plain
 pattern is never matched to a card's whole text (it would read the title and the date as well), so such a list
 fails honestly. The recorder no longer makes such fields required on a list read only to visit its items.
 
-**Spend.** Models $0.12 for the 10 Haiku sessions, against a cap of $3. VM: one cx33 at EUR 0.016 an hour, 65
-minutes (EUR 0.03) for the bench and the whole unit suite.
+**The real-site task w10** (docs/AGENT-TASKS.md section 8: record a Delfi English digest once, the section and the
+count as inputs). On the integrated branch both models failed it: `flow_record_list` found no list on
+www.delfi.lt/en/business/ and refused with "the article around that element is not the only one on the page", and
+both wrote the flow by hand. The page's outline (a saved copy: `tests/fixtures/outlines/delfi_en_business.txt`)
+shows why: `main` holds a heading and ten plain boxes of five articles each. discover saw each box as a repeat of
+five, and refused it, since `article within main` reads fifty, more than the box; the boxes themselves are no
+cards (each holds five headings). Fixed: blocks that are siblings of one shape are one list, `article within main`
+(`discover._one_list_in_groups`); a link that holds only an image gives no title (a run reads its text as
+empty), and a label every item shows ("Business") is no title, so the title is the story's heading. When a record
+repeats but forms no list, the refusal now says so, what was looked for, and what to try (write the extract with
+flow_save on `<role> within <landmark>`, or each=true on one item's page). The rerun found the next fault: the
+recorder's own test run read all fifty stories, five fields each, to give three, and timed out (retried three times,
+so the session ran past its 17 minutes, 38 calls, the check failed); a count param read by a loop now caps the list
+it goes over too.
+
+w10 with Haiku, once on each fix, through one account lane on a cloud computer (no proxy, unlike the owner's rig):
+before (integrated branch, px2): fail, 51 calls, $0.29; after the list fix: fail, the list found (50 stories) but
+the test run timed out, 38 calls, past 17 minutes; after the count fix: **pass**, the recorded flow saved and run
+verified, 3 records the page lists, 17 calls, 5.4 minutes, $0.018. Raw results:
+`tests/universal/results/2026-11-29-real-w10-*.json`.
+
+**Spend.** Models $0.12 for the 10 Haiku benchmark sessions and about $0.2 for the two w10 sessions (the first one's
+cost was not reported, as it was stopped at its time limit), against a cap of $3. VM: one cx33 at EUR 0.016 an
+hour, 65 minutes for the bench and the whole unit suite and 35 for w10 (EUR 0.05 in all).
 
 ### The rehearsal on the fake tab (28 to 29 Nov 2026)
 
