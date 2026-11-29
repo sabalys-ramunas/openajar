@@ -22,6 +22,7 @@ from openajar.core.locator import Locator
 from openajar.core.template import TemplateError, render
 from openajar.node.locate import BLOCKING_ROLES, blocking, candidates, cover_blocker, explain
 from openajar.runner.execution import ExecState, StepFailure
+from openajar.runner.recorder import RECORDED_DESCRIPTION
 from openajar.runner.rescue.patch import REMOVABLE_TYPES, feeds_proof
 from openajar.runner.steps import ACTION_TYPES, LOCATOR_STEP_TYPES, iter_steps, locators_of
 
@@ -197,6 +198,35 @@ def _shown_blocker(stood: Any) -> dict[str, Any] | None:
     return shown
 
 
+INTENT_CHARS = 200  # the flow's purpose
+INTENT_STEP_CHARS = 80  # the failing step's label
+
+
+def purpose_of(title: str | None, description: str | None) -> str | None:
+    """What the flow is for, in its author's words: its description, else its title. The recorder's own
+    description and default title say nothing of it, so they are none."""
+    for text in (description, title):
+        words = " ".join(str(text or "").split())
+        if words and words != RECORDED_DESCRIPTION and not words.startswith("Recorded on "):
+            return _clip(words, INTENT_CHARS)
+    return None
+
+
+def with_intent(brief: dict[str, Any], purpose: str | None, *, on: bool) -> dict[str, Any]:
+    """The brief as a rescuer reads it. With rescue_intent on, `intent` holds the flow's purpose (`flow`) and the
+    failing step's label (`step`), the words of whoever saved the flow (a recording agent may have taken them from
+    a page), so they are listed in `untrusted`. A rescuer reads them to tell the candidates apart; they add no fix
+    kind and no element, and every check holds as before. Off, the brief carries neither."""
+    step = dict(brief.get("step") or {})
+    label = step.pop("label", None)
+    out = {**brief, "step": step}
+    intent = {k: v for k, v in (("flow", purpose), ("step", _clip(label, INTENT_STEP_CHARS))) if v} if on else {}
+    if intent:
+        out["intent"] = intent
+        out["untrusted"] = [*(brief.get("untrusted") or []), "intent"]
+    return out
+
+
 def finish(brief: dict[str, Any], *, tries_left: int, expires_at: str, mode: str) -> dict[str, Any]:
     """The brief as a waiting run shows it: with the tries left, the deadline and who is asked to fix it."""
     return capped({**brief, "tries_left": tries_left, "expires_at": expires_at, "rescuer": mode})
@@ -209,6 +239,9 @@ def size(brief: dict[str, Any]) -> int:
 def capped(brief: dict[str, Any]) -> dict[str, Any]:
     """The brief within MAX_BRIEF_CHARS: candidates go from the end first, then the long texts are cut."""
     out = json.loads(json.dumps(brief, default=str))
+    intent = out.get("intent")
+    if size(out) > MAX_BRIEF_CHARS and isinstance(intent, dict):  # the purpose is cut before a candidate goes
+        out["intent"] = {k: _clip(v, 60) for k, v in intent.items()}
     while size(out) > MAX_BRIEF_CHARS and out.get("candidates"):
         out["candidates"] = out["candidates"][:-1]
     limit = 80

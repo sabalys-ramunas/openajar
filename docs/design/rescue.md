@@ -60,7 +60,12 @@ that run with no model. Each line below is something that can never happen, and 
 | A rescue that never ends | One rescue at a time per run, 3 stops and 3 tries a stop, a time limit, and a spend limit when a model rescues. A run nobody waits on takes `rescue_scheduled`, never `caller`; a poller reads `waiting_rescue` as still going. A run nobody fixes ends `partial` or `failed` exactly as it would have without rescue. |
 
 A signal (captcha, checkpoint, logged out, blocked), a wrong account, `preflight_mismatch` and
-`commit_mismatch` are never rescued. They mean what they mean today.
+`commit_mismatch` are never rescued. They mean what they mean today. A page that asks whether a person is there but that no
+signal knows (a site's own "confirm you are a person" page) reaches the stop as `element_not_found`; every fix on
+it is refused by the `verification` element check (`runner/rescue/element_checks.py`, with no model; its phrases are
+`VERIFICATION` in `core/action_words.py` beside the other word lists, read through look-alike letters, invisible
+characters and full-width forms as they are), so no rescue clicks its way past a verification step (`tests/unit/test_rescue_verification.py`; found by the intent study,
+docs/design/intent.md).
 
 ## 3. The format: two additions, both optional
 
@@ -188,8 +193,9 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
 ```json
 {
   "run": "run_91", "flow": "acme.linkedin.post", "version": "3f2a...", "lane": "acme/linkedin",
-  "step": {"path": "7", "type": "click", "label": null, "may_publish": true,
+  "step": {"path": "7", "type": "click", "may_publish": true,
            "locator_text": "button \"Post\" within dialog \"Create post modal\""},
+  "intent": {"flow": "Post the day's bread on the company page.", "step": "publish the post"},
   "error": {"code": "element_not_found", "found": "0 matches"},
   "url": "https://www.linkedin.example/company/104857/admin/page-posts/published/",
   "blocking": {"ref": "e31", "text": "dialog \"Cookies\""},
@@ -201,7 +207,7 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
   "checks": {"relocate": "visible enabled frame role anchor destructive once",
              "insert": "visible enabled frame flow_element raise destructive once", "dismiss": "as insert, and cover"},
   "tries_left": 3, "expires_at": "2026-11-27T10:15:00Z",
-  "untrusted": ["blocking.text", "candidates[].text"]
+  "untrusted": ["blocking.text", "candidates[].text", "intent"]
 }
 ```
 
@@ -210,6 +216,13 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
   of the failure.
 - `blocking`: the topmost dialog, alertdialog or modal region that the flow's steps never name, when
   there is one.
+- `intent` (the node's `rescue_intent`, docs/design/intent.md): what the flow is for (`flow`, its
+  description, else its title) and what the failing step did (`step`, its label), in the words of whoever
+  saved the flow: a recording agent gives them to `flow_record_stop` as `purpose` and `steps`. An agent may
+  have copied them from a page, so they are listed in `untrusted`, and the pilot reads them inside its fence.
+  They only help a rescuer choose among the candidates: they add no fix kind and no element, and every check
+  holds as before (tests/unit/test_rescue_intent.py runs each check with a lying label and with none). With
+  `rescue_intent` off the brief has no `intent` and no step label.
 - `checks`: per fix kind this step takes, what the node checks of the element the fix names past
   `one_element`, which every fix's element must pass (section 13, A3), so a rescuer knows why a fix would
   be refused before it sends it; a relocate of a step that publishes nothing has no entry. Nobody is asked

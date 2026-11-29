@@ -37,7 +37,7 @@ tools_more lists only tools the caller's grant can see. Connector operations (`<
 | `devtools` | why a page broke: its console messages and page errors, its requests and which failed, one response's body, where an element is and why a click does nothing | `browser_console`, `browser_find`, `browser_inspect`, `browser_network` |
 | `control` | sharing account browsers: who has one, asking a person for it, the queue, a safety check, a freeze | `browser_check`, `browser_control`, `browser_freeze`, `browser_queue`, `browser_request_control` |
 | `vault` | stored logins: what the vault holds, filling one login field, asking for a log in | `browser_login_request`, `vault_fill`, `vault_list` |
-| `flows` | saved routines (flows): the steps a person or agent saved or recorded once, a playbook to run again; list, run, record, save, probe, fix a run that waits, Ask me first, repairs | `ask_first_on`, `flow_get`, `flow_probe`, `flow_record_start`, `flow_record_stop`, `flow_repair_accept`, `flow_repair_get`, `flow_repair_reject`, `flow_repairs`, `flow_run`, `flow_save`, `flow_stats`, `flows_list`, `run_cancel`, `run_rescue`, `run_trail`, and every `flow_<name>` |
+| `flows` | saved routines (flows): the steps a person or agent saved or recorded once, a playbook to run again; list, run, record, save, probe, fix a run that waits, Ask me first, repairs | `ask_first_on`, `flow_get`, `flow_probe`, `flow_record_list`, `flow_record_start`, `flow_record_stop`, `flow_repair_accept`, `flow_repair_get`, `flow_repair_reject`, `flow_repairs`, `flow_run`, `flow_save`, `flow_stats`, `flows_list`, `run_cancel`, `run_rescue`, `run_trail`, and every `flow_<name>` |
 | `workflows` | automations (workflows): when a schedule, a webhook or an email comes, run steps; save, propose, run, retry, and the leads and opt-outs their mail steps use | `leads_propose`, `send_suppress`, `workflow_catalog`, `workflow_discard`, `workflow_get`, `workflow_list`, `workflow_propose`, `workflow_retry`, `workflow_run`, `workflow_runs`, `workflow_save` |
 | `connectors` | installed connector operations, one tool per site operation (like instagram_post_photo), and their health | `connector_status`, `connectors_list`, and every `<site>_<op>` |
 | `site_apis` | a site's data as typed endpoints: find what a page repeats, try a draft, ask a person to turn it on, list them | `site_api_discover`, `site_api_propose`, `site_api_try`, `site_apis_list` |
@@ -218,6 +218,7 @@ Argument names removed from tools that kept their name (`wait_s` is how long a c
 | [`finding_get`](#finding_get) | studio | read | One finding in full: every field, every screen it was seen on, what was measured and expected, the fix, and the ui_image calls that show it |
 | [`flow_get`](#flow_get) | flows | read | One saved flow's definition: the document flow_save takes, as the node holds it, with its version (the content hash), its effective effect and the lint warnings |
 | [`flow_probe`](#flow_probe) | flows | read | Which steps of a flow still match the page the browser shows now? Per step from from_step on: resolves (with matched: 0 for its locator, n for its nth alternate, and the ref; a step that counts, like a wait_for any or a count readback, with count), not_found or ambiguous (with one line on where its locator stopped and what tells matches apart), here or navigates (a navigate step), or cannot_tell (an earlier click or key press changes the page first, or it needs a param) |
+| [`flow_record_list`](#flow_record_list) | flows | draft | While recording a flow: point at one item of a list (any element inside it, by ref) and the node finds all the items and proposes their fields, which the flow will return |
 | [`flow_record_start`](#flow_record_start) | flows | draft | Start recording your browser actions in a browser |
 | [`flow_record_stop`](#flow_record_stop) | flows | draft | Stop recording in a browser and turn the actions into a draft flow |
 | [`flow_repair_accept`](#flow_repair_accept) | flows | draft | Save a proven or unproven repair as the flow's new version, through flow_save (the same grant checks and approval) |
@@ -1195,11 +1196,26 @@ Which steps of a flow still match the page the browser shows now? Per step from 
 | `version` | `str \| None` | no (default None) | An older version of a saved flow. |
 | `follow` | `bool` | no (default False) | Open the addresses its navigate steps go to and probe on there (the browser moves; nothing is clicked, typed or sent). |
 
+## flow_record_list
+
+Toolset: `flows`. Effect: `draft`. Needs the `flows` service.
+
+While recording a flow: point at one item of a list (any element inside it, by ref) and the node finds all the items and proposes their fields, which the flow will return. After that, to read each item's own page: open one item, then call this there with each=true. field="author" with a ref adds that one field; fields={"old": "new", "old2": ""} renames or drops. Reads only.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `on` | `str` | yes | The browser being recorded. |
+| `ref` | `str \| None` | no (default None) | An element inside one item (from browser_snapshot); with each=true it may be left out. |
+| `name` | `str \| None` | no (default None) | The list's name, like "articles" (default: from the page). |
+| `each` | `bool` | no (default False) | True on one item's own page: visit every item of the list marked before and read this. |
+| `field` | `str \| None` | no (default None) | Add one field: its name, with ref pointing at it inside an item. |
+| `fields` | `dict \| None` | no (default None) | Rename or drop proposed fields: {"title": "headline", "image": ""}. |
+
 ## flow_record_start
 
 Toolset: `flows`. Effect: `draft`. Needs the `flows` service.
 
-Start recording your browser actions in a browser. Act with the browser tools as usual, then call flow_record_stop to get a draft flow with params detected from typed text.
+Start recording your browser actions in a browser. Act with the browser tools as usual, then call flow_record_stop to get a draft flow with params detected from typed text. Do only what the flow is for: a reload to look at your work is left out.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1209,15 +1225,19 @@ Start recording your browser actions in a browser. Act with the browser tools as
 
 Toolset: `flows`. Effect: `draft`. Needs the `flows` service.
 
-Stop recording in a browser and turn the actions into a draft flow. `name` is the flow id (default '<workspace>.<browser>.draft-<time>'), `effect` its effect class. Saved as a new version unless save is false. Review the notes and warnings before running it.
+Stop recording in a browser and turn the actions into a draft flow. Give `purpose` and `steps` in your own words, so a rescue can tell what each step is for when the page changes. `params` makes literals you used into inputs: {"category": "World", "count": 5}. A flow that only reads and returns lists (flow_record_list) runs once first and is saved only if its data passes.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `on` | `str` | yes | The browser or terminal: "workspace/name". |
-| `name` | `str \| None` | no (default None) |  |
-| `effect` | `str \| None` | no (default None) |  |
-| `title` | `str \| None` | no (default None) |  |
-| `save` | `bool` | no (default True) |  |
+| `name` | `str \| None` | no (default None) | The flow id (default '<workspace>.<browser>.draft-<time>'). |
+| `effect` | `str \| None` | no (default None) | Its effect class (read, draft, commit). |
+| `title` | `str \| None` | no (default None) | Its title. |
+| `save` | `bool` | no (default True) | False returns the draft without saving it. |
+| `purpose` | `str \| None` | no (default None) | What the flow is for, in one short sentence (at most 200 characters). |
+| `steps` | `list[str] \| None` | no (default None) | One short phrase per browser_navigate and browser_act you made, in order ("open the email settings", "turn off marketing emails"), at most 60 characters each. |
+| `params` | `dict \| None` | no (default None) | Inputs from what you typed or chose: {"category": "World"}; a number sets how many items. |
+| `test` | `bool \| None` | no (default None) | Run it once before saving (default: yes for a flow that reads lists). |
 
 ## flow_repair_accept
 

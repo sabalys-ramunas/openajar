@@ -7,6 +7,7 @@ from openajar.core.action_words import (
     COMMITS,
     DESTRUCTIVE,
     MONEY,
+    VERIFICATION,
     attaches,
     closes_only,
     commits,
@@ -17,7 +18,9 @@ from openajar.core.action_words import (
     sends,
     twin,
     twin_key,
+    verification_words,
 )
 
-__all__ = ["ATTACHES", "CLOSES", "COMMITS", "DESTRUCTIVE", "MONEY", "attaches", "closes_only", "commits",
-           "destructive_words", "money_words", "normal", "path_words", "sends", "twin", "twin_key"]
+__all__ = ["ATTACHES", "CLOSES", "COMMITS", "DESTRUCTIVE", "MONEY", "VERIFICATION", "attaches", "closes_only",
+           "commits", "destructive_words", "money_words", "normal", "path_words", "sends", "twin", "twin_key",
+           "verification_words"]

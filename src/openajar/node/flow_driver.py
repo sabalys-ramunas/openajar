@@ -29,6 +29,9 @@
   aria-expanded, href, data-*), live `checked` and `disabled`, the form value or selected
   option, and its own visible text without text inside nested elements of its role, so a
   readback on a post never passes because of one of its comments (the PoC lesson).
+- A click or a key press returns once what it sent has left and settled: the main frame's navigation (a
+  link, a form's submit and its redirect) and the page's own writes, answered, and the page they loaded
+  ready (openajar.node.flow_settle). A flow's next step never cancels a submit that has not left yet.
 - Take over: a human in control stops a flow at the next step boundary (navigate, find, a
   bare key press) with LaneTakenOver, a HumanInControl that the runner treats like a busy
   lane. TakeOverPause makes a stop in the middle of a run a deferral instead of a failure.
@@ -97,7 +100,6 @@ from openajar.node.flow_match import (
     regex_escape,
     tree_order,
 )
-from openajar.node.flow_nav import navigation_of
 from openajar.node.flow_scripts import (
     _IS_CONNECTED_JS,
     _UPLOAD_KIND_JS,
@@ -109,6 +111,7 @@ from openajar.node.flow_scripts import (
     ROLE_JS,
     STATE_JS,
 )
+from openajar.node.flow_settle import Sent
 from openajar.node.human import quietly
 from openajar.node.interaction import PlaywrightInteraction
 
@@ -134,7 +137,6 @@ EVAL_TIMEOUT_MS = 2_000
 CHOOSER_TIMEOUT_MS = 8_000
 SNAPSHOT_TIMEOUT_MS = 15_000
 LOAD_TIMEOUT_MS = 10_000
-NAV_START_S = 0.3            # a click or key that submits a form sends its navigation within this
 MAX_TEXT = 20_000
 MAX_ATTRS = 80
 DWELL_MS = (600, 1500)       # a look at a freshly loaded page before acting on it
@@ -765,15 +767,9 @@ class PlaywrightFlowDriver(FormReads):
             raise ElementNotFound(f"{element.describe()} left the page before the action")
         return element.handle
 
-    async def _settle(self, url_before: str, *, landed: bool = False) -> None:
-        if landed or self.page.url.split("#", 1)[0] != url_before.split("#", 1)[0]:
+    async def _settle(self, url_before: str) -> None:
+        if self.page.url.split("#", 1)[0] != url_before.split("#", 1)[0]:
             await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
-
-    async def _navigating(self, url_before: str, act: Awaitable[Any]) -> None:
-        """Run an act (a click or a key press), then wait for the navigation it started, if any, before the
-        next step, so a next step's navigate never cancels a submit in flight (openajar.node.flow_nav)."""
-        landed = await navigation_of(self.page, url_before, act, start_s=NAV_START_S, load_s=LOAD_TIMEOUT_MS / 1000)
-        await self._settle(url_before, landed=landed)
 
     async def _human(self, element: Element, what: str, coro: Awaitable[Any]) -> Any:
         try:
@@ -788,8 +784,14 @@ class PlaywrightFlowDriver(FormReads):
             raise
 
     async def click(self, element: Element) -> None:
+        """Click, then wait for what the click sent (a form's submit, a link) to leave and load (flow_settle)."""
         h = await self._live(element)
-        await self._navigating(self.page.url, self._human(element, "click", human.click(self.page, h)))
+        url_before = self.page.url
+        with Sent(self.page) as sent:
+            await self._human(element, "click", human.click(self.page, h))
+            await sent.settle()
+        if not sent.committed:  # a navigation Sent saw land was waited for there
+            await self._settle(url_before)
 
     async def _text_field(self, element: Element, what: str) -> Handle:
         h = await self._live(element)
@@ -829,20 +831,24 @@ class PlaywrightFlowDriver(FormReads):
         if element is None:
             self._check_gate()  # a bare key press has no find() to stop at
         url_before = self.page.url
-        if element is None:
-            await self._navigating(url_before, human.press(self.page, key))
-            return
-        h = await self._live(element)
+        with Sent(self.page) as sent:  # Enter in a form submits it, as a click on its button does
+            if element is None:
+                await human.press(self.page, key)
+            else:
+                h = await self._live(element)
 
-        async def run() -> None:
-            if not await human_fields.is_focused(h):
-                if await human_fields.editable_kind(h) is not None:
-                    await human_fields.focus_field(self.page, h)
-                else:
-                    await h.focus()  # like arriving with Tab: focus without a click
-            await human.press(self.page, key)
+                async def run() -> None:
+                    if not await human_fields.is_focused(h):
+                        if await human_fields.editable_kind(h) is not None:
+                            await human_fields.focus_field(self.page, h)
+                        else:
+                            await h.focus()  # like arriving with Tab: focus without a click
+                    await human.press(self.page, key)
 
-        await self._navigating(url_before, self._human(element, "press", run()))
+                await self._human(element, "press", run())
+            await sent.settle()
+        if not sent.committed:  # a navigation Sent saw land was waited for there
+            await self._settle(url_before)
 
     async def scroll_to(self, element: Element) -> None:
         h = await self._live(element)

@@ -106,6 +106,9 @@ class FlowDefinition(StrictModel):
     # beyond the steps (outputs, readback, commit, pace, signals); hashed with everything else
     connector: dict[str, Any] | None = None
     operation: OperationBlock | None = None  # what it says about itself for workflows
+    # what a plain flow's run returns (runner.flowoutput): output name -> the save_as of an extract step. Only
+    # declared fields leave, each labelled for the taint rules; a connector says this in its own metadata
+    outputs: dict[str, str] | None = None
 
 
     def iter_steps(self) -> Any:
@@ -214,6 +217,7 @@ class FlowDefinition(StrictModel):
         if self.connector is None and any(s.type == "read_json" for _, s in iter_steps(self.steps)):
             raise ValueError("read_json belongs to a connector or a site API, which have a domain, an output "
                              "contract and labels: a plain flow has none of these")
+        _check_outputs(self)
         return self
 
     @property
@@ -293,6 +297,58 @@ def _check_references(steps: list[Any], declared: set[str], *, what: str = "step
                 raise ValueError(f"interruption {interruption.name!r}: ${{{root}}} is not a declared param")
 
 
+def check_own_target_readbacks(steps: list[Any], entered: set[str] | None = None, prefix: str = "") -> set[str]:
+    """Refuse a click's or a key press's inline readback with no locator that looks for text the flow typed: it reads
+    the element it pressed (the Post button), whose words are never the post's, and which is often gone once the post
+    went, so the run can never be proven and ends partial after it posted (agent tasks, f10: "found no element at
+    the locator"). Where the text shows after the press is another element: a readback with its locator (and the
+    page's url when the press leaves the page). Returns the params entered so far, in the order a run takes them.
+
+    Held at save (FlowService.save), not on load: a version saved before this rule still loads and runs."""
+    entered = set() if entered is None else entered
+    for i, step in enumerate(steps):
+        path = f"{prefix}{i}"
+        if step.type in ("type", "fill") and step.param:
+            entered.add(step.param)
+        rb = getattr(step, "readback", None)
+        if step.type in ("click", "press") and rb is not None and rb.locator is None and rb.condition.kind in (
+                "text", "value"):
+            typed = {root for text in rb.condition.strings() for root in template_roots(text)} & entered
+            if typed:
+                raise ValueError(
+                    f"step {path} ({step.type}) checks that the element it presses holds ${{{min(typed)}}}, which the "
+                    "flow typed: a button never holds the text it posts, and it is often gone once pressed. Give the "
+                    "readback the locator of where the text shows after the press (and its url when the press leaves "
+                    "the page), or count the posts there with a baseline (save_as) and changed_by: 1")
+        if isinstance(step, BranchStep):
+            check_own_target_readbacks(step.then, set(entered), f"{path}.then.")
+            check_own_target_readbacks(step.else_, set(entered), f"{path}.else.")
+    return entered
+
+
+def _check_outputs(d: FlowDefinition) -> None:
+    """A plain flow's outputs each name an extract step's save_as (the records, with their labels), and a
+    for_each's count names an integer param."""
+    props = d.params.get("properties", {})
+    for _, step in iter_steps(d.steps):
+        if isinstance(step, ForEachStep | ExtractStep) and step.count is not None:
+            prop = props.get(step.count)
+            if not isinstance(prop, dict) or prop.get("type") != "integer":
+                raise ValueError(f"{step.type} count {step.count!r} is not a declared integer param")
+    if not d.outputs:
+        d.outputs = None  # an empty map is no map: the canonical form stays the same
+        return
+    if d.connector is not None:
+        raise ValueError("a connector's outputs are in its own metadata, not in outputs")
+    extracts = {s.save_as for _, s in iter_steps(d.steps) if s.type == "extract"}
+    for name, saved in d.outputs.items():
+        if not PARAM_NAME_RE.match(name):
+            raise ValueError(f"output name {name!r} must be lowercase_with_underscores")
+        if saved not in extracts:
+            raise ValueError(f"output {name!r} names {saved!r}, which no extract step saves: an output is the "
+                             "records an extract read")
+
+
 def _step_strings(step: Any) -> list[str]:
     out: list[str] = []
     for key in ("url", "text", "option", "key", "expect"):
@@ -302,7 +358,7 @@ def _step_strings(step: Any) -> list[str]:
     loc = getattr(step, "locator", None)
     if loc is not None:
         out += loc.strings()
-    for alt in getattr(step, "alternates", None) or []:
+    for alt in (getattr(step, "alternates", None) or []) if not isinstance(step, ExtractStep) else []:
         out += alt.strings()
     rb = getattr(step, "readback", None)
     if rb is not None:
@@ -323,6 +379,12 @@ def _step_strings(step: Any) -> list[str]:
         out += step.items.strings()
         for f in step.fields.values():
             out += f.locator.strings() if f.locator else []
+        for shape in step.alternates or []:
+            out += shape.items.strings()
+            for sf in shape.fields.values():
+                out += sf.locator.strings() if sf.locator else []
+        if step.more is not None and step.more.next is not None:
+            out += step.more.next.strings()
     return out
 
 

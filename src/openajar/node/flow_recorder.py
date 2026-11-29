@@ -36,6 +36,7 @@ from openajar.node.flow_scripts import (
     ROLE_JS,
     STATE_JS,
 )
+from openajar.node.flow_settle import Sent
 from openajar.node.human import quietly
 from openajar.node.interaction.urls import ref_matches
 
@@ -206,6 +207,10 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
     kind = str(getattr(action, "value", action))
     if recorder is None or kind not in _RECORDED or not recorder.active(lane_id):
         return await perform()
+    interaction = runtime.get("interaction") if hasattr(runtime, "get") else None
+    facts = getattr(interaction, "recording_facts", None)
+    if callable(facts):  # a tab with no Playwright (the dev node's): the interaction says what the act was
+        return await _record_fake(recorder, lane_id, page, ref, kind, text, perform, facts)
     locator: Locator | None = None
     handle = None
     before = None
@@ -215,10 +220,13 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         before = await _handle_state(handle)
     except Exception as e:  # noqa: BLE001 - the act still runs; the recorder drops the step
         log.info("recorder: no structural locator for %s: %s", ref, first_line(e, 300))
-    result = await perform()
-    after = await _handle_state(handle)
+    url_before = getattr(page, "url", None)
+    with Sent(page) as sent:  # only listens: what the act sent, so the recorder knows a reload after it undoes it
+        result = await perform()
+        after = await _handle_state(handle)
     event: dict[str, Any] = {
         "action": _RECORDED[kind], "url": getattr(result, "url", page.url), "ok": bool(getattr(result, "ok", True)),
+        "from": url_before, "sent": bool(sent.seen), "wrote": bool(sent.writes),
         "locator": locator.model_dump(exclude_none=True, exclude_defaults=True) if locator else None,
         "sensitive": bool((before or {}).get("sensitive")),
         "state_before": before, "state_after": after,
@@ -235,6 +243,34 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         log.exception("recorder: could not store the event")
     if handle is not None:
         await quietly(handle.dispose())
+    return result
+
+
+async def _record_fake(recorder: Any, lane_id: str, page: Page, ref: str, kind: str, text: str | None,
+                       perform: Callable[[], Awaitable[Any]], facts: Callable[..., Any]) -> Any:
+    """record_act on a fake tab: its interaction gives the act's locator and whether it sent a write."""
+    try:
+        before = facts(page, ref)
+    except Exception as e:  # noqa: BLE001 - the act still runs; the recorder drops the step
+        log.info("recorder: no locator for %s on a fake tab: %s", ref, first_line(e, 300))
+        before = {}
+    url_before = getattr(page, "url", None)
+    result = await perform()
+    event: dict[str, Any] = {"action": _RECORDED[kind], "url": getattr(result, "url", page.url),
+                             "ok": bool(getattr(result, "ok", True)), "from": url_before,
+                             "sent": getattr(page, "url", None) != url_before, "wrote": bool(before.get("wrote")),
+                             "locator": before.get("locator"), "sensitive": False,
+                             "state_before": None, "state_after": None}
+    if kind in ("type", "fill"):
+        event["text"] = text or ""
+    elif kind == "select":
+        event["option"] = text or ""
+    elif kind == "press":
+        event["key"] = text or ""
+    try:
+        recorder.observe(lane_id, event)
+    except Exception:
+        log.exception("recorder: could not store the event")
     return result
 
 

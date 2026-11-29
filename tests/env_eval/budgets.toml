@@ -19,8 +19,8 @@ everyday_params_undescribed = 0      # their arguments with no description: only
 # composer flow read 104 tokens, its brief 195, the rescue 868 in 2 calls, no screenshot.
 [rescue]
 author_read_tokens = 160             # tool output read while authoring one flow (104 today)
-brief_tokens = 275                   # the rescue brief (272 today: round 2's 195, round 3's `acted`, round 4's `checks`, the tools' round 2 `asks`; the plan's target is under 600)
-rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (810 today)
+brief_tokens = 290                   # the rescue brief (286 today: round 2's 195, round 3's `acted`, round 4's `checks`, the tools' round 2 `asks` and the intent study's `intent` with rescue_intent on by default, +16: a renamed Harbor page went from 1 rescue in 6 to 6 in 6 with it; each fitted alone, 270 and 275, before the merge; the plan's target is under 600)
+rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (709 today)
 rescuer_calls = 3                    # the rescuer's tool calls (2 today)
 screenshots = 0                      # nothing in authoring, rescue or debugging may need one
 
@@ -43,3 +43,10 @@ probe_flow_chars = 4500              # "will the routine still work?" to its fir
 public_site_chars = 800              # a public page with no `on` on a grant of account browsers (552 today; not done before)
 listing_chars_max = 3800             # the longest tools_more(toolset) answer (terminals, 3,411 today; flows 16,993 before)
 accounts_listing_chars = 3000        # tools_more("accounts"), paid in every account-browser job (2,727 today)
+
+# The universal playbook tools (tests/universal, docs/design/universal.md): what an agent reads to make a flow that
+# reads lists. Measured on 2026-11-29 (flows/universal) on the dev node's news tab (tests/unit/test_flow_record_list.py).
+[universal]
+record_list_reply_tokens = 225       # one flow_record_list reply: the list, its fields and the first item (about 190 today)
+record_list_description_chars = 900  # flow_record_list's description (847 today)
+record_stop_description_chars = 1100 # flow_record_stop's (1,078 today: params and the test run added 295 to the 783 before)

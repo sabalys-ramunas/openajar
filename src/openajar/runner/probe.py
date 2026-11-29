@@ -78,6 +78,9 @@ def _locators(step: Any) -> tuple[Locator | None, list[Locator]]:
         loc = step.items
     alternates = []
     for alt in getattr(step, "alternates", None) or []:
+        if step.type == "extract":  # another shape of the list: its items are what a run finds first
+            alternates.append(alt.items)
+            continue
         alternates.append(alt if isinstance(alt, Locator) else Locator.model_validate(alt))
     return loc, alternates
 

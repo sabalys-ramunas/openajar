@@ -65,6 +65,7 @@ carries one of these codes:
 | [`error`](#error) | Something failed that has no more specific code. | no |
 | [`export_failed`](#export_failed) | A workspace export could not be written. | yes, once the cause is fixed |
 | [`export_refused`](#export_refused) | The workspace export or import cannot go ahead as asked. Nothing was changed. | no |
+| [`extract_check_failed`](#extract_check_failed) | The records a flow read from a list do not pass the step's checks (too few, an empty field that must be there, a wrong kind of value): the page probably changed. | no |
 | [`file_not_found`](#file_not_found) | The file a flow step wants to upload is not in the browser's inbox. | no |
 | [`fix_check_failed`](#fix_check_failed) | A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have. | no |
 | [`form_changed`](#form_changed) | The form this click or Enter would submit changed after it was read for the approval, or the page could not be read to see what it would send, so nothing was clicked: the owner did not see what it would send now. | yes, once the cause is fixed |
@@ -749,6 +750,15 @@ The workspace export or import cannot go ahead as asked. Nothing was changed.
 - **Retry:** no
 - **Raised by:** `openajar.workspaces.transfer.format.ExportRefused`
 
+## extract_check_failed
+
+The records a flow read from a list do not pass the step's checks (too few, an empty field that must be there, a wrong kind of value): the page probably changed.
+
+- **Agent:** Do not retry the same run. Read the error's found lines, check the page with flow_probe (flows toolset), then record the list again with flow_record_list or fix the extract with flow_save.
+- **You:** Check the page in the browser's live view; if the list moved, record the flow again or fix its extract step's items and fields.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.extracting`
+
 ## file_not_found
 
 The file a flow step wants to upload is not in the browser's inbox.
@@ -1209,7 +1219,7 @@ A flow step needs a param that was not given.
 - **Agent:** Run the flow again with every param it needs (flows_list in the flows toolset shows them).
 - **You:** Pass the missing param; the message names it.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.execution`, `openajar.runner.executor`
+- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.execution`, `openajar.runner.executor`, `openajar.runner.extracting`
 
 ## network_not_allowed
 
@@ -1282,7 +1292,7 @@ The values a connector read from the page do not match its declared output types
 - **Agent:** Do not retry. Tell the user the connector's output no longer matches the site.
 - **You:** Update the connector's extract steps or its output types for the site's new layout.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.executor`, `openajar.runner.readvalues`
+- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.executor`, `openajar.runner.extracting`, `openajar.runner.readvalues`
 
 ## owner_only
 
@@ -1986,7 +1996,7 @@ This node's flow driver cannot do what the step asks (read the account identity,
 - **Agent:** Tell the user this node cannot run this flow.
 - **You:** Update openajar on the node, or run the flow on a node that supports it.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.connector_steps`
+- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.extracting`
 
 ## url_outside_domain
 

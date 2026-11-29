@@ -42,6 +42,13 @@ A click a fix **adds** (an insert, a dismiss, an interruption) is held to `one_e
   (Close, Reject all, Not now); and what stands in the way is not one of the flow's own dialogs (the composer
   is not a popup).
 
+Every fix, of every kind, is held to one check of the page first:
+
+- `verification`: the page does not ask whether a person is there ("I am not a robot", "confirm you are a person",
+  words.VERIFICATION). The node's signals know the vendors' challenge pages, and a run on one fails with its signal
+  before any stop; a site's own check reaches the stop as a plain `element_not_found`, and a fix there would be a
+  flow clicking its way past a verification step (docs/RESPONSIBLE-USE.md). It goes to a person instead.
+
 The pilot is held to one more (`candidate`, pilot/repair.py): on every step it may only pick one of the brief's
 ranked candidates, by index, and an added click only the brief's own close.
 """
@@ -63,12 +70,22 @@ from openajar.node.locate import (
     candidates,
     matches_in,
 )
-from openajar.runner.rescue.words import DESTRUCTIVE, closes_only, destructive_words, path_words, twin
+from openajar.runner.rescue.words import (
+    DESTRUCTIVE,
+    VERIFICATION,
+    closes_only,
+    destructive_words,
+    path_words,
+    twin,
+    verification_words,
+)
 
-__all__ = ["DESTRUCTIVE", "destructive_words"]  # the words' module's, read here by the checks and their tests
+# the words' module's, read here by the checks and their tests
+__all__ = ["DESTRUCTIVE", "VERIFICATION", "destructive_words", "verification_words"]
 
 # The words (DESTRUCTIVE: delete, discard, log out, pay... in each of its languages; CLOSES: what a click a fix
-# adds to a flow that publishes nothing may say) are data in rescue/words.py, normalised there (look-alike
+# adds to a flow that publishes nothing may say; VERIFICATION: a page that asks whether a person is there, refused
+# by `check_page`) are data in rescue/words.py, normalised there (look-alike
 # letters, invisible characters, full-width forms). A dismiss's "Close", "Reject all" and "Not now" hold none
 # of the destructive ones. docs/WORKFLOWS.md ("Rescue and repairs") prints the same lists.
 DESTRUCTIVE_TYPES = frozenset({"reset"})  # an <input type=reset> or <button type=reset> empties the form
@@ -136,6 +153,14 @@ class _Switches:
 
 
 switches = _Switches()
+
+
+def check_page(page: Page) -> None:
+    """`verification`: CheckFailed when the page asks whether a person is there (the module's docstring)."""
+    words = verification_words(*(t for n in page.outline.nodes for t in (n.name, n.text)))
+    if words:
+        raise CheckFailed("verification", f"the page asks whether a person is there ({', '.join(words[:3])}): a fix "
+                                          "never acts on it, it is a person's to answer")
 
 
 def css_only(loc: Locator) -> bool:

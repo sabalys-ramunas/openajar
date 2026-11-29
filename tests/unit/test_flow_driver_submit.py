@@ -14,15 +14,27 @@ from types import SimpleNamespace
 from typing import Any
 
 from openajar.core.locator import Locator
-from openajar.node import flow_driver
+from openajar.node import flow_driver, flow_settle
 from openajar.node.flow_driver import Element, PlaywrightFlowDriver
 
 MAIN = object()
 
 
+class NavigationRequest:
+    """A form's POST as Playwright's Request reports it (hashable, as the driver keeps it until it finished)."""
+
+    method = "POST"
+    resource_type = "document"
+    frame = MAIN
+
+    def is_navigation_request(self) -> bool:
+        return True
+
+
 class FakePage:
     """The events a Playwright page emits for a form submit: the navigation request at once, the new
-    document `answer_s` later (or none, for a click that only changes the page in place)."""
+    document `answer_s` later and the request finished with it (or none, for a click that only changes the
+    page in place)."""
 
     def __init__(self, url: str) -> None:
         self.url = url
@@ -44,12 +56,14 @@ class FakePage:
         self.loads += 1
 
     def submit(self, to: str, answer_s: float) -> None:
-        self.emit("request", SimpleNamespace(is_navigation_request=lambda: True, frame=MAIN))
+        request = NavigationRequest()
+        self.emit("request", request)
 
         async def answer() -> None:
             await asyncio.sleep(answer_s)
             self.url = to
             self.emit("framenavigated", MAIN)
+            self.emit("requestfinished", request)
 
         asyncio.get_running_loop().create_task(answer())
 
@@ -98,5 +112,5 @@ async def test_a_click_that_navigates_nowhere_costs_only_the_short_look(monkeypa
     loop = asyncio.get_running_loop()
     started = loop.time()
     await driver.click(element())
-    assert loop.time() - started < flow_driver.NAV_START_S + 0.2
+    assert loop.time() - started < flow_settle.GRACE_S + 0.2
     assert page.loads == 0 and not page.listeners["request"] and not page.listeners["framenavigated"]

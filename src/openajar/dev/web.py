@@ -339,7 +339,10 @@ def outline(driver: DevDriver) -> tuple[str, dict[str, El]]:
         if el.role in ACTIONABLE:
             ref = f"e{len(refs) + 1}"
             refs[ref] = el
-            lines.append(f'{pad}- {el.role} "{el.name or el.text}" [ref={ref}]{_attrs(driver, el)}')
+            href = el.attrs.get("href") if el.role == "link" else None
+            lines.append(f'{pad}- {el.role} "{el.name or el.text}" [ref={ref}]{_attrs(driver, el)}' + (":" if href else ""))
+            if href:  # a link's address, as a real outline writes it
+                lines.append(f"{pad}  - /url: {href}")
         elif el.role == "heading":
             lines.append(f'{pad}- heading "{el.name}"')
         elif el.role == "text":
@@ -546,6 +549,16 @@ class DevInteraction:
             return None
         return element_facts(page.driver, element, layout(page.driver), page.refs, height=HEIGHT, width=WIDTH,
                              **limits)
+
+    def recording_facts(self, page: FakePage, ref: str) -> dict[str, Any]:
+        """What a flow recording keeps of an act on the tab (node.flow_recorder.record_act): the element's
+        structural locator, and whether acting on it may write (anything but a link, which only loads a page)."""
+        driver = page.driver
+        driver.refs = page.refs if page.refs_root is driver.root else {}
+        element = driver.refs.get(str(ref).strip().removeprefix("ref="))
+        locator = driver.ref_locator(ref).model_dump(exclude_none=True, exclude_defaults=True)
+        reads = getattr(element, "role", None) == "link" or bool(getattr(element, "attrs", {}).get("data-get"))
+        return {"locator": locator, "wrote": not reads}
 
     def page_driver(self, page: FakePage, lane_id: str) -> FakeDriver:
         """The FlowDriver over the tab, for reads (the fake driver a flow replays on)."""

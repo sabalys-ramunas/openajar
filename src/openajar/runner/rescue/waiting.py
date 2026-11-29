@@ -105,6 +105,7 @@ class RescueMixin:
     rescue_scheduled: str = "pilot"
     rescue_timeout_s: float = DEFAULT_TIMEOUT_S
     rescue_pay: bool = False  # a flow declared pay or irreversible is rescued only with the node's rescue_pay on (A7)
+    rescue_intent: bool = True  # the brief carries the flow's purpose and the step's label (docs/design/intent.md)
     if TYPE_CHECKING:  # what RunnerService gives the mixin
         store: RunnerStore
         flows: FlowService
@@ -122,12 +123,12 @@ class RescueMixin:
         def _service(self, name: str) -> Any: ...
 
     def _rescue_setup(self, *, default: str = "off", scheduled: str = "off",
-                      timeout_s: float = DEFAULT_TIMEOUT_S, pay: bool = False) -> None:
+                      timeout_s: float = DEFAULT_TIMEOUT_S, pay: bool = False, intent: bool = True) -> None:
         for mode in (default, scheduled):
             if mode not in MODES:
                 raise ValueError(f"rescue mode is one of {', '.join(MODES)}, not {mode!r}")
         self.rescue_default, self.rescue_scheduled, self.rescue_timeout_s = default, scheduled, timeout_s
-        self.rescue_pay = pay
+        self.rescue_pay, self.rescue_intent = pay, intent
         self.rescue_hooks = RescueHooks()
         self._rescue_locks: dict[str, tuple[asyncio.Lock, int]] = {}  # run id -> (its lock, who holds or waits)
         self.on_finished.append(self._rescued_run_ended)
@@ -380,13 +381,23 @@ class RescueMixin:
         state = run.rescue or {}
         if not state.get("needed"):
             return {}
-        out = briefs.finish(state["needed"], tries_left=int(state.get("tries_left") or 0),
+        purpose = self._flow_purpose(run) if self.rescue_intent else None
+        needed = briefs.with_intent(state["needed"], purpose, on=self.rescue_intent)
+        out = briefs.finish(needed, tries_left=int(state.get("tries_left") or 0),
                             expires_at=str(state.get("expires_at")), mode=str(state.get("mode")))
         if state.get("stale"):  # built on a browser a restart ended: no ref of it is shown (rescue/refresh.py)
             from openajar.runner.rescue.refresh import stale_view
 
             return stale_view(out)
         return out
+
+    def _flow_purpose(self, run: Run) -> str | None:
+        """What the flow is for, in its author's words: its description (or title), as saved."""
+        try:
+            d = self.flows.get(run.flow_id or "", run.flow_version).definition
+        except Exception:  # noqa: BLE001 - a flow that cannot be read has no purpose to show
+            return None
+        return briefs.purpose_of(d.title, d.description)  # the saved text: no run value is in it
 
     def rescue_view(self, run: Run) -> dict[str, Any] | None:
         """What describe() shows under `rescue`: the brief while it waits, what was fixed after."""

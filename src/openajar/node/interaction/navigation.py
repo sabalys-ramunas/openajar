@@ -180,6 +180,9 @@ class NavigateMixin:
         try:
             return await go()
         except Exception as e:
+            if "Download is starting" in str(e):  # the address is a file: it goes to the lane's outbox, the page stays
+                log.info("the load of %s is a download", url_for_log(target))
+                return None
             if not (target.startswith("http://") and _CERT_ERROR.search(str(e))):
                 raise
             log.info("the first load of %s failed on the https certificate (%s); loading it again over http",

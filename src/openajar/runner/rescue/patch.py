@@ -8,6 +8,8 @@ and a short list of operations addressed by step path:
     add_interruption a new interruption (a cookie banner and how to dismiss it) for the whole flow
     insert_steps     `steps` (click, press, wait_for, pause) run right before the step at `path`
     remove_step      the step at `path` (a wait_for, scroll_to or pause) no longer does anything
+    add_list_alternate, set_extract_wait, set_extract_scroll
+                     an extract's list read another way, waited for longer, or scrolled (rescue/lists.py)
 
 How a patch addresses steps, and why no path ever moves
 --------------------------------------------------------
@@ -57,6 +59,14 @@ from openajar.core.locator import Locator, StrictModel
 from openajar.runner.connectors.steps import is_structural
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flows import parse_definition, validation_message
+from openajar.runner.rescue.lists import (
+    AddListAlternate,
+    ListOpRefused,
+    SetExtractScroll,
+    SetExtractWait,
+    apply_list_op,
+    same_extract,
+)
 from openajar.runner.steps import (
     ACTION_TYPES,
     FIX_STEP_TYPES,
@@ -160,7 +170,8 @@ class RemoveStep(StrictModel):
     path: StepPath
 
 
-Op = Annotated[SetLocator | AddAlternate | AddInterruption | InsertSteps | RemoveStep, Field(discriminator="op")]
+Op = Annotated[SetLocator | AddAlternate | AddInterruption | InsertSteps | RemoveStep | AddListAlternate | SetExtractWait
+              | SetExtractScroll, Field(discriminator="op")]
 _OPS: TypeAdapter[list[Any]] = TypeAdapter(list[Op])
 
 
@@ -253,7 +264,12 @@ def _apply_op(doc: dict[str, Any], op: Any, n: int) -> None:
         doc["interruptions"] = [*have, _dump(op.interruption)]
         return
     container, i = _find(doc["steps"], op.path, where)
-    if isinstance(op, SetLocator | AddAlternate):
+    if isinstance(op, AddListAlternate | SetExtractWait | SetExtractScroll):
+        try:
+            apply_list_op(container[i], op, where)
+        except ListOpRefused as e:
+            raise PatchRefused(e.reason, e.message) from e
+    elif isinstance(op, SetLocator | AddAlternate):
         _relocate(container[i], op, where)
     elif isinstance(op, InsertSteps):
         _insert(container, i, op, where)
@@ -414,6 +430,12 @@ def _same_step(a: dict[str, Any], b: dict[str, Any], path: str) -> None:
         return
     if t != b.get("type"):
         raise PatchRefused("out_of_scope", f"step {path} is a {t}, and a fix cannot make it a {b.get('type')}")
+    if t == "extract":  # a list fix: shapes added and a longer wait, never a check (rescue/lists.py)
+        problem = same_extract(a, b, path)
+        if problem:
+            raise PatchRefused("out_of_scope", problem)
+        _same_before(a, b, path)
+        return
     movable = t in LOCATOR_STEP_TYPES and not feeds_proof(a) and "locator" in a
     skip = {"before", *_CHILD_KEYS, *(("locator", "alternates") if movable else ())}
     rest_a = {k: v for k, v in a.items() if k not in skip}

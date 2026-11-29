@@ -79,10 +79,29 @@ def node(tmp_path):
                    services={"config": NodeConfig(home=tmp_path / "home"), "notifier": FakeNotifier()})
 
 
-async def _renamed_and_stopped(h, definition):
+AGENT = {"kind": "agent", "id": "claude-code", "via": "mcp"}
+
+
+def saved_before_the_rule(h, definition):
+    """The agents' flow as they saved it, before flow_save refused a click's readback that looks for the flow's typed
+    text on the button (flowdoc.check_own_target_readbacks, flows/universal): put in the store directly, since an
+    older version still loads and runs, and a new save of it is refused."""
+    import pytest
+
+    from openajar.core.errors import InvalidRequest
+    from openajar.runner.flowdoc import FlowVersion
+
+    with pytest.raises(InvalidRequest, match="a button never holds the text it posts"):
+        h.flows.save(definition, by=AGENT)
+    defn = h.flows.parse(definition)
+    h.store.put_flow(FlowVersion(definition=defn, version=defn.content_hash(), created_by=AGENT["id"], saved_by=AGENT))
+    return h.flows.get(defn.id)
+
+
+async def _renamed_and_stopped(h, definition, *, before_the_rule: bool = False):
     from openajar.runner.flows import lint
 
-    fv = h.flows.save(definition, by={"kind": "agent", "id": "claude-code", "via": "mcp"})[0]
+    fv = saved_before_the_rule(h, definition) if before_the_rule else h.flows.save(definition, by=AGENT)[0]
     warnings = lint(fv.definition, effect=fv.effect)  # what flow_save answers under `warnings`
     h.site.state["commit"] = "Publish"  # renamed between recording and running
     param = next(iter(definition["params"]["properties"]))
@@ -97,12 +116,13 @@ async def _renamed_and_stopped(h, definition):
 async def test_f10_the_agents_own_flow_is_relocated_and_posts_once(tmp_path):
     """The flow as both agents saved it: Post's readback reads the button itself ("text contains ${text}", no
     locator). The relocate now goes and posts once; that readback finds no button on the feed the click led to, as on
-    the agents' own hand-fixed rerun, so the run is partial, and flow_save says why when it is saved."""
+    the agents' own hand-fixed rerun, so the run is partial. flow_save's lint says why, and a new save of it is
+    refused (saved_before_the_rule)."""
     h = node(tmp_path)
     draft = recorded(h, None)
     param = next(iter(draft["params"]["properties"]))
     draft["steps"][-1]["readback"] = {"condition": {"kind": "text", "contains": "${" + param + "}"}}
-    _, warnings, run, brief, _ = await _renamed_and_stopped(h, draft)
+    _, warnings, run, brief, _ = await _renamed_and_stopped(h, draft, before_the_rule=True)
     assert any("reads the clicked element itself" in w for w in warnings), warnings
     ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
     out = await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
@@ -148,7 +168,7 @@ async def test_a_step_whose_own_readback_names_the_runs_text_proves_its_relocate
     draft = recorded(h, None)
     param = next(iter(draft["params"]["properties"]))
     draft["steps"][-1]["readback"] = {"condition": {"kind": "text", "contains": "${" + param + "}"}}
-    _, _, run, brief, _ = await _renamed_and_stopped(h, draft)
+    _, _, run, brief, _ = await _renamed_and_stopped(h, draft, before_the_rule=True)
     ref = next(c["ref"] for c in brief["candidates"] if "Publish" in c["text"])
     await run_rescue(ctx_for(h), id=run.id, kind="relocate", ref=ref, wait_seconds=0)
     await h.runner.run_until_idle()

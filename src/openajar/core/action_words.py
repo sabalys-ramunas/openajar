@@ -14,6 +14,8 @@ that the lane's egress guard reads a URL's path with the same lists (`path_words
 - CLOSES: a name a click a fix adds may have on a flow that publishes nothing (`raise`): only words that
   close something without agreeing to anything. Continue, OK, Accept, Agree and Allow are left out: they
   are the names of many submit buttons.
+- VERIFICATION: a phrase of a page that asks whether a person is there (I am not a robot, confirm you are a
+  person), anywhere on the outline: a fix on such a page is refused (rescue.element_checks.check_page).
 
 Each is matched as whole words on the text as `normal` leaves it: NFKC (full-width letters become plain),
 casefolded, invisible characters taken out, spaces joined, and matched again with look-alike letters of
@@ -142,6 +144,20 @@ CLOSES: dict[str, tuple[str, ...]] = {
            "позже"),
 }
 
+# Phrases of a page that asks whether a person is there, per language, matched as whole phrases anywhere on the
+# outline: a heading, a label, a checkbox's name (`verification_words`)
+VERIFICATION: dict[str, tuple[str, ...]] = {
+    "en": ("not a robot", "are you a robot", "are you human", "are you a human", "verify you are human",
+           "verify that you are human", "verify you are a human", "confirm you are human", "confirm you are a person",
+           "confirm that you are a person", "confirm you're a person", "confirm you're human", "prove you are human",
+           "prove you're human", "human verification", "captcha", "press and hold", "checking your browser",
+           "verify you are not a bot", "not a bot", "security check"),
+    "lt": ("nesu robotas", "nesate robotas", "patvirtinkite, kad esate žmogus", "saugumo patikra"),
+    "de": ("kein roboter", "bestätigen sie, dass sie ein mensch sind", "sicherheitsprüfung"),
+    "fr": ("pas un robot", "confirmez que vous êtes humain", "vérification de sécurité"),
+    "es": ("no soy un robot", "confirma que eres humano", "verificación de seguridad"),
+}
+
 # invisible characters a name can hide a word with: zero-width spaces and joiners, the soft hyphen, the BOM
 _INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e"
                         "\u2060-\u2064\u206a-\u206f\ufeff]")
@@ -178,6 +194,7 @@ _CLOSES = frozenset(normal(w) for ws in CLOSES.values() for w in ws)
 _COMMITS_RE = _pattern(COMMITS)
 _SENDS_RE = _pattern({**{f"c{k}": v for k, v in COMMITS.items()}, **{f"m{k}": v for k, v in MONEY.items()},
                       **{f"s{k}": v for k, v in SCHEDULES.items()}})
+_VERIFY_RE = _pattern(VERIFICATION)
 _PATH_SPLIT = re.compile(r"[/_\-.?&=+;,%]+")
 
 
@@ -201,6 +218,11 @@ def destructive_words(*texts: str | None) -> list[str]:
 def money_words(*texts: str | None) -> list[str]:
     """The MONEY words in these texts, whole words only."""
     return _whole(_MONEY_RE, texts)
+
+
+def verification_words(*texts: str | None) -> list[str]:
+    """The VERIFICATION phrases in these texts, whole phrases only (a curly apostrophe reads as a straight one)."""
+    return _whole(_VERIFY_RE, (str(t or "").replace("\u2019", "'") for t in texts))
 
 
 def attaches(*texts: str | None) -> bool:

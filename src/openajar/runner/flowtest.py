@@ -9,7 +9,10 @@ recorded page, and a changed locator fails here as it would on the site:
 
 - a navigate shows the next state loaded at that URL (else the latest one before it);
 - a click or a press shows the next state recorded `after` that action, before the next page load,
-  or, for a link with no such state, loads the link's URL; any other action stays on the page. A click
+  or, for a link with no such state, loads the link's URL; any other action stays on the page. A state
+  marked `sent: true` is what a request the action sent loaded (a form's submit): the action waits for
+  it, as a lane's does, and a navigation before it arrived would cancel it, so the site would never see
+  it and the replay goes back to the page as it was before (FakeSite.cancelled says so). A click
   is named by the element's role and name (`click button "Post"`), or by the CSS a flow's step found it
   with (`click css #close`);
 - an element marked `[css=<selector>]` in an outline is what a flow's CSS locator finds on that page
@@ -58,7 +61,7 @@ from openajar.core.driver import ElementNotFound
 from openajar.core.errors import InvalidRequest
 from openajar.core.models import NavigateResult, Principal, Signal
 from openajar.node.snapshot import parse_line
-from openajar.runner.fakes import El, FakeClock, FakeDriver, FakeSite, _link, driver_factory
+from openajar.runner.fakes import El, FakeClock, FakeDriver, FakeSite, Submit, _link, driver_factory
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flowfiles import RECORDING_SUFFIX, SUFFIX, TEST_SUFFIX, load_flow, load_yaml
 from openajar.runner.flows import validation_message
@@ -88,6 +91,7 @@ class RecordedPage(_Strict):
     url: str
     title: str = ""
     after: str | None = None  # the action that led here: 'click button "Post"', 'press Enter'
+    sent: bool = False  # the page a request the action sent loaded (a form's submit), not a change in place
     signal: Literal["ok", "captcha", "checkpoint", "logged_out", "blocked", "rate_limited", "unknown"] = "ok"
     outline: str = Field(min_length=1)
 
@@ -264,6 +268,7 @@ class ReplayDriver(FakeDriver):
         self.state: int | None = None
         self.labels: dict[str, str] = {}  # field key -> its description, for `published`
         self.published: list[dict[str, Any]] = []
+        self.sending: tuple[int, str, dict[str, Any] | None] | None = None  # in flight: its state, action, publish
         self.site.identity = dict(recording.identity) if recording.identity else None
 
     def _page(self) -> RecordedPage | None:
@@ -297,10 +302,13 @@ class ReplayDriver(FakeDriver):
 
     async def navigate(self, url: str) -> NavigateResult:
         self._hook("navigate", url)
+        cancelled = self.sending is not None  # what the last action sent never left: nothing after it happened
+        self._cancel()
+        self.sending = None
         pages = self.recording.pages
         start = -1 if self.state is None else self.state
-        index = next((i for i in range(start + 1, len(pages)) if pages[i].url == url and pages[i].after is None),
-                     None)
+        index = None if cancelled else next(
+            (i for i in range(start + 1, len(pages)) if pages[i].url == url and pages[i].after is None), None)
         if index is None:
             index = next((i for i in range(min(start, len(pages) - 1), -1, -1) if pages[i].url == url), None)
         self._show(index, url)
@@ -308,26 +316,49 @@ class ReplayDriver(FakeDriver):
         return NavigateResult(url=url, title=self.root.name, status=200 if index is not None else 404,
                               signal=self.site.signal)
 
-    def _note_published(self, what: str) -> None:
+    def _would_publish(self, what: str) -> dict[str, Any] | None:
+        """What pressing `what` would publish now: each field the run entered. None when it entered none."""
         fields = {self.labels.get(k, k): v for k, v in self.values.items() if v}
-        if fields:
-            self.published.append({"pressed": what, "fields": fields})
+        return {"pressed": what, "fields": fields} if fields else None
+
+    async def _led_to(self, index: int | None, what: str) -> bool:
+        """After an action: show the state it led to (True), or False when the recording has none. A state a
+        request the action sent loaded (`sent`) shows once that request arrived (settle)."""
+        entry = self._would_publish(what)
+        if index is not None and self.recording.pages[index].sent:
+            self.sending, self.in_flight = (index, what, entry), Submit(what)
+            await self.settle()  # the action waits for what it sent (FlowDriver.click)
+            return True
+        if entry:
+            self.published.append(entry)
+        if index is not None:
+            self._show(index, self.recording.pages[index].url)
+        return index is not None
+
+    async def settle(self) -> None:
+        """What the action sent arrives: what it publishes is published, and the page its answer loaded shows."""
+        if self.sending is None:
+            await super().settle()
+            return
+        (index, what, entry), self.sending, self.in_flight = self.sending, None, None
+        self.site.received.append(what)
+        if entry:
+            self.published.append(entry)
+        self._show(index, self.recording.pages[index].url)
 
     async def click(self, element: El) -> None:
         self._hook("click", element)
         what = describe(element)
-        self._note_published(what)
         index = self._forward(f"click {what}")
         for css in element.css if index is None else ():  # a step that found it by css: `click css #close`
             index = self._forward(f"click css {css}")
             if index is not None:
                 break
-        if index is not None:
-            self._show(index, self.recording.pages[index].url)
-        elif element.attrs.get("href"):
-            await self.navigate(urljoin(self.url, element.attrs["href"]))
-        else:
-            self._render()
+        if not await self._led_to(index, what):
+            if element.attrs.get("href"):
+                await self.navigate(urljoin(self.url, element.attrs["href"]))
+            else:
+                self._render()
         self.log.append(("click", what))
 
     def _hook(self, op: str, target: Any) -> None:
@@ -343,10 +374,7 @@ class ReplayDriver(FakeDriver):
 
     async def press(self, key: str, element: El | None = None) -> None:
         self._hook("press", element)
-        self._note_published(f"press {key}")
-        index = self._forward(f"press {key}")
-        if index is not None:
-            self._show(index, self.recording.pages[index].url)
+        await self._led_to(self._forward(f"press {key}"), f"press {key}")
         self.log.append(("press", key))
 
     def _entered(self, element: El) -> None:

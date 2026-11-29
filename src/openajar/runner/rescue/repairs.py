@@ -46,6 +46,8 @@ from openajar.core.models import Effect, parse_lane_id
 from openajar.runner.flowdoc import FlowDefinition, FlowVersion
 from openajar.runner.flows import FlowService
 from openajar.runner.names import is_connector_id
+from openajar.runner.rescue.lists import LIST_OPS
+from openajar.runner.rescue.lists import describe as describe_list_op
 from openajar.runner.rescue.patch import (
     AddInterruption,
     InsertSteps,
@@ -601,6 +603,8 @@ def describe_ops(ops: list[Any]) -> list[str]:
             out.append(f"before step {op.path}: " + ", then ".join(_step_words(s) for s in op.steps))
         elif op.op == "remove_step":
             out.append(f"step {op.path} no longer runs")
+        elif op.op in LIST_OPS:
+            out.append(describe_list_op(op))
         elif op.op == "set_locator":
             out.append(f"step {op.path} finds {op.locator.describe()} instead")
         else:

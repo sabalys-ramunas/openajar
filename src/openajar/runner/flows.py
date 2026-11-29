@@ -113,6 +113,14 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
             warnings.append(f"{who} uses a css-only locator; prefer role and name (or attr), which survive redesigns")
         if loc.nth is not None and loc.within is None:
             warnings.append(f"{who} picks by nth without an anchor (within), so it depends on page order")
+    if defn.outputs:
+        hidden = sorted(n for n, p in (defn.params.get("properties") or {}).items()
+                        if isinstance(p, dict) and not p.get("show") and p.get("type") != "integer")
+        if hidden:
+            warnings.append(f"a run shows no value of a param not marked show, so where the returned data holds "
+                            f"{', '.join(hidden)} it reads ${{name}}: mark a search word or a section \"show\": true")
+    if defn.effect == Effect.READ and not defn.outputs and any(s.type == "extract" for _, s in defn.iter_steps()):
+        warnings.append("the flow reads a list but returns nothing: name it in outputs ({\"stories\": \"<save_as>\"})")
     return warnings
 
 
@@ -128,6 +136,16 @@ def _reads_the_button(path: str, step: Any) -> str | None:
     return (f"step {path}'s readback has no locator, so it reads the {step.type}ed element itself, not the page: "
             f"to prove what the step made, give the readback a locator (where the post or the result shows) or a "
             "url, or add a readback step after it")
+
+
+def _held_at_save(defn: FlowDefinition) -> None:
+    """What a new version must not hold, though an older one that does still loads (flowdoc.check_own_target_readbacks)."""
+    from openajar.runner.flowdoc import check_own_target_readbacks
+
+    try:
+        check_own_target_readbacks(defn.steps)
+    except ValueError as e:
+        raise InvalidRequest(f"invalid flow definition: {e}") from e
 
 
 def _same_lane(a: str, b: str) -> bool:
@@ -216,6 +234,8 @@ class FlowService:
         if head is not None and head.definition.sends and not defn.sends and not is_owner(saved_by):
             raise PolicyDenied(f"{defn.id} sends to people: only a person can save a version that says it does not")
         existing = self.store.get_flow(defn.id, version)
+        if existing is None:
+            _held_at_save(defn)
         if existing is not None and is_owner(saved_by) and not existing.owner_saved:
             # the owner vouches for a version someone else saved first
             self.store.set_flow_saved_by(defn.id, version, saved_by)
@@ -262,6 +282,25 @@ class FlowService:
             return existing
         saved_by = _saved_by(by)
         fv = FlowVersion(definition=definition, version=version, created_at=self.clock.now(),
+                         created_by=(saved_by or {}).get("id"), saved_by=saved_by)
+        self.store.stage_flow(fv)
+        return fv
+
+    def stage_draft(self, definition: dict[str, Any] | FlowDefinition, *,
+                    by: Principal | dict[str, Any] | str | None = None) -> FlowVersion:
+        """A plain flow's version with no head, for flow_record_stop's test run (runner.record_test): a run that
+        pins it reads it, and no tool, schedule or list reaches it. Saving the same content later makes it the
+        head. A connector's is `stage`."""
+        defn = self.parse(definition)
+        if is_connector_id(defn.id):
+            raise PolicyDenied(CONNECTOR_RESERVED)
+        version = defn.content_hash()
+        existing = self.store.get_flow(defn.id, version)
+        if existing is not None:
+            return existing
+        _held_at_save(defn)
+        saved_by = _saved_by(by)
+        fv = FlowVersion(definition=defn, version=version, created_at=self.clock.now(),
                          created_by=(saved_by or {}).get("id"), saved_by=saved_by)
         self.store.stage_flow(fv)
         return fv
