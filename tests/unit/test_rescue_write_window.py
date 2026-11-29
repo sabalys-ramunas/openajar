@@ -101,3 +101,20 @@ def test_carries_reads_the_flows_text_however_the_body_spells_it():
     assert window_verdict(scope(commit=True), "POST", POST_URL, lambda: None, committed=False)[0] == COMMIT
     assert window_verdict(scope(commit=True), "POST", POST_URL, lambda: None, committed=True)[0] == DROP
     assert window_verdict(scope(), "DELETE", POST_URL, lambda: None, committed=False)[0] == ABORT
+
+
+async def test_a_relocated_commits_one_submission_is_never_a_write_the_sites_rules_name_otherwise(tmp_path):
+    """A like the rules name (linkedin.like, a write) is no commit: a relocate of the commit onto it is refused,
+    whatever its body carries."""
+    from test_egress_effect_rules import JSON, LI_RSC, linkedin
+
+    guard, ctx, _, _ = make_guard(tmp_path, sites=(), driver=AGENT)
+    guard.window_grace_s = guard.window_quiet_s = 0
+    page = FakePage("https://www.linkedin.com/feed/")
+    sc = scope(site="linkedin.com", why="commit", commit=True)
+    async with guard.flow(page), guard.write_window(sc) as log:
+        handler = next(h for p, h in ctx.routes if p == "**/*")
+        like = FakeRequest(LI_RSC, "POST", frame=page.main_frame, headers=JSON,
+                           body=linkedin("com.linkedin.sdui.reactions.create"))
+        await handler(route := FakeRoute(), like)
+    assert route.aborted and not log.committed and "no commit" in log.failure()["why"]

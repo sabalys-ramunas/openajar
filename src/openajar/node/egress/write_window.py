@@ -86,10 +86,13 @@ def carries(texts: Iterable[str], body: bytes | None) -> bool | None:
 
 
 def window_verdict(scope: WriteScope, method: str, url: str, body: Callable[[], bytes | None], *, committed: bool,
-          site_write: bool = False, known_read: bool = False) -> tuple[str, str | None]:
+                   site_write: bool = False, known_read: bool = False, other_write: str | None = None
+                   ) -> tuple[str, str | None]:
     """(GO | COMMIT | ABORT | DROP, why). `committed`: the window's one commit submission went already.
     `site_write`: the lane's effect rules name this request a write or a commit (the site's own, whatever its
-    host). `known_read`: they name it a read the guard can verify (a GraphQL query by POST): it goes."""
+    host). `known_read`: they name it a read the guard can verify (a GraphQL query by POST): it goes.
+    `other_write`: the rule that names it a write that is no commit (a like, a delete): never a relocated commit's
+    one submission, whatever it carries."""
     if method.upper() in SAFE_METHODS:
         return GO, None
     own = site_write or scope.own(url)
@@ -102,6 +105,9 @@ def window_verdict(scope: WriteScope, method: str, url: str, body: Callable[[], 
     if scope.carry or scope.commit:
         if committed:
             return DROP, f"a second {method.upper()} after the commit's one submission"
+        if other_write:
+            return ABORT, (f"the step a rescue relocated onto the commit sent {other_write}, which the site's rules "
+                           "name a write that is no commit")
         got = carries(scope.carry, body()) if scope.carry else None
         if got is False:
             return ABORT, (f"the step a rescue relocated onto the commit sent a {method.upper()} to "
