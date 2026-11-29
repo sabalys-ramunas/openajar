@@ -258,6 +258,19 @@ async def run_rescue(ctx: ToolContext, *, id: str, kind: str, ref: str | None = 
     async with runner.rescue_lock(run.id):
         run = runner.get(run.id)
         _waiting(runner, run)
+        before = dict((run.rescue or {}).get("needed") or {}) if (run.rescue or {}).get("stale") else None
+        if before is not None:  # its brief names a browser a restart ended: read the page again first
+            from openajar.runner.rescue.refresh import moved, refresh
+
+            run = await refresh(runner, run)
+            _waiting(runner, run)
+        if before is not None and moved(before, ((run.rescue or {}).get("needed") or {}), ref=ref,
+                                        candidate=candidate, steps=steps, dismiss=kind == "dismiss" and not locator):
+            return {**label_brief(ctx, runner.describe(run, steps=False)), "tries_left": int(
+                (run.rescue or {}).get("tries_left") or 0), "refused": (
+                "the node restarted after the brief you read was built, and what your fix names from it is another "
+                "element on the page now (or none); nothing was tried and no try was spent. Read the new brief here "
+                "and name an element from it")}
         await ctx.authorize(Effect.DRAFT, lane_id=run.target, summary=f"Fix run {run.id} ({run.flow_id}): {kind}",
                             content={"run": run.id, "kind": kind})
         if kind == "give_up":

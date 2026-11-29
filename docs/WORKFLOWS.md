@@ -1049,7 +1049,14 @@ one: its fix is held to a commit ceiling).
 `rescue_expired: true`; `give_up` adds `rescue_gave_up`, three refused fixes `rescue_refused`, a cancel
 `rescue_cancelled`. A connector operation is marked broken (`connector_contract_broken`) only
 then, when the rescue did not save it. A node restart keeps a waiting run waiting, with its deadline,
-and hands a run in `pilot` mode to the pilot again, once (with no pilot, the owner hears once). An event
+and hands a run in `pilot` mode to the pilot again, once (with no pilot, the owner hears once). The
+brief's refs named the browser the restart ended, so until the node has read the page again the brief
+says `stale` and shows no candidate; it is rebuilt from the live page in the background and before any
+fix, and the pilot gets it only then. A fix that names something from the old brief (a ref, a
+candidate's index, its close) that is another element on the page now is refused with no try spent, the
+new brief with it; a ref you read from the live page yourself goes through. The new browser holds
+nothing the run entered, so after the fix the run goes back to its last navigate and does those steps
+itself. An event
 route's delivery reads a waiting run as still going, so a run that then fails is retried as before, and
 an agenda entry's window closing cancels a run still waiting for a fix, as it cancels a queued one.
 

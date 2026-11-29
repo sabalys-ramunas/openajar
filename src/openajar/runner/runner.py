@@ -410,7 +410,11 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin, Rescue
                 if self.store.save_run(run, expect={RunStatus.RUNNING}):
                     stats["requeued"] += 1
                     self._emit(run)
+        from openajar.runner.rescue.refresh import mark_stale
+
+        mark_stale(self)  # a waiting run's brief names the browser the restart ended (rescue/refresh.py)
         self.rehand_waiting()  # a run the pilot was rescuing when the node stopped goes to the pilot again
+        self._background_call(self.refresh_stale)  # its brief read again from the live page, then handed
         return stats
 
     async def run_until_idle(self, *, rechecks: bool = False, max_rounds: int = 500) -> None:

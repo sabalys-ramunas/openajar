@@ -1160,6 +1160,17 @@ a step a fix added) stops the run with `rescue_replay_unsafe`, counted as what i
 - the fake driver's `upload` keeps the file's name, `kinds` reads a contained file input, a label, `for` and
   `aria-controls`, and `reach` and `kinds` read at most 12 refs, as the real ones do (T16).
 
+**A waiting run across a restart** (`rescue/refresh.py`; the real-agent matrix, f07_restart_while_waiting, Haiku:
+every fix was refused as stale). The brief's refs named the browser the restart ended. On recover each waiting run
+is marked `stale` (its brief shows no candidate and no blocking, and says why), rebuilt from the live page in the
+background and again before any fix (the lane opened, the page of the run's last done step loaded again, the
+candidates and what stands in the way read from its outline and ranked as at the stop), and only then handed to the
+pilot. A fix sent while it was stale that names something from the old brief (a ref, a candidate's index, the close
+of a dismiss) which is another element now, or none, is refused with no try spent, the fresh brief with it; a ref
+the rescuer read from the live page itself, or one that still names the same element, goes on. The new browser
+holds nothing the run entered, so the run goes back to its last navigate after the fix (a replay, under D7.4).
+Tests: `test_rescue_restart_brief` (a restart in the fakes: a new harness on the same home with a fresh driver).
+
 **What the window alone stops** (`tests/unit/test_rescue_round6.py`, the element checks by name off with a test-only
 switch, `rescue/window.py` `Switches`): every review 3 attack (T1 to T7, T9 to T11, T13, T14) still does no harm;
 with the window off as well, T1 to T7 do their harm again, so the window is what stopped them. T9 is stopped twice

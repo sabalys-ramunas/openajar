@@ -324,6 +324,8 @@ class RescueMixin:
             state = dict(run.rescue or {})
             if state.get("mode") != "pilot" or state.get("handed_again") or self.expired(run):
                 continue
+            if state.get("stale") and self.rescue_hooks.pilot is not None:
+                continue  # its brief names the dead browser: handed once refresh_stale rebuilt it
             if self.rescue_hooks.pilot is None:
                 notify_once(self.store, self._notify, self.rescue_brief(run), "no rescuer is registered", ended=False)
                 continue
@@ -332,6 +334,18 @@ class RescueMixin:
                 continue
             self._hand(self.rescue_hooks.pilot, run, self.rescue_brief(run))
             n += 1
+        return n
+
+    async def refresh_stale(self) -> int:
+        """After a restart (recover starts it in the background): every waiting run's brief rebuilt from the live
+        page (rescue/refresh.py), then the pilot's runs handed to it again. How many were rebuilt."""
+        from openajar.runner.rescue.refresh import refresh
+
+        n = 0
+        for run in self.store.list_runs(status=RunStatus.WAITING_RESCUE, limit=500, oldest_first=True):
+            if (run.rescue or {}).get("stale") and not ((await refresh(self, run)).rescue or {}).get("stale"):
+                n += 1
+        self.rehand_waiting()
         return n
 
     def _hand(self, fn: Callable[..., Any], *args: Any) -> None:
@@ -366,8 +380,13 @@ class RescueMixin:
         state = run.rescue or {}
         if not state.get("needed"):
             return {}
-        return briefs.finish(state["needed"], tries_left=int(state.get("tries_left") or 0),
-                             expires_at=str(state.get("expires_at")), mode=str(state.get("mode")))
+        out = briefs.finish(state["needed"], tries_left=int(state.get("tries_left") or 0),
+                            expires_at=str(state.get("expires_at")), mode=str(state.get("mode")))
+        if state.get("stale"):  # built on a browser a restart ended: no ref of it is shown (rescue/refresh.py)
+            from openajar.runner.rescue.refresh import stale_view
+
+            return stale_view(out)
+        return out
 
     def rescue_view(self, run: Run) -> dict[str, Any] | None:
         """What describe() shows under `rescue`: the brief while it waits, what was fixed after."""
@@ -462,7 +481,8 @@ class RescueMixin:
         n = int(state.get("count") or 0)
         self.store.put_step_state(run.id, page_key(n, "fix"), {"outline": page})
         self.commit_fix(run, state, ops, fix, str(state.get("path")))
-        run.rescue = {**(run.rescue or {}), "replay": replay}
+        # a restart since the stop: the new browser holds nothing the run entered, so it goes back too (rescue/refresh.py)
+        run.rescue = {**(run.rescue or {}), "replay": replay or bool(state.get("restarted"))}
         run.status = RunStatus.QUEUED
         self._save_waiting(run)
         self._wake.set()
