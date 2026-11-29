@@ -244,17 +244,31 @@ class RescueGoesOnMixin:
             return []
         start = _key(order, max(navs, key=lambda r: _key(order, r.path)).path)
         again = [r for r in done if _key(order, r.path) >= start]
-        for r in again:
+        for r in again:  # D7.4: what acted and may have published is never done again
             step = _step(state, r.path)
-            if is_added(state, r.path) and (r.result or {}).get("acted") and step is not None \
-                    and may_publish(step, owner_saved=state.owner_saved):
-                log.info("run %s: step %s a fix added acted already, so the run does not replay", run.id, r.path)
-                return []
+            if (r.result or {}).get("acted") and not _enters_again(step, state, r):
+                raise self._replay_unsafe(state, r.path, step)
         for r in again:
             journal.reset(r.path)
             state.records.pop(r.path, None)
         state.replay_until = resume
         return [r.path for r in again]
+
+    def _replay_unsafe(self, state: ExecState, path: str, step: Any) -> StepFailure:
+        """rescue_replay_unsafe: the page cannot be trusted, and going back to the last navigate would do again a step
+        that acted and may have published. The run stops there, counted as what it did (partial when that may have
+        published)."""
+        what = getattr(step, "type", "step")
+        f = StepFailure("rescue_replay_unsafe", (
+            f"after the fix the page could not be trusted (the rescuer acted on it, or it was loaded again), and going "
+            f"back to the last page load would do step {path} ({what}) again, which acted and may have published. "
+            "Nothing was done again, and the run stopped as it would have"), acted=False)
+        f.path, f.index, f.step_type = path, int(path.split(".")[0]), what
+        for done_path, done_step in iter_steps(state.flow.steps):
+            done = state.records.get(done_path)
+            if done is not None and done.status in (StepStatus.DONE, StepStatus.SKIPPED):
+                self._apply(done_step, done_path, done.result or {}, state)  # type: ignore[attr-defined]
+        return f
 
     def _skip_on_replay(self, state: ExecState, step: Any, path: str, f: StepFailure, journal: Journal
                         ) -> StepRecord | None:
@@ -267,6 +281,21 @@ class RescueGoesOnMixin:
         result = {"skipped": "a step a fix added, not on the page when the run replayed: the page it was for is gone"}
         journal.skip(path, result=result)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.SKIPPED, result=result)
+
+
+def _enters_again(step: Any, state: ExecState, rec: StepRecord) -> bool:
+    """May a replay do this done step, which acted, again (D7.4)? One the owner marked as publishing nothing, or a
+    fill with no line break that the page did not act on by itself (it replaces the whole value: entered again,
+    and read back before the commit). Never one that may have published: a click, a press, a choice, an upload, a
+    type, a line break, a step a fix added."""
+    from openajar.runner.execution import submits
+    from openajar.runner.steps import is_idempotent
+
+    if step is None:
+        return False
+    if not may_publish(step, owner_saved=state.owner_saved):
+        return True
+    return step.type == "fill" and is_idempotent(step) and not submits(step, state.scope, rec.result)
 
 
 def _origin_locator(state: ExecState, met: str) -> Any:
