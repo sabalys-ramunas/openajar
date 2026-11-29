@@ -561,7 +561,7 @@ def test_browserproxy_words_carry_no_em_dash():
 
 
 def test_a_thin_exit_answer_takes_the_timezone_and_place_from_its_country():
-    from openajar.environments.exitplace import COUNTRY_ACCURACY_M
+    from openajar.core.exitplace import COUNTRY_ACCURACY_M
 
     # no timezone: the country's own zone (one zone), or the one nearest the position (several)
     assert location_config({"ip": "203.0.113.7", "country": "LT", "loc": "54.69,25.28"})["timezone"] == "Europe/Vilnius"
@@ -609,14 +609,14 @@ def test_the_exit_options_carry_the_locale_and_the_header_firefox_sends():
     assert set(config) <= set(browserproxy.EXIT_CONFIG_KEYS)  # what a pinned fingerprint must not hold
     assert set(got) - {"config"} <= set(browserproxy.EXIT_OPTION_KEYS)
     assert browserproxy.exit_options({"ip": "203.0.113.7"}) == {"config": {"webrtc:ipv4": "203.0.113.7"}}
-    from openajar.environments.exitplace import accept_language
+    from openajar.core.exitplace import accept_language
 
     assert accept_language(["de", "en-US", "en"]) == "de,en-US;q=0.7,en;q=0.3"  # Firefox's German default
 
 
 def test_the_locale_keys_are_the_ones_camoufox_makes_for_every_country():
     locales = pytest.importorskip("camoufox.locales")  # the node has none; the machine's Camoufox does this
-    from openajar.environments.exitplace import exit_languages, locale_config, places
+    from openajar.core.exitplace import exit_languages, locale_config, places
 
     for cc in places()["languages"]:
         for region in ("", "Quebec", "Geneva", "Ticino", "Wallonia"):

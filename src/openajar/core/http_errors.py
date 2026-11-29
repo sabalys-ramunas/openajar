@@ -78,7 +78,7 @@ STATUS_BY_CODE: dict[str, int] = {
     # 409: the state of the lane, the page or the run stands in the way; a person or a wait moves it
     "agenda_state": 409, "already_current": 409, "ambiguous_locator": 409, "clipboard_unreadable": 409, "approval_expired": 409, "approval_loop": 409,
     "approval_used": 409, "check_unknown": 409, "connector_contract_broken": 409, "deferred": 409,
-    "dialog_pending": 409, "element_not_found": 409, "export_refused": 409, "fix_check_failed": 409, "rescue_would_write": 409, "rescue_replay_unsafe": 409,
+    "dialog_pending": 409, "element_not_found": 409, "export_refused": 409, "extract_check_failed": 409, "fix_check_failed": 409, "rescue_would_write": 409, "rescue_replay_unsafe": 409,
     "identity_unknown": 409,
     "in_flight_unknown": 409, "inputs_changed": 409, "mail_in_doubt": 409, "pilot_gave_up": 409, "pilot_held": 409,
     "pilot_interrupted": 409, "pilot_lane_off": 409, "pilot_needs_help": 409, "paused": 409, "plugin_requirements_unmet": 409,

@@ -134,6 +134,8 @@ class NavigateMixin:
         await human.place_pointer(page)  # a fresh tab: the pointer leaves the corner before a site can see it
         link = await self._link_to(page, target) if follow_link else None
         led_to: str | None = None
+        files = _download_mark(page)
+        downloaded = False
         try:
             followed = False
             if link is not None:
@@ -145,6 +147,9 @@ class NavigateMixin:
                     log.info("the link to %s led to %s; opening the address directly", url_for_log(target),
                              url_for_log(led_to))
                 response = await self._goto(page, target, guard)
+                downloaded = response is _DOWNLOAD
+                if downloaded:
+                    response = None
                 status = response.status if response is not None else None
                 if response is not None:
                     state.status, state.status_url = status, response.url
@@ -165,7 +170,8 @@ class NavigateMixin:
             status = self._status_for_current(page) or status
         title = await _title(page)
         human.begin_idle(page)
-        return NavigateResult(url=page.url, title=title, status=status, **report.public())
+        download = await _download_words(files, target, page.url) if downloaded else None
+        return NavigateResult(url=page.url, title=title, status=status, download=download, **report.public())
 
     async def _goto(self, page: Page, target: str, guard: Any) -> Any:
         """page.goto, once more for an http address whose first load failed on a certificate: the browser first
@@ -182,7 +188,7 @@ class NavigateMixin:
         except Exception as e:
             if "Download is starting" in str(e):  # the address is a file: it goes to the lane's outbox, the page stays
                 log.info("the load of %s is a download", url_for_log(target))
-                return None
+                return _DOWNLOAD
             if not (target.startswith("http://") and _CERT_ERROR.search(str(e))):
                 raise
             log.info("the first load of %s failed on the https certificate (%s); loading it again over http",
@@ -284,3 +290,26 @@ class NavigateMixin:
             if busy == 0 and idle >= LINK_QUIET_S:
                 return
             await asyncio.wait({began}, timeout=0.1)
+
+
+_DOWNLOAD = object()  # _goto's answer for an address that is a file: the browser downloads it, the page stays
+
+
+def _download_mark(page: Page) -> tuple[Any, Any] | None:
+    """(the page's tracker, where its downloads stand) before a navigation, for what a download says after."""
+    from openajar.node.camoufox.pages import tracker_for
+
+    tracker = tracker_for(page)
+    return (tracker, tracker.mark()) if tracker is not None else None
+
+
+async def _download_words(files: tuple[Any, Any] | None, target: str, now: str) -> str:
+    """What a navigation to a file says: the download (as an action's result says it) and that the page did
+    not change, so the page in the result is the one the tab was already on, not the address asked for."""
+    notes: list[str] = []
+    if files is not None:
+        tracker, mark = files
+        notes = await quietly(tracker.notes_since(mark), []) or []
+    what = "; ".join(notes) if notes else "it went to the outbox (browser_files)"
+    return (f"{url_for_log(target)} is a file, not a page: {what}. The tab stayed on {url_for_log(now)}; read "
+            "the file with browser_file_get")

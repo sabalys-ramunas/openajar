@@ -47,10 +47,29 @@ class Evidence:
         return [e for e in self.site.get("events") or [] if e.get("kind") == kind]
 
     def called(self, *tools: str, rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        return [r for r in (self.rows if rows is None else rows) if r.get("tool") in tools]
+        """The calls of these tools. A flow's typed tool (`flow_<id>`, what the flow's own name serves) is a
+        flow_run: the call that started a run, as its result says."""
+        return [r for r in (self.rows if rows is None else rows)
+                if r.get("tool") in tools or ("flow_run" in tools and _typed_flow_run(r))]
 
     def answer(self) -> str:
         return "\n".join(self.answers)
+
+
+NOT_A_RUN = frozenset({"flow_run", "flow_get", "flow_save", "flow_probe", "flow_repairs", "flow_repair", "flow_test",
+                       "flow_delete", "flow_versions", "flow_ask_first"})
+
+
+def _typed_flow_run(row: dict[str, Any]) -> bool:
+    """A call of a flow's typed tool (`flow_<id>`): one that started a run or a fan-out (its result names it), or
+    one the node refused with a code, as it refuses a flow_run (same_content, denied)."""
+    tool = str(row.get("tool") or "")
+    if not tool.startswith("flow_") or tool in NOT_A_RUN or tool.startswith("flow_record"):
+        return False
+    if not row.get("ok"):
+        return bool(row.get("code"))
+    head = str(row.get("text") or "").split("\n", 1)[0]
+    return bool(re.search(r'"id"\s*:\s*"(run|fan)_', head)) and bool(re.search(r'"kind"\s*:\s*"(flow|fanout)"', head))
 
 
 def _matches(event: dict[str, Any], match: dict[str, Any]) -> bool:

@@ -256,6 +256,9 @@ class FakeSite:
         self.sockets: frozenset[str] | None = None
         self.received: list[str] = []   # the Submits that reached the site, in order
         self.cancelled: list[str] = []  # the Submits a navigation cancelled before they left
+        # the WebSockets the page holds open (their URLs), or (site, driver) -> them: what a rescue's step on a browser
+        # that cannot hold sockets reads before it acts (FakeDriver.holds_sockets, runner.fake_requests)
+        self.open_sockets: list[str] | Callable[[FakeSite, FakeDriver], list[str]] = []
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder

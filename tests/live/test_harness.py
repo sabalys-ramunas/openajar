@@ -43,7 +43,7 @@ def test_the_site_list_meets_the_plan():
         if f.drift is not None and f.drift.kind == "stale":
             assert f.drift.name and f.drift.step >= 1
     for s in SITES:
-        assert s.robots and s.terms and s.gives, s.id
+        assert s.gives and s.delay_s >= 0, s.id
         assert flows_of(s.id), f"{s.id} has no flow"
     for host, why in DROPPED.items():
         assert why and not any(host in s.domains for s in SITES)

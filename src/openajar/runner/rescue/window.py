@@ -37,8 +37,10 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
+from openajar.core.errors import EngineError
 from openajar.core.models import Effect
-from openajar.node.egress.write_window import WindowLog, WriteScope
+from openajar.core.text import first_line
+from openajar.node.egress.write_window import RESCUE_ACTS, WindowLog, WriteScope
 from openajar.runner.execution import ExecState, StepFailure
 from openajar.runner.interruptions import INT_PATH
 from openajar.runner.steps import ACTION_TYPES, iter_steps, static_path
@@ -111,8 +113,20 @@ def _site(state: ExecState) -> str:
     return str(state.flow.domain or host_of(state.last_url or "") or "")
 
 
+def _left_between(state: ExecState) -> dict[str, Any] | None:
+    """The first message the run's own window saw leave (`left`: a socket the browser does not hold) that no step was
+    failed for yet; it is added to what the run's proof says the window held."""
+    log = state.run_log
+    for b in getattr(log, "blocked", None) or []:
+        if b.get("left") and not b.get("told"):
+            b["told"] = True
+            state.window_blocked.append(b)
+            return b
+    return None
+
+
 # a step's window that makes the run's own window open: a rescue acted (or replays) from here on (R7.3)
-RESCUE_WHYS = frozenset({"added", "reused", "relocated", "commit", "replay"})
+RESCUE_WHYS = RESCUE_ACTS
 
 
 def commit_path(state: ExecState) -> tuple[str, Any] | None:
@@ -143,12 +157,13 @@ class RescueWindowMixin:
 
     def _run_scope(self, state: ExecState, step: Any, path: str) -> WriteScope | None:
         """A step of the flow's own: after a rescue's step acted, in the run's window (the module's docstring); on a
-        run no rescue touched, the commit in a record window while no shape of it is kept; else none."""
+        run no rescue touched, the commit in a record window (it keeps the shape of the commit's request the first time,
+        and lets the submission leave before the next step loads another page); else none."""
         if step.type not in ACTION_TYPES and step.type not in ("navigate", "scroll_to"):
             return None
         commit = _is_commit(state, step) and ".before." not in path and not INT_PATH.match(path)
-        if not state.rescue_acted:
-            if commit and static_path(path) not in state.commit_shapes and not state.committed:
+        if not state.rescue_acted:  # the commit's own record window, recorded once and settled every time
+            if commit and not state.committed:
                 return WriteScope(why="record", site=_site(state), path=path, carry=self._carried(state, path))
             return None
         if commit and not state.committed:
@@ -202,9 +217,10 @@ class RescueWindowMixin:
             if scope.record:
                 yield None
                 return
+            why = f": {first_line(e)}" if isinstance(e, EngineError) and str(e) else ""
             raise StepFailure("rescue_would_write", f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}'s, "
                               "and the browser could not hold it to the write-proof window "
-                              f"({type(e).__name__}), so it did not act", acted=False) from e
+                              f"({type(e).__name__}{why}), so it did not act", acted=False) from e
         async with stack:
             yield log
         if log.shape is not None and static_path(scope.path) not in state.commit_shapes:
@@ -212,7 +228,20 @@ class RescueWindowMixin:
         if scope.record:
             return
         state.window_blocked.extend(log.blocked)
+        between = _left_between(state)
+        if between is not None:  # it reached the server between two steps: the run goes no further
+            raise StepFailure("rescue_would_write", (
+                f"after a rescue's step acted, the page sent a {between['method']} between two steps that the run's "
+                f"write-proof window would have held ({between['why']}). The run ended at step {scope.path} and no "
+                "rescue goes on from it"), acted=True, expected="no write to the site",
+                found=f"{between['method']} {between['url']}")
         failed = log.failure()
+        if failed is not None and failed.get("left"):  # it reached the server: the step acted, nothing retries it
+            raise StepFailure("rescue_would_write", (
+                f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}, and when it acted the page sent a "
+                f"{failed['method']} the write-proof window would have held ({failed['why']}). The run ended there and "
+                "no rescue goes on from it"), acted=True, expected="no write to the site",
+                found=f"{failed['method']} {failed['url']}")
         if failed is not None:
             raise StepFailure("rescue_would_write", (
                 f"step {scope.path} {_WHAT.get(scope.why, 'is a rescue')}, and when it acted the page sent a "
@@ -227,7 +256,8 @@ class RescueWindowMixin:
         if state.run_window is not None:
             return
         stack = contextlib.AsyncExitStack()
-        await stack.enter_async_context(opener(WriteScope(why="quiet", site=_site(state), path="run", quiet=True)))
+        state.run_log = await stack.enter_async_context(opener(WriteScope(why="quiet", site=_site(state), path="run",
+                                                                          quiet=True)))
         state.run_window = stack
 
     @staticmethod
@@ -243,6 +273,24 @@ class RescueWindowMixin:
                 await state.driver.navigate("about:blank")  # type: ignore[union-attr]
         with contextlib.suppress(Exception):
             await stack.aclose()
+        state.left_after = _left_between(state)
+
+    @staticmethod
+    def _left_outcome(state: ExecState, outcome: Any) -> Any:
+        """A run whose own window saw a message leave that it would have held (sent on a socket the browser does not
+        hold, after the run's last step) did not succeed: it ends partial, saying what left (R7.3)."""
+        from dataclasses import replace
+
+        from openajar.core.models import RunStatus
+
+        left = state.left_after
+        if left is None or outcome is None or outcome.status not in (RunStatus.SUCCEEDED_VERIFIED,
+                                                                     RunStatus.SUCCEEDED_UNVERIFIED):
+            return outcome
+        return replace(outcome, status=RunStatus.PARTIAL, error={
+            "code": "rescue_would_write", "message": (
+                f"after a rescue's step acted, the page sent a {left['method']} that the run's write-proof window "
+                f"would have held ({left['why']}), so the run is not counted as done")})
 
     def _store_shapes(self, state: ExecState, status: Any) -> None:
         """A verified run keeps what its commit sent (R7.1), once per commit step: one no rescue touched, or one a

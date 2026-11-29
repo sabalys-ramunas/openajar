@@ -1,0 +1,36 @@
+- heading "27 November 2026" [level=3]
+- table:
+  - rowgroup:
+    - row:
+      - cell:
+        - link "USD" [ref=f4e96] -> eurofxref-graph-usd.en.html
+      - cell:
+        - link "US dollar" [ref=f4e98] -> eurofxref-graph-usd.en.html
+      - cell "1.0957 ":
+        - link "1.0957" [ref=f4e100] -> eurofxref-graph-usd.en.html
+        - generic: 
+      - cell:
+        - link [ref=f4e103] -> eurofxref-graph-usd.en.html:
+          - img "USD"
+    - row:
+      - cell:
+        - link "JPY" [ref=f4e107] -> eurofxref-graph-jpy.en.html
+      - cell:
+        - link "Japanese yen" [ref=f4e109] -> eurofxref-graph-jpy.en.html
+      - cell "174.81 ":
+        - link "174.81" [ref=f4e111] -> eurofxref-graph-jpy.en.html
+        - generic: 
+      - cell:
+        - link [ref=f4e114] -> eurofxref-graph-jpy.en.html:
+          - img "JPY"
+    - row:
+      - cell:
+        - link "PLN" [ref=f4e162] -> eurofxref-graph-pln.en.html
+      - cell:
+        - link "Polish zloty" [ref=f4e164] -> eurofxref-graph-pln.en.html
+      - cell "4.4678 ":
+        - link "4.4678" [ref=f4e166] -> eurofxref-graph-pln.en.html
+        - generic: 
+      - cell:
+        - link [ref=f4e169] -> eurofxref-graph-pln.en.html:
+          - img "PLN"
