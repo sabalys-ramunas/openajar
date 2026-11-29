@@ -23,6 +23,10 @@ able to redirect the keystrokes.
   still connected, has the same shape, is the deep active element of a document that
   has focus, and its document origin is unchanged. Any failure stops typing at once with
   TypistAborted; the next character is never sent.
+- Sending a step whose fields have no form owner (Enter in them submits nothing): `press_continue`
+  reads the buttons after the fields in the smallest box around them, the vault's rule picks one by
+  structure, and it is clicked with human input once the top origin, the field's frame chain and the
+  button are checked again.
 - The secret is never logged, traced, screenshotted or returned. Errors on the typing
   path carry fixed messages and no chained Playwright error, and the frames that held
   the text clear it before an exception leaves them.
@@ -47,7 +51,7 @@ import re
 import time
 import unicodedata
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -60,6 +64,7 @@ from openajar.node.human import quietly
 from openajar.node.interaction import PlaywrightInteraction
 from openajar.node.interaction.urls import normalize_ref
 from openajar.vault.errors import TypistAborted
+from openajar.vault.steps import Action
 from openajar.vault.typist import FieldInfo
 
 log = logging.getLogger(__name__)
@@ -89,6 +94,10 @@ UNREADABLE = "the page could not be read"
 KEY_FAILED = "a key could not be sent"
 NOT_CLEARED = "the field could not be cleared"
 STALE = "the field is no longer on the page"
+BUTTON_CHANGED = "the continue button changed before it was pressed"
+BUTTON_FAILED = "the continue button could not be pressed"
+
+BOX_LEVELS = 6  # ancestors above the login fields' nearest common one that may hold their continue button
 
 # Playwright debug channels that would write typed text to a log.
 _LOGGING_CHANNELS = ("pw:protocol", "pw:channel", "pw:api")
@@ -207,6 +216,61 @@ _PROBE_JS = """(el) => {""" + _PRELUDE + """
   return s;
 }"""
 
+# The buttons that may send a login step whose fields have no form owner (press_continue): those after the
+# step's fields in the smallest box around them that holds any, starting at the fields' nearest common
+# ancestor and going up at most BOX_LEVELS more, never to the body. A box that holds a form or another
+# field a person types into is past the login: nothing is offered. Structure only, never text.
+_BOX = """
+  const NOT_TYPED = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'image', 'reset', 'file', 'range',
+                             'color']);
+  const PRESSES = new Set(['submit', 'image', 'button', 'reset']);
+  const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
+  const ancestors = (n) => { const out = []; for (let a = up(n); a; a = up(a)) out.push(a); return out; };
+  const typedInto = (n) => n.localName === 'textarea' || n.localName === 'select'
+    || (n.localName === 'input' && !NOT_TYPED.has(String(n.type || 'text').toLowerCase()));
+  const pressable = (n) => n.localName === 'button'
+    || (n.localName === 'input' && PRESSES.has(String(n.type || '').toLowerCase()));
+  const boxButtons = (last, others) => {
+    const doc = last.ownerDocument;
+    const mine = new Set([last, ...others.filter((n) => n && n.ownerDocument === doc)]);
+    const sets = [...mine].map((n) => new Set(ancestors(n)));
+    let box = ancestors(last).find((a) => sets.every((s) => s.has(a))) || null;
+    for (let level = 0; box && level <= %LEVELS% && box !== doc.body && box !== doc.documentElement;
+         level++, box = up(box)) {
+      const after = [];
+      let left = mine.size, past = false;
+      const stack = [box];
+      while (stack.length) {
+        const n = stack.pop();
+        if (n.nodeType === 1 && n.namespaceURI === HTML_NS) {
+          if (n.localName === 'form') past = true;
+          else if (mine.has(n)) left--;
+          else if (pressable(n)) { if (!left) after.push(n); }
+          else if (typedInto(n) && shown(n) && !n.matches(':disabled')) past = true;
+        }
+        const kids = n.children;
+        if (kids) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+        if (n.nodeType === 1 && n.shadowRoot) stack.push(n.shadowRoot);
+      }
+      if (past) return [];
+      if (after.length) return after;
+    }
+    return [];
+  };
+  const buttonFacts = (n) => ({
+    tag: n.localName, type: String(n.type || '').toLowerCase(), role: String(n.getAttribute('role') || '').toLowerCase(),
+    id: n.getAttribute('id') || '', name: n.getAttribute('name') || '',
+    hint: [n.getAttribute('id'), n.getAttribute('name'), n.getAttribute('class'), n.getAttribute('data-provider'),
+           n.getAttribute('data-testid')].filter(Boolean).join(' ').slice(0, 200),
+    form: n.form ? walk(n.ownerDocument).forms.indexOf(n.form) : null,
+    visible: shown(n), disabled: n.matches(':disabled') || n.getAttribute('aria-disabled') === 'true',
+    connected: n.isConnected});
+""".replace("%LEVELS%", str(BOX_LEVELS))
+
+_BOX_JS = """(el, others) => {""" + _PRELUDE + _BOX + """ return boxButtons(el, others || []).map(buttonFacts); }"""
+_BOX_AT_JS = """(el, [others, i]) => {""" + _PRELUDE + _BOX + """ return boxButtons(el, others || [])[i] || null; }"""
+_BUTTON_JS = """(el) => {""" + _PRELUDE + _BOX + """ return buttonFacts(el); }"""
+
 
 # ---- locators (pure) ---------------------------------------------------------------
 
@@ -278,6 +342,20 @@ def field_info(desc: Mapping[str, Any], frames: tuple[int, ...], frame_origins: 
         readonly=bool(desc.get("readonly")),
         ref=ref,
     )
+
+
+def _button_shape(desc: Mapping[str, Any]) -> tuple[Any, ...]:
+    return tuple(desc.get(k) for k in ("tag", "type", "role", "id", "name", "form"))
+
+
+def _button_action(desc: Mapping[str, Any], locator: str, target: _Target) -> Action:
+    """A button near a login field as the vault's rule reads it: structure only, no label."""
+    form = desc.get("form")
+    return Action(locator=locator, frame_origins=target.origins, tag=str(desc.get("tag") or ""),
+                  type=str(desc.get("type") or ""), role=str(desc.get("role") or ""),
+                  form=f"{path_text(target.path)}/form{form}" if isinstance(form, int) else None,
+                  hint=str(desc.get("hint") or ""), visible=bool(desc.get("visible")),
+                  disabled=bool(desc.get("disabled")))
 
 
 def url_origin(url: str) -> str:
@@ -742,6 +820,56 @@ class PlaywrightTypist:
                 raise TypistAborted(f"typing stopped: {KEY_FAILED}")
         finally:
             await target.dispose()
+
+    async def press_continue(self, fields: Sequence[FieldInfo],
+                             choose: Callable[[list[Action]], Action | None]) -> bool:
+        """Send a login step whose fields have no form owner, where Enter submits nothing: the buttons
+        after `fields` (the one typed last at the end) in the smallest box around them (_BOX) go to
+        `choose`, the vault's rule, and the one it picks is clicked with human input. False when it picks
+        none. TypistAborted when the field, the page or the button changed, or the click failed."""
+        last = fields[-1]
+        target = await self._resolve(last.locator)
+        if target is None:
+            raise TypistAborted(f"typing stopped: {STALE}")
+        others: list[_Target] = []
+        button: ElementHandle | None = None
+        try:
+            for f in fields[:-1]:
+                other = await self._resolve(f.locator)
+                if other is not None:
+                    others.append(other)
+            near = [o.handle for o in others if o.path == target.path]
+            found = await quietly(target.handle.evaluate(_BOX_JS, near), None)
+            if not isinstance(found, list) or not all(isinstance(b, dict) for b in found):
+                raise TypistAborted(f"typing stopped: {UNREADABLE}")
+            offered = [_button_action(b, f"{last.locator}#{i}", target) for i, b in enumerate(found)]
+            picked = choose(offered)
+            if picked is None:
+                return False
+            index = [a.locator for a in offered].index(picked.locator)
+            held = await quietly(target.handle.evaluate_handle(_BOX_AT_JS, [near, index]), None)
+            button = held.as_element() if held is not None else None
+            if button is None:
+                if held is not None:
+                    await quietly(held.dispose())
+                raise TypistAborted(f"typing stopped: {BUTTON_CHANGED}")
+            now = await quietly(button.evaluate(_BUTTON_JS), None)
+            if not isinstance(now, dict) or not now.get("connected") or not now.get("visible") \
+                    or _button_shape(now) != _button_shape(found[index]):
+                raise TypistAborted(f"typing stopped: {BUTTON_CHANGED}")
+            if url_origin(self.page.url) != target.origins[0] or target.origins != tuple(last.frame_origins):
+                raise TypistAborted(f"typing stopped: {NAVIGATED}")
+            self._mark = _network(self.page).seq
+            try:
+                await human.click(self.page, button)
+            except Exception:  # noqa: BLE001 - reported with a fixed reason, as a key that failed is
+                raise TypistAborted(f"typing stopped: {BUTTON_FAILED}") from None
+            return True
+        finally:
+            if button is not None:
+                await quietly(button.dispose())
+            for t in (*others, target):
+                await t.dispose()
 
     async def settle(self, timeout: float = 10.0) -> None:
         """Wait (bounded) for what the last press started: a navigation or requests, then
