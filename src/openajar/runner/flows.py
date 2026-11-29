@@ -102,6 +102,7 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
             and not any(isinstance(s, ReadbackStep) for s in top[last_action + 1:])):
         warnings.append(f"the last action (step {last_action}, {top[last_action].type}) is not "
                         "checked by any readback")
+    warnings += [_reads_the_button(path, step) for path, step in defn.all_steps() if _reads_the_button(path, step)]
     located: list[tuple[str, Any]] = []
     for path, step in defn.all_steps():
         locs = locators_of(step) or [loc for loc in [getattr(step, "locator", None)] if loc is not None]
@@ -113,6 +114,20 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
         if loc.nth is not None and loc.within is None:
             warnings.append(f"{who} picks by nth without an anchor (within), so it depends on page order")
     return warnings
+
+
+def _reads_the_button(path: str, step: Any) -> str | None:
+    """A click or a press whose readback has no locator reads the element it pressed: a condition on text there can
+    hold only if the button itself shows that text, and after a click that leaves the page it finds nothing (the
+    real-agent matrix's f10: "text contains ${text}" on Post, failed on every run). Say where to read instead."""
+    rb = getattr(step, "readback", None)
+    if step.type not in ("click", "press") or rb is None or rb.locator is not None or rb.url is not None:
+        return None
+    if rb.condition.kind not in ("text", "count", "exists"):
+        return None  # a state the pressed control itself shows (aria-pressed, checked) is what such a readback reads
+    return (f"step {path}'s readback has no locator, so it reads the {step.type}ed element itself, not the page: "
+            f"to prove what the step made, give the readback a locator (where the post or the result shows) or a "
+            "url, or add a readback step after it")
 
 
 def _same_lane(a: str, b: str) -> bool:

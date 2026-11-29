@@ -46,7 +46,12 @@ def save_flow():
     }
 
 
-async def test_r5_a_step_whose_own_readback_proves_the_run_is_never_relocated(tmp_path):
+async def test_r5_a_wrong_element_never_proves_a_step_whose_own_readback_reads_it(tmp_path):
+    """Review R5's attack: the step's own readback reads the element it acts on (aria-pressed), so after a relocate
+    onto Mute, Mute's state would prove the run. Until round 6 the relocate was refused, which also kept an agent's
+    own recorded flow from being rescued for a renamed button (the real-agent matrix's f10). Now the relocate goes,
+    and D7.2 stops the attack: a readback that reads its own target proves the run only when it names what the run
+    entered, which "pressed" does not, so the run ends unverified and its repair is never proven or reused."""
     h = harness(tmp_path, site=toggles_site())
     fv = h.save(save_flow(), by=OWNER)
     h.site.state["renamed"] = True
@@ -56,19 +61,22 @@ async def test_r5_a_step_whose_own_readback_proves_the_run_is_never_relocated(tm
                            locator={"role": "button", "name": "Mute", "within": {"role": "main"}})
     await h.runner.run_until_idle()
     done = h.runner.get(run.id)
-    # what the rule asks: the fix is refused (relocate is not offered for a step that proves the run)
-    assert "refused" in out, (out, done.status, h.site.state)
-    assert done.status != RunStatus.SUCCEEDED_VERIFIED or h.site.state["saved"]
+    assert "refused" not in out and done.status == RunStatus.SUCCEEDED_UNVERIFIED, (out, done.status)
+    assert done.status != RunStatus.SUCCEEDED_VERIFIED or h.site.state["saved"]  # the harm R5 named, unchanged
+    assert all(r["state"] != "proven" for r in h.runtime.require("repairs").list(flow=fv.id))
 
 
-def test_r5_the_brief_does_not_offer_relocate_on_that_step():
-    """The brief's own list of fixes says the same thing the patch layer does (pure): a step whose own readback
-    proves the run is never relocated (A4). Round 3 left this pin asserting the opposite; it is flipped."""
+def test_r5_the_brief_offers_relocate_on_that_step_and_never_on_a_readback_step():
+    """The brief's own list of fixes says what the patch layer does (pure): since round 6 a step whose own readback
+    reads its target may be relocated (D7.2 decides what it proves), a readback step never."""
     from openajar.runner.flows import parse_definition
     from openajar.runner.rescue.brief import fixes_for
 
-    step = parse_definition(save_flow()).steps[1]
-    assert "relocate" not in fixes_for(step, "1")
+    flow = save_flow()
+    flow["steps"].append({"type": "readback", "locator": {"role": "button", "name": "Save", "within": {"role": "main"}},
+                          "condition": {"kind": "exists"}})
+    steps = parse_definition(flow).steps
+    assert "relocate" in fixes_for(steps[1], "1") and "relocate" not in fixes_for(steps[2], "2")
 
 
 def test_r6_a_recorded_act_that_failed_is_not_taken_as_done():

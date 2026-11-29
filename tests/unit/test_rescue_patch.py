@@ -450,15 +450,18 @@ def test_what_a_fix_may_change_passes():
 # ---------------------------------------------------------------- who has to say yes
 
 
-def test_a_step_whose_own_readback_reads_its_target_is_never_relocated():
-    """Review R5: the fill at step 5 proves itself with a readback that has no locator, so it reads the step's
-    own target; relocating it, or giving it an alternate, would let a wrong element prove the run."""
-    for op in ("set_locator", "add_alternate"):
-        refused("wrong_step", post(), [{"op": op, "path": "5", "locator": {"role": "textbox", "name": "Caption"}}],
-                "proves the run")
+def test_a_step_whose_own_readback_reads_its_target_may_be_relocated_and_a_readback_step_never():
+    """Review R5: the fill at step 5 proves itself with a readback that has no locator, so it reads the step's own
+    target. Since round 6 it may be relocated (D7.2 reads that readback before the step acts, and it proves the run
+    only when it names what the run entered); a readback step, which is the proof, never is."""
     from openajar.runner.rescue.brief import fixes_for
 
-    assert "relocate" not in fixes_for(post().steps[5], "5")
+    for op in ("set_locator", "add_alternate"):
+        apply(post(), [{"op": op, "path": "5", "locator": {"role": "textbox", "name": "Caption"}}])
+    assert "relocate" in fixes_for(post().steps[5], "5")
+    readback = next(str(i) for i, s in enumerate(post().steps) if s.type == "readback")
+    refused("wrong_step", post(), [{"op": "set_locator", "path": readback, "locator": {"role": "main"}}],
+            "proves the run")
 
 
 def test_a_patch_says_when_it_touches_a_step_that_may_publish():

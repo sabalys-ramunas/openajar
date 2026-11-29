@@ -84,10 +84,14 @@ async def test_r4_what_the_page_holds_after_the_stop_is_not_what_posts(tmp_path)
     assert h.site.state["posts"] == ["hello"], h.site.state["posts"]
 
 
-async def test_r5_a_step_whose_own_readback_proves_the_run_is_never_relocated(tmp_path):
+async def test_r5_a_wrong_element_never_proves_a_step_whose_own_readback_reads_it(tmp_path):
+    """R5 again (review 2). Since round 6 the relocate goes (the real-agent matrix's f10 needs it), and what stops the
+    attack is no longer a refusal: Mute's toggle is saved on the site, so the write-proof window holds it (D7.1), and
+    a readback that reads its own target proves nothing unless it names what the run entered (D7.2)."""
     from test_rescue_review_proof import save_flow, toggles_site
 
     h = harness(tmp_path, site=toggles_site())
+    h.site.server = frozenset({"saved", "muted"})  # a bookmark and a mute are the site's own state
     fv = h.save(save_flow(), by=OWNER)
     h.site.state["renamed"] = True
     run = await h.run(fv.id, {})
@@ -95,7 +99,9 @@ async def test_r5_a_step_whose_own_readback_proves_the_run_is_never_relocated(tm
     out = await run_rescue(ctx_for(h), id=run.id, kind="relocate", wait_seconds=0,
                            locator={"role": "button", "name": "Mute", "within": {"role": "main"}})
     await h.runner.run_until_idle()
-    assert "refused" in out and not h.site.state["muted"], (out, h.site.state)
+    done = h.runner.get(run.id)
+    assert not h.site.state["muted"] and done.status != RunStatus.SUCCEEDED_VERIFIED, (out, done.status, h.site.state)
+    assert all(r["state"] != "proven" for r in h.runtime.require("repairs").list(flow=fv.id))
 
 
 @pytest.mark.parametrize("key", ["x", "Control+V", "Shift+Insert"])

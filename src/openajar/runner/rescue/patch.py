@@ -283,20 +283,17 @@ def _find(steps: list[Any], path: str, where: str) -> tuple[list[Any], int]:
 
 
 def feeds_proof(step: Any) -> bool:
-    """A readback step, a step that saves a value (a baseline a readback compares with), or a step whose
-    own readback has no locator and so reads the step's own target (review R5): what it finds decides
-    whether the run is proven, so a fix never moves it, nor gives it an alternate (a wrong element would
-    then prove the run)."""
+    """A readback step, or a step that saves a value (a baseline a readback compares with): what it finds decides
+    whether the run is proven, so a fix never moves it, nor gives it an alternate (a wrong element would then prove
+    the run).
+
+    A step whose own readback has no locator reads the element it acts on (review R5). Since round 6 it may be
+    moved: its readback is read before it acts on the new element, and it proves the run only when it did not hold
+    then and names what the run entered (D7.2, executor and rescue.own_proof); a toggle's "pressed" that any toggle
+    meets proves nothing, and the run ends unverified (the real-agent matrix's f10: an agent's own recorded flow
+    could not be rescued for a renamed button)."""
     get = step.get if isinstance(step, dict) else lambda k: getattr(step, k, None)
-    if get("type") == "readback" or bool(get("save_as")):
-        return True
-    rb = get("readback")
-    if rb is None:
-        return False
-    rb_get = rb.get if isinstance(rb, dict) else lambda k: getattr(rb, k, None)
-    cond = rb_get("condition")
-    kind = cond.get("kind") if isinstance(cond, dict) else getattr(cond, "kind", None)
-    return rb_get("locator") is None and kind != "url"
+    return get("type") == "readback" or bool(get("save_as"))
 
 
 def _relocate(step: dict[str, Any], op: SetLocator | AddAlternate, where: str) -> None:

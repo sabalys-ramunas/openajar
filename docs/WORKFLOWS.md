@@ -929,9 +929,14 @@ a preflight, a readback or an identity check. It is applied to a copy of the flo
 linted as a save is. A step you add carries only `type`, `locator` (or `ref`), `key`, `state`,
 `timeout_ms`, `min_ms` and `max_ms`: anything else (`publishes`, `writes`, a label) is dropped and named in
 the answer under `ignored`, so an added click is rated as any click. An added press sends only Escape,
-Tab, Shift+Tab, Enter, an arrow, PageUp, PageDown, Home or End: never a key that types or pastes. A step
-whose own readback reads its target (an inline readback with no locator), like a readback step and a
-step that saves a value, proves the run, so a fix never relocates it or gives it an alternate. A refused
+Tab, Shift+Tab, Enter, an arrow, PageUp, PageDown, Home or End: never a key that types or pastes. A
+readback step and a step that saves a value prove the run, so a fix never relocates them or gives them an
+alternate. A step whose own readback reads its target (an inline readback with no locator: a recorded
+toggle, an agent's "text contains ${text}" on Post) may be relocated, and that readback then proves the run
+only when it did not hold before the step acted and names what the run entered; a toggle's "pressed",
+which any toggle meets, proves nothing, and the run ends unverified. `flow_save` warns when a click's
+readback with no locator checks text: it reads the button itself, not the page, so give it a locator or
+a url where the result shows. A refused
 fix says why and spends a try; after three, the run ends with its original error. Two fixes at once: one
 applies, the other is told the run is no longer waiting.
 

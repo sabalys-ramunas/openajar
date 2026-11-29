@@ -105,21 +105,27 @@ class OwnProofMixin:
             return False
         if static_path(path) in state.own_paths:
             return True
-        cond = getattr(spec, "condition", None)
-        if cond is None:
-            return False
-        raw = json.dumps(cond.model_dump(exclude_none=True), ensure_ascii=False)
-        entered = {s.param for p, s in _order(state) if s.type in ("fill", "type") and s.param
-                   and (r := state.records.get(p)) is not None and (r.result or {}).get("acted")}
-        if any("${" + name + "}" in raw for name in entered):
-            return True
-        saved = cond.baseline or cond.changed_from
-        if saved and (cond.changed_by is not None or cond.changed_from):
-            first = state.first_rescued
-            order = [p for p, _ in _order(state)]
-            at = next((p for p, s in _order(state) if getattr(s, "save_as", None) == saved), None)
-            return at is not None and first is not None and first in order and order.index(at) < order.index(first)
+        return names_entered(spec, state)
+
+
+def names_entered(spec: Any, state: ExecState) -> bool:
+    """Does this readback's condition name what this run entered (`${text}` of a fill or a type it did), or count a
+    change from a baseline the run saved before its first step a rescue added or moved?"""
+    cond = getattr(spec, "condition", None)
+    if cond is None:
         return False
+    raw = json.dumps(cond.model_dump(exclude_none=True), ensure_ascii=False)
+    entered = {s.param for p, s in _order(state) if s.type in ("fill", "type") and s.param
+               and (r := state.records.get(p)) is not None and (r.result or {}).get("acted")}
+    if any("${" + name + "}" in raw for name in entered):
+        return True
+    saved = cond.baseline or cond.changed_from
+    if saved and (cond.changed_by is not None or cond.changed_from):
+        first = state.first_rescued
+        order = [p for p, _ in _order(state)]
+        at = next((p for p, s in _order(state) if getattr(s, "save_as", None) == saved), None)
+        return at is not None and first is not None and first in order and order.index(at) < order.index(first)
+    return False
 
 
 def rescued_step(state: ExecState, step: Any, path: str) -> bool:

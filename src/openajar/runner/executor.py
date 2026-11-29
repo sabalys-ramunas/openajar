@@ -101,7 +101,7 @@ from openajar.runner.rescue.goes_on import (
     proves_nothing,
     relocated_from,
 )
-from openajar.runner.rescue.own_proof import OwnProofMixin
+from openajar.runner.rescue.own_proof import OwnProofMixin, names_entered
 from openajar.runner.rescue.provenance import marks_of
 from openajar.runner.rescue.window import RescueWindowMixin
 from openajar.runner.steps import (
@@ -627,9 +627,15 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                 check = self._resolve(step.readback, loc, path, state)
         held = await self._relocated_gate(state, step, path, matched, loc, check)  # rescue.goes_on
         state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
-        if held is False and check is not None and check.url is None and matched >= state.relocated.get(
-                static_path(path), len(locs) + 1):
-            state.own_paths.add(static_path(path))  # read before it acted, and it did not hold (rescue.own_proof)
+        if check is not None and check.url is None and matched >= state.relocated.get(static_path(path), len(locs) + 1):
+            # its own readback, read before it acted: when it reads the element it acts on (no locator), any element
+            # of that kind may meet it (a toggle turns pressed), so it is the run's own proof only when it also names
+            # what the run entered; else it proves nothing (review R5, now held by D7.2: rescue.own_proof)
+            itself = step.readback.locator is None
+            if itself and not names_entered(step.readback, state):
+                held = True
+            elif held is False:
+                state.own_paths.add(static_path(path))  # it did not hold before it acted (rescue.own_proof)
         held = held or static_path(path) in state.held_before
         scope = self._write_scope(state, step, path, matched)
         async with self._window(scope, state):  # rescue.window, D7.1
