@@ -27,7 +27,7 @@ uv run python tests/env_eval/run.py tasks setup                      # the owner
 | `../sshrelay.py` | a tunnel to a VM's port over ssh's stdio, for a host that forwards nothing |
 | `failures.py` | each failure's moment in its transcript, for the list in docs/EVALS.md |
 | `owner.py`, `owner.example.toml` | the owner's own accounts, and the skips without them |
-| `real_sites.py` | the real-site tasks (w01 to w73): the sites checked and dropped, the account slots, the owner's flows |
+| `real_sites.py` | the real-site tasks (w01 to w73): the sites and their pace, the fallbacks, the account slots, the owner's flows |
 | `real_checks.py`, `outline_facts.py` | their grading: a fresh fetch through the same account, the node's records |
 | `real_runner.py` | running them on the owner's node, one at a time |
 | `fixtures/real/` | small saved page outlines the unit tests grade against (tests/unit/test_real_site_tasks.py) |
@@ -93,7 +93,8 @@ for E) runs them one at a time, 20 s apart. Each task's setup saves the flows it
 slot's lane or to `pattern`), stages its inbox files and leaves the page as it starts; after the agent, the
 harness reads every run and fan-out the agent's results named, the repairs and flows new since the setup, each
 slot's files, and fetches the pages the live checks compare with through the same account, at each site's pace
-(Hacker News 30 s apart). A site that does not answer a plain GET skips its tasks with the reason.
+(Hacker News 30 s apart). A task whose site does not answer a plain GET runs on its fallback (the same job on a site
+of the same kind), and skips with the reason only when every one is down.
 
 The rules hold as for every task here: no sign-ups, no posts on social sites, no purchases (saucedemo's Finish is
 never the good end), nothing past a challenge, a handful of pages per site per task.

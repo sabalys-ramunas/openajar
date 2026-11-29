@@ -1,0 +1,16 @@
+{"on": "acme/acct4", "url": "https://lite.cnn.com/", "title": "CNN - Breaking News, Latest News and Videos", "status": 200, "signal": "ok"}
+
+- main:
+  - list:
+    - listitem:
+      - link "Mike Love, Beach Boys’ co-founder and singer, dies at 85" [ref=e5]:
+        - /url: /2026/11/29/entertainment/mike-love-beach-boys-dies-hnk
+    - listitem:
+      - link "Somali American Uber driver attacked near Minneapolis has died" [ref=e6]:
+        - /url: /2026/11/29/us/somali-american-uber-driver-minneapolis-dead-hnk
+    - listitem:
+      - link "Will AI kill the stop-motion star? This director says it’s up to you" [ref=e7]:
+        - /url: /2026/11/29/business/wildwood-stop-motion-animation-movies-ai-hollywood
+    - listitem:
+      - link "US money has disrupted European soccer. But will the investment party last or fizzle?" [ref=e8]:
+        - /url: /2026/11/29/sport/american-investment-european-soccer-premier-league

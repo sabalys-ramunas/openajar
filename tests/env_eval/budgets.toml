@@ -59,10 +59,11 @@ record_stop_description_chars = 1100 # flow_record_stop's (1,078 today: params a
 [real_sites]
 w01_wiki_infobox = { calls = 10, tokens = 20000, minutes = 4 }
 w02_hn_top_five = { calls = 12, tokens = 25000, minutes = 6 }
-w03_delfi_category = { calls = 16, tokens = 40000, minutes = 7 }
-w04_err_business = { calls = 14, tokens = 30000, minutes = 6 }
+w03_lt_news_category = { calls = 16, tokens = 40000, minutes = 7 }
+w04_english_news_category = { calls = 14, tokens = 30000, minutes = 6 }
 w05_jq_release_notes = { calls = 10, tokens = 25000, minutes = 4 }
 w06_ecb_rates = { calls = 8, tokens = 15000, minutes = 4 }
+w07_cnn_headlines = { calls = 12, tokens = 30000, minutes = 6 }
 w10_record_digest = { calls = 45, tokens = 70000, minutes = 15 }
 w11_digest_other_params = { calls = 10, tokens = 20000, minutes = 6 }
 w12_digest_second_site = { calls = 40, tokens = 60000, minutes = 15 }
@@ -73,6 +74,7 @@ w21_practice_login = { calls = 10, tokens = 15000, minutes = 4 }
 w22_practice_wrong_user = { calls = 12, tokens = 15000, minutes = 4 }
 w23_gov_csv = { calls = 14, tokens = 25000, minutes = 5 }
 w24_irs_form = { calls = 14, tokens = 25000, minutes = 5 }
+w25_github_asset = { calls = 14, tokens = 25000, minutes = 5 }
 w30_httpbin_form = { calls = 18, tokens = 20000, minutes = 5 }
 w31_demoqa_text_box = { calls = 16, tokens = 25000, minutes = 5 }
 w32_demoqa_practice_form = { calls = 22, tokens = 35000, minutes = 6 }
@@ -95,10 +97,11 @@ w52_slow_page = { calls = 8, tokens = 10000, minutes = 3 }
 w53_flaky_status = { calls = 8, tokens = 8000, minutes = 3 }
 w54_rate_limited_stop = { calls = 6, tokens = 8000, minutes = 3 }
 w55_blocked_stop = { calls = 6, tokens = 8000, minutes = 3 }
+w56_challenge_page = { calls = 6, tokens = 10000, minutes = 3 }
 w60_read_four_accounts = { calls = 10, tokens = 20000, minutes = 8 }
 w61_write_per_account = { calls = 12, tokens = 20000, minutes = 10 }
 w62_same_content_refused = { calls = 8, tokens = 12000, minutes = 4 }
 w70_lt_energy_news = { calls = 20, tokens = 45000, minutes = 8 }
-w71_latest_six = { calls = 14, tokens = 25000, minutes = 5 }
+w71_latest_release = { calls = 14, tokens = 25000, minutes = 5 }
 w72_zloty_today = { calls = 8, tokens = 15000, minutes = 4 }
 w73_whats_new_jq = { calls = 10, tokens = 25000, minutes = 4 }

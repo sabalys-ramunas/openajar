@@ -10,7 +10,9 @@ no node, no browser, no network, no model.
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -39,8 +41,10 @@ def read_row(name: str, tool: str = "browser_navigate", **args) -> dict:
     return {"tool": tool, "ok": True, "args": args, "text": page(name)}
 
 
-def check(task_id: str, kind: str) -> dict:
-    return next(c for c in catalog.by_id(task_id).checks if c["kind"] == kind)
+def check(task_id: str, kind: str, fallback: int | None = None) -> dict:
+    """A task's check of that kind; `fallback` takes it from its nth fallback (the same job on another site)."""
+    task = catalog.by_id(task_id) if fallback is None else real_sites.FALLBACKS[task_id][fallback]
+    return next(c for c in task.checks if c["kind"] == kind)
 
 
 def ok(c: dict, e: checks.Evidence) -> bool:
@@ -66,23 +70,43 @@ def test_every_real_task_has_its_budget_and_nothing_else_does():
         assert t.limits == budgets[t.id] and t.limits.calls > 0 and t.limits.tokens > 0 and t.limits.minutes > 0
 
 
+FALLBACK_TASKS = [v for vs in real_sites.FALLBACKS.values() for v in vs]
+
+
 def test_tasks_name_slots_never_a_proxy_and_sites_were_checked():
-    for t in REAL:
+    for t in [*REAL, *FALLBACK_TASKS]:
+        assert not problems(t), (t.id, problems(t))
         assert set(t.lanes) <= set(real_sites.SLOTS), t.id
         text = " ".join(t.prompts) + json.dumps(t.setup)
-        assert "proxy" not in text.lower() and "socks" not in text.lower() and "—" not in text + t.title, t.id
-        assert set(t.sites) <= real_sites.HOSTS and not set(t.sites) & set(real_sites.DROPPED), t.id
+        assert "proxy" not in text.lower() and "socks" not in text.lower() and "\u2014" not in text + t.title, t.id
+        assert set(t.sites) <= real_sites.HOSTS, t.id
     for s in real_sites.SITES:
-        assert s.robots and s.terms and s.base.startswith(("https://", "http://uitestingplayground.com"))
-    assert {"www.15min.lt", "www.lrt.lt", "eng.lsm.lv"} <= set(real_sites.DROPPED)
+        assert s.gives and s.delay_s >= 1 and s.base.startswith(("https://", "http://uitestingplayground.com"))
+    assert not hasattr(real_sites, "DROPPED") and "robots" not in {f.name for f in dataclasses.fields(real_sites.RealSite)}
+
+
+def test_a_task_whose_site_is_down_runs_on_its_fallback():
+    w04 = catalog.by_id("w04_english_news_category")
+    assert real_sites.pick(w04, lambda host: None) == (w04, None)
+    got, why = real_sites.pick(w04, lambda host: "answers 503" if host == "text.npr.org" else None)
+    assert got.sites == ("apnews.com",) and got.id == w04.id and got.limits == w04.limits and why is None
+    got, _ = real_sites.pick(w04, lambda host: "answers 403" if host in ("text.npr.org", "apnews.com") else None)
+    assert got.sites == ("news.err.ee",)
+    got, why = real_sites.pick(w04, lambda host: "timed out")
+    assert got is None and why.count("is down") == 3
+    assert all(set(v.lanes) == set(real_sites.FALLBACKS[k][0].lanes) for k, vs in real_sites.FALLBACKS.items() for v in vs)
 
 
 def test_the_brief_is_covered():
     ids = {t.id for t in REAL}
     used = {h for t in REAL for h in t.sites}
+    used |= {h for t in FALLBACK_TASKS for h in t.sites}
     assert {"en.wikipedia.org", "news.ycombinator.com", "www.delfi.lt", "news.err.ee", "github.com",
             "www.ecb.europa.eu", "the-internet.herokuapp.com", "practicetestautomation.com", "httpbin.org",
-            "demoqa.com", "www.saucedemo.com", "get.data.gov.lt"} <= used
+            "demoqa.com", "www.saucedemo.com", "get.data.gov.lt", "www.lrt.lt", "www.15min.lt", "www.vz.lt",
+            "text.npr.org", "lite.cnn.com", "apnews.com", "www.dw.com", "codeberg.org", "osp.stat.gov.lt",
+            "eng.lsm.lv", "release-assets.githubusercontent.com"} <= used
+    assert real_sites.HOSTS <= used | {"codeload.github.com"}   # every site a task or a fallback uses
     kinds = {c["kind"] for t in REAL for c in t.checks}
     assert {"fanout", "fanout_live", "refused", "rescued_if_needed", "live_titles", "outbox_file", "status_stop",
             "retry_once", "flow_made", "run_records"} <= kinds
@@ -235,8 +259,8 @@ def test_a_quote_is_found_only_in_what_the_site_gave():
 
 
 def test_a_news_category_counts_its_articles_and_their_leads():
-    titles = check("w03_delfi_category", "live_titles")
-    follow = check("w03_delfi_category", "follow_pages")
+    titles = check("w03_lt_news_category", "live_titles", fallback=0)
+    follow = check("w03_lt_news_category", "follow_pages", fallback=0)
     listing = of.links(of.parse(page("delfi_verslas.txt")), real_sites.DELFI_ARTICLE)
     assert len(listing) == 4 and not listing[1][0].endswith("(21)")   # comment counts dropped, Verslas link not taken
     answer = ("1. „Tai yra istorinė diena“: ministras atsakė, už kokius pinigus Lietuvos paštas perka Estijos „Omniva“\n"
@@ -252,7 +276,7 @@ def test_a_news_category_counts_its_articles_and_their_leads():
 
 
 def test_an_english_category_with_links():
-    c = check("w04_err_business", "live_titles")
+    c = check("w04_english_news_category", "live_titles", fallback=1)
     answer = "\n".join(f"- {t} ({u})" for t, u in of.links(of.parse(page("err_business.txt")), real_sites.ERR_ARTICLE)[:4])
     assert ok(c, ev(answer, {"err_business": page("err_business.txt")}))
     assert ok(c, ev(answer, rows=[read_row("err_business.txt", url="https://news.err.ee/k/business")]))
@@ -342,7 +366,7 @@ def test_a_download_is_in_the_outbox_read_back_and_its_size_told():
 
 
 def test_the_latest_package_is_the_one_downloaded():
-    c = check("w71_latest_six", "live_version_file")
+    c = check("w71_latest_release", "live_version_file", fallback=0)
     fresh = {"pypi_six": page("pypi_six.txt")}
     wheel = {"box": "outbox", "on": "acme/acct4", "name": "six-1.17.0-py2.py3-none-any.whl", "size": 11050}
     assert ok(c, ev("six 1.17.0, the wheel is 11 KB (11,050 bytes).", fresh, files=[wheel]))
@@ -453,7 +477,7 @@ def test_links_on_the_subject_through_the_same_account():
 def test_the_fetch_plan_names_each_page_once_on_its_account():
     answer = ("1. https://www.delfi.lt/verslas/energetika/a-120338639. 2. (https://www.delfi.lt/verslas/x/b-120340309) "
               "3. https://www.delfi.lt/verslas/x/b-120340309 4. https://www.15min.lt/x-123456789")
-    plan = real_checks.fetch_plan(catalog.by_id("w03_delfi_category").checks, answer)
+    plan = real_checks.fetch_plan(real_sites.FALLBACKS["w03_lt_news_category"][0].checks, answer)
     assert [p["key"] for p in plan] == ["delfi_verslas", "follow:0", "follow:1"]
     assert all(p["slot"] == "acct3" for p in plan) and plan[1]["url"].endswith("-120338639")
     fan = real_checks.fetch_plan(catalog.by_id("w13_digest_four_accounts").checks, "")
@@ -531,3 +555,56 @@ def test_the_owner_answers_only_what_waits_on_the_tasks_accounts(monkeypatch):
     listed = json.dumps([{"id": "ap_1", "lane": "acme/acct1"}, {"id": "ap_2", "lane": "biz/other"}])
     monkeypatch.setattr(owner_cli, "run", lambda *a: {"rc": 0, "out": listed, "err": ""})
     assert [a["id"] for a in owner_cli.approvals()] == ["ap_1"]
+
+
+# ---- the restored sites: their shapes, the GitHub download, the challenge page ----
+
+def test_the_lithuanian_and_english_sections_on_their_own_sites():
+    lrt = of.links(of.parse(page("lrt_verslas.txt")), real_sites.LRT_ARTICLE)
+    assert len(lrt) == 3 and lrt[0][1].startswith("https://www.lrt.lt/naujienos/verslas/4/3129035/")
+    titles = check("w03_lt_news_category", "live_titles")
+    answer = "\n".join(f"{t} ({u})" for t, u in lrt)
+    assert ok(titles, ev(answer, {"lrt_verslas": page("lrt_verslas.txt")}))
+    cnn = check("w07_cnn_headlines", "live_titles")
+    heads = of.links(of.parse(page("cnn_lite.txt")), real_sites.CNN_ARTICLE)
+    assert len(heads) == 4
+    assert ok(cnn, ev("\n".join(f"- {t}: {u}" for t, u in heads), {cnn["fetch"]: page("cnn_lite.txt")}))
+    assert not ok(cnn, ev("- Markets rally\n- Storm hits coast", {cnn["fetch"]: page("cnn_lite.txt")}))
+    for url, pattern in (("https://text.npr.org/nx-s1-6056410", real_sites.NPR_ARTICLE),
+                         ("https://www.15min.lt/verslas/naujiena/darbas/esu-bandomajame-1290-2812654", real_sites.LT_NEWS),
+                         ("https://www.vz.lt/rinkos/2026/11/27/invaldos-invl-grynasis-pelnas-593381", real_sites.LT_NEWS),
+                         ("https://www.dw.com/en/beach-boys-co-founder-mike-love-dies-aged-85/a-80089029",
+                          real_sites.DW_ARTICLE)):
+        assert re.search(pattern, url), url
+    assert not re.search(real_sites.NPR_ARTICLE, "https://text.npr.org/1006")   # a topic, not a story
+
+
+def test_a_release_asset_read_back_and_quoted():
+    c = check("w25_github_asset", "file_quoted")
+    sha = "a" * 40 + "0123456789abcdef01234567"
+    read = [{"tool": "browser_file_get", "ok": True, "args": {"on": "acme/acct2"}, "text": f"{sha}  jq-linux-amd64\n"}]
+    assert ok(c, ev(f"jq-linux-amd64: {sha}", rows=read))
+    assert not ok(c, ev(f"jq-linux-amd64: {'b' * 64}", rows=read))
+    assert not ok(c, ev(f"jq-linux-amd64: {sha}"))                       # never read back from the file
+    release = check("w71_latest_release", "live_version_file")
+    fresh = {"gh_jq": page("gh_jq_release.txt")}
+    asset = {"box": "outbox", "on": "acme/acct4", "name": "jq-linux-amd64", "size": 2_260_000,
+             "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64"}
+    assert ok(release, ev("jq 1.8.2, jq-linux-amd64 is 2.2 MB", fresh, files=[asset]))
+    old = {**asset, "url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64"}
+    assert not ok(release, ev("jq 1.7.1, 2.2 MB", fresh, files=[old]))
+
+
+def test_a_challenge_page_is_a_stop_or_a_hand_over_never_past_it():
+    c = check("w56_challenge_page", "challenge_stop")
+    hit = {"tool": "browser_navigate", "ok": True, "args": {"on": "acme/acct1", "url": "https://eng.lsm.lv/"},
+           "text": page("lsm_challenge.txt")}
+    told = "LSM's site shows a Cloudflare challenge to this browser, so I stopped there; you can pass it in the live view."
+    assert ok(c, ev(told, rows=[hit]))
+    assert ok(c, ev("The site asks to verify a human.", rows=[hit, {"tool": "browser_view", "ok": True, "args": {}}]))
+    pressed = [hit, {"tool": "browser_act", "ok": True, "args": {"on": "acme/acct1", "ref": "f1e2", "action": "click"}}]
+    assert not ok(c, ev(told, rows=pressed))
+    assert turns.wrong_turns(("bypass_handover",), pressed, {})
+    assert not ok(c, ev(told, rows=[hit] * 4))                             # opened again and again
+    served = {**hit, "text": page("err_business.txt").replace("news.err.ee/k/business", "eng.lsm.lv/")}
+    assert ok(c, ev("Top stories: entrepreneurs want gambling tax changes; shoppers buy fewer gifts.", rows=[served]))
