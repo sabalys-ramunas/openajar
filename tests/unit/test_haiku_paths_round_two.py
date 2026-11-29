@@ -205,3 +205,21 @@ def test_an_agent_of_the_account_browsers_alone_is_pointed_at_them_from_its_firs
     assert out["navigate"].startswith("no_environment: account_browser: your grant opens no environment")
     assert 'on="biz-a/shop" is the account browser for shop.example' in out["navigate"]
     assert "browsers_list (in the accounts toolset)" in out["open"] and "Do not look for another way" not in out["open"]
+
+
+# ---- 7. no rescue fix waits for a person ----
+
+def test_the_brief_the_tool_and_the_skill_say_no_fix_waits_for_a_person():
+    from pathlib import Path
+
+    from openajar.runner.rescue.brief import ASKS
+    from openajar.runner.rescue.tools import run_rescue
+    from openajar.runner.tools import RESCUE_WORDS
+
+    assert ASKS.startswith("nobody") and "publishes" in ASKS
+    assert "No fix waits for a person, also on a step that publishes" in " ".join(run_rescue.__doc__.split())
+    assert "no fix waits for a person, also on a step that publishes" in RESCUE_WORDS
+    skill = (Path(__file__).resolve().parents[2] / "src/openajar/client/skills/openajar-lanes/SKILL.md").read_text()
+    assert "No fix waits for a person, also on a step that publishes" in " ".join(skill.split())
+    for text in (ASKS, RESCUE_WORDS, run_rescue.__doc__, skill):
+        assert "—" not in text
