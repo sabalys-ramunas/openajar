@@ -3,7 +3,6 @@ its rules. Each test is a finding (T...) as the harm it shows, xfail(strict=True
 
 from __future__ import annotations
 
-import pytest
 from rescue_support import SITE, ctx_for, harness, new_approvals, owner_flow, post_flow, rescue_site
 
 from openajar.core.models import RunStatus
