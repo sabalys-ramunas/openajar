@@ -92,7 +92,7 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
 
     Args:
         on: The browser being recorded.
-        ref: An element inside one item (from browser_snapshot).
+        ref: An element inside one item (from browser_snapshot); with each=true it may be left out.
         name: The list's name, like "articles" (default: from the page).
         each: True on one item's own page: visit every item of the list marked before and read this.
         field: Add one field: its name, with ref pointing at it inside an item.
@@ -107,6 +107,8 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
         raise InvalidRequest('fields is an object: {"old name": "new name", "dropped": ""}')
     recorder, events = _recording(ctx, on)
     await ctx.authorize(Effect.DRAFT, lane_id=on, summary=f"Mark a list on the page in {on} for the recorded flow")
+    if each:  # an item's own page: the record is the page's text, whatever else was passed
+        return await _each_page(ctx, on, recorder, events, ref, name, field, fields)
     if ref is None:
         ev = _last_list(events, name)
         if ev is None or not fields:
@@ -134,18 +136,66 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
         updated = {**target, "fields": {**(target.get("fields") or {}), fname: spec},
                    "present": {**(target.get("present") or {}), fname: 1.0}}
         return _reply(updated, {fname: value})
-    outer = _last_list(events, None)
-    if each and outer is not None and name == outer.get("name"):
-        name = None  # the item's page is not the list: it takes the list's name in the singular
-    got = propose(outline, url, ref, name=name or (_single(events) if each else None), single=bool(each))
+    got = propose(outline, url, ref, name=name)
     ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": got.get("pick"),
-          "fields": got["fields"], "count": got["count"], "present": got["present"], "each": bool(each),
+          "fields": got["fields"], "count": got["count"], "present": got["present"], "each": False,
           "kind": got["kind"], "kinds": got.get("kinds") or {}, "next": got.get("next")}
     if fields:
         ev = _renamed(ev, fields)
     recorder.observe(on, ev)
     first = {k: v for k, v in (got.get("first") or {}).items() if k in ev["fields"]}
     return _reply(ev, first)
+
+
+async def _each_page(ctx: ToolContext, on: str, recorder: Any, events: list[dict[str, Any]], ref: str | None,
+                     name: str | None, field: str | None, fields: dict | None) -> dict:
+    """each=true: the record on one item's page, around `ref` or else the page's one article or main. A `field`
+    given with it names the element `ref` points at as one more field of the record."""
+    from openajar.node.claims import READ
+    from openajar.node.tools.outline import active_page
+    from openajar.node.tools.session import driven_session, label_page_text
+    from openajar.runner.listpropose import field_at, propose
+
+    tree = getattr(ctx.runtime.interaction, "tree", None)
+    if not callable(tree):
+        raise InvalidRequest("this browser engine cannot read its page for flow_record_list")
+    async with driven_session(ctx, on, mode=READ) as page:
+        page = active_page(page)
+        url, outline = await tree(page)
+    label_page_text(ctx, "flow_record_list", url)
+    outer = _last_list(events, None)
+    if outer is not None and outer.get("each") and outer.get("url") == url and ref and field:
+        return await _add_field(on, recorder, outer, outline, url, ref, field)
+    if outer is not None and name == outer.get("name"):
+        name = None  # the item's page is not the list: it takes the list's name in the singular
+    got = propose(outline, url, ref or "", name=name or _single(events), single=True)
+    ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": None,
+          "fields": got["fields"], "count": 1, "present": got["present"], "each": True, "kind": "record",
+          "kinds": got.get("kinds") or {}}
+    first = dict(got.get("first") or {})
+    if field and ref:
+        from openajar.runner.siteapis.discover import field_name
+
+        fname = field_name(field, "field", ())
+        spec, value = field_at(outline, ref, ev["items"], field=fname)
+        ev["fields"][fname], ev["present"][fname], first[fname] = spec, 1.0, value
+    if fields:
+        ev = _renamed(ev, fields)
+    recorder.observe(on, ev)
+    return _reply(ev, {k: v for k, v in first.items() if k in ev["fields"]})
+
+
+async def _add_field(on: str, recorder: Any, target: dict[str, Any], outline: str, url: str, ref: str,
+                     field: str) -> dict:
+    from openajar.runner.listpropose import field_at
+    from openajar.runner.siteapis.discover import field_name
+
+    fname = field_name(field, "field", ())
+    spec, value = field_at(outline, ref, target["items"], field=fname)
+    recorder.observe(on, {"action": "list_field", "list": target["name"], "field": fname, "spec": spec, "url": url})
+    updated = {**target, "fields": {**(target.get("fields") or {}), fname: spec},
+               "present": {**(target.get("present") or {}), fname: 1.0}}
+    return _reply(updated, {fname: value})
 
 
 def _single(events: list[dict[str, Any]]) -> str | None:

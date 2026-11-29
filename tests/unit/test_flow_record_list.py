@@ -193,3 +193,24 @@ def test_a_search_sent_with_get_is_a_visit_whose_address_carries_the_typed_word(
     assert [s["type"] for s in draft["steps"]] == ["navigate", "navigate"]
     assert draft["steps"][-1]["url"] == f"{NEWS}/search?q=${{q}}" and draft["effect"] == "read"
     assert parse_definition(draft).effective_effect(owner_saved=False)[0] == Effect.READ
+
+
+def test_a_list_marked_on_the_page_already_open_loads_that_page_first(tmp_path: Any) -> None:
+    rec = Recorder(RunnerStore(tmp_path / "r.db"))
+    events = [_invoices(), {"action": "navigate", "url": f"{NEWS}/billing", "ok": True}]
+    draft, notes, _ = rec.build_checked(events, lane=LANE)
+    assert [s["type"] for s in draft["steps"]] == ["navigate", "extract"]  # and the load after it, which read nothing, went
+    assert draft["steps"][0]["url"] == f"{NEWS}/billing" and any("read nothing" in n for n in notes)
+
+
+async def test_each_on_an_items_page_needs_no_ref_and_takes_a_field_with_it(node: Any) -> None:
+    _lanes, policy, token, flows = node
+    flows.recorder.start(LANE)
+    shot = await open_page(policy, token, f"{NEWS}/")
+    rl = ctx(policy, token, "flow_record_list")
+    await record_tools.flow_record_list(rl, on=LANE, ref=ref_of(shot, '"Story 1"'), name="articles")
+    item = await open_page(policy, token, f"{NEWS}/a/1")
+    out = await record_tools.flow_record_list(rl, on=LANE, each=True)
+    assert out["list"] == "article" and "title" in out["fields"]
+    out = await record_tools.flow_record_list(rl, on=LANE, each=True, ref=ref_of(item, '"Writer 1"'), field="writer")
+    assert "writer" in out["fields"]

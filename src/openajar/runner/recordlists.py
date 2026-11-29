@@ -69,6 +69,19 @@ def extract_step(ev: dict[str, Any], *, single: bool = False) -> dict[str, Any]:
     return step
 
 
+def _bare(url: str) -> str:
+    return str(url or "").split("#", 1)[0].rstrip("/")
+
+
+def trim_trailing_loads(steps: list[dict[str, Any]]) -> int:
+    """Page loads after the flow's last read or act read nothing: take them off (how many went)."""
+    n = 0
+    while len(steps) > 1 and steps[-1].get("type") == "navigate" and "${vars." not in str(steps[-1].get("url")):
+        steps.pop()
+        n += 1
+    return n
+
+
 def link_field(fields: dict[str, Any]) -> str | None:
     """The list's field that holds each item's address: the one an item's page is visited by."""
     for name, spec in fields.items():
@@ -104,11 +117,24 @@ class ListDrafting:
         if name in self.list_at:  # marked again (renamed fields, another item): the newest one wins
             self.steps[self.list_at[name]] = step
         else:
+            self._load_first(str(ev.get("url") or ""))
             self.list_at[name] = len(self.steps)
             self.steps.append(step)
         self.lists[name] = step
         self.loop = None
         self.outputs = {name: name}
+
+    def _load_first(self, url: str) -> None:
+        """A list marked on the page the browser already showed when the recording started: the flow loads that page
+        first, or a replay would read whatever page is open."""
+        navs = [st for st in self.steps if st.get("type") == "navigate"]
+        if url and (not navs or _bare(navs[-1]["url"]) != _bare(url)) and not self._on_page_after_act(url):
+            self.steps.append({"type": "navigate", "url": url})
+
+    def _on_page_after_act(self, url: str) -> bool:
+        """Did an act since the last navigate (a click) take the page to `url`? Then the act is how it got there."""
+        last_nav = max((i for i, st in enumerate(self.steps) if st.get("type") == "navigate"), default=-1)
+        return any(st.get("type") in ("click", "press") for st in self.steps[last_nav + 1:]) and bool(url)
 
     def _each(self, ev: dict[str, Any]) -> None:
         name = str(ev["name"])

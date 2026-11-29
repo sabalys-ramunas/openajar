@@ -93,6 +93,12 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
     from openajar.runner.siteapis.discover import discover, field_name
 
     page = _outline(outline)
+    if single and not ref:  # no element named: the page's one article, else its main
+        holder = next((n for role in ("article", "main") for n in [x for x in page.nodes if x.role == role][:1]
+                       if len([x for x in page.nodes if x.role == role]) == 1), None)
+        if holder is None:
+            raise InvalidRequest("this page has no one article or main to read: point at its title with ref")
+        return _one_record(page, holder.index + 1 if page.descendants(holder.index) else holder.index, name=name)
     at = _index_of(page, ref)
     if single:
         return _one_record(page, at, name=name)

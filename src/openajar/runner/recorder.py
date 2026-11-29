@@ -42,7 +42,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit, urlunsplit
 from openajar.core.errors import InvalidRequest, NotFound
 from openajar.core.locator import Locator
 from openajar.core.models import Effect, parse_lane_id
-from openajar.runner.recordlists import ListDrafting, apply_params
+from openajar.runner.recordlists import ListDrafting, apply_params, trim_trailing_loads
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, clip_text
 
@@ -271,6 +271,8 @@ class Recorder:
         }
         if d.outputs:  # what a run returns: the records the marked lists read (runner.recordlists)
             draft["outputs"] = dict(d.outputs)
+            if trim_trailing_loads(d.steps):
+                d.notes.append("left out the page loads after the last list: they read nothing")
             host = urlsplit(next((ev.get("url") for ev in kept if ev.get("url")), "") or "").hostname
             if host:
                 draft["domain"] = host
