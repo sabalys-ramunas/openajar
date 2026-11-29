@@ -72,6 +72,8 @@ CODE = "extract_check_failed"
 _PATH_RE = re.compile(r"^\d{1,3}(?:\.(?:then|else|steps|before)\.\d{1,3})*$")
 NEXT_WORDS = re.compile(r"^\W*(next|older|more|next page|older (posts|stories|entries)|load more|show more|"
                         r"kitas|toliau|weiter|suivant|siguiente)\b|^\W*[›»→>]+\W*$", re.IGNORECASE)
+INLINE = ("link", "strong", "emphasis", "time", "status", "note", "text")
+BLOCK = ("paragraph", "blockquote", "cell", "gridcell", "definition", "caption", "term", "heading")
 TEXT_ROLES = ("heading", "paragraph", "time", "strong", "emphasis", "blockquote", "cell", "gridcell", "status",
               "note", "caption", "term", "definition", "text")
 
@@ -254,7 +256,8 @@ async def _new_shape(ex: Any, step: ExtractStep, path: str, state: ExecState, fa
         log.info("run %s: no outline for a list fix", state.run.id, exc_info=True)
         return None
     known = [shape_of(step), *(step.alternates or [])]
-    for shape in proposals(step, outline, url)[:MAX_TRIES]:
+    bad = {m.group(1) for p in failed.problems if (m := re.match(r"item \d+ (\w+):", p))}
+    for shape in proposals(step, outline, url, bad=bad or None)[:MAX_TRIES]:
         if shape in known:
             continue
         got = await ex._read_list(step, shape, state, start)
@@ -276,7 +279,7 @@ def _keep(state: ExecState, step: ExtractStep, path: str, op: Any, found: str, u
 # ---------------------------------------------------------------- shapes from the page, in pure Python
 
 
-def proposals(step: ExtractStep, outline: str, url: str) -> list[ListShape]:
+def proposals(step: ExtractStep, outline: str, url: str, *, bad: set[str] | None = None) -> list[ListShape]:
     """Shapes worth reading through the driver, best first: lists the page repeats with the step's fields matched
     to theirs, the record found again inside its element (one record), and the step's own shape with another
     "next" link."""
@@ -291,7 +294,7 @@ def proposals(step: ExtractStep, outline: str, url: str) -> list[ListShape]:
             out.append(shape)
     out = [*_narrowed(step, outline), *[s for s in out if s not in _narrowed(step, outline)]]
     if step.max_items == 1 or not out:
-        out += [s for s in _one_record(step, outline) if s not in out]
+        out += [s for s in _one_record(step, outline, bad) if s not in out]
     if step.more is not None and step.more.next is not None:
         base = shape_of(step)
         out += [base.model_copy(update={"next": nxt}) for nxt in next_links(outline)
@@ -406,9 +409,11 @@ def _narrowed(step: ExtractStep, outline: str) -> list[ListShape]:
     return [base.model_copy(update={"items": narrowed, "pick": "outermost"})]
 
 
-def _one_record(step: ExtractStep, outline: str) -> list[ListShape]:
-    """One record (an article's page): the step's item where it still is (else the page's main or article), each
-    required field found again inside it by role, its values checked against the field."""
+def _one_record(step: ExtractStep, outline: str, bad: set[str] | None = None) -> list[ListShape]:
+    """One record (an article's page): the step's item where it still is (else the page's main or article). The
+    fields that failed (`bad`; all, when no field is named) are found again inside it, each on an element no other
+    field reads and whose words are not another field's, by role, its values checked against the field; the
+    others stay where they were."""
     from openajar.node.locate import AnchorProblem, Outline, OutlineCannotTell, matches_in
 
     page = Outline.parse(outline)
@@ -423,26 +428,50 @@ def _one_record(step: ExtractStep, outline: str) -> list[ListShape]:
     for holder in holders:
         idx = matches_in(page, holder)[0]
         inside = [page.nodes[i] for i in page.descendants(idx)]
+        redo = set(step.fields) if not bad else bad & set(step.fields)
+        taken = {_words_at(page, idx, f) for n, f in step.fields.items() if n not in redo} - {""}
         fields: dict[str, ShapeField] = {}
         for name, f in step.fields.items():
-            fields[name] = _find_field(f, inside) or ShapeField(locator=f.locator, attr=f.attr, read=f.read)
+            found = _find_field(f, page, inside, taken, title=_titled(name)) if name in redo else None
+            if found is not None:
+                taken.add(found[1])
+                fields[name] = found[0]
+            else:
+                fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read)
         out.append(ListShape(items=holder, fields=fields))
     return out
 
 
-def _find_field(f: ExtractField, inside: list[Any]) -> ShapeField | None:
-    """The first element inside the record whose text fits the field: its own role first, then text roles."""
+def _titled(name: str) -> bool:
+    return name.rstrip("_0123456789") in ("title", "headline", "name", "heading", "subject")
+
+
+def _words_at(page: Any, holder: int, f: ExtractField) -> str:
+    """What a field that still works reads in the record now, to keep a re-found field off the same words."""
+    from openajar.runner.listpropose import _field_value
+
+    value = _field_value(page, holder, f.model_dump(exclude_none=True)) if f.locator is not None else None
+    return " ".join(str(value or "").split())
+
+
+def _find_field(f: ExtractField, page: Any, inside: list[Any], taken: set[str], *,
+                title: bool) -> tuple[ShapeField, str] | None:
+    """(where, its words) for the first element inside the record whose text fits the field and is no other field's:
+    its own role first, then text roles. A heading stands only for a field named like a title."""
     if _kind(f) != "text":
         return None
     old = f.locator.role if f.locator is not None else None
-    roles = [r for r in ([old] if old else []) + list(TEXT_ROLES) if r]
+    order = [*INLINE, *BLOCK] if old in INLINE else [*BLOCK, *INLINE]  # a name in a byline stays a short line
+    roles = [r for r in ([old] if old else []) + order if r and (r != "heading" or title or r == old)]
     for role in dict.fromkeys(roles):
         same = [n for n in inside if n.role == role]
         for nth, node in enumerate(same):
-            words = node.name or node.text
-            if words and _fits(f, [words]):
+            from openajar.runner.listpropose import _value
+
+            words = _value(page, node.index)
+            if words and words not in taken and not any(words in t or t in words for t in taken) and _fits(f, [words]):
                 loc = Locator(role=role) if len(same) == 1 else Locator(role=role, nth=nth)
-                return ShapeField(locator=loc, read="text")
+                return ShapeField(locator=loc, read="text"), words
     return None
 
 

@@ -356,3 +356,21 @@ async def test_a_run_that_asks_for_n_records_fails_with_fewer_and_learns_the_ren
     assert off.error["code"] == "extract_check_failed" and "at least 5" in off.error["message"]
     r = await run(h, "biz-a.news.latest", {"count": 5})
     assert r.status == RunStatus.SUCCEEDED_VERIFIED and r.output["data"]["articles"]["count"] == 5
+
+
+@pytest.mark.asyncio
+async def test_a_refound_field_never_takes_another_fields_words_and_the_rest_stay(tmp_path: Path):
+    """With no pattern to hold it (a byline read as any text), the moved author is found on its own element: not the
+    headline, not the paragraph another field reads."""
+    state: dict[str, Any] = {"byline_moved": True}
+    h = harness(tmp_path, state)
+    flow = each_flow(byline_pattern=".")
+    flow["steps"][2]["steps"][1]["fields"]["author"]["locator"] = {"role": "link"}  # it was the byline's link
+    h.save(flow)
+    r = await run(h, "biz-a.news.read", {"count": 2})
+    assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
+    got = r.output["data"]["stories"]["items"]
+    assert [s["author"] for s in got] == ["By Writer 0", "By Writer 1"]
+    assert [s["title"] for s in got] == ["Story 0", "Story 1"]
+    shape = r.patch["ops"][0]["shape"]["fields"]
+    assert shape["title"]["locator"]["role"] == "heading" and shape["author"]["locator"]["role"] != "heading"
