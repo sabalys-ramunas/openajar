@@ -28,9 +28,6 @@ def formatting_composer(h):
 
 
 @pytest.mark.parametrize("kind", ["fill", "type"])
-@pytest.mark.xfail(strict=True, reason="T9: a text the page formats as it is entered (an emoji) reads as an input the "
-                                       "page acted on by itself (`sent`), which ends what is read back: when the "
-                                       "composer is rewritten while the run waits, the commit posts the other text")
 async def test_t9_a_text_the_page_formats_is_still_read_back_after_the_wait(tmp_path, kind):
     h = harness(tmp_path, approvals=new_approvals())
     formatting_composer(h)
@@ -46,9 +43,6 @@ async def test_t9_a_text_the_page_formats_is_still_read_back_after_the_wait(tmp_
     assert SPAM not in h.site.state["posts"], (h.runner.get(run.id).status, h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="T9: a fill whose text holds a line break ends what is read back (S16), so a "
-                                       "multi-line caption in a text area, where Enter only breaks the line, is never "
-                                       "read back: a composer rewritten while the run waits posts the other text")
 async def test_t9_a_multi_line_caption_is_still_read_back_after_the_wait(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     fv = owner_flow(h, post_flow())

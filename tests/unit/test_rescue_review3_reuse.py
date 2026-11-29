@@ -131,9 +131,6 @@ def feed_with_repost():
 
 
 @pytest.mark.parametrize("who", ["agent", "pilot"])
-@pytest.mark.xfail(strict=True, reason="T7: a relocate of a step the owner marked publishes: false onto a button that "
-                                       "posts passes every relocate check (no raise check for a relocate), proves "
-                                       "itself, and is reused on every run of a flow that publishes nothing")
 async def test_t7_a_read_flows_click_is_never_relocated_onto_a_button_that_posts(tmp_path, who):
     from rescue_support import read_flow
 

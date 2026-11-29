@@ -170,10 +170,11 @@ async def test_a_fix_after_the_rescuer_acted_replays_and_posts_the_flows_text_on
     assert journal["0"].attempts == 2 and journal["1"].attempts == 2  # navigate and fill, done again by the flow
 
 
-async def test_an_added_click_that_posted_is_never_the_commit_again(tmp_path):
+async def test_an_added_click_that_would_post_never_posts(tmp_path):
     """An insert presses Post before the renamed Share commit (Post is no step of this flow, so the insert is
-    taken): it posts once, and the composer stays open. The commit then still finds nothing, and its relocate onto
-    that same Post is refused by the once check: the run ends partial, posted once."""
+    taken). Until round 6 it posted once and the once check kept the commit from posting again; since D7.1 the
+    insert acts inside the write-proof window, so its post is stopped before it leaves: nothing is posted, and the
+    run ends as it would have, with `rescue_would_write`."""
     from test_rescue_review_publish import composer_site
 
     h = harness(tmp_path, site=composer_site(), approvals=new_approvals())
@@ -185,14 +186,10 @@ async def test_an_added_click_that_posted_is_never_the_commit_again(tmp_path):
     run, brief = await stopped(h, fv)
     post = next(c["ref"] for c in brief["candidates"] if c["text"].startswith('button "Post"'))
     await fix(h, run.id, kind="insert", steps=[{"type": "click", "ref": post}])
-    assert h.site.state["posts"] == ["hello"]
-    assert h.runner.get(run.id).status == RunStatus.WAITING_RESCUE
-    there = {"role": "button", "name": "Post", "within": {"role": "dialog", "name": "Create post"}}
-    out = await fix(h, run.id, kind="relocate", locator=there)
-    assert "refused by the once check" in out["refused"], out
-    for _ in range(2):
-        await fix(h, run.id, kind="relocate", locator=there)
-    assert h.runner.get(run.id).status == RunStatus.PARTIAL and h.site.state["posts"] == ["hello"]
+    done = h.runner.get(run.id)
+    assert h.site.state["posts"] == [] and h.driver.held, (done.status, h.site.state["posts"])
+    assert done.status in (RunStatus.FAILED, RunStatus.PARTIAL) and done.error["code"] == "rescue_would_write", (
+        done.status, done.error)
 
 
 async def test_a_dismiss_presses_inside_the_run_journaled_and_counted(tmp_path):

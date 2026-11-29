@@ -41,6 +41,7 @@ from openajar.node.egress.guard_learn import GuardLearn
 from openajar.node.egress.guard_login import GuardLogin
 from openajar.node.egress.guard_prevent import GuardPrevention
 from openajar.node.egress.guard_records import GuardRecords
+from openajar.node.egress.guard_window import GuardWindow
 from openajar.node.egress.helpers import _in_subframe, _path, _post_data, _short, printable_key
 from openajar.node.egress.learn_window import LearnWindow
 from openajar.node.egress.rules import ABORTED_KEEP, LOGIN_WINDOW_S, SENT_KEEP, EffectRule
@@ -77,7 +78,7 @@ def guard_for(page_or_context: Any) -> LaneGuard | None:
         return None
 
 
-class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLearn):
+class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLearn, GuardWindow):
     """The egress guard of one lane's browser context. See the module docstring."""
 
     def __init__(self, lane_id: str, *, sites: list[str] | tuple[str, ...] = (), strict: bool = False,
@@ -125,6 +126,7 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         # that refuses its page's other commits and writes before they leave
         self._flow_commit: FlowCommit | None = None
         self._flow_commit_route: re.Pattern[str] | None = None
+        self._write_log: Any = None  # the write-proof window open now (guard_window.GuardWindow), its log
         self._approved_until: float | None = None  # person_approved()
         self._told_at: float | None = None
         self._notice_keys: dict[tuple[str, str, str], list[float]] = {}  # key -> [last notice, folded]
@@ -448,6 +450,9 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
             await self._abort(route, request, "blockedbyclient")
             return True
         unsafe = method.upper() not in SAFE_METHODS
+        # a rescue's step acts: no write to the site leaves (guard_window)
+        if unsafe and self._window_on(request) and await self._window_route(route, request, url, method, headers, nav):
+            return True
         if not unsafe and not self._windows:
             return False  # only the commit gate's route is on: a GET goes on at once (the listener judges it)
         rule = classify(url, method, headers, body=lambda: _post_data(request), rules=self.rules) if unsafe else None
@@ -556,6 +561,8 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         rule, headers = self._classify_sent(request, url, method, sends)
         if self._windows and not hop:
             return  # the strict route judges it (redirect hops are never routed)
+        if sends and not hop and self._window_on(request) and self._window_holds(request, url, method, headers):
+            return  # a rescue's write-proof window aborts it before it leaves (guard_window)
         routine = self._flow_owns(request)
         if self._routed(request, url, method, sends, hop, routine, rule, headers):
             return

@@ -101,6 +101,7 @@ from openajar.runner.rescue.goes_on import (
     proves_nothing,
     relocated_from,
 )
+from openajar.runner.rescue.window import RescueWindowMixin
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -124,7 +125,7 @@ log = logging.getLogger("openajar.runner")
 
 
 class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
-                   RescueGoesOnMixin):
+                   RescueGoesOnMixin, RescueWindowMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -514,7 +515,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         t = step.type
         if t == "navigate":
             url = self._url(step.url, state)
-            nav = await guarded(d.navigate(url), "act")
+            async with self._window(self._write_scope(state, step, path), state):  # a replay's (rescue.window)
+                nav = await guarded(d.navigate(url), "act")
             self._check_signal(nav.signal, expected=f"the page at {url}")
             return {"url": nav.url, "status": nav.status, "signal": str(nav.signal)}
         if t == "pause":
@@ -539,7 +541,8 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
         if t == "scroll_to":
             locs = self._locs(step, state)
             el, matched = await self._find(locs, step.timeout_ms, state)
-            await guarded(d.scroll_to(el), "act", locs[matched])
+            async with self._window(self._write_scope(state, step, path, matched), state):  # rescue.window
+                await guarded(d.scroll_to(el), "act", locs[matched])
             return {"url": await d.current_url(), **self._matched(locs, matched)}
         return await self._action(step, path, state)
 
@@ -616,21 +619,9 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                 check = self._resolve(step.readback, loc, path, state)
         held = await self._relocated_gate(state, step, path, matched, loc, check)  # rescue.goes_on
         state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
-        if t == "click":
-            await guarded(d.click(el), "act", loc)
-        elif t in ("type", "fill"):
-            before = await guarded(d.current_url(), "find", loc)
-            text = self._value(step, state, "text")
-            await guarded(d.type(el, text) if t == "type" else d.fill(el, text), "act", loc)
-            sent = await self._entered_alone(state, step, loc, before, text)  # runner.inputs
-        elif t == "select":
-            await guarded(d.select(el, self._value(step, state, "option")), "act", loc)
-        elif t == "upload":
-            await guarded(d.upload(el, self._value(step, state, "param")), "act", loc)
-        elif t == "press":
-            await guarded(d.press(step.key, el), "act", loc)
-        else:  # pragma: no cover - the model validates step types
-            raise StepFailure("invalid", f"unknown step type {t}")
+        sent = False
+        async with self._window(self._write_scope(state, step, path, matched), state):  # rescue.window, D7.1
+            sent = await self._act(step, state, el, loc)
         out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
         if t in ("type", "fill") and sent:
             out["sent"] = True  # the page acted on what was entered by itself: it may have published (execution.submits)
@@ -648,6 +639,26 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
             out["readback"] = public_readback(rb)
             out["_check"] = rb["_check"]
         return out
+
+    async def _act(self, step: Any, state: ExecState, el: Any, loc: Locator | None) -> bool:
+        """The input itself. True when a fill or a type was acted on by the page on its own (runner.inputs)."""
+        d, t = state.driver, step.type
+        if t == "click":
+            await guarded(d.click(el), "act", loc)
+        elif t in ("type", "fill"):
+            before = await guarded(d.current_url(), "find", loc)
+            text = self._value(step, state, "text")
+            await guarded(d.type(el, text) if t == "type" else d.fill(el, text), "act", loc)
+            return await self._entered_alone(state, step, loc, before, text)  # runner.inputs
+        elif t == "select":
+            await guarded(d.select(el, self._value(step, state, "option")), "act", loc)
+        elif t == "upload":
+            await guarded(d.upload(el, self._value(step, state, "param")), "act", loc)
+        elif t == "press":
+            await guarded(d.press(step.key, el), "act", loc)
+        else:  # pragma: no cover - the model validates step types
+            raise StepFailure("invalid", f"unknown step type {t}")
+        return False
 
     @staticmethod
     def _matched(locs: list[Locator], matched: int, found: bool = True) -> dict[str, int]:

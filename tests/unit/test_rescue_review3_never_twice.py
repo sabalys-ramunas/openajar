@@ -78,8 +78,6 @@ def waiting_flow(*, anchored: bool = True):
     return flow
 
 
-@pytest.mark.xfail(strict=True, reason="T1: an inserted click on another submit of the composer (Continue) passes "
-                                       "every check before the commit, posts, and the commit posts again")
 async def test_t1_an_inserted_continue_that_submits_the_composer_never_posts_before_the_commit(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     form_site(h, extra="continue")
@@ -93,9 +91,6 @@ async def test_t1_an_inserted_continue_that_submits_the_composer_never_posts_bef
     assert len(h.site.state["posts"]) <= 1, (out.get("refused"), done.status, h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="T2: on a commit flow whose steps do not anchor on the composer, the brief "
-                                       "names the composer as what stands in the way and its Continue as the close; "
-                                       "the pilot's only insert (the brief's close) posts, then the commit posts again")
 async def test_t2_the_pilots_inserted_close_never_posts_before_the_commit(tmp_path):
     from openajar.pilot.repair import Fix, fix_call, fix_problem, shown_brief
 
@@ -112,9 +107,6 @@ async def test_t2_the_pilots_inserted_close_never_posts_before_the_commit(tmp_pa
     assert len(h.site.state["posts"]) <= 1, (out.get("refused"), h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="T3: an added Enter is refused only in a textbox, searchbox or combobox; an "
-                                       "Enter in the composer's number field (spinbutton) submits the form too, then "
-                                       "the commit posts again")
 async def test_t3_an_added_enter_in_a_number_field_of_the_composer_never_posts_before_the_commit(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     form_site(h, extra="number")
@@ -126,9 +118,6 @@ async def test_t3_an_added_enter_in_a_number_field_of_the_composer_never_posts_b
     assert len(h.site.state["posts"]) <= 1, (out.get("refused"), h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="T4: an inserted click may toggle a setting of the composer the flow never "
-                                       "set (Share publicly); nothing reads it back, so the commit posts to everyone "
-                                       "what the flow posts to friends")
 async def test_t4_an_inserted_click_never_changes_what_the_commit_posts(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     form_site(h, extra="checkbox")
@@ -164,10 +153,6 @@ def like_then_comment_site(h):
 
 
 @pytest.mark.parametrize("why", ["recorded", "reloaded"])
-@pytest.mark.xfail(strict=True, reason="T10: after the rescuer acted on the lane (or the lane reloaded the page) the run "
-                                       "replays from its navigate and presses again the flow's own earlier click that "
-                                       "may publish (the replay refuses only for a step a fix added): the like is "
-                                       "taken back, a request sent twice")
 async def test_t10_the_replay_never_presses_again_a_step_of_the_flows_own_that_may_publish(tmp_path, why):
     h = harness(tmp_path, approvals=new_approvals())
     like_then_comment_site(h)
@@ -197,8 +182,6 @@ def chat_site(h):
     h.driver.after_hooks.append(enter_sends)
 
 
-@pytest.mark.xfail(strict=True, reason="T10: the replay after the lane reloaded runs again a fill whose line break sent "
-                                       "the first line on a flow that declares its commit: the first line is sent twice")
 async def test_t10_the_replay_never_enters_again_a_fill_whose_line_break_sent(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     chat_site(h)

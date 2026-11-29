@@ -236,6 +236,10 @@ class ExecState:
     origin: Any = None
     relocated: dict[str, int] = field(default_factory=dict)
     held_before: set[str] = field(default_factory=set)
+    # rescue.window: the static paths of steps a saved repair added (their `repair` mark, D7.3), and every request
+    # a write-proof window held back in this run
+    marked_added: frozenset[str] = frozenset()
+    window_blocked: list[dict[str, Any]] = field(default_factory=list)
     _order: dict[str, int] | None = field(default=None, repr=False)
     _first_commit: int | None = field(default=None, repr=False)
 

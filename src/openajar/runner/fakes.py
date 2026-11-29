@@ -29,6 +29,7 @@ from openajar.core.models import (
     Principal,
     Signal,
 )
+from openajar.runner.fake_requests import FakeRequestsMixin
 from openajar.runner.util import Clock
 
 # ---------------------------------------------------------------- clock
@@ -269,9 +270,9 @@ class FakeWatch:
             self.driver.watches.remove(self)
 
 
-class FakeDriver:
+class FakeDriver(FakeRequestsMixin):
     """FlowDriver over a FakeSite. `hooks` run before every operation and may raise (to
-    simulate timeouts, crashes, approvals)."""
+    simulate timeouts, crashes, approvals). What its page sends is runner.fake_requests'."""
 
     def __init__(self, site: FakeSite, *, url: str = "about:blank"):
         self.site = site
@@ -285,6 +286,7 @@ class FakeDriver:
         self.big_text: str | None = None
         self.watches: list[FakeWatch] = []  # open ones
         self.refs: dict[str, El] | None = None  # the last outline's refs (FakeSite.refs)
+        self._requests_init()
 
     def _hook(self, op: str, target: Any) -> None:
         for h in list(self.hooks):
@@ -292,7 +294,7 @@ class FakeDriver:
 
     def _post(self, op: str, target: Any) -> None:
         for h in list(self.after_hooks):
-            h(op, target, self)
+            self._page_acts(lambda h=h: h(op, target, self))  # a write it makes is a request (fake_requests)
 
     def _render(self) -> None:
         self.root = self.site.build(self.url, self) or _link(El("document", name="Not found"))
@@ -323,7 +325,7 @@ class FakeDriver:
 
     async def click(self, element: El) -> None:
         self._hook("click", element)
-        goto = element.on_click(self.site, element, self) if element.on_click else None
+        goto = self._page_acts(lambda: element.on_click(self.site, element, self)) if element.on_click else None
         if goto and goto != self.url:
             self.values = {}
             self.url = goto
@@ -358,7 +360,9 @@ class FakeDriver:
 
     async def upload(self, element: El, file_ref: str) -> None:
         self._hook("upload", element)
-        self.values[element.key or element.name] = file_ref
+        # a file input reports the file's name only, as a browser's does (runner.inputs reads it back so)
+        name = file_ref.split(":", 1)[1] if file_ref.startswith("files:") else file_ref
+        self.values[element.key or element.name] = name.replace("\\", "/").rsplit("/", 1)[-1]
         self._after(element, "upload")
 
     async def read_state(self, locator: Locator) -> ElementState:
@@ -398,7 +402,7 @@ class FakeDriver:
         """{ref: "unseen" | "covered"} for the elements a test marked so (attrs "unseen", "covered"), as the node's
         driver reads them (FlowDriver.reach)."""
         out: dict[str, str] = {}
-        for r in refs:
+        for r in refs[:12]:  # at most 12, as the node's driver reads them
             el = (self.refs or {}).get(r)
             for kind in ("unseen", "covered"):
                 if el is not None and el.attrs.get(kind):
@@ -406,9 +410,25 @@ class FakeDriver:
         return out
 
     async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
-        """{ref: "file"} for the elements a test made file inputs (attrs type=file), as FlowDriver.kinds reads them."""
-        return {r: "file" for r in refs if (el := (self.refs or {}).get(r)) is not None
-                and str(el.attrs.get("type", "")).lower() == "file"}
+        """{ref: "file"} for the elements a test made file inputs (attrs type=file), one that holds one, a label of
+        one, or one whose `for` or `aria-controls` names one (attrs, by key), as FlowDriver.kinds reads them (KIND_JS),
+        at most 12."""
+        refs_ = self.refs or {}
+        def file(el: El | None) -> bool:
+            return el is not None and str(el.attrs.get("type", "")).lower() == "file"
+
+        def by_key(key: str | None) -> El | None:
+            return next((e for e in refs_.values() if key and e.key == key), None)
+
+        def wired(el: El) -> bool:
+            if file(el) or any(file(c) for c in _descendants(el)):
+                return True
+            label = el if el.role == "label" else next((a for a in _ancestors(el) if a.role == "label"), None)
+            if label is not None and (file(by_key(label.attrs.get("for"))) or any(file(c) for c in _descendants(label))):
+                return True
+            return any(file(by_key(el.attrs.get(a))) for a in ("for", "aria-controls"))
+
+        return {r: "file" for r in refs[:12] if (el := refs_.get(r)) is not None and wired(el)}
 
     async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
         """The outline's line of the one element each locator finds, by its ref (FlowDriver.locator_lines)."""

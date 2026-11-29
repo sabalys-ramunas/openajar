@@ -165,6 +165,11 @@ meaning = "A click a rescue's fix added was about to act, and its element failed
 agent = "Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user."
 fix = "Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element."
 
+[rescue_would_write]
+meaning = "A step a rescue added, relocated or ran again sent a write to the site, outside the flow's own commit. The node's write-proof window stopped the request before it left, so nothing was sent, and the run ended as it would have."
+agent = "Do not retry the same fix: the element does something on the site. Rescue the run again with another element, or tell the user."
+fix = "Look at the page in its live view: the element the fix named posts, saves or changes something. Answer the next rescue with another element, or fix the flow."
+
 [mail_confirm_hosts]
 meaning = "These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet."
 agent = "Tell the person a mailbox waits for them. Only they can say yes, on the form or at the CLI."
