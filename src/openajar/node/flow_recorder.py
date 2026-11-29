@@ -207,7 +207,8 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
     kind = str(getattr(action, "value", action))
     if recorder is None or kind not in _RECORDED or not recorder.active(lane_id):
         return await perform()
-    facts = getattr(getattr(runtime, "interaction", None), "recording_facts", None)
+    interaction = runtime.get("interaction") if hasattr(runtime, "get") else None
+    facts = getattr(interaction, "recording_facts", None)
     if callable(facts):  # a tab with no Playwright (the dev node's): the interaction says what the act was
         return await _record_fake(recorder, lane_id, page, ref, kind, text, perform, facts)
     locator: Locator | None = None
