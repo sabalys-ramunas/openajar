@@ -214,3 +214,76 @@ async def test_a_saved_flows_alternate_is_named_when_it_is_what_resolves(node: A
                                           params={"display_name": SECRET, "section": "Security"}))
     assert rows["3"]["status"] == "resolves" and rows["3"]["matched"] == 2, rows["3"]
     assert "Publish" in rows["3"]["primary"]
+
+
+# ---- the task suite's d02 (2026-11-28): a count is not ambiguous, and follow looks past a navigation ----
+
+PROFILE_URL = "https://social.example/u/biz-a"
+POSTS = {"role": "article", "within": {"role": "main"}}
+
+
+def posting_flow() -> dict[str, Any]:
+    """d02's routine on the dev site: count the posts, open the composer, type, Post (the site says Share now),
+    and read the count back on the profile."""
+    return {
+        "id": "biz-a.social.post", "title": "Post an update", "lane": LANE, "effect": "commit",
+        "domain": "social.example",
+        "params": {"type": "object", "properties": {"text": {"type": "string", "show": True}}},
+        "steps": [
+            {"type": "navigate", "url": PROFILE_URL},
+            {"type": "wait_for", "state": "any", "locator": POSTS, "save_as": "before"},
+            {"type": "navigate", "url": "https://social.example/compose"},
+            {"type": "fill", "locator": {"role": "textbox", "name": "Write a caption..."}, "param": "text"},
+            {"type": "click", "locator": {"role": "button", "name": "Post"}, "writes": True},
+            {"type": "readback", "url": PROFILE_URL, "locator": POSTS,
+             "condition": {"kind": "count", "changed_by": 1, "baseline": "before"}},
+        ],
+    }
+
+
+async def on_profile_with_two_posts(lanes: Any, policy: Any, token: str) -> None:
+    async with lanes.using(LANE, principal_kind="human") as page:
+        page.driver.site.state["posts"].extend([{"id": "1", "caption": "Open on Sunday"},
+                                                {"id": "2", "caption": "New loppers"}])
+    await node_tools.browser_navigate(ctx_of(policy, token, "browser_navigate"), on=LANE, url=PROFILE_URL)
+
+
+async def test_a_step_that_counts_several_matches_resolves_and_the_next_step_says_how_to_look_further(node: Any):
+    lanes, policy, token, _ = node
+    await on_profile_with_two_posts(lanes, policy, token)
+    out = await probe.flow_probe(ctx_of(policy, token), definition=posting_flow(), params={"text": "hi"})
+    rows = by_step(out)
+    assert rows["0"]["status"] == "here"
+    assert rows["1"]["status"] == "resolves" and rows["1"]["count"] == 2, rows["1"]  # was "ambiguous"
+    assert rows["2"]["status"] == "navigates" and "follow=true" in rows["2"]["why"]
+    assert {rows[k]["status"] for k in ("3", "4", "5")} == {"cannot_tell"}
+    assert "follow=true" in out["next"]
+    async with lanes.using(LANE, principal_kind="human") as page:  # nothing opened without follow
+        assert page.driver.url == PROFILE_URL
+
+
+async def test_follow_opens_each_navigation_and_finds_the_renamed_button(node: Any):
+    lanes, policy, token, _ = node
+    await on_profile_with_two_posts(lanes, policy, token)
+    out = await probe.flow_probe(ctx_of(policy, token), definition=posting_flow(), params={"text": "hi"},
+                                 follow=True)
+    rows = by_step(out)
+    assert rows["1"]["count"] == 2 and rows["2"]["status"] == "navigates"
+    assert rows["3"]["status"] == "resolves"
+    assert rows["4"]["status"] == "not_found" and '"Share"' in rows["4"]["why"], rows["4"]
+    assert rows["5"]["status"] == "resolves" and rows["5"]["count"] == 2  # the readback, on the profile again
+    assert "next" not in out and out["url"] == PROFILE_URL
+    async with lanes.using(LANE, principal_kind="human") as page:  # it opened pages, and posted nothing
+        assert page.driver.site.state["posts"][-1]["id"] == "2" and page.driver.url == PROFILE_URL
+
+
+async def test_a_page_with_a_challenge_stops_the_follow(node: Any):
+    from openajar.dev.web import CHALLENGE_URL
+
+    lanes, policy, token, _ = node
+    await on_profile_with_two_posts(lanes, policy, token)
+    flow = posting_flow()
+    flow["steps"][2]["url"] = CHALLENGE_URL
+    rows = by_step(await probe.flow_probe(ctx_of(policy, token), definition=flow, params={"text": "hi"},
+                                          follow=True))
+    assert rows["3"]["status"] == "cannot_tell" and "captcha" in rows["3"]["why"]

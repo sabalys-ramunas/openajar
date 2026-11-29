@@ -122,6 +122,7 @@ class AccessMixin:
             try:
                 yield page
             finally:
+                lane.seen_page = _address(page) or lane.seen_page  # where to go back to, should it die
                 if lane.state == LaneState.ACTIVE and not lane.access.inside_except(waiter):
                     lane.state = LaneState.WARM
                 lane.last_active = self.clock()
@@ -656,3 +657,12 @@ class AccessMixin:
                 return e.message
         return (f"browser {lane_id} is quarantined ({lane.quarantine_reason or 'failed self-check'}). "
                 "Fix the cause, then open it again with browser_open.")
+
+
+def _address(page: Any) -> str | None:
+    """The address a tab is on (its cached url, no page read), else None for a blank or closed one."""
+    try:
+        url = str(getattr(page, "url", "") or "")
+    except Exception:  # noqa: BLE001 - a page whose browser went away has none to give
+        return None
+    return url if url and not url.startswith("about:") else None

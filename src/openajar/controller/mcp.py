@@ -212,8 +212,7 @@ class ControllerMcp(MCPServer):
             return error_result(error)
         if changed:
             await tools_changed(context)
-        return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, indent=2))],
-                              structured_content=result)
+        return CallToolResult(content=[TextContent(type="text", text=ts.render(result))], structured_content=result)
 
     def nodes_list(self, grant: AgentGrant) -> CallToolResult:
         sessions = self.controller.hub.online(grant.org_id)

@@ -19,7 +19,27 @@ everyday_params_undescribed = 0      # their arguments with no description: only
 # composer flow read 104 tokens, its brief 195, the rescue 868 in 2 calls, no screenshot.
 [rescue]
 author_read_tokens = 160             # tool output read while authoring one flow (104 today)
-brief_tokens = 260                   # the rescue brief (256 today: round 2's 195, round 3's `acted`, round 4's `checks`; the plan's target is under 600)
-rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (795 today)
+brief_tokens = 275                   # the rescue brief (272 today: round 2's 195, round 3's `acted`, round 4's `checks`, the tools' round 2 `asks`; the plan's target is under 600)
+rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (810 today)
 rescuer_calls = 3                    # the rescuer's tool calls (2 today)
 screenshots = 0                      # nothing in authoring, rescue or debugging may need one
+
+# Haiku's paths (tests/env_eval/paths.py, docs/EVALS.md "Haiku's paths"): the agent task suite's wrong turns of
+# 2026-11-28 replayed on the dev node. Before the fixes (rescue/round4, 6bdfe15): 8 wrong turns over the five
+# paths, tools_more("accounts") 14,245 characters, every toolset's listing 148,384 together. After (2026-11-29):
+# 0 wrong turns, accounts 2,727, all 31,174.
+[paths]
+wrong_turns = 0                      # per path: only shrinks
+account_job_chars = 1200             # an account job from a first call with no `on` to the page (828 today; 15,848 before)
+routine_chars = 11500                # "run our routine" to flows_list, through tools_more() (10,333 today; 34,093 before)
+routine_guess_chars = 4500           # the same from a guess, tools_more("routines") (3,817 today; 34,414 before)
+file_to_person_chars = 2800          # a browser's download to the person on a grant without exec (2,281 today; 10,148 before)
+browser_died_chars = 800             # a click after the browser died, to the page it was on (676 today; not done before)
+browser_blank_chars = 900            # a snapshot of the blank tab a dead browser left, to that page (644 today; not done before)
+routine_workflows_chars = 4000       # the workflows first, an empty list, to the flows (3,280 today; not done before)
+record_routine_chars = 11000         # "record a routine" to flow_record_start (10,155 today)
+run_wait_chars = 4000                # a run still going, to how it ended (3,275 in 2 calls today; 3 polls before)
+probe_flow_chars = 4500              # "will the routine still work?" to its first click told (3,556 today; not done before)
+public_site_chars = 800              # a public page with no `on` on a grant of account browsers (552 today; not done before)
+listing_chars_max = 3800             # the longest tools_more(toolset) answer (terminals, 3,411 today; flows 16,993 before)
+accounts_listing_chars = 3000        # tools_more("accounts"), paid in every account-browser job (2,727 today)

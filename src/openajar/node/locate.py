@@ -392,9 +392,10 @@ def _outline_hits(outline: Outline, loc: Locator, own: bool | None = None, named
         return []
 
 
-def explain(locator: Locator, outline: Outline | str, facts: Facts | None = None) -> Explanation:
+def explain(locator: Locator, outline: Outline | str, facts: Facts | None = None, *, many: bool = False) -> Explanation:
     """Where `locator` (rendered: params filled in) stops on the page. `facts` from the driver
-    (locate_page.gather); without them the outline answers."""
+    (locate_page.gather); without them the outline answers. `many`: the step counts its matches (a wait_for
+    any or gone, a count readback), so several of them are found, never ambiguous (the task suite's d02)."""
     page = Outline.parse(outline) if isinstance(outline, str) else outline
     facts = facts if facts is not None else facts_from_outline(page, locator)
     if facts.anchor is not None and not facts.anchor.found and locator.within is not None:
@@ -410,7 +411,7 @@ def explain(locator: Locator, outline: Outline | str, facts: Facts | None = None
         return Explanation("unknown", 0, f"{locator.describe()} uses css or attr, which only the page itself can "
                                          "check (browser_find on the browser does)")
     if facts.count:
-        return _matched(locator, page, facts)
+        return _matched(locator, page, facts, many=many)
     return _unmatched(locator, page, facts)
 
 
@@ -476,9 +477,12 @@ def _unanchored(loc: Locator, page: Outline) -> Locator | None:
     return bare.model_copy(update={"nth": 0}) if hits else None
 
 
-def _matched(loc: Locator, page: Outline, facts: Facts) -> Explanation:
+def _matched(loc: Locator, page: Outline, facts: Facts, *, many: bool = False) -> Explanation:
     hits = _outline_hits(page, loc)
     refs = tuple(r for r in (page.nodes[i].ref for i in hits) if r)
+    if many and loc.nth is None and not facts.found:  # a step that counts: every match is one it counts
+        return Explanation("found", facts.count, f"found {_plural(facts.count, 'element')} matching {loc.describe()}, "
+                           "which the step counts", refs=refs)
     if facts.found:
         target = hits[loc.nth or 0] if hits and (loc.nth or 0) < len(hits) else None
         what = page.line(target) if target is not None else loc.describe()

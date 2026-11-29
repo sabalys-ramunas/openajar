@@ -325,6 +325,9 @@ class Picking:
         mine = self.open_for_family(family)
         lanes = (" A browser call meant for a signed-in account browser the human made needs `on` "
                  "(on=\"personal/reddit\"; browsers_list lists them).") if kind == "browser" else ""
+        return _with_lanes_hint(self._no_environment(binding, mine, lanes, kind), lanes)
+
+    def _no_environment(self, binding: str, mine: list[Environment], lanes: str, kind: str | None) -> NoEnvironment:
         for env in mine:
             gone = [h for h in env.handoffs if h.binding == binding]
             if gone and env.binding != binding:
@@ -492,3 +495,10 @@ class Picking:
         if take:
             log.info("environment %s taken over by %s from %s", env.id, binding, was_binding)
         return got, handle
+
+
+def _with_lanes_hint(err: NoEnvironment, lanes: str) -> NoEnvironment:
+    """`err` with the sentence about account browsers it carries kept as `lanes_hint`, so routing can put the
+    caller's own browsers in its place (openajar.environments.routing.name_account_browsers)."""
+    err.lanes_hint = lanes  # type: ignore[attr-defined]
+    return err

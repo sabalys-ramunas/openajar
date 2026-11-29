@@ -51,6 +51,7 @@ from openajar.core.pauses import paused_words
 from openajar.core.signals import QUIET
 from openajar.dev.display import VncServer
 from openajar.dev.image import Raster
+from openajar.dev.lane_deaths import Deaths
 from openajar.node.claims import (
     ACT,
     CLAIM,
@@ -119,7 +120,7 @@ class FakePage:
         self._title = value
 
 
-class FakeLaneManager:
+class FakeLaneManager(Deaths):
     """LaneManager over a dict. `fail_with` makes the next call raise, to test error mapping."""
 
     def __init__(self, config: NodeConfig | None = None):
@@ -231,6 +232,7 @@ class FakeLaneManager:
         self._maybe_fail()
         info = self._require(lane_id)
         self._gate(info, principal_kind)
+        self._revive(info)
         self._warm(info)
         return info
 
@@ -480,6 +482,9 @@ class FakeLaneManager:
     def view(self, lane_id: str) -> ViewerInfo | None:
         return self._require(lane_id).viewer
 
+    def page_url(self, lane_id: str) -> str | None:
+        return getattr(self.pages.get(lane_id), "url", None)
+
     @asynccontextmanager
     async def _using(self, lane_id: str, principal_kind: str) -> AsyncIterator[FakePage]:
         self.calls.append(("using", lane_id))
@@ -487,6 +492,7 @@ class FakeLaneManager:
         self._maybe_fail()
         info = self._require(lane_id)
         self._gate(info, principal_kind)
+        self._revive(info)
         self._warm(info)
         info.state = LaneState.ACTIVE
         try:

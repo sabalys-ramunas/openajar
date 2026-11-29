@@ -214,6 +214,8 @@ What `flow_run`, `run_status` and the waiting run's event return under `rescue`.
   `one_element`, which every fix's element must pass (section 13, A3), so a rescuer knows why a fix would
   be refused before it sends it; a relocate of a step that publishes nothing has no entry. Nobody is asked
   (D6).
+- `asks`: that, in one line for the rescuer ("nobody: fix it yourself, also a step that publishes"), since a
+  rescuer that read `may_publish` once declined a fix as the owner's to make (the agent task suite's f08).
 - refs are the lane's snapshot refs at that moment, so the rescuer can pass one straight back, or
   look further with the ordinary `browser_snapshot` and `browser_act` on the lane (the run holds no
   claim while it waits).

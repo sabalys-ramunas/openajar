@@ -190,8 +190,9 @@ NO_CWD_EXIT = 97
 async def lane_exec(ctx: ToolContext, *, on: str, cmd: str, timeout_s: float = 60,
                     stdin: str | None = None, cwd: str | None = None, max_bytes: int = EXEC_BYTES) -> dict:
     """Run one shell command (bash) on your environment's machine (or a terminal) and wait for it. Returns
-    stdout, stderr and exit_code; other fields only when they apply. Processes it starts end with it: use
-    terminal_job_start for a dev server and for anything longer than timeout_s.
+    stdout, stderr and exit_code; others when they apply. Processes it starts end with it: use
+    terminal_job_start for a dev server and for anything longer than timeout_s. Files: file_read, never cat
+    or head, also after git status.
 
     Args:
         cmd: The command.

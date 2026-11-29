@@ -95,6 +95,8 @@ class LaunchMixin:
                 return
             log.warning("%s: the %s exited on its own; restarting it", spec.id,
                         "display" if display_ok is False else "browser")
+            lane.restarts += 1  # its pages are gone: a call that held a ref hears browser_restarted
+            lane.was_on = lane.seen_page  # and where it was, so the agent can go back (the task suite's l20)
             await self._teardown(spec.id, lane)
         self._ensure_running()
         self._check_format(spec.id)

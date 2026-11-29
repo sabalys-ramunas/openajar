@@ -399,10 +399,25 @@ async def _wait_ready(mgr: EnvironmentManager, env: Environment) -> Environment:
     return env
 
 
+# environment() on a grant that opens none (the task suite's l08: Haiku asked environment() first, then for the report
+# to be pasted): the owner's sites are its account browsers' job
+ACCOUNTS_NEXT = ("your grant opens no environment. A job on a site or an account the owner uses goes in an account "
+                 "browser: browsers_list (tools_more(\"accounts\")) names them with their sites; pass one as `on`.")
+
+
+def _opens(ctx: Any) -> bool:
+    """Whether the caller's grant may open an environment (the owner with no policy may)."""
+    grant = getattr(ctx, "grant", None)
+    try:
+        return grant is None or bool(grant.effect_allowed(Effect.VM))
+    except Exception:  # noqa: BLE001 - a grant that cannot say: the usual words
+        return True
+
+
 async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     """Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch,
     ahead, dirty, pushed, pull_requests), proofs (fresh links), unsaved work, your note and the last
-    10 calls; what is empty is left out. Cheap: call it to see if it is ready or what is left to push.
+    10 calls; what is empty is left out. Cheap: call it to see if it is ready or what to push.
     It always lists your agent's open ones (`open`) and saved ones.
 
     Args:
@@ -420,6 +435,8 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
         out["next"] = ("environment_open(title=...) with a new title opens your own" if lists["open"] else
                        "environment_open(title=...)" + (" with one of these titles resumes it; a new title opens "
                                                         "your own" if lists["saved"] else ""))
+        if not _opens(ctx) and not lists["open"] and not lists["saved"]:
+            out["next"] = ACCOUNTS_NEXT
         return out
     if env.state == "starting":  # a machine coming up: wait here for ready (about a minute), never a poll loop
         env = await _wait_ready(mgr, env)

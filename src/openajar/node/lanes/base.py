@@ -85,6 +85,9 @@ class _Lane:
     views_opened: int = 0     # live views ever opened (viewer_attached or view_opened), for views()
     evicting: bool = False
     epoch: int = 0            # bumped by every teardown
+    restarts: int = 0         # times the browser exited on its own and an open started it again (browser_restarted)
+    seen_page: str | None = None  # the address its tab was on when a call last left it (no page read)
+    was_on: str | None = None     # seen_page when the browser last exited on its own: where to go back to
     access: LaneAccess = field(default_factory=LaneAccess)  # who is on the lane, who waits, the claim
     op: asyncio.Lock = field(default_factory=asyncio.Lock)
     format_lock: LaneLock | None = None  # shared while warming or warm: migrations keep off

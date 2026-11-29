@@ -188,12 +188,12 @@ async def files_put(ctx: ToolContext, *, on: str, name: str, content_base64: str
 
 
 async def files_list(ctx: ToolContext, *, on: str) -> dict:
-    """The browser's files: the inbox (what you stored with browser_file_put, the only files
-    browser_upload can attach) and the outbox (everything the browser downloaded, with a
-    status: complete, downloading, partial or failed), and the size limits. In an environment a
-    download is also a file on its machine (machine_path, in /work/downloads), and what the
-    browser saved there itself (a PDF viewer's Save) is in the outbox too. Does not start the
-    browser. Cheap. Effect: read. Errors: invalid (not a browser)."""
+    """The browser's files: the outbox (everything the browser downloaded, with a status: complete,
+    downloading, partial or failed; browser_file_get gives the person one) and the inbox (what you stored
+    with browser_file_put, the only files browser_upload can attach), and the size limits. In an
+    environment a download is also a file on its machine (machine_path, in /work/downloads), and what the
+    browser saved there itself (a PDF viewer's Save) is in the outbox too. Does not start the browser.
+    Cheap. Effect: read. Errors: invalid (not a browser)."""
     _lane(ctx, on)
     await ctx.authorize(Effect.READ, lane_id=on)
     files = lane_files(ctx.runtime, on)
@@ -211,11 +211,11 @@ async def files_list(ctx: ToolContext, *, on: str) -> dict:
 
 
 async def files_get(ctx: ToolContext, *, on: str, file_id: str) -> Any:
-    """One file from the browser's inbox or outbox. Small images come back as an image (which costs
-    context like a screenshot) and small text or CSV files as text; anything larger (or a video, a
-    PDF, an archive) comes back as details plus the path on the node and a command the owner can
-    run to copy it. Effect: read. Errors: not_found (no such file: see browser_files), invalid (not a
-    file id)."""
+    """One file from the browser's inbox or outbox, and how the person gets it: `fetch` is the command they
+    run on their computer to copy it there (give it to them; to put a download "in a folder", that is the
+    step). Small images also come back as an image (costs context like a screenshot) and small text or CSV
+    files as text. Effect: read. Errors: not_found (no such file: see browser_files), invalid (not a file
+    id)."""
     _lane(ctx, on)
     await ctx.authorize(Effect.READ, lane_id=on)
     files = lane_files(ctx.runtime, on)
@@ -226,14 +226,14 @@ async def files_get(ctx: ToolContext, *, on: str, file_id: str) -> Any:
         return out
     path = str(files.path(file_id))
     cfg = files.config
+    out["path"] = path
+    out["fetch"] = _fetch_hint(_config(ctx.runtime), path)
+    out["next"] = ("To give the person this file, tell them to run `fetch` on their computer, in the folder it "
+                   "goes into: it copies the file there from the node.")
     if stored.mime in INLINE_IMAGES and stored.size <= cfg.inline_image_bytes:
         return [out, ToolImage(data=files.read(file_id, cfg.inline_image_bytes + 1), mime_type=stored.mime)]
     if stored.kind in ("txt", "csv") and stored.size <= cfg.inline_text_bytes:
         out["text"] = files.read(file_id, cfg.inline_text_bytes + 1).decode("utf-8", errors="replace")
-        return out
-    out["path"] = path
-    out["fetch"] = _fetch_hint(_config(ctx.runtime), path)
-    out["note"] = "too large or not a type to show inline; the owner can copy it from the node with `fetch`"
     return out
 
 
@@ -318,8 +318,8 @@ def _tracker(page: Any) -> Any:
 
 async def browser_tabs(ctx: ToolContext, *, on: str, select: int | None = None) -> dict:
     """The browser's open tabs and popups: which one is active (every browser tool acts on it) and
-    which opened which. A popup or new tab becomes active when it opens; when it closes (a sign-in
-    window finishing) the tab that opened it is active again.
+    which opened which. A popup or new tab becomes active when it opens; when it closes, the tab that
+    opened it is active again.
 
     Args:
         select: A tab's index: it becomes active (the live view's too); snapshot after.

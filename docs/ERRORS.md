@@ -26,6 +26,7 @@ carries one of these codes:
 | [`bad_evidence`](#bad_evidence) | A memory write cites a trace that does not exist, is in another workspace, or is not yours to cite. | no |
 | [`bad_export`](#bad_export) | The workspace export file cannot be used: wrong passphrase or key, damaged, altered, or not an export. | no |
 | [`brain_unconfined`](#brain_unconfined) | No brain was started: the check run as the brain's own user found it could reach the node's secrets, or could not show that it cannot (AUD-08). | no |
+| [`browser_restarted`](#browser_restarted) | The browser's process exited on its own (it crashed or was killed) and was started again, so the page it had and every ref from an earlier snapshot are gone. Nothing was done on the page. | yes, once the cause is fixed |
 | [`bundle_invalid`](#bundle_invalid) | The audit export bundle cannot be read at all: not a zip, or no manifest. A bundle that reads but does not verify gets a verify report instead. | no |
 | [`bundle_rejected`](#bundle_rejected) | A connector bundle's signature or format did not check out, so nothing in it was installed. | no |
 | [`busy`](#busy) | The browser stayed taken for longer than the call could wait: another caller claims it or calls ahead in its queue, or every warm browser slot is in use. | yes, after 30 s |
@@ -371,6 +372,15 @@ No brain was started: the check run as the brain's own user found it could reach
 - **You:** Run `openajar brains confinement` to see why. Brains need their own user (run_as), existing and in no privileged group; a non-root agentosd needs agentos-runas running for that user. OPENAJAR_HOME must stay 0700.
 - **Retry:** no
 - **Raised by:** `openajar.brains.confine.BrainUnconfined`
+
+## browser_restarted
+
+The browser's process exited on its own (it crashed or was killed) and was started again, so the page it had and every ref from an earlier snapshot are gone. Nothing was done on the page.
+
+- **Agent:** Go to the page again with browser_navigate, take a new snapshot, then check whether your last step had already taken effect before doing it again. If the browser keeps restarting, tell the user.
+- **You:** If it happens again and again, check `openajar logs --level warn --since 10m` for why the browser exits (memory, a crash) and `openajar doctor`.
+- **Retry:** yes, once the cause is fixed
+- **Raised by:** `openajar.core.errors.BrowserRestarted`
 
 ## bundle_invalid
 
@@ -1226,6 +1236,7 @@ A terminal or browser call found no machine this chat holds: none is open, the `
 - **Agent:** Open your own with environment_open(title=...) and pass the on it returns on every call, or name the account browser you mean with `on`: one the human made always needs `on` (browsers_list in the accounts toolset lists them).
 - **You:** Nothing to fix on the node: the agent opens an environment first. `openajar environments list` shows the open ones.
 - **Retry:** no
+- **Agent, when the reason is `account_browser`:** Call the same tool again with the `on` the message names: that account browser is the one for this page (when it names several, the one whose sites fit the job). Do not open an environment for it.
 - **Raised by:** `openajar.environments.errors.NoEnvironment`
 
 ## no_sandbox

@@ -335,6 +335,29 @@ class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, R
     def view(self, lane_id: str) -> ViewerInfo | None:
         return self.get(lane_id).viewer
 
+    def restarts(self, lane_id: str) -> int:
+        """Times this lane's browser exited on its own and an open started it again, since the node started
+        (browser_act compares it before and after, to say browser_restarted rather than a stale ref)."""
+        lane = self._lanes.get(lane_id)
+        return lane.restarts if lane is not None else 0
+
+    def page_before_restart(self, lane_id: str) -> str | None:
+        """The address the lane's tab was on when its browser last exited on its own (None: it never did, or
+        nobody had opened a page): browser_restarted and browsers_list name it so an agent can go back."""
+        lane = self._lanes.get(lane_id)
+        return lane.was_on if lane is not None else None
+
+    def page_url(self, lane_id: str) -> str | None:
+        """The address the lane's active tab is on, for browsers_list (no page read, no wait); None while
+        it has no browser or tab."""
+        lane = self._lanes.get(lane_id)
+        if lane is None or lane.session is None or lane.state not in (LaneState.WARM, LaneState.ACTIVE):
+            return None
+        page = getattr(getattr(lane.session, "tracker", None), "active", None)
+        if page is None or page.is_closed():
+            return None
+        return str(page.url or "") or None
+
     async def read_signed_out(self, lane_id: str, url: str, text: str, *, timeout_ms: int = 20_000) -> dict[str, Any]:
         """Whether `text` shows at `url` for a signed-out visitor with this lane's fingerprint and
         proxy (AUD-22; openajar.node.signed_out). The lane must be warm: its browser lends the

@@ -17,7 +17,7 @@ No openajar tools loaded? Your shell has them: `openajar call <tool> --on <on> -
 
 - `keep="save"`, the default: on idle or close the whole machine is saved and the VM deleted
   (cents a month); "continue tomorrow" in any chat gets it back, sign-ins too (`signins=false`: none).
-- `keep="none"` for a one-off fix only: push, close, the VM is deleted.
+- `keep="none"` for a one-off fix only: push, close, VM deleted.
 - `keep="live"`: only when the human asks for an always-on machine (billed hourly; else
   `keep_live_not_allowed`). `environment_save(note=...)` saves now.
 
@@ -40,15 +40,16 @@ next chat's at once; `read_only=true` reads one another chat holds.
    the human would recognise.
    - A private repo the node cannot read returns `approval_pending`: give the human `review_url`
      (never ask for a token), `approval_wait`, then open again.
-   - Code only on your computer: `environment_upload()`, then its `pack` and `send`.
+   - Code only on your computer: `environment_upload()`, then `pack` and `send`.
    - `app.listening`: its dev server runs; `app.why`: fix it first.
 2. Give the human `links.browser`, its live view, at once (T3 Code: the preview pane, `preview_open`). While they
    have control, wait with `browser_wait_handback`.
 3. Work, with `on` on every call. These are in your tool list:
    - Files: `file_read(path="src/cart.ts")` (`paths=[...]` reads several), `file_edit(path, old, new)`
-     (`edits=[{"old": ..., "new": ...}, ...]`: several changes in one call), `file_write(path, content)`.
+     (`edits=[{"old": ..., "new": ...}, ...]`: several at once), `file_write(path, content)`.
      A read inside a command that runs something (`grep -n`, `sed -n '10,40p'`, `| tail`) is fine;
-     a whole file to read or change is `file_read` and `file_edit`.
+     a whole file to read or change is `file_read` and `file_edit`,
+     never `cat`, not even after `git status &&`.
    - `terminal_exec(cmd="pnpm test")` runs in the repository (`cwd="src"` under it), at most 200 s.
    - `terminal_job_start(cmd="pnpm dev --host 0.0.0.0")` for a dev server or a long build;
      `terminal_job_read(job=..., until_exit=true)` waits for it (up to 280 s a call), `until_port=3000`
@@ -57,7 +58,7 @@ next chat's at once; `read_only=true` reads one another chat holds.
    - A sign-in page: `login` types a login the owner bound; you never see it (the open's `logins`).
    - A desktop app, not a web page: `tools_more("screen")`: `screen_open(app=...)`, `screen_snapshot()`,
      `screen_act(action="click", x=..., y=...)`.
-   - Also listed: `environment_download(path)`, and `environment_checkpoint(note)` before a risky step
+   - Also listed: `environment_download(path)`; `environment_checkpoint(note)` before a risky step
      (`environment_rollback(checkpoint=n)` undoes it).
    - A result with `ssh`: `ssh openajar-<id>`, scp and rsync reach the VM.
 4. Check pages: `tools_more("ui_check")`, then `ui_check(url="http://localhost:3000", on=...)`; fix
@@ -74,7 +75,7 @@ next chat's at once; `read_only=true` reads one another chat holds.
    request with your proofs and closes: give the human its `url`. Or push yourself (`git push origin
    <branch>`) and leave out `commit`. Force-pushing or deleting a branch not made here is refused.
    `pull_request_failed`: give the human `git.compare` from `environment()`.
-9. Stop or finish (it answers in seconds, `state: "closing"`; do not wait for the save):
+9. Stop or finish (it answers in seconds, `state: "closing"`; never wait for the save):
    - Stopping for the day: `environment_close(note="tests pass; next: the mobile menu")` saves it
      (it comes back as `resumed.note`).
    - Done, and not asked to keep it open: `environment_close()` is your last call, whatever the `keep`.
@@ -90,7 +91,7 @@ next chat's at once; `read_only=true` reads one another chat holds.
 Ubuntu 24.04. `machine.facts`: its architecture, cores, root and toolchains (`missing`:
 install them).
 
-A refused host (a 403, `network.blocked_now`): give the human its command; never retry.
+A refused host (403, `network.blocked_now`): give the human its command; never retry.
 `network.secrets`: bound placeholders. `.env`: `openajar environments env push` (human approves).
 
 ## Never

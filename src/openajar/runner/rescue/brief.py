@@ -31,6 +31,9 @@ MAX_BRIEF_CHARS = 2400  # about 600 tokens
 TEXT_CHARS = 120
 MAX_ACTED = 8  # the acted input steps the brief lists (the last ones)
 # every field quoted from the page (an overlay's CSS as the page reported it included)
+# who a fix waits for, in one line: nobody (the task suite's f08 Haiku declined a fix on a step that publishes as
+# "needs the owner", though the person had asked for the post)
+ASKS = "nobody: fix it yourself, also a step that publishes"
 UNTRUSTED = ["error.explain", "blocking.text", "blocking.locator", "blocking.close.text", "blocking.close.locator",
              "candidates[].text"]
 
@@ -145,6 +148,7 @@ def build(state: ExecState, f: StepFailure, step: Any, *, outline: str, url: str
         # what the node checks of the element each fix names, with nobody asked (rescue/element_checks.py)
         "checks": checks_of(step, f.path),
         "untrusted": list(UNTRUSTED),
+        "asks": ASKS,
     }
     return capped(state.scrub(out))
 

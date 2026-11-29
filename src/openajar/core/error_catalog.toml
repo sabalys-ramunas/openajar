@@ -84,6 +84,12 @@ meaning = "No brain was started: the check run as the brain's own user found it 
 agent = "Do not retry. Tell the user brains are refused on this node until its confinement check passes, and quote the reason."
 fix = "Run `openajar brains confinement` to see why. Brains need their own user (run_as), existing and in no privileged group; a non-root agentosd needs agentos-runas running for that user. OPENAJAR_HOME must stay 0700."
 
+[browser_restarted]
+meaning = "The browser's process exited on its own (it crashed or was killed) and was started again, so the page it had and every ref from an earlier snapshot are gone. Nothing was done on the page."
+agent = "Go to the page again with browser_navigate, take a new snapshot, then check whether your last step had already taken effect before doing it again. If the browser keeps restarting, tell the user."
+fix = "If it happens again and again, check `openajar logs --level warn --since 10m` for why the browser exits (memory, a crash) and `openajar doctor`."
+retryable = true
+
 [bundle_invalid]
 meaning = "The audit export bundle cannot be read at all: not a zip, or no manifest. A bundle that reads but does not verify gets a verify report instead."
 agent = "Tell the user the bundle cannot be read; do not try to repair it."
@@ -826,6 +832,7 @@ fix = "Do what the message names: `openajar environments allow --network limited
 meaning = "A terminal or browser call found no machine this chat holds: none is open, the `on` it passed is not the machine's handle any more (it closed, was let go, or another chat took it over), or this chat holds none."
 agent = "Open your own with environment_open(title=...) and pass the on it returns on every call, or name the account browser you mean with `on`: one the human made always needs `on` (browsers_list in the accounts toolset lists them)."
 fix = "Nothing to fix on the node: the agent opens an environment first. `openajar environments list` shows the open ones."
+reasons = { account_browser = "Call the same tool again with the `on` the message names: that account browser is the one for this page (when it names several, the one whose sites fit the job). Do not open an environment for it." }
 
 [no_sandbox]
 meaning = "This node cannot run a sandboxed terminal or service: agentosd is not root (a hardened node), it is not Linux, or bubblewrap is missing. Nothing was created or run."

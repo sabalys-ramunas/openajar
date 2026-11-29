@@ -240,8 +240,8 @@ async def login_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, entr
         _deny(ctx, chosen, lane_id, d, first_sink)
 
     await vault.ensure_unsealed()
-    await ctx.authorize(
-        Effect.SECRET, lane_id=lane_id, domain=chosen.domain,
+    await ctx.authorize(  # the grant's domains judge the host the login is typed on, as a navigation's
+        Effect.SECRET, lane_id=lane_id, domain=origin.host,
         summary=f"Log in to {display_host(origin.host)} on lane {lane_id} with vault entry '{chosen.name}'",
         content={"action": "login", "entry": chosen.id, "origin": str(origin), "lane": lane_id},
     )
@@ -348,8 +348,8 @@ async def fill_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, field
     origin = parse_origin(url)
     await vault.ensure_unsealed()
     label = {FieldRole.PASSWORD: "password", FieldRole.USERNAME: "username", FieldRole.OTP: "one-time code"}[role]
-    await ctx.authorize(
-        Effect.SECRET, lane_id=lane_id, domain=meta.domain,
+    await ctx.authorize(  # the host the field is on, as for a navigation (one rule for a grant's domains)
+        Effect.SECRET, lane_id=lane_id, domain=origin.host,
         summary=f"Fill the {label} field on {display_host(origin.host)} on lane {lane_id} "
                 f"from vault entry '{meta.name}'",
         content={"action": "fill", "entry": meta.id, "origin": str(origin), "lane": lane_id,

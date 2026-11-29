@@ -23,7 +23,7 @@ import contextvars
 import hashlib
 import logging
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 log = logging.getLogger("openajar.environments")
@@ -205,15 +205,102 @@ def binding(session: str | None, grant_id: str | None) -> str:
     return binding_of(session, grant_id)
 
 
+ACCOUNT_BROWSERS_NAMED = 6  # account browsers a browser call without `on` names; past that, browsers_list
+ACCOUNT_REASON = "account_browser"  # the reason a no_environment names an account browser by (its catalog fix)
+
+
+def account_browsers(runtime: Any, lane_ok: Callable[[str], bool] | None) -> list[Any]:
+    """The specs of the account browsers this caller may use (never an environment's), [] when none or unknown."""
+    lanes = getattr(runtime, "lanes", None)
+    try:
+        infos = list(lanes.list()) if lanes is not None else []
+    except Exception:  # noqa: BLE001 - no list: the plain words stand
+        return []
+    return [i.spec for i in infos if not i.spec.id.startswith("env/") and (lane_ok is None or lane_ok(i.spec.id))]
+
+
+def _host(url: Any) -> str | None:
+    if not isinstance(url, str) or not url.strip():
+        return None
+    from urllib.parse import urlsplit
+
+    text = url.strip()
+    host = urlsplit(text if "://" in text else "https://" + text).hostname
+    return host.lower() if host else None
+
+
+def _for_host(specs: list[Any], host: str | None) -> list[Any]:
+    """The browsers whose site list admits `host` as a page (a browser with no site list admits nothing here:
+    it is for whatever its name says, so it is named but never picked)."""
+    if host is None:
+        return []
+    from openajar.node.egress.sites import in_sites
+
+    return [s for s in specs if (getattr(s, "sites", None) or []) and in_sites(list(s.sites), host)]
+
+
+def name_account_browsers(runtime: Any, lane_ok: Callable[[str], bool] | None, url: Any = None) -> tuple[str, bool] | None:
+    """What a browser call without `on` in a chat with no machine hears about the account browsers this
+    caller may use, and whether it names one to pass for this job: the browser whose sites hold the page
+    `url` asks for, else the one browser there is, else a short list with each one's sites. None when the
+    caller has none (then a machine is what it needs)."""
+    from openajar.node.tools.lanes import lane_sites_short
+
+    mine = account_browsers(runtime, lane_ok)
+    if not mine:
+        return None
+
+    def named(spec: Any) -> str:
+        sites = lane_sites_short(spec)
+        return f"on=\"{spec.id}\"" + (f" ({sites})" if sites else "")
+
+    host = _host(url)
+    fits = _for_host(mine, host)
+    if len(fits) == 1:
+        return f" on=\"{fits[0].id}\" is the account browser for {host}: call again with on=\"{fits[0].id}\".", True
+    if len(mine) == 1:
+        return f" Your one account browser: call again with {named(mine[0])}.", True
+    listed = fits + [s for s in mine if s not in fits]
+    shown = ", ".join(named(spec) for spec in listed[:ACCOUNT_BROWSERS_NAMED])
+    more = f" and {len(mine) - ACCOUNT_BROWSERS_NAMED} more (browsers_list)" if len(mine) > ACCOUNT_BROWSERS_NAMED else ""
+    return f" For an account browser, call again with the one for the job: {shown}{more}.", bool(fits)
+
+
+def _browsers_named(err: Any, runtime: Any, lane_ok: Callable[[str], bool] | None, *, url: Any = None,
+                    opens: bool = True, node_has: bool = True) -> Any:
+    """A NoEnvironment for a browser call, its sentence about account browsers made the caller's own. When it
+    names the browser for the job, or the caller's grant opens no environment, the account browser comes first
+    and the message starts with the reason `account_browser`, so the fix line says to call again with it
+    (the task suite's p01 to p06: a fix line that said environment_open, which the grant refused)."""
+    hint = getattr(err, "lanes_hint", None)
+    found = name_account_browsers(runtime, lane_ok, url) if hint is not None else None
+    if not found:
+        return err
+    named, picked = found
+    from openajar.environments.errors import NoEnvironment
+
+    if not opens or not node_has:
+        why = "your grant opens no environment" if node_has else "this node has no environments"
+        return NoEnvironment(f"{ACCOUNT_REASON}: {why}, so a browser call goes to an account browser the human "
+                             f"made, named with `on`.{named}")
+    rest = err.message.replace(hint, "") if hint else err.message
+    if picked:
+        return NoEnvironment(f"{ACCOUNT_REASON}:{named} For your own computer instead (to build and test code): "
+                             f"{rest}")
+    return NoEnvironment(rest + named)
+
+
 def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | None, grant_id: str | None,
-          family: str | None = None) -> Any:
+          family: str | None = None, lane_ok: Callable[[str], bool] | None = None, opens: bool = True) -> Any:
     """Fill `on` for a routed tool (in place) and return the environment it goes to, else None. No
     `on`: the session's own (no_environment with none; which_environment for a client with no
     session while its agent has a machine open). `on` naming an environment the caller holds (its
     handle; its id or env/<id> for the session that holds it): its lane for this tool's kind. A
     title or the id of a live machine: which_environment. An account lane, or env/<x> naming none
     of the family's (the policy refuses it as not found): left alone. `family`: the caller's grant
-    root (None: the owner with no policy)."""
+    root (None: the owner with no policy). `lane_ok`: whether the caller may use an account browser, so a
+    browser call without `on` and no machine hears which of its browsers to pass (None: every one). `opens`: whether
+    the caller's grant may open an environment (without, a browser call hears only of its account browsers)."""
     from openajar.environments.errors import NoEnvironment
 
     on = kwargs.get("on")
@@ -224,7 +311,9 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
     if svc is None:
         if on:
             return None
-        raise NoEnvironment("this node has no environments, so name the terminal or browser with `on`")
+        err = NoEnvironment("this node has no environments, so name the terminal or browser with `on`")
+        err.lanes_hint = "" if kind == "browser" else None  # type: ignore[attr-defined]
+        raise _browsers_named(err, runtime, lane_ok, url=kwargs.get("url"), opens=opens, node_has=False)
     if not callable(getattr(svc, "pick", None)):  # a service that only resolves lanes (a test's stand-in)
         if not on:
             kwargs["on"] = svc.resolve(binding(session, grant_id), kind, family)
@@ -250,7 +339,12 @@ def route(runtime: Any, tool: str, kwargs: dict[str, Any], *, session: str | Non
 
             raise NoEnvironment(closed_words(svc, env))
     else:
-        env = svc.pick(binding(session, grant_id), family, kind)
+        try:
+            env = svc.pick(binding(session, grant_id), family, kind)
+        except NoEnvironment as err:
+            if kind != "browser":
+                raise
+            raise _browsers_named(err, runtime, lane_ok, url=kwargs.get("url"), opens=opens) from None
     if env.state == "starting":
         clock = getattr(svc, "_clock", None)
         not_yet(env, clock() if callable(clock) else None)
