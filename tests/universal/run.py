@@ -35,7 +35,7 @@ from universal import tasks as T
 REPO = Path(__file__).resolve().parents[2]
 HOME = REPO / ".node-home" / "universal"
 INFO = Path(os.environ.get("BENCH_INFO", HOME / "info.json"))
-RESULTS = HOME / "results.jsonl"
+RESULTS = Path(os.environ.get("BENCH_RESULTS", HOME / "results.jsonl"))
 SKILL = REPO / "src" / "openajar" / "client" / "skills" / "openajar-lanes" / "SKILL.md"
 MODEL = "claude-haiku-5-5"
 ESTIMATE_USD = 0.12  # a make session's estimate, before it runs (Haiku; the intent study's agent took $0.007-0.02)
@@ -118,9 +118,14 @@ async def node_session():
 # ---------------------------------------------------------------- the agent
 
 
+def lane_of(task: T.UniversalTask) -> str:
+    """The task's browser; a rehearsal on the dev node names its own (BENCH_LANE) for the fixture's tasks."""
+    return (os.environ.get("BENCH_LANE") or task.lanes[0]) if task.node == "fixture" else task.lanes[0]
+
+
 def prompt_of(task: T.UniversalTask, info: dict[str, Any]) -> str:
     text = task.prompts[0].replace(T.SITE, info["site"])
-    return (f"Use the openajar browser {task.lanes[0]} (a browser on this node, already open) for this: {text}" + FOOTER)
+    return (f"Use the openajar browser {lane_of(task)} (a browser on this node, already open) for this: {text}" + FOOTER)
 
 
 def session_metrics(text: str) -> dict[str, Any]:
@@ -159,7 +164,7 @@ async def run_agent(node: Node, task: T.UniversalTask, *, cap_usd: float, transc
     from intent.run import until_result
 
     await node.plan()
-    await node.call("browser_navigate", on=task.lanes[0], url=node.url(task))
+    await node.call("browser_navigate", on=lane_of(task), url=node.url(task))
     with tempfile.TemporaryDirectory(prefix="universal-agent-") as work:
         cfg = Path(work) / "mcp.json"
         cfg.write_text(json.dumps({"mcpServers": {"openajar": {
@@ -304,10 +309,10 @@ async def make(args: argparse.Namespace) -> None:
             if spent() + task.limits.usd > args.cap:
                 print(f"stop: the cap ${args.cap:.2f} would be passed")
                 break
-            before = await flows_on(node, task.lanes[0])
+            before = await flows_on(node, lane_of(task))
             out = HOME / "transcripts" / f"{args.way}-{task.id}.jsonl"
             agent = await run_agent(node, task, cap_usd=task.limits.usd, transcript=out)
-            after = await flows_on(node, task.lanes[0])
+            after = await flows_on(node, lane_of(task))
             claimed = str((agent.get("claimed") or {}).get("flow") or "")
             new = [f for f in after if f not in before or after[f] != before.get(f)]
             flow = claimed if claimed in after else (new[-1] if new else None)

@@ -132,7 +132,7 @@ async def flow_record_list(ctx: ToolContext, *, on: str, ref: str | None = None,
         updated = {**target, "fields": {**(target.get("fields") or {}), fname: spec},
                    "present": {**(target.get("present") or {}), fname: 1.0}}
         return _reply(updated, {fname: value})
-    got = propose(outline, url, ref, name=name or (_single(events) if each else None))
+    got = propose(outline, url, ref, name=name or (_single(events) if each else None), single=bool(each))
     ev = {"action": "list", "name": got["name"], "url": url, "items": got["items"], "pick": got.get("pick"),
           "fields": got["fields"], "count": got["count"], "present": got["present"], "each": bool(each),
           "kind": got["kind"], "kinds": got.get("kinds") or {}}
@@ -149,6 +149,8 @@ def _single(events: list[dict[str, Any]]) -> str | None:
     if outer is None:
         return None
     word = str(outer.get("name") or "")
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
     return word[:-1] if word.endswith("s") and len(word) > 3 else f"{word}_page"
 
 

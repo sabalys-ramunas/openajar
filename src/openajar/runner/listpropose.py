@@ -87,12 +87,15 @@ def _https(url: str) -> str:
     return urlunsplit(("https", *parts[1:])) if parts.scheme == "http" else url
 
 
-def propose(outline: str, url: str, ref: str, *, name: str | None = None) -> dict[str, Any]:
-    """The list (or the one record) around the element `ref` names (the module's docstring)."""
+def propose(outline: str, url: str, ref: str, *, name: str | None = None, single: bool = False) -> dict[str, Any]:
+    """The list (or the one record) around the element `ref` names (the module's docstring). `single`: the page
+    shows one item (each=true), so the record is what holds the element, or else the page's one article or main."""
     from openajar.runner.siteapis.discover import discover, field_name
 
     page = _outline(outline)
     at = _index_of(page, ref)
+    if single:
+        return _one_record(page, at, name=name)
     found = discover(re.sub(r"(/url: ['\"]?)http://", r"\1https://", outline), _https(url)).get("candidates") or []
     for cand in found:
         items = Locator.model_validate(cand["items"])
@@ -103,6 +106,8 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None) -> dic
         if holder is None or len(hits) < 2:
             continue
         fields = {k: _plain(v) for k, v in (cand.get("fields") or {}).items()}
+        if len(fields) > 2:  # the item's whole text, beside fields of their own, says nothing they do not
+            fields = {k: v for k, v in fields.items() if v.get("locator") is not None or v.get("capture")}
         values = {k: [_field_value(page, h, spec) for h in hits] for k, spec in fields.items()}
         present = {k: sum(1 for v in vs if v) / len(hits) for k, vs in values.items()}
         kinds = {k: "date" for k, vs in values.items() if fields[k].get("attr") is None and _dates(vs)}
@@ -113,10 +118,17 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None) -> dic
     return _one_record(page, at, name=name)
 
 
+def _byline(page: Any, i: int) -> bool:
+    """A line saying who wrote it and when: it starts with "By" or "Written by", or holds a link and a time."""
+    words = _value(page, i).lower()
+    kids = {page.nodes[j].role for j in page.descendants(i)}
+    return words.startswith(("by ", "written by")) or {"link", "time"} <= kids
+
+
 def _dates(values: list[str | None]) -> bool:
     """Is every value there a date (of the forms DATE_RE knows), and is there one at least?"""
-    seen = [v for v in values if v]
-    return bool(seen) and all(DATE_RE.search(v) for v in seen)
+    seen = [v.strip() for v in values if v]
+    return bool(seen) and all(DATE_RE.fullmatch(v) for v in seen)
 
 
 def _plain(spec: dict[str, Any]) -> dict[str, Any]:
@@ -136,6 +148,12 @@ def _one_record(page: Any, at: int, *, name: str | None) -> dict[str, Any]:
         holder = next((a for a in page.ancestors(at) if a.role == role), None)
         if holder is not None:
             break
+    if holder is None:  # pointed outside the text (a menu): the page's one article, else its main
+        for role in ("article", "main"):
+            only = [n for n in page.nodes if n.role == role]
+            if len(only) == 1:
+                holder = only[0]
+                break
     if holder is None:
         raise InvalidRequest("nothing repeats around that element and it sits in no article, main or region: point at "
                              "an item of the list, or at the main text of the page")
@@ -152,11 +170,17 @@ def _one_record(page: Any, at: int, *, name: str | None) -> dict[str, Any]:
         if not same:
             continue
         pick = same[0]
-        if role == "paragraph":  # the first paragraph with words of its own, not a byline of a few
-            pick = next((i for i in same if len(_value(page, i).split()) > 6), same[0])
+        if role == "paragraph":  # the first paragraph of the text: not a byline, which holds a link or a time
+            pick = next((i for i in same if not _byline(page, i) and len(_value(page, i).split()) > 6), same[0])
         spec = {"locator": {"role": role} if len(same) == 1 else {"role": role, "nth": same.index(pick)},
                 "read": "text"}
         fields[field_name(None, fname, fields)] = spec
+    for i in inside:  # who wrote it: a link in a byline ("By <name>")
+        if page.nodes[i].role == "link" and page.nodes[i].parent is not None and _byline(page, page.nodes[i].parent):
+            links = [j for j in inside if page.nodes[j].role == "link"]
+            fields["author"] = {"locator": {"role": "link"} if len(links) == 1 else
+                                {"role": "link", "nth": links.index(i)}, "read": "text"}
+            break
     if not any(f == "date" for f in fields):  # a date in loose text: a paragraph or a text line that holds one
         for i in inside:
             n = page.nodes[i]

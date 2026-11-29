@@ -529,6 +529,15 @@ class DevInteraction:
         return element_facts(page.driver, element, layout(page.driver), page.refs, height=HEIGHT, width=WIDTH,
                              **limits)
 
+    def recording_facts(self, page: FakePage, ref: str) -> dict[str, Any]:
+        """What a flow recording keeps of an act on the tab (node.flow_recorder.record_act): the element's
+        structural locator, and whether acting on it may write (anything but a link, which only loads a page)."""
+        driver = page.driver
+        driver.refs = page.refs if page.refs_root is driver.root else {}
+        element = driver.refs.get(str(ref).strip().removeprefix("ref="))
+        locator = driver.ref_locator(ref).model_dump(exclude_none=True, exclude_defaults=True)
+        return {"locator": locator, "wrote": getattr(element, "role", None) != "link"}
+
     def page_driver(self, page: FakePage, lane_id: str) -> FakeDriver:
         """The FlowDriver over the tab, for reads (the fake driver a flow replays on)."""
         return page.driver
