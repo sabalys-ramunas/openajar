@@ -31,7 +31,7 @@ import logging
 import re
 from typing import Any
 
-from openajar.core.errors import InvalidRequest, LaneQuarantined
+from openajar.core.errors import EngineError, InvalidRequest, LaneQuarantined, OpenajarError
 from openajar.core.models import LaneSpec, LaneState, ProxyConfig
 
 log = logging.getLogger("openajar.lanes")
@@ -45,6 +45,14 @@ IDENTITY_JS = """
 # How a page fails when the proxy under it stopped carrying requests (Firefox's own codes, Playwright's time out)
 PROXY_FAILURE_RE = re.compile(r"NS_ERROR_PROXY_[A-Z_]+|NS_ERROR_NET_(TIMEOUT|INTERRUPT|RESET)|Timeout \d+ms exceeded")
 PROXY_PROBE_TIMEOUT_S = 8.0
+
+
+def _host_in(text: str) -> str | None:
+    """The host of the first address in an error's text (the page a navigation was going to)."""
+    from urllib.parse import urlsplit
+
+    m = re.search(r"https?://[^\s'\")]+", text)
+    return (urlsplit(m.group(0)).hostname or None) if m else None
 
 
 def _probe_proxy(proxy: ProxyConfig, timeout: float) -> None:
@@ -139,12 +147,14 @@ class OwnExitMixin:
             return False  # a quarantine a person clears is never retried
         return self.clock() >= lane.retry_at
 
-    async def proxy_failed(self, lane_id: str | None, error: BaseException) -> LaneQuarantined | None:
+    async def proxy_failed(self, lane_id: str | None, error: BaseException) -> OpenajarError | None:
         """A page that failed the way it fails when the proxy under it stopped carrying requests: the proxy is
         asked from the node, and when it does not answer either, the lane is held the way a self-check holds it
         (closed, the reason naming the proxy, tried again after PROXY_RETRY_S) and the error to raise instead
-        is returned. None: not a proxy's failure (no proxy, another error, or the proxy answers: the site is
-        slow), and the caller raises its own error."""
+        is returned. When the proxy answers from the node but refused this page (NS_ERROR_PROXY_FORBIDDEN: its
+        provider does not carry that site, as many do not carry government sites), the lane stays open and the
+        error to raise names the proxy and the site. None: not a proxy's failure (no proxy, another error, or
+        the proxy answers: the site is slow), and the caller raises its own error."""
         from openajar.node.camoufox.engine import proxy_why
         from openajar.node.lanes.launch import unreachable_reason
         from openajar.node.lanes.quarantine import PROXY_RETRY_S
@@ -164,9 +174,16 @@ class OwnExitMixin:
         probe = getattr(self, "proxy_probe", None) or _probe_proxy
         try:
             await asyncio.to_thread(probe, proxy, PROXY_PROBE_TIMEOUT_S)
-            return None  # it carries a request from here: the site itself failed
         except OSError as e:
             why = proxy_why(e)
+        else:  # it carries a request from here: the site itself failed, or the proxy does not carry this one
+            if "NS_ERROR_PROXY_FORBIDDEN" not in str(error):
+                return None
+            host = _host_in(str(error)) or "this site"
+            return EngineError(f"{lane_id}: proxy {proxy.label} refuses {host} (NS_ERROR_PROXY_FORBIDDEN), while it "
+                               "carries other sites: its provider does not carry this one. The page did not load and "
+                               "nothing went another way. Do not try another account for it; tell your user that "
+                               f"this account's proxy does not reach {host}")
         reason = unreachable_reason(lane_id, proxy, why).replace(f"so {lane_id} did not start",
                                                                  f"so {lane_id} was closed mid-page")
         async with lane.op:

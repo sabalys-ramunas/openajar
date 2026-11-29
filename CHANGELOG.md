@@ -224,6 +224,9 @@ interruptions and `rescue: off` runs, hashes and journals exactly as before.
   has passed, so its runs resume on the same exit by themselves when the proxy is back. Before, nothing
   reopened it but `browser_open`, and its runs were deferred until they gave up. A quarantine a person
   clears is never retried.
+- A page an account's proxy refuses while it carries other sites (NS_ERROR_PROXY_FORBIDDEN: many providers do
+  not carry government sites) names the proxy and the site and says not to try another account, instead of a
+  bare `engine_error`; the lane stays open for its other sites.
 - `browser_navigate` to an address that is a file (an XML feed, a release asset) said nothing of it and answered
   with the page the tab stayed on, as if it were the address asked for. It now says the file was downloaded
   (`download`: its name, size and id in `browser_files`) and that the tab stayed where it was.

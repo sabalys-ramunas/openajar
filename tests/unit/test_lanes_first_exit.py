@@ -229,7 +229,8 @@ async def test_a_page_that_fails_because_its_proxy_stopped_answering_holds_the_l
     assert (await mgr.open("biz-a/site")).state == LaneState.WARM
     error = EngineError("navigation to https://books.toscrape.com/ failed: Page.goto: NS_ERROR_PROXY_FORBIDDEN")
     mgr.proxy_probe = lambda proxy, timeout: None  # the proxy answers from the node: the site failed, not it
-    assert await mgr.proxy_failed("biz-a/site", error) is None
+    slow = EngineError("navigation to https://books.toscrape.com/ failed: Page.goto: Timeout 45000ms exceeded.")
+    assert await mgr.proxy_failed("biz-a/site", slow) is None
     assert mgr.get("biz-a/site").state == LaneState.WARM
 
     def refused(proxy, timeout):
@@ -302,3 +303,18 @@ def test_the_runner_lets_a_run_try_a_lane_whose_proxy_hold_is_due():
     assert runner._lane_ready(Run()) is False and "quarantined" in runner.deferred[-1]
     runner.lanes.due = True
     assert runner._lane_ready(Run()) is True
+
+
+async def test_a_proxy_that_refuses_one_site_names_it_and_keeps_the_lane_open(tmp_path):
+    from openajar.core.errors import EngineError
+
+    mgr, _engine, _displays, _clock = make(tmp_path, engine=Engine(), proxies=OWN, own_proxy_per_account=True)
+    await mgr.create(LaneSpec(id="biz-a/site", proxy_label="pa"))
+    assert (await mgr.open("biz-a/site")).state == LaneState.WARM
+    mgr.proxy_probe = lambda proxy, timeout: None  # it carries ipinfo.io from the node
+    error = EngineError("navigation to https://www.irs.gov/pub/irs-pdf/fw9.pdf failed: Page.goto: "
+                        "NS_ERROR_PROXY_FORBIDDEN")
+    told = await mgr.proxy_failed("biz-a/site", error)
+    assert isinstance(told, EngineError) and not isinstance(told, LaneQuarantined)
+    assert "proxy pa refuses www.irs.gov" in told.message and "Do not try another account" in told.message
+    assert mgr.get("biz-a/site").state == LaneState.WARM  # its other sites still work
