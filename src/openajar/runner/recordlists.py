@@ -52,7 +52,7 @@ def extract_step(ev: dict[str, Any], *, single: bool = False) -> dict[str, Any]:
     present = ev.get("present") or {}
     for name, spec in (ev.get("fields") or {}).items():
         f = {k: v for k, v in spec.items() if k in ("locator", "attr", "read", "pattern", "capture", "format",
-                                                     "max_chars")}
+                                                     "max_chars", "past")}
         if f.get("attr") == "href":
             f["format"] = "uri"
         elif (ev.get("kinds") or {}).get(name) == "date" and not f.get("capture"):
@@ -274,6 +274,12 @@ class ListDrafting:
         if ev.get("required", True):
             f["required"] = True
         step["fields"][name] = f
+        anchored = ev.get("anchors")
+        if isinstance(anchored, dict):  # a field added can anchor the others (runner.listanchors): all again
+            for fname, fspec in step["fields"].items():
+                fspec.pop("past", None)
+                if isinstance(anchored.get(fname), dict) and anchored[fname]:
+                    fspec["past"] = dict(anchored[fname])
 
 
 def _inside(loc: dict[str, Any], items: dict[str, Any]) -> bool:

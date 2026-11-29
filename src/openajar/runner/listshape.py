@@ -20,6 +20,7 @@ scrolls the last record into view for the page to load more. Both only read.
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import Field, model_validator
@@ -30,20 +31,40 @@ MAX_LIST_ALTERNATES = 4
 MAX_PAGES = 20
 MAX_SCROLLS = 20
 MAX_EXTRACT_WAIT_MS = 60_000  # the longest an extract waits for its records to pass, learned or written
+MAX_PAST = 8
+PAST_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def check_past(past: dict[str, int] | None, locator: Locator | None) -> None:
+    """`past` (runner.listanchors) belongs to a field found by its place: which of the elements before it held which
+    other field."""
+    if not past:
+        return
+    if locator is None or not locator.nth:
+        raise ValueError("past belongs to a field found by its place (a locator with nth of 1 or more)")
+    if len(past) > MAX_PAST:
+        raise ValueError(f"past names at most {MAX_PAST} fields")
+    for name, j in past.items():
+        if not PAST_NAME_RE.match(str(name)) or isinstance(j, bool) or not isinstance(j, int) or not 0 <= j < locator.nth:
+            raise ValueError("past maps a field name to the place (from 0, before the field's own) of the element "
+                             "that held it")
 
 
 class ShapeField(StrictModel):
     """Where one field of a record is: the item itself, or the one element `locator` finds inside it, and what
-    is read there (an attribute, or text)."""
+    is read there (an attribute, or text). `past`, for a field found by its place, is what the elements before it
+    held (runner.listanchors): checked on every read, so a field the page shifted is noticed."""
 
     locator: Locator | None = None
     attr: str | None = Field(default=None, pattern=ATTR_NAME_RE)
     read: Literal["own_text", "text", "value"] | None = None
+    past: dict[str, int] | None = None
 
     @model_validator(mode="after")
     def _one(self) -> ShapeField:
         if (self.attr is None) == (self.read is None):
             raise ValueError("a field reads exactly one of attr (a machine attribute) or read (text)")
+        check_past(self.past, self.locator)
         return self
 
 
@@ -78,7 +99,7 @@ class ListMore(StrictModel):
 
 def shape_of(step: object) -> ListShape:
     """The primary shape of an extract step: its items, pick and each field's locator and read."""
-    fields = {name: ShapeField(locator=f.locator, attr=f.attr, read=f.read)
+    fields = {name: ShapeField(locator=f.locator, attr=f.attr, read=f.read, past=getattr(f, "past", None))
               for name, f in step.fields.items()}
     more = getattr(step, "more", None)
     return ListShape(items=step.items, pick=getattr(step, "pick", None), fields=fields,
@@ -88,6 +109,9 @@ def shape_of(step: object) -> ListShape:
 def check_shape(shape: ListShape, names: set[str], what: str) -> None:
     """A shape covers exactly the step's fields: a fix says where each one is, and adds or drops none."""
     have = set(shape.fields)
+    for name, f in shape.fields.items():
+        if f.past and (not set(f.past) <= names or name in f.past):
+            raise ValueError(f"{what}: field {name}'s past names other fields of the step")
     if have != names:
         missing, extra = sorted(names - have), sorted(have - names)
         words = "; ".join(x for x in (f"missing {', '.join(missing)}" if missing else "",

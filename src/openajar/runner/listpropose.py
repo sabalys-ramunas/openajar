@@ -10,7 +10,8 @@
   (text). The agent adds others by pointing at them (`field_at`).
 
 What leaves is structure: roles, positions, plain labels (discover.plain_label), field names through
-discover.field_name. Values go only into `first`, clipped and marked untrusted, for the agent to see what it
+discover.field_name, and for a field found by its place what the elements before it hold (`past`,
+runner.listanchors). Values go only into `first`, clipped and marked untrusted, for the agent to see what it
 marked.
 """
 
@@ -114,6 +115,8 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
         fields = {k: _plain(v) for k, v in (cand.get("fields") or {}).items()}
         if len(fields) > 2:  # the item's whole text, beside fields of their own, says nothing they do not
             fields = {k: v for k, v in fields.items() if v.get("locator") is not None or v.get("capture")}
+        if cand.get("pick") != "card":  # a card's record is climbed to in the page itself: no outline to anchor on
+            fields = with_anchors(page, hits, fields)
         values = {k: [_field_value(page, h, spec) for h in hits] for k, spec in fields.items()}
         present = {k: sum(1 for v in vs if v) / len(hits) for k, vs in values.items()}
         kinds = {k: "date" for k, vs in values.items() if fields[k].get("attr") is None and _dates(vs)}
@@ -122,6 +125,18 @@ def propose(outline: str, url: str, ref: str, *, name: str | None = None, single
                 "items": cand["items"], "pick": cand.get("pick"), "fields": fields, "count": len(hits),
                 "present": present, "first": first, "kinds": kinds, "next": _next_link(outline, page, hits)}
     return _one_record(page, at, name=name)
+
+
+def with_anchors(page: Any, items: list[int], fields: dict[str, Any]) -> dict[str, Any]:
+    """The fields with `past` set on each one found by its place (runner.listanchors), and taken off the others."""
+    from openajar.runner.listanchors import anchors
+
+    found = anchors(page, items, fields)
+    out = {}
+    for name, spec in fields.items():
+        rest = {k: v for k, v in spec.items() if k != "past"}
+        out[name] = {**rest, "past": found[name]} if name in found else rest
+    return out
 
 
 def _next_link(outline: str, page: Any, hits: list[int]) -> dict[str, Any] | None:
@@ -212,6 +227,7 @@ def _one_record(page: Any, at: int, *, name: str | None) -> dict[str, Any]:
         raise InvalidRequest("that part of the page has no heading, time or paragraph to read: point at the element "
                              "to read with field=")
     holder_at = holder.index
+    fields = with_anchors(page, [holder_at], fields)
     first = {k: _clip(_field_value(page, holder_at, spec)) for k, spec in fields.items()}
     return {"name": field_name(name, "page") if name else "page", "kind": "record", "items": loc, "pick": None,
             "fields": fields, "count": 1, "present": {k: 1.0 if first[k] else 0.0 for k in fields}, "first": first}

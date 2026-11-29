@@ -393,7 +393,7 @@ def _mapped(step: ExtractStep, cand: dict[str, Any]) -> ListShape | None:
         if best is None:
             if f.required:
                 return None
-            fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read)  # kept where it was
+            fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read, past=f.past)  # kept where it was
             continue
         taken.add(best)
         spec = specs[best]
@@ -478,7 +478,12 @@ def _one_record(step: ExtractStep, outline: str, bad: set[str] | None = None) ->
                 taken.add(found[1])
                 fields[name] = found[0]
             else:
-                fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read)
+                fields[name] = ShapeField(locator=f.locator, attr=f.attr, read=f.read, past=f.past)
+        from openajar.runner.listanchors import anchors
+
+        fresh = anchors(page, [idx], {n: fields[n] for n in fields})  # a field found again by its place keeps its
+        for name in redo & set(fresh):                                   # own anchors from the page as it is now
+            fields[name] = fields[name].model_copy(update={"past": fresh[name]})
         out.append(ListShape(items=holder, fields=fields))
     return out
 

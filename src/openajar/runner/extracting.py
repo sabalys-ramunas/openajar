@@ -204,7 +204,25 @@ class ExtractingMixin:
                 continue
             got.items.append(rec)
         got.problems = problems + field_problems(step, got.items[start:], start)
+        if rows and any(f.past for f in shape.fields.values()):
+            got.problems += await self._anchor_problems(shape, state, min(len(rows), room), total, start)
         return got
+
+    async def _anchor_problems(self, shape: ListShape, state: ExecState, read: int, total: int,
+                               start: int) -> list[str]:
+        """The records whose field found by its place is not where it was recorded (runner.listanchors), from the
+        page's outline: none when the outline cannot be read or cannot tell."""
+        from openajar.runner import listanchors
+
+        try:
+            outline = await state.driver.outline()
+        except Exception:  # no outline, nothing to tell: the other checks still hold
+            log.debug("run %s: no outline for a list's anchors", state.run.id, exc_info=True)
+            return []
+        fields = {n: f.model_copy(update={"locator": self._loc(f.locator, state) if f.locator else None})
+                  for n, f in shape.fields.items()}
+        resolved = shape.model_copy(update={"items": self._loc(shape.items, state), "fields": fields})
+        return listanchors.problems(outline, resolved, read, total, start)
 
     async def _page_more(self, step: ExtractStep, shape: ListShape, state: ExecState, got: ListRead) -> None:
         """Follow the shape's link to the next page (a navigation, a read) while records are wanted."""

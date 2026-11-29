@@ -37,6 +37,7 @@ from openajar.runner.listshape import (
     MAX_LIST_ALTERNATES,
     ListMore,
     ListShape,
+    check_past,
     check_shape,
 )
 from openajar.runner.names import PARAM_NAME_RE
@@ -415,11 +416,14 @@ class ExtractField(StrictModel):
     untrusted: bool = False
     private: bool = False
     required: bool | None = None  # None, not False, so a flow without it keeps its version
+    # a field found by its place: what the elements before it held (runner.listanchors), checked on every read
+    past: dict[str, int] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> ExtractField:
         if (self.attr is None) == (self.read is None):
             raise ValueError("a field reads exactly one of attr (a machine attribute) or read (text)")
+        check_past(self.past, self.locator)
         if self.pattern is not None:
             check_regex(self.pattern, "field pattern")
         if self.capture is not None:
@@ -463,10 +467,13 @@ class ExtractStep(_StepBase):
                 raise ValueError(f"field name {name!r} must be lowercase_with_underscores")
         if self.min_items is not None and self.min_items > self.max_items:
             raise ValueError(f"min_items ({self.min_items}) is more than max_items ({self.max_items})")
+        names = set(self.fields)
+        for name, f in self.fields.items():
+            if f.past and (not set(f.past) <= names or name in f.past):
+                raise ValueError(f"field {name}'s past names other fields of the step")
         if not self.alternates:
             self.alternates = None  # an empty list is no list: the canonical form stays the same
             return self
-        names = set(self.fields)
         for i, shape in enumerate(self.alternates):
             check_shape(shape, names, f"extract alternate {i}")
         return self
