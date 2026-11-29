@@ -611,7 +611,7 @@ class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploa
 
     async def _teardown(self, env: Environment, *, reason: str, final: str = "closed") -> Environment:
         """Everything of a closing environment goes, its machine last. Each step before the machine's delete is
-        bounded and its own (`_step`): one that fails or does not end is logged and left behind, so the delete
+        bounded and its own (`_close_step`): one that fails or does not end is logged and left behind, so the delete
         always comes. A delete that fails keeps it closing and raises MachineLeft, naming the machine and how
         to delete it (the reaper tries again on its next pass)."""
         pushed = [Push(branch=p["branch"], commit=p["commit"] or "", at=datetime.fromisoformat(p["at"]),
@@ -623,7 +623,7 @@ class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploa
             e.closed_reason = e.closed_reason or why
 
         env = self.store.update(env.id, closing)
-        step = self._step
+        step = self._close_step
         await step(env, "its last ssh commands", self.ssh_last(env))  # into the call log, while the machine answers
         await step(env, "its ssh entry", self.ssh_down, env)  # the agent's `ssh openajar-<id>` goes first
         await step(env, "its download links", self.drop_downloads, env.id)  # links end, their archives go
@@ -668,7 +668,7 @@ class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploa
         log.info("environment %s %s (%s), its machine %s", env.id, final, reason, vm_state)
         return env
 
-    async def _step(self, env: Environment, what: str, work: Any, *args: Any,
+    async def _close_step(self, env: Environment, what: str, work: Any, *args: Any,
                     timeout_s: float | None = None) -> bool:
         """One step of a close before its machine is deleted: `work` (an awaitable, or a function called with
         `args`) within TEARDOWN_STEP_S. One that fails or does not end in time is logged and left, and the close
