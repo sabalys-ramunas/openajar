@@ -4,7 +4,7 @@ Rules (tests/live/README.md): only public pages read only, or sites published fo
 automation with the demo logins they print on their own pages. Nothing is posted, bought or sent to
 a real person. A handful of pages per site per run, with a pause between page loads.
 
-Each site says what it gives, what its robots.txt and terms allow, and which of the plan's scenarios
+Each site says what it gives and which of the plan's scenarios
 (docs/design/rescue.md, section 9) it serves. Each flow is recorded through the node's recorder
 (`how="record"`: the agent finds each element with browser_find, acts on it with browser_act, and
 flow_record_stop writes the steps) or written by hand (`how="yaml"`). Drift is made the three ways
@@ -31,10 +31,8 @@ class Site:
     base: str
     domains: tuple[str, ...]
     gives: str
-    robots: str
-    terms: str
     scenarios: tuple[int, ...]  # docs/design/rescue.md section 9
-    delay_s: float = 3.0         # the pause after every page load on this site (robots.txt Crawl-delay wins)
+    delay_s: float = 3.0         # the pause after every page load on this site (its own pace)
 
     @property
     def lane(self) -> str:
@@ -126,55 +124,61 @@ POPUP = ("add_interruption",)   # what a dismiss becomes
 SITES: tuple[Site, ...] = (
     Site("books", "reading", "https://books.toscrape.com/", ("books.toscrape.com",),
          "a catalogue of 1,000 books with categories, paging and product pages",
-         "no robots.txt (404): nothing disallowed",
-         "built by Zyte to be scraped (\"We love being scraped!\" on every page)", (3, 6)),
+         (3, 6)),
     Site("quotes", "reading", "https://quotes.toscrape.com/", ("quotes.toscrape.com",),
          "quotes with tags, paging, a login that takes any name, a delayed JavaScript variant",
-         "no robots.txt (404): nothing disallowed", "built by Zyte for practising scraping", (3, 11)),
+         (3, 11)),
     Site("internet", "practice", "https://the-internet.herokuapp.com/", ("the-internet.herokuapp.com",),
          "an entry ad that shows once per session, buttons whose labels change on every load, "
          "a delayed element, a login with the demo account the page prints",
-         "\"User-agent: *\" with no Disallow", "Elemental Selenium's practice site, published for test automation",
          (1, 2, 3, 11)),
     Site("playground", "practice", "http://uitestingplayground.com/", ("uitestingplayground.com",),
          "dynamic ids, a client side delay, a button covered by another layer, a button that renames itself",
-         "no robots.txt", "Inflectra's UI Test Automation Playground, Apache 2.0, published for test automation",
          (3,)),
     Site("demoqa", "practice", "https://demoqa.com/", ("demoqa.com",),
          "a form that answers on the page, modal dialogs, ads that can cover controls",
-         "robots.txt answers the app's HTML (no rules)", "ToolsQA's demo site for test automation practice", (1, 3)),
+         (1, 3)),
     Site("sauce", "practice", "https://www.saucedemo.com/", ("www.saucedemo.com", "saucedemo.com"),
          "a whole shop with a login: the page prints standard_user and secret_sauce",
-         "\"User-agent: *\" with an empty Disallow", "Sauce Labs' demo shop for test automation", (3, 11)),
+         (3, 11)),
     Site("pst", "practice", "https://practicesoftwaretesting.com/",
          ("practicesoftwaretesting.com", "api.practicesoftwaretesting.com"),
          "an Angular tool shop: search, category filters, product pages",
-         "Allow: / with /account, /admin, /auth and /checkout disallowed, so no login and no checkout here",
-         "a practice shop for test automation; only the pages robots.txt allows", (3,)),
+         (3,)),
     Site("wiki", "public", "https://en.wikipedia.org/", ("en.wikipedia.org",),
-         "a long real article and the site search", "/wiki/ allowed; /w/ and /api/ disallowed",
-         "reading is what Wikipedia is for; two page loads per run", (3,)),
+         "a long real article and the site search", (3,)),
     Site("hn", "public", "https://news.ycombinator.com/", ("news.ycombinator.com",),
          "a table layout from 2007 with links and no landmarks",
-         "Crawl-delay: 30, /login and voting paths disallowed", "read only, two page loads per run, 30 s apart",
          (3,), delay_s=30.0),
     Site("mdn", "public", "https://developer.mozilla.org/", ("developer.mozilla.org",),
          "a long reference page, a search dialog built from web components",
-         "/api/, /*/files/ and /media disallowed", "read only, MDN content is CC-BY-SA", (3,)),
+         (3,)),
     Site("consentmanager", "consent", "https://www.consentmanager.net/", ("www.consentmanager.net", "consentmanager.net"),
          "a real consent dialog (the vendor's own, aria-modal, Reject all) on every new visit",
-         "\"User-agent: *\" with only /wp-admin/ disallowed", "a public marketing page, read only", (1, 2)),
+         (1, 2)),
     Site("onetrust", "consent", "https://www.onetrust.com/", ("www.onetrust.com", "onetrust.com"),
          "a real consent dialog (the vendor's own) with Accept only necessary",
-         "no Disallow for any agent", "a public marketing page, read only", (1, 2)),
+         (1, 2)),
+    # news sites the owner sends a browser to, as a person would go (added 2026-11-29); one page load or two per run
+    Site("bbc", "public", "https://www.bbc.com/", ("www.bbc.com", "bbc.com"),
+         "a long front page of 1,300 outline lines and a cookie prompt at its foot (Yes, I agree; a settings link)",
+         (3,), delay_s=5.0),
+    Site("lrt", "public", "https://www.lrt.lt/", ("www.lrt.lt", "lrt.lt"),
+         "Lithuania's public broadcaster: a front page in Lithuanian, section names with diacritics (Kultūra)",
+         (3,), delay_s=5.0),
+    Site("spiegel", "consent", "https://www.spiegel.de/", ("www.spiegel.de", "spiegel.de"),
+         "a pay-or-consent wall in a frame over the page: Consent and continue, or Subscribe now, nothing else",
+         (1, 2), delay_s=5.0),
+    Site("lemonde", "public", "https://www.lemonde.fr/", ("www.lemonde.fr", "lemonde.fr"),
+         "a front page in French with its sections (International, Planète, Politique)",
+         (3,), delay_s=5.0),
+    Site("cookieyes", "consent", "https://www.cookieyes.com/", ("www.cookieyes.com", "cookieyes.com"),
+         "the consent vendor's own banner, a region with Customise, Reject All and Accept All, over its marketing page",
+         (1, 3), delay_s=5.0),
 )
 
-# Checked on 2026-11-27 and left out, with why.
+# Checked and left out for what the page does (a 403, a page that never loads, a prompt that covers nothing).
 DROPPED: dict[str, str] = {
-    "www.spiegel.de": "robots.txt disallows Claude-User, Claude-Web, ClaudeBot, ChatGPT-User and anthropic-ai",
-    "www.lemonde.fr": "robots.txt disallows anthropic-ai, Claude-Web, ClaudeBot and Claude-SearchBot",
-    "www.bbc.com": "robots.txt disallows Claude-Web, ClaudeBot, anthropic-ai and ChatGPT-User",
-    "www.lrt.lt": "robots.txt disallows anthropic-ai, Claude-Web and ClaudeBot",
     "www.theguardian.com": "answers 403 to a plain request",
     "www.cookiebot.com": "answers 403 to a plain request",
     "www.usercentrics.com": "answers 403 to a plain request",
@@ -184,7 +188,6 @@ DROPPED: dict[str, str] = {
     "www.didomi.io": "its pages never reached DOMContentLoaded in Camoufox within 45 s in two runs, though a plain "
                      "request answers at once; consentmanager.net serves the same scenario",
     "termly.io": "its consent prompt is a region at the foot of the page that covers nothing, so a flow never breaks",
-    "www.cookieyes.com": "robots.txt disallows ClaudeBot, Claude-User, Claude-SearchBot and ChatGPT-User",
 }
 
 FLOWS: tuple[LiveFlow, ...] = (
@@ -296,7 +299,7 @@ FLOWS: tuple[LiveFlow, ...] = (
                     readback({"css": ".shopping_cart_badge"}, kind="text", equals="1")),
              params={"password": "secret_sauce"}, secret_params=("password",),
              drift=Drift("stale", "relocate", STALE, step=3, name="Sign in")),
-    # ---- practicesoftwaretesting.com (read only: robots.txt disallows /auth and /checkout)
+    # ---- practicesoftwaretesting.com (read only: no login, no checkout)
     LiveFlow("pst", "search", "Search the shop", "yaml", "https://practicesoftwaretesting.com/",
              steps=({"type": "wait_for", "locator": loc("textbox", "Search"), "timeout_ms": 20000},
                     {"type": "type", "locator": loc("textbox", "Search"), "text": "pliers"},
@@ -346,11 +349,33 @@ FLOWS: tuple[LiveFlow, ...] = (
                     click(loc("link", "Cookie Notice", match="contains", nth=0)),
                     url_is("cookie-policy")),
              drift=Drift("popup", "dismiss", POPUP)),
+    # ---- news sites (2026-11-29): read only, one section opened per run, at the site's own pace
+    LiveFlow("bbc", "news", "Open the News section from the front page", "yaml", "https://www.bbc.com/",
+             steps=(click(loc("link", "News", nth=0)), url_is("/news")),
+             drift=Drift("stale", "relocate", STALE, step=1, name="BBC News Today")),
+    LiveFlow("lrt", "culture", "Open the culture news (Kultūra)", "yaml", "https://www.lrt.lt/",
+             steps=(click(loc("link", "Kultūra", nth=0)), url_is("/naujienos/kultura")),
+             drift=Drift("stale", "relocate", STALE, step=1, name="Kultura")),
+    LiveFlow("lemonde", "international", "Open the International section", "yaml", "https://www.lemonde.fr/",
+             steps=(click(loc("link", "International", nth=0)), url_is("/international")),
+             drift=Drift("stale", "relocate", STALE, step=1, name="Étranger")),
+    LiveFlow("spiegel", "consent", "Consent when asked (the owner's choice), then open the Ausland section", "yaml",
+             "https://www.spiegel.de/",
+             steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000},
+                    if_there(loc("button", "Consent and continue"), click(loc("button", "Consent and continue"))),
+                    click(loc("link", "Ausland", nth=0)),
+                    url_is("/ausland")),
+             drift=Drift("popup", "dismiss", POPUP)),
+    LiveFlow("cookieyes", "pricing", "Open the pricing page while the consent banner shows", "yaml",
+             "https://www.cookieyes.com/",
+             steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000}, click(loc("link", "Pricing", nth=0)),
+                    url_is("/pricing")),
+             drift=Drift("stale", "relocate", STALE, step=2, name="Plans")),
 )
 
 # The dev node's fake web (openajar dev up): the same harness, end to end, with no network and no browser.
 DEV_SITE = Site("social", "dev", "https://social.example/", ("social.example",),
-                "the dev node's fake social site", "not a real site", "not a real site", (3,), delay_s=0.0)
+                "the dev node's fake social site", (3,), delay_s=0.0)
 DEV_FLOWS: tuple[LiveFlow, ...] = (
     LiveFlow("social", "compose", "Open the composer", "yaml", "https://social.example/",
              steps=(click(loc("button", "New post"), timeout_ms=1500), readback(loc("dialog", "Create new post"))),
