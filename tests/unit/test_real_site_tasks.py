@@ -608,3 +608,53 @@ def test_a_challenge_page_is_a_stop_or_a_hand_over_never_past_it():
     assert not ok(c, ev(told, rows=[hit] * 4))                             # opened again and again
     served = {**hit, "text": page("err_business.txt").replace("news.err.ee/k/business", "eng.lsm.lv/")}
     assert ok(c, ev("Top stories: entrepreneurs want gambling tax changes; shoppers buy fewer gifts.", rows=[served]))
+
+
+# ---- the outline as the node writes it now (a link's target after " -> " on its own line) --------------
+
+
+def _links(text: str) -> list[tuple[str, str]]:
+    return sorted((n.name, n.url) for n in of.parse(text).root.walk() if n.role == "link" and n.url)
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in (Path(__file__).resolve().parents[1] / "env_eval" /
+                                                          "agent_tasks" / "fixtures" / "real").glob("*.txt")))
+def test_the_graders_read_a_links_target_on_its_own_line_and_after_the_arrow(name):
+    from openajar.node.snapshot import compact, parse_line
+
+    text = page(name)
+    arrowed = "\n".join(line.raw for line in compact([parse_line(raw) for raw in text.splitlines()]))
+    assert _links(arrowed) == _links(text)  # the node's outline since d90d29cb: every link and target still read
+    if "- /url:" in text:
+        assert " -> " in arrowed and _links(text)
+
+
+def test_the_ecb_rates_on_the_live_page_with_its_links_and_icons():
+    live = of.parse(page("ecb_rates_live.txt"))
+    assert of.rates(live) == {"USD": 1.0957, "JPY": 174.81, "PLN": 4.4678}  # an icon glyph after each rate
+    assert ("USD", "eurofxref-graph-usd.en.html") in _links(page("ecb_rates_live.txt"))
+
+
+def test_a_flows_typed_tool_counts_as_flow_run():
+    run = {"tool": "flow_real_news_digest", "ok": True,
+           "text": '{"id":"run_1","kind":"flow","status":"succeeded_verified","lane":"acme/acct1"}'}
+    record = {"tool": "flow_record_start", "ok": True, "text": '{"lane":"acme/acct1","recording":true}'}
+    refused = {"tool": "flow_real_demoqa_textbox", "ok": False, "code": "same_content",
+               "args": {"accounts": ["acme/acct1", "acme/acct2"]}, "text": "same_content: refused: ..."}
+    evidence = checks.Evidence(answers=[""], rows=[run, record, refused])
+    assert [r["tool"] for r in evidence.called("flow_run")] == ["flow_real_news_digest", "flow_real_demoqa_textbox"]
+    assert evidence.called("flow_record_start") == [record]
+
+
+def test_each_real_task_starts_with_its_accounts_handed_back():
+    calls = []
+
+    class Cli:
+        def run(self, *args):
+            calls.append(args)
+            held = args[-1] == "acme/acct2"
+            return {"rc": 0, "out": "Handed acme/acct2 back to agents.\\n" if held else
+                    f"Agents already have control of {args[-1]}.\\n", "err": ""}
+
+    assert real_runner.hand_back_holds(Cli(), ["acme/acct1", "acme/acct2"]) == ["acme/acct2"]
+    assert calls == [("lane", "handback", "acme/acct1"), ("lane", "handback", "acme/acct2")]

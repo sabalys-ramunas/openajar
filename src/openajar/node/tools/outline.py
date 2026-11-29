@@ -28,7 +28,7 @@ def page_result(on: str, result: Any) -> dict[str, Any]:
     """A navigate or act result for the agent: `signal_detail` and `account` only when there is
     something to say."""
     out = {"on": on, **result.model_dump(mode="json")}
-    for key in ("signal_detail", "account"):
+    for key in ("signal_detail", "account", "download"):
         if out.get(key) is None:
             out.pop(key, None)
     return out

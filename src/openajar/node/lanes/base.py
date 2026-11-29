@@ -77,6 +77,7 @@ class _Lane:
     viewer: ViewerInfo | None = None
     exit_ip: str | None = None
     quarantine_reason: str | None = None  # a failed self-check; reopening tries again
+    retry_at: float | None = None  # monotonic: held because its proxy did not answer, a call or run tries it again then
     last_active: float = 0.0  # monotonic; for LRU eviction and the idle reaper
     human_at: float | None = None  # monotonic time of the last human input through the viewer
     users: int = 0            # callers inside or waiting to enter using(); never evicted

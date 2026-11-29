@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from openajar.core.errors import AgentPaused
+from openajar.core.errors import AgentPaused, EngineError
 from openajar.core.models import Signal
 from openajar.core.signals import QUIET
 from openajar.node.interaction import checks
@@ -56,7 +56,14 @@ class SignalWatch:
         return self._inner
 
     async def navigate(self, page: Page, url: str, *args: Any, **kwargs: Any) -> Any:
-        result = await self._inner.navigate(page, url, *args, **kwargs)
+        try:
+            result = await self._inner.navigate(page, url, *args, **kwargs)
+        except EngineError as e:
+            # The proxy under the page stopped carrying requests: the lane is held, naming it (quarantined)
+            held = await self._lanes.proxy_failed(self._lanes.lane_for_page(page), e)
+            if held is not None:
+                raise held from e
+            raise
         await self._seen(page, getattr(result, "signal", None), getattr(result, "url", None) or url, _detail(result))
         return result
 

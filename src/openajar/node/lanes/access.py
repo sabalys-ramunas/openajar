@@ -100,9 +100,9 @@ class AccessMixin:
             waiter = await self._enter(lane_id, lane, holder, mode, principal_kind, purpose=purpose)
             self._ensure_running()
             self._check_gates(lane_id, principal_kind)  # a freeze while we waited: never warm it
-            if lane.state == LaneState.QUARANTINED:
+            if lane.state == LaneState.QUARANTINED and not self.retry_due(lane_id):
                 raise LaneQuarantined(self._quarantine_message(lane_id, lane))
-            info = await self._open(rec, principal_kind)
+            info = await self._open(rec, principal_kind)  # a hold whose proxy may answer now: tried again
             if info.state == LaneState.QUARANTINED:
                 raise LaneQuarantined(self._quarantine_message(lane_id, lane))
             if lane.session is None or info.state not in (LaneState.WARM, LaneState.ACTIVE):
@@ -655,6 +655,9 @@ class AccessMixin:
                 self._refuse_quarantined(rec)
             except LaneQuarantined as e:
                 return e.message
+        if lane.retry_at is not None:  # held because its proxy did not answer: a later call tries it again
+            return (f"browser {lane_id} is held ({lane.quarantine_reason}). Do not use another browser for it; call "
+                    "again after that, or tell your user if it keeps failing.")
         return (f"browser {lane_id} is quarantined ({lane.quarantine_reason or 'failed self-check'}). "
                 "Fix the cause, then open it again with browser_open.")
 

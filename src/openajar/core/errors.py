@@ -62,6 +62,17 @@ class EngineError(OpenajarError):
     code = "engine_error"
 
 
+class ProxyUnreachable(EngineError):
+    """A browser's own proxy carried nothing on its first launch (the exit lookup through it failed), so
+    the browser did not start: it never goes out without its proxy. The lane manager holds the lane with
+    the reason, as the self-check does for the proxy of a lane that has launched before
+    (openajar.node.lanes.launch), so an agent sees `quarantined` with the proxy named, never this."""
+
+    def __init__(self, message: str, *, why: str):
+        super().__init__(message)
+        self.why = why
+
+
 class PolicyDenied(OpenajarError):
     """The caller's grant does not allow this call (scope, effect, budget, expiry, revoked)."""
     code = "denied"

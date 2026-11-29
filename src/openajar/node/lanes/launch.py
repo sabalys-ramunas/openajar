@@ -17,7 +17,7 @@ from functools import partial
 from typing import Any
 
 from openajar.core.aio import run_to_end as _run_to_end
-from openajar.core.errors import EngineError, InvalidRequest, LaneBusy, OpenajarError
+from openajar.core.errors import EngineError, InvalidRequest, LaneBusy, OpenajarError, ProxyUnreachable
 from openajar.core.logs import log_context
 from openajar.core.models import ControlState, LaneInfo, LaneSpec, LaneState, ProxyConfig, ViewerInfo
 from openajar.node import agent_pointer, gateshapes, human, lanefmt, learned_rules
@@ -25,9 +25,20 @@ from openajar.node.browser_output import browser_error
 from openajar.node.claims import ACT, Holder
 from openajar.node.interfaces import BrowserSession
 from openajar.node.lanes.base import _HOLDS_SLOT, NODE_BY, LaneFormatMismatch, _Lane
+from openajar.node.lanes.quarantine import PROXY_RETRY_S
 from openajar.node.store import LaneRecord
 
 log = logging.getLogger("openajar.lanes")
+
+def unreachable_reason(lane_id: str, proxy: ProxyConfig, why: str) -> str:
+    """Why a lane did not start on its first launch: its own proxy did not carry the exit lookup."""
+    from openajar.core.system import redact
+
+    why = redact(why, proxy.username, proxy.password)
+    return (f"proxy {proxy.label} did not carry a request ({why}), so {lane_id} did not start: an account only "
+            f"ever leaves through its own proxy. Check it with `openajar proxy test {proxy.label}`; the browser is "
+            f"tried again in {PROXY_RETRY_S:.0f} s")
+
 
 class LaunchMixin:
     """Open and close of the lane manager (openajar.node.lanes.LaneManagerImpl)."""
@@ -167,10 +178,22 @@ class LaunchMixin:
                 self._refuse_quarantined(rec)  # quarantined while it started: the except below closes it
             lane.state = LaneState.WARM
             lane.quarantine_reason = None
+            lane.retry_at = None
             lane.last_active = self.clock()
             self.store.soon(self.store.touch, spec.id)
             log.info("%s: warm on %s", spec.id, lane.viewer.display if lane.viewer else "?")
         except BaseException as e:
+            if isinstance(e, ProxyUnreachable) and proxy is not None:
+                # A first launch whose own proxy carries nothing is held as a later launch's self-check holds
+                # it: the reason names the proxy, the runner defers the lane's runs, and nothing starts
+                # without the proxy, neither from the machine's own address nor through another's.
+                await self._teardown(spec.id, lane, LaneState.QUARANTINED)
+                reason = unreachable_reason(spec.id, proxy, e.why)
+                log.warning("%s: not started: %s", spec.id, reason)
+                self._event(spec.id, "switch_refused", {"proxy": proxy.label, "reason": reason})
+                lane.quarantine_reason = reason
+                lane.retry_at = self.clock() + PROXY_RETRY_S
+                return
             await self._teardown(spec.id, lane)  # runs to the end even when cancelled
             if isinstance(e, (OpenajarError, asyncio.CancelledError)):
                 raise

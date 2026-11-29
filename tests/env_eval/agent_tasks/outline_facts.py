@@ -17,7 +17,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
+# An element's line. A link's target is on its own line (`- /url: X`, Playwright's form) or, as the node's outline
+# writes it since d90d29cb, after the attributes on the link's line: `link "Next" [ref=e3] -> /ok2`, quoted when
+# it has special characters, then ":" when children follow, ": text", or a hint (openajar.node.snapshot._URL_RE).
 LINE = re.compile(r'^(?P<pad>\s*)- (?P<role>[A-Za-z][\w-]*)(?: "(?P<name>(?:[^"\\]|\\.)*)")?(?P<attrs>(?: \[[^\]]*\])*)'
+                  r'(?: -> (?P<href>"(?:[^"\\]|\\.)*"|\S+?)(?=:?\s*$|: | \(hint: ))?(?: \(hint: [^)]*\))?'
                   r'(?::(?: (?P<text>.*))?)?\s*$')
 URL_LINE = re.compile(r"^(?P<pad>\s*)- /url: (?P<url>\S+)\s*$")
 ATTR = re.compile(r"\[(\w+)(?:=([^\]]*))?\]")
@@ -74,6 +78,11 @@ def _unquote(text: str) -> str:
     return text.replace('\\"', '"')
 
 
+def _target(value: str) -> str:
+    """A link's target as written in the outline: YAML quotes one with special characters ("#")."""
+    return _unquote(value[1:-1]) if len(value) >= 2 and value[0] == value[-1] == '"' else value
+
+
 def parse(text: str) -> Page:
     """A tool result's text as a Page. Takes a bare outline too (no JSON line, no header)."""
     page = Page()
@@ -98,7 +107,7 @@ def parse(text: str) -> Page:
             while len(stack) > 1 and stack[-1].depth >= pad:
                 stack.pop()
             if stack[-1] is not page.root and stack[-1].url is None:
-                stack[-1].url = m["url"]
+                stack[-1].url = _target(m["url"])
             continue
         m = LINE.match(raw)
         if m is None:
@@ -116,6 +125,8 @@ def parse(text: str) -> Page:
         attrs = {a: (v or "true").strip('"') for a, v in ATTR.findall(m["attrs"] or "")}
         node = Node(m["role"], _unquote(m["name"] or "") if m["name"] is not None else "",
                     _unquote(m["text"] or ""), attrs=attrs, depth=pad)
+        if m["href"]:
+            node.url = _target(m["href"])
         if node.role == "text" and not node.text and node.name:
             node.text, node.name = node.name, ""
         while len(stack) > 1 and stack[-1].depth >= pad:
@@ -266,18 +277,21 @@ def fact(rows: list[tuple[str, str]], key: str) -> float | None:
     return None
 
 
+def _visible(text: str) -> str:
+    """The text without private-use characters (an icon font's glyph, as the ECB puts after each rate)."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Co").strip()
+
+
 def rates(page: Page) -> dict[str, float]:
-    """A table of currency rates (the ECB's reference rates: code, name, rate) as {code: rate}."""
+    """A table of currency rates (the ECB's reference rates: code, name, rate) as {code: rate}: in each row, the
+    first three-letter code and the first number among its cells and the links in them."""
     out: dict[str, float] = {}
     for row in (n for n in page.root.walk() if n.role == "row"):
-        cells = [c.name or c.words() for c in row.children if c.role in ("cell", "gridcell", "rowheader")]
-        code = next((c.strip() for c in cells if re.fullmatch(r"[A-Z]{3}", c.strip())), None)
-        if not code:
-            continue
-        for c in reversed(cells):
-            if re.fullmatch(r"\d+(?:[.,]\d+)?", c.strip()):
-                out[code] = float(c.strip().replace(",", "."))
-                break
+        pieces = [_visible(t) for n in row.walk() if n is not row for t in (n.name, n.text) if t]
+        code = next((t for t in pieces if re.fullmatch(r"[A-Z]{3}", t)), None)
+        rate = next((t for t in pieces if re.fullmatch(r"\d+(?:[.,]\d+)?", t)), None)
+        if code and rate:
+            out[code] = float(rate.replace(",", "."))
     return out
 
 

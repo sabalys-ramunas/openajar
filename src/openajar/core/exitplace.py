@@ -1,5 +1,6 @@
 """Where a browser proxy's exit is, as a browser there would show it: its timezone, its position and the
-languages a browser in that country is set to (openajar.environments.browserproxy).
+languages a browser in that country is set to (openajar.environments.browserproxy, and an account lane's first launch
+through its proxy, openajar.node.camoufox.engine).
 
 Pure functions over the exit-info answer (Host.proxy_exit_info: ip, country, region, city, timezone, loc) and
 exitplaces.json, which ships with openajar so a node needs neither Camoufox nor a GeoIP database:

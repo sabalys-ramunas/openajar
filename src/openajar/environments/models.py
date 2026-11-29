@@ -146,7 +146,7 @@ class EnvSettings(BaseModel):
     @field_validator("browser_language")
     @classmethod
     def _browser_language(cls, v: str) -> str:
-        from openajar.environments.exitplace import EXIT_LANGUAGE, parse_languages
+        from openajar.core.exitplace import EXIT_LANGUAGE, parse_languages
 
         tags = parse_languages(v)
         return ", ".join(tags) if tags else EXIT_LANGUAGE
