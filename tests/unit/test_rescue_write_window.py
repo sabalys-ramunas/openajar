@@ -9,7 +9,7 @@ import json
 import pytest
 from test_egress import AGENT, FakePage, FakeRequest, FakeRoute, make_guard
 
-from openajar.node.egress.write_window import ABORT, COMMIT, DROP, GO, WriteScope, carries, judge
+from openajar.node.egress.write_window import ABORT, COMMIT, DROP, GO, WriteScope, carries, window_verdict
 from openajar.runner.fakes import FakeDriver, FakeSite
 
 SITE = "site.example"
@@ -96,8 +96,8 @@ def test_carries_reads_the_flows_text_however_the_body_spells_it():
     assert carries(["Harbour at dawn."], json.dumps({"t": "<p>Harbour <b>at</b> dawn.</p>"}).encode()) is True
     assert carries(["hello"], b'{"t":"Buy followers"}') is False
     assert carries(["hello"], None) is None and carries(["hello"], b"\xff\xfe\x00") is None
-    assert judge(scope(), "OPTIONS", POST_URL, lambda: None, committed=False) == (GO, None)
-    assert judge(scope(), "POST", "https://other.example/", lambda: None, committed=False)[0] == DROP
-    assert judge(scope(commit=True), "POST", POST_URL, lambda: None, committed=False)[0] == COMMIT
-    assert judge(scope(commit=True), "POST", POST_URL, lambda: None, committed=True)[0] == DROP
-    assert judge(scope(), "DELETE", POST_URL, lambda: None, committed=False)[0] == ABORT
+    assert window_verdict(scope(), "OPTIONS", POST_URL, lambda: None, committed=False) == (GO, None)
+    assert window_verdict(scope(), "POST", "https://other.example/", lambda: None, committed=False)[0] == DROP
+    assert window_verdict(scope(commit=True), "POST", POST_URL, lambda: None, committed=False)[0] == COMMIT
+    assert window_verdict(scope(commit=True), "POST", POST_URL, lambda: None, committed=True)[0] == DROP
+    assert window_verdict(scope(), "DELETE", POST_URL, lambda: None, committed=False)[0] == ABORT

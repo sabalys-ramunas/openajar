@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
+from openajar.node.rescue_looks import LOOK_KEYS
 from openajar.pilot.deciders import DeciderFailed, Text
 from openajar.pilot.hands import ToolFailed, Tools
 from openajar.pilot.modes import REPAIR_LOOKS
@@ -75,7 +76,7 @@ LOOK_ARGS: dict[str, frozenset[str]] = {
     "browser_wait": frozenset({"for_text", "gone_text", "for_ref_state", "network_quiet_ms", "wait_s"}),
     "browser_act": frozenset({"ref", "action", "text"}),
 }
-PRESSES = frozenset({"click", "hover", "scroll", "press"})
+PRESSES = frozenset({"hover", "scroll", "press"})  # a look never clicks (node.rescue_looks, D7.1)
 STOPS = {  # a look that fails like this ends the rescue: a person has the lane, or the page is a wall
     "human_in_control": "a person took the browser", "agent_paused": "a person paused the browser",
     "claim_lost": "someone else took the browser", "quarantined": "the browser is quarantined",
@@ -149,7 +150,7 @@ You repair one broken step of a saved browser flow. Nobody is watching this run.
 Reply with ONE JSON object and nothing else, either a look or a fix.
 Look: {"look": "<tool>", "args": {...}}. browser_find (role, name, text, locator, within), \
 browser_inspect (ref), browser_snapshot (main_only), browser_wait (for_text, gone_text, wait_s), \
-browser_act (ref, action: click, hover, scroll or press).
+browser_act (ref, action: hover, scroll or press a key like Escape or Tab; a look never clicks).
 Fix: {"fix": "<kind>", ...}. The kinds:
 relocate (candidate: the index of one of the brief's candidates, keep_old: true): the step finds its element there.
 dismiss: presses the brief's blocking.close whenever what stands in the way shows.
@@ -280,10 +281,11 @@ def look_problem(look: Look) -> str | None:
         return None
     action = look.args.get("action")
     if action not in PRESSES:
-        return "browser_act here only clicks, hovers, scrolls or presses a key: a fix never types"
+        return ("browser_act here only hovers, scrolls or presses a key that submits nothing: a look never clicks, "
+                "and a fix never types (a click is a fix: send it as one)")
     text = look.args.get("text")
-    if action == "press" and not (isinstance(text, str) and 0 < len(text) <= 20):
-        return "press needs the key in text, like Escape"
+    if action == "press" and text not in LOOK_KEYS:
+        return f"press needs one of {', '.join(sorted(LOOK_KEYS))} in text"
     return None
 
 

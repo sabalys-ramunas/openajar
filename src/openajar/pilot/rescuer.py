@@ -24,6 +24,7 @@ from typing import Any
 
 from openajar.core.errors import OpenajarError
 from openajar.core.models import Principal, parse_lane_id, utcnow
+from openajar.node.rescue_looks import looks_of
 from openajar.pilot import grant as grants
 from openajar.pilot.deciders import BrainText, Text
 from openajar.pilot.hands import NodeTools, ToolFailed
@@ -143,6 +144,7 @@ class PilotRescuer:
                 except ToolFailed:
                     pass
             finally:  # the child grants end on every way out, a release that raised anything included (R8)
+                looks_of(self.service.runtime).discard(child.grant_id)
                 for grant_id in {child.grant_id, getattr(child, "fix_grant_id", None)} - {None}:
                     try:
                         self.service._revoke(grant_id)
@@ -177,6 +179,7 @@ class PilotRescuer:
                 service._revoke(grant_id)
             raise
         (look, look_tools), (fix, fix_tools) = made[REPAIR_LOOK.name], made[REPAIR_FIX.name]
+        looks_of(service.runtime).add(look.grant_id)  # its acts: no click, in the write-proof window (node.rescue_looks)
         return RescueGrants(look.grant_id, fix.grant_id), RescueTools(look_tools, fix_tools), model
 
 

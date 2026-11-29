@@ -234,6 +234,9 @@ class FakeSite:
         self.json: dict[str, list[JsonResponse]] = {}  # page url -> what its own code fetches as it loads
         # what FlowDriver.cover reports on top (an overlay no dialog role names): (site, driver) -> facts or None
         self.cover: Callable[[FakeSite, FakeDriver], dict[str, Any] | None] | None = None
+        # the keys of `state` its server holds (runner.fake_requests: a change to one is a write the page sent);
+        # None: fake_requests.SERVER_KEYS
+        self.server: frozenset[str] | None = None
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder

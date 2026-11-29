@@ -1,5 +1,5 @@
 """The write-proof window (docs/design/rescue.md 2 and 13, D7.1): what a step a rescue added, moved or replays may
-send while it acts. One verdict, `judge`, that the lane's egress guard (LaneGuard.write_window, guard_window.py)
+send while it acts. One verdict, `window_verdict`, that the lane's egress guard (LaneGuard.write_window, guard_window.py)
 and the offline driver (runner.fakes) both call, so a test offline holds the rule a real browser holds.
 
 Outside the flow's own commit step, nothing a rescue adds, changes or does may send a write to the site. While a
@@ -85,7 +85,7 @@ def carries(texts: Iterable[str], body: bytes | None) -> bool | None:
     return all(w in got for w in wanted)
 
 
-def judge(scope: WriteScope, method: str, url: str, body: Callable[[], bytes | None], *, committed: bool,
+def window_verdict(scope: WriteScope, method: str, url: str, body: Callable[[], bytes | None], *, committed: bool,
           site_write: bool = False, known_read: bool = False) -> tuple[str, str | None]:
     """(GO | COMMIT | ABORT | DROP, why). `committed`: the window's one commit submission went already.
     `site_write`: the lane's effect rules name this request a write or a commit (the site's own, whatever its
@@ -134,7 +134,7 @@ class WindowLog:
 
 
 def decide(log: WindowLog, method: str, url: str, body: Callable[[], bytes | None], **kw: Any) -> str:
-    """judge, noted in the log: the verdict."""
-    verdict, why = judge(log.scope, method, url, body, committed=log.committed, **kw)
+    """window_verdict, noted in the log: the verdict."""
+    verdict, why = window_verdict(log.scope, method, url, body, committed=log.committed, **kw)
     log.note(method, url, verdict, why)
     return verdict

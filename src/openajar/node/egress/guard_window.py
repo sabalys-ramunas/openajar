@@ -1,6 +1,6 @@
 """The write-proof window on a lane's egress guard (LaneGuard): a mixin, like GuardFlows. While a rescue's step
 acts (an added step, a relocated one, a replay, a reused repair's step, a pilot's look), every request the flow's
-page sends goes through the guard's route over every URL, and `write_window.judge` decides it: a write to the
+page sends goes through the guard's route over every URL, and `write_window.window_verdict` decides it: a write to the
 site is aborted before it leaves. The module docstring of openajar.node.egress.write_window says the rule.
 """
 
@@ -36,7 +36,7 @@ class GuardWindow:
     @contextlib.asynccontextmanager
     async def write_window(self, scope: ww.WriteScope) -> AsyncIterator[ww.WindowLog]:
         """Open the window for one step: the guard's route on every URL (bound here; when it cannot be, this
-        raises EngineError and the step does not act), the flow's page judged by write_window.judge, and on the
+        raises EngineError and the step does not act), the flow's page judged by write_window.window_verdict, and on the
         way out a short settle, so a request the step set off a moment after it returned is judged too."""
         self_: Any = self
         wlog = ww.WindowLog(scope)
@@ -63,7 +63,10 @@ class GuardWindow:
     def _window_on(self, request: Any) -> bool:
         """Does an open window judge this request: one of the flow's page, no person holding the lane?"""
         self_: Any = self
-        return getattr(self_, "_write_log", None) is not None and not self_._human() and self_._flow_owns(request)
+        wlog = getattr(self_, "_write_log", None)
+        if wlog is None or self_._human():
+            return False
+        return wlog.scope.why == "look" or self_._flow_owns(request)  # a rescue's look is the agent's own act
 
     def _window_verdict(self, request: Any, url: str, method: str, headers: dict[str, str], *,
                         note: bool) -> tuple[str, Any]:
@@ -76,7 +79,7 @@ class GuardWindow:
         body = lambda: _post_data(request)
         if note:
             return ww.decide(wlog, method, url, body, site_write=site_write, known_read=known), rule
-        return ww.judge(wlog.scope, method, url, body, committed=wlog.committed, site_write=site_write,
+        return ww.window_verdict(wlog.scope, method, url, body, committed=wlog.committed, site_write=site_write,
                         known_read=known)[0], rule
 
     def _window_holds(self, request: Any, url: str, method: str, headers: dict[str, str]) -> bool:

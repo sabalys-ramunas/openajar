@@ -16,7 +16,8 @@ failing API call and page error.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+import contextlib
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,7 @@ def dev_site() -> FakeSite:
     site.route(CHALLENGE_URL, _challenge)
     site.route(SETTINGS_URL, settings_page)
     site.route("about:blank", _blank)
+    site.server = frozenset()  # what the site's server takes, its tabs send as requests (openajar.dev.net)
     return site
 
 
@@ -161,6 +163,25 @@ class DevDriver(FakeDriver):
     async def upload(self, element: El, file_ref: str) -> None:
         await super().upload(element, file_ref)
         self._render()  # the composer shows what it holds
+
+    @contextlib.asynccontextmanager
+    async def write_window(self, scope: Any) -> AsyncIterator[Any]:
+        """A rescue's write-proof window on the tab's own egress guard, which judges every request the tab sends
+        (openajar.dev.net), as a lane's guard does on a real browser; a request the page sends itself (`send`) is
+        judged on the same log."""
+        from openajar.node import egress
+
+        guard = egress.guard_for(self.page) if self.page is not None else None
+        if guard is None:
+            async with super().write_window(scope) as log:
+                yield log
+            return
+        async with guard.write_window(scope) as log:
+            previous, self.window = self.window, log
+            try:
+                yield log
+            finally:
+                self.window = previous
 
     async def signal(self) -> Signal:
         return signal_for(self.url)

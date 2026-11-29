@@ -243,7 +243,8 @@ async def test_page_text_cannot_change_the_run_the_budget_or_the_persons_yes() -
 
 
 async def test_a_press_that_would_publish_is_not_waited_on() -> None:
-    model = ScriptedRepairModel({"look": "browser_act", "args": {"ref": "e44", "action": "click"}},
+    # a look never clicks since round 6 (node.rescue_looks): a key it may press could still set something off
+    model = ScriptedRepairModel({"look": "browser_act", "args": {"ref": "e44", "action": "press", "text": "Escape"}},
                                 {"fix": "relocate", "candidate": 0})
     lane = tools(browser_act={"status": "approval_pending", "approval_id": "ap_2"})
     out = await repair(model, lane)
@@ -258,6 +259,17 @@ async def test_the_rescuer_never_types() -> None:
     await repair(model, lane)
     assert lane.named("browser_act") == []
     assert "a fix never types" in model.prompts[1]
+
+
+async def test_a_look_never_clicks_and_nothing_is_sent_for_one() -> None:
+    """Review 3, item 9: a look clicked any ref, and on a site with no publish rules nothing held what it sent."""
+    model = ScriptedRepairModel({"look": "browser_act", "args": {"ref": "e44", "action": "click"}},
+                                {"look": "browser_act", "args": {"ref": "e44", "action": "press", "text": "Enter"}},
+                                {"fix": "remove"})
+    lane = tools()
+    await repair(model, lane)
+    assert lane.named("browser_act") == []
+    assert "a look never clicks" in model.prompts[1] and "press needs one of" in model.prompts[2]
 
 
 def test_replies_that_are_not_one_object_are_said_back_never_acted_on() -> None:
