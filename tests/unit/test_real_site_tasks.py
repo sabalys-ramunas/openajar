@@ -639,8 +639,10 @@ def test_a_flows_typed_tool_counts_as_flow_run():
     run = {"tool": "flow_real_news_digest", "ok": True,
            "text": '{"id":"run_1","kind":"flow","status":"succeeded_verified","lane":"acme/acct1"}'}
     record = {"tool": "flow_record_start", "ok": True, "text": '{"lane":"acme/acct1","recording":true}'}
-    evidence = checks.Evidence(answers=[""], rows=[run, record])
-    assert [r["tool"] for r in evidence.called("flow_run")] == ["flow_real_news_digest"]
+    refused = {"tool": "flow_real_demoqa_textbox", "ok": False, "code": "same_content",
+               "args": {"accounts": ["acme/acct1", "acme/acct2"]}, "text": "same_content: refused: ..."}
+    evidence = checks.Evidence(answers=[""], rows=[run, record, refused])
+    assert [r["tool"] for r in evidence.called("flow_run")] == ["flow_real_news_digest", "flow_real_demoqa_textbox"]
     assert evidence.called("flow_record_start") == [record]
 
 

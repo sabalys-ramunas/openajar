@@ -56,11 +56,18 @@ class Evidence:
         return "\n".join(self.answers)
 
 
+NOT_A_RUN = frozenset({"flow_run", "flow_get", "flow_save", "flow_probe", "flow_repairs", "flow_repair", "flow_test",
+                       "flow_delete", "flow_versions", "flow_ask_first"})
+
+
 def _typed_flow_run(row: dict[str, Any]) -> bool:
-    """A call of a flow's typed tool that started a run or a fan-out (its result names the run)."""
+    """A call of a flow's typed tool (`flow_<id>`): one that started a run or a fan-out (its result names it), or
+    one the node refused with a code, as it refuses a flow_run (same_content, denied)."""
     tool = str(row.get("tool") or "")
-    if not tool.startswith("flow_") or tool in ("flow_run", "flow_get", "flow_save", "flow_probe", "flow_repairs"):
+    if not tool.startswith("flow_") or tool in NOT_A_RUN or tool.startswith("flow_record"):
         return False
+    if not row.get("ok"):
+        return bool(row.get("code"))
     head = str(row.get("text") or "").split("\n", 1)[0]
     return bool(re.search(r'"id"\s*:\s*"(run|fan)_', head)) and bool(re.search(r'"kind"\s*:\s*"(flow|fanout)"', head))
 
