@@ -1259,6 +1259,10 @@ does not pass, and the run's rescue is not `off`, in this order:
    and up to 6 shapes are read through the driver as the step reads. The first that passes is the lesson
    `add_list_alternate`. One record (an article's page) is found again inside its element, field by field. A
    step with `more.next` also tries the page's own next link ("Older", "More", a ›).
+3. **A list that now loads more as you scroll**: every record fits but there are too few (fewer than `min_items`,
+   or than the run's `count` asked for) and the step reads no further pages: the step is read again scrolling its
+   last record into view up to 5 times. When that passes, the lesson is `set_extract_scroll` (`more: {"scroll": 5}`
+   added; a step that had a `more` keeps it).
 
 Each lesson is used for the rest of the run (an extract inside a for_each, on every later item too), goes into
 the run's patch and becomes a repair when the run ends, `proven` only when the run ended `succeeded_verified`:

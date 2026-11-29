@@ -8,8 +8,8 @@ and a short list of operations addressed by step path:
     add_interruption a new interruption (a cookie banner and how to dismiss it) for the whole flow
     insert_steps     `steps` (click, press, wait_for, pause) run right before the step at `path`
     remove_step      the step at `path` (a wait_for, scroll_to or pause) no longer does anything
-    add_list_alternate, set_extract_wait
-                     an extract's list read another way, or waited for longer (rescue/lists.py)
+    add_list_alternate, set_extract_wait, set_extract_scroll
+                     an extract's list read another way, waited for longer, or scrolled (rescue/lists.py)
 
 How a patch addresses steps, and why no path ever moves
 --------------------------------------------------------
@@ -61,6 +61,7 @@ from openajar.runner.flows import parse_definition, validation_message
 from openajar.runner.rescue.lists import (
     AddListAlternate,
     ListOpRefused,
+    SetExtractScroll,
     SetExtractWait,
     apply_list_op,
     same_extract,
@@ -168,8 +169,8 @@ class RemoveStep(StrictModel):
     path: StepPath
 
 
-Op = Annotated[SetLocator | AddAlternate | AddInterruption | InsertSteps | RemoveStep | AddListAlternate | SetExtractWait,
-              Field(discriminator="op")]
+Op = Annotated[SetLocator | AddAlternate | AddInterruption | InsertSteps | RemoveStep | AddListAlternate | SetExtractWait
+              | SetExtractScroll, Field(discriminator="op")]
 _OPS: TypeAdapter[list[Any]] = TypeAdapter(list[Op])
 
 
@@ -262,7 +263,7 @@ def _apply_op(doc: dict[str, Any], op: Any, n: int) -> None:
         doc["interruptions"] = [*have, _dump(op.interruption)]
         return
     container, i = _find(doc["steps"], op.path, where)
-    if isinstance(op, AddListAlternate | SetExtractWait):
+    if isinstance(op, AddListAlternate | SetExtractWait | SetExtractScroll):
         try:
             apply_list_op(container[i], op, where)
         except ListOpRefused as e:

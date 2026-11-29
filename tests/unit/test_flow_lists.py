@@ -374,3 +374,26 @@ async def test_a_refound_field_never_takes_another_fields_words_and_the_rest_sta
     assert [s["title"] for s in got] == ["Story 0", "Story 1"]
     shape = r.patch["ops"][0]["shape"]["fields"]
     assert shape["title"]["locator"]["role"] == "heading" and shape["author"]["locator"]["role"] != "heading"
+
+
+@pytest.mark.asyncio
+async def test_a_list_that_now_loads_more_as_the_reader_scrolls_is_learned(tmp_path: Path):
+    state: dict[str, Any] = {"count": 3}
+    h = harness(tmp_path, state)
+
+    def more(op: str, target: Any, d: Any) -> None:  # the page adds three stories when the last one comes into view
+        if op == "scroll_to":
+            state["count"] = state.get("count", 3) + 3
+            d._render()
+
+    h.driver.after_hooks.append(more)
+    flow = list_flow(step={"min_items": 1, "count": "count"})
+    flow["params"] = {"type": "object", "properties": {"count": {"type": "integer", "default": 5}}}
+    h.save(flow)
+    off = await run(h, "biz-a.news.latest", {"count": 5}, rescue="off")
+    assert off.error["code"] == "extract_check_failed"
+    state["count"] = 3
+    r = await run(h, "biz-a.news.latest", {"count": 5})
+    assert r.status == RunStatus.SUCCEEDED_VERIFIED, r.error
+    assert r.output["data"]["articles"]["count"] == 5
+    assert r.patch["ops"] == [{"op": "set_extract_scroll", "path": "1", "scroll": 5}]

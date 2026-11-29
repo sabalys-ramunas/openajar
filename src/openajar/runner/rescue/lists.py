@@ -52,6 +52,8 @@ from openajar.core.models import Effect, Signal
 from openajar.runner.listshape import (
     MAX_EXTRACT_WAIT_MS,
     MAX_LIST_ALTERNATES,
+    MAX_SCROLLS,
+    ListMore,
     ListShape,
     ShapeField,
     shape_of,
@@ -107,7 +109,17 @@ class SetExtractWait(StrictModel):
     timeout_ms: int = Field(ge=1, le=MAX_EXTRACT_WAIT_MS)
 
 
-LIST_OPS = ("add_list_alternate", "set_extract_wait")
+class SetExtractScroll(StrictModel):
+    """The extract at `path`, which read no further than its first screen, scrolls its last record into view
+    `scroll` times for the page to load more (`more: {"scroll": n}`)."""
+
+    op: Literal["set_extract_scroll"]
+    path: ListPath
+    scroll: int = Field(ge=1, le=MAX_SCROLLS)
+
+
+LIST_OPS = ("add_list_alternate", "set_extract_wait", "set_extract_scroll")
+SCROLLS = 5
 
 
 class ListOpRefused(Exception):
@@ -116,11 +128,16 @@ class ListOpRefused(Exception):
         self.reason, self.message = reason, message
 
 
-def apply_list_op(step: dict[str, Any], op: AddListAlternate | SetExtractWait, where: str) -> None:
+def apply_list_op(step: dict[str, Any], op: AddListAlternate | SetExtractWait | SetExtractScroll, where: str) -> None:
     """Change the extract step `step` (a canonical dict) in place, or raise ListOpRefused."""
     if step.get("type") != "extract":
         raise ListOpRefused("wrong_step", f"{where}: step {op.path} is a {step.get('type')}, and a list fix changes "
                                           "only an extract")
+    if isinstance(op, SetExtractScroll):
+        if step.get("more"):
+            raise ListOpRefused("duplicate", f"{where}: step {op.path} reads further pages already")
+        step["more"] = {"scroll": op.scroll}
+        return
     if isinstance(op, SetExtractWait):
         if op.timeout_ms <= int(step.get("timeout_ms") or 0):
             raise ListOpRefused("duplicate", f"{where}: step {op.path} waits that long already")
@@ -145,8 +162,9 @@ def _primary(step: dict[str, Any]) -> dict[str, Any]:
 def same_extract(a: dict[str, Any], b: dict[str, Any], path: str) -> str | None:
     """Why `b` is more than a list fix of extract `a` (check_fix_scope), or None: only alternates added at the end
     and a longer timeout_ms, bounded. Every check (fields, min_items, max_items, save_as, more) stays."""
-    rest_a = {k: v for k, v in a.items() if k not in ("alternates", "timeout_ms", "before")}
-    rest_b = {k: v for k, v in b.items() if k not in ("alternates", "timeout_ms", "before")}
+    loose = ("alternates", "timeout_ms", "before", *(("more",) if _scroll_added(a, b) else ()))
+    rest_a = {k: v for k, v in a.items() if k not in loose}
+    rest_b = {k: v for k, v in b.items() if k not in loose}
     if rest_a != rest_b:
         changed = sorted(k for k in set(rest_a) | set(rest_b) if rest_a.get(k) != rest_b.get(k))
         return f"a fix cannot change {', '.join(changed)} of step {path} (extract): its checks are its proof"
@@ -158,7 +176,15 @@ def same_extract(a: dict[str, Any], b: dict[str, Any], path: str) -> str | None:
     return None
 
 
+def _scroll_added(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """A step that read only its first screen now scrolls for more, bounded: where to look, not what a record is."""
+    more = b.get("more") or {}
+    return not a.get("more") and set(more) == {"scroll"} and 1 <= int(more["scroll"]) <= MAX_SCROLLS
+
+
 def describe(op: Any) -> str:
+    if getattr(op, "op", None) == "set_extract_scroll":
+        return f"step {op.path} scrolls {op.scroll} times for more records"
     if getattr(op, "op", None) == "set_extract_wait":
         return f"step {op.path} waits up to {op.timeout_ms // 1000} s for its records"
     return f"step {op.path} also reads its list as {op.shape.items.describe()}"
@@ -222,7 +248,22 @@ async def learn(ex: Any, step: ExtractStep, path: str, state: ExecState, failed:
         got = await _wait_longer(ex, step, path, state, shapes, start)
         if got is not None:
             return got
+    if failed.items and step.more is None and all(p.startswith("found ") for p in failed.problems):
+        got = await _scroll_more(ex, step, path, state, start)  # every record fits, there are only too few
+        if got is not None:
+            return got
     return await _new_shape(ex, step, path, state, failed, start)
+
+
+async def _scroll_more(ex: Any, step: ExtractStep, path: str, state: ExecState, start: str) -> ListRead | None:
+    """Too few records and nothing wrong with them: the page may load more as the reader scrolls."""
+    trial = step.model_copy(update={"more": ListMore(scroll=SCROLLS)})
+    got = await ex._read_list(trial, shape_of(step), state, start)
+    if not got.ok:
+        return None
+    _keep(state, step, path, SetExtractScroll(op="set_extract_scroll", path=path, scroll=SCROLLS),
+          f"{len(got.items)} records once the page was scrolled", got.url)
+    return got
 
 
 async def _wait_longer(ex: Any, step: ExtractStep, path: str, state: ExecState, shapes: list[ListShape],
