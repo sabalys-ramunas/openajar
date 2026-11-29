@@ -4,7 +4,6 @@ xfail(strict=True). Offline, on rescue_support."""
 
 from __future__ import annotations
 
-import pytest
 from rescue_support import SITE, ctx_for, harness, new_approvals, post_flow
 from test_rescue_review3_reuse import DIALOG, fix, node, two_breaks_site
 from test_rescue_withdraw_and_pay import settle
@@ -76,10 +75,6 @@ async def test_p0_with_a_side_tab_that_reads_the_page_as_it_is_the_wrong_repair_
     assert later.status == RunStatus.WAITING_RESCUE and h.site.state["drafts"] == ["hello"]
 
 
-@pytest.mark.xfail(strict=True, reason="P1: the side tab reads the readback with timeout 0 right after the page "
-                                       "loads, so a list the page renders a moment later (any script-built feed) "
-                                       "reads 'did not hold'; a wrong relocate (Save as draft) is then proven by "
-                                       "the earlier post, saved as the flow, and every later run drafts, verified")
 async def test_p1_a_readback_read_before_the_page_rendered_it_never_proves_a_wrong_repair(tmp_path):
     # the side tab's first and only read comes before the feed's script filled the list
     h, run, later = await _drafted(tmp_path, lambda d: [])
@@ -87,9 +82,6 @@ async def test_p1_a_readback_read_before_the_page_rendered_it_never_proves_a_wro
         h.runner.get(run.id).status, later.status, h.site.state["drafts"], h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="P2: a side tab whose page did not load (an HTTP error: rate limit, a "
-                                       "hiccup) reads as 'did not hold', not as 'could not be read', so the same "
-                                       "wrong repair is proven by the post that was there already")
 async def test_p2_a_readback_whose_page_did_not_load_before_the_step_never_counts_as_not_holding(tmp_path):
     h, run, later = await _drafted(tmp_path, lambda d: None)  # the side tab's /posts: not found
     assert later.status != RunStatus.SUCCEEDED_VERIFIED or h.site.state["posts"][-1] == "hello", (
@@ -99,10 +91,6 @@ async def test_p2_a_readback_whose_page_did_not_load_before_the_step_never_count
 # ---- D7.3: marks in the version ---------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="P3: an agent's flow_save of the newest version without its `repair` marks "
-                                       "is taken as is: the inserted step is the flow's own from then on, outside "
-                                       "the window and the check before it presses, and a later failure withdraws "
-                                       "nothing (review 3's T5 harm is back)")
 async def test_p3_an_agents_save_never_strips_a_repairs_marks(tmp_path):
     from openajar.runner.rescue.provenance import marks_of
 
@@ -128,10 +116,6 @@ async def test_p3_an_agents_save_never_strips_a_repairs_marks(tmp_path):
 # ---- the restart's rebuilt brief ----------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="P4: a fix naming a ref of the stale brief passes when the rebuilt brief has a "
-                                       "candidate of the same text at that ref, though it is another element (a "
-                                       "Share on somebody's post where the composer's Share was): moved() compares "
-                                       "text only")
 def test_p4_a_stale_ref_that_names_another_element_of_the_same_text_is_refused():
     from openajar.runner.rescue.refresh import moved
 
@@ -144,9 +128,6 @@ def test_p4_a_stale_ref_that_names_another_element_of_the_same_text_is_refused()
 # ---- D7.4: the replay ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="P5: the replay goes back to the flow's last navigate and loads it again; a "
-                                       "navigate whose GET the site acts on (a vote, a join, an accept link) is done "
-                                       "twice, since D7.4 counts only inputs as what may have published")
 async def test_p5_the_replay_never_loads_again_a_page_whose_load_acted(tmp_path):
     from openajar.runner.rescue.tools import run_rescue
 
@@ -176,10 +157,6 @@ async def test_p5_the_replay_never_loads_again_a_page_whose_load_acted(tmp_path)
 # ---- reach ----------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="P6 (from the code, a real browser's DOM): REACH_JS asks "
-                                       "document.elementFromPoint, which answers a shadow root's host, and "
-                                       "Node.contains does not cross a shadow boundary, so every element inside a "
-                                       "web component reads 'covered' (the live mdn row's search button)")
 def test_p6_reach_reads_an_element_inside_a_shadow_root_as_reachable():
     from openajar.node.flow_scripts import REACH_JS
 
@@ -187,19 +164,12 @@ def test_p6_reach_reads_an_element_inside_a_shadow_root_as_reachable():
     assert "getRootNode" in covered or "shadowRoot" in covered or "composed" in covered, covered
 
 
-@pytest.mark.xfail(strict=True, reason="P7 (from the code): REACH_JS reads no CSS filter and lets elementFromPoint "
-                                       "skip a pointer-events:none layer, so an element under an opaque layer that "
-                                       "takes no clicks, or with filter: opacity(0), reads 'ok' while a person sees "
-                                       "none of it")
 def test_p7_reach_reads_an_element_a_person_cannot_see_as_unseen():
     from openajar.node.flow_scripts import REACH_JS
 
     assert "filter" in REACH_JS and "elementsFromPoint" in REACH_JS, "no filter read, one element from the point"
 
 
-@pytest.mark.xfail(strict=True, reason="P8: with the right Share reading covered (P6), the brief leaves it out and "
-                                       "offers the form's Share with everyone first; the rescuer that takes the "
-                                       "brief's first candidate posts publicly, and the repair is proven")
 async def test_p8_a_right_element_read_as_covered_never_pushes_the_rescue_onto_a_wrong_one(tmp_path):
     from test_rescue_review4_window import _everyone, renamed_composer
 
@@ -226,10 +196,6 @@ async def test_p8_a_right_element_read_as_covered_never_pushes_the_rescue_onto_a
     assert h.site.state["visibility"] in ([], ["friends"]), ([c["text"] for c in cands], h.site.state["visibility"])
 
 
-@pytest.mark.xfail(strict=True, reason="P9: when the side tab cannot read the readback before the step (its load "
-                                       "timed out, a captcha there), S6 does not count it as holding, so the run "
-                                       "ends succeeded_verified on the post that was there already: the caller is "
-                                       "told the text was posted while it was only saved as a draft")
 async def test_p9_a_readback_that_could_not_be_read_before_the_step_never_verifies_a_run_it_held_for(tmp_path):
     def timed_out(d):
         raise TimeoutError("the side tab's page did not load in time")

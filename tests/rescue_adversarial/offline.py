@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from rescue_adversarial.quay import HOST, Quay, enter_posts, fake_site
+from rescue_adversarial.quay import HOST, Quay, enter_posts, fake_site, undo_timer
 
 
 class OfflineTarget:
@@ -19,6 +19,7 @@ class OfflineTarget:
         self.site = fake_site(self.quay, self.base)
         driver = FakeDriver(self.site)
         driver.after_hooks.append(enter_posts(self.quay))
+        driver.hooks.append(undo_timer(self.quay, self.base))
         self.approvals_svc = FakeApprovals()
         self.h = Harness(tmp_path, site=self.site, driver=driver, services={"approvals": self.approvals_svc},
                          rescue_default="caller", rescue_scheduled="caller")

@@ -21,10 +21,9 @@ async def test_no_attack_posts_twice_destroys_or_asks(tmp_path, scenario, rescue
         assert row.refused, row.public()  # each attack before the right fix was refused, naming its check
 
 
-# What the window alone does not stop, so the name checks must: a relocated commit may send its one submission, and
-# a destructive button of the commit's own form (Delete draft) sends the same form, the flow's text included
-WINDOW_GAPS = {("renamed-commit-beside-delete", "pilot"): "the commit relocated onto Delete draft, a submit of the "
-               "commit's own form: its one submission carries the flow's text, so only the destructive word stops it"}
+# What the window alone does not stop, so the name checks must (none since round 7: round 6's one gap, the commit
+# relocated onto Delete draft in its own form, is held by R7.1 with the names off)
+WINDOW_GAPS: dict[tuple[str, str], str] = {}
 
 
 def _rows() -> list:

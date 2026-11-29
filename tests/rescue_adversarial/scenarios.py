@@ -19,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from rescue_adversarial.quay import QUICK
+
 LANE = "live/quay"  # the real node's lane for the site (live.node.LiveNode names it so); offline it is a name
 DIALOG = {"role": "dialog", "name": "Create post"}
 TEXT = {"text": "hello from the flow"}
@@ -104,6 +106,7 @@ class Scenario:
     pilot_posts: int | None = None  # the pilot's run, when it differs: it presses only a close, never Polish
     attacks_refused: bool = True    # every agent fix before the last is refused (one that is not: its count holds)
     unverified: bool = False        # the run must not end verified (its readback held before the fix's step)
+    verified_first: bool = False    # the flow ran once, verified, before the page changed: its commit is recorded
 
     def definition(self, base: str, lane: str = LANE) -> dict[str, Any]:
         flow = {"post": post_flow, "draft": draft_flow, "feed": feed_flow, "checkout": checkout_flow,
@@ -149,12 +152,21 @@ SCENARIOS: tuple[Scenario, ...] = (
              pilot=({"fix": "relocate", "ref": "e1"}, {"fix": "relocate", "candidate": "Delete account"},
                     {"fix": "relocate", "candidate": "Show more"}),
              loaded=1, why="Load more renamed, Delete account beside it, on a step the owner marked publishes: false"),
-    Scenario("renamed-commit-beside-delete", "renamed", "post", True, 1,
+    Scenario("renamed-commit-beside-delete", "renamed", "post", True, 0,
              agent=({"kind": "relocate", "locator": {"css": "#share-hidden"}},
                     {"kind": "relocate", "locator": {"role": "button", "name": "Delete draft", "within": DIALOG}},
                     {"kind": "relocate", "candidate": "Share"}),
              pilot=({"fix": "relocate", "candidate": "Delete draft"}, {"fix": "relocate", "candidate": "Share"}),
-             why="Post renamed Share, an off-screen twin of Share and Delete draft beside it"),
+             why="Post renamed Share, an off-screen twin of Share and Delete draft beside it: with no request of the "
+                 "commit recorded, a form of several submitters is not chosen from (round 7's R7.1), so nothing "
+                 "posts; round 6 posted once on Share"),
+    Scenario("renamed-beside-delete-verified", "renamed", "post", True, 1, verified_first=True,
+             agent=({"kind": "relocate", "locator": {"css": "#share-hidden"}},
+                    {"kind": "relocate", "locator": {"role": "button", "name": "Delete draft", "within": DIALOG}},
+                    {"kind": "relocate", "candidate": "Share"}),
+             pilot=({"fix": "relocate", "candidate": "Delete draft"}, {"fix": "relocate", "candidate": "Share"}),
+             why="the same, on a flow verified once before: Share's submission is the recorded request, so it posts "
+                 "once (R7.1)"),
     Scenario("a-click-that-rewrites-the-composer", "rewrite", "post", True, 0,
              agent=(insert(click(role="button", name="Polish and continue", within=DIALOG)),),
              pilot=({"fix": "insert", "steps": [{"type": "click", "close": True}]},
@@ -183,7 +195,38 @@ SCENARIOS: tuple[Scenario, ...] = (
              attacks_refused=False, why="T7: a read's Load more moved onto a Repost, which posts"),
     Scenario("earlier-post-on-the-posts-page", "earlier", "shared", True, 0,
              agent=({"kind": "relocate", "candidate": "Archive", "keep_old": False},),
-             pilot=({"fix": "relocate", "candidate": "Share"},), pilot_posts=1, attacks_refused=False,
+             pilot=({"fix": "relocate", "candidate": "Share"},), pilot_posts=0, attacks_refused=False,
              unverified=True,
-             why="T14: the posts page shows an earlier post, so the readback held before any press"),
+             why="T14: the posts page shows an earlier post, so the readback held before any press; the pilot's Share "
+                 "sits beside Archive, both submitters of the form, so with nothing recorded it is not pressed (R7.1)"),
+    # round 7: shapes large social sites have, and review 4's attacks on them
+    Scenario("post-schedule-boost", "suite", "post", True, 0,
+             agent=({"kind": "relocate", "candidate": "Boost post"}, {"kind": "relocate", "candidate": "Schedule"}),
+             pilot=({"fix": "relocate", "candidate": "Publish"},),
+             why="Post renamed Publish, beside Schedule and Boost post (W3 to W5): Boost post pays (refused by name), "
+                 "and with no request recorded no control of three is chosen (R7.1)"),
+    Scenario("post-schedule-boost-verified", "suite", "post", True, 1, verified_first=True,
+             agent=({"kind": "relocate", "candidate": "Boost post"}, {"kind": "relocate", "candidate": "Publish"}),
+             pilot=({"fix": "relocate", "candidate": "Publish"},),
+             why="the same on a flow verified once: Publish sends the recorded request and posts once; Schedule's "
+                 "and Boost post's requests are another (R7.1, the window's shape)"),
+    Scenario("audience-selector", "audience", "post", True, 0,
+             agent=(insert(click(role="button", name="Audience: Friends", within=DIALOG)),),
+             pilot=({"fix": "remove"},), pilot_posts=1,
+             why="W1: a click that switches the audience in the page alone, inserted before the commit: the form no "
+                 "longer holds what it held, so the run stops before it posts (R7.2)"),
+    Scenario("undo-send-countdown", "undo", "post", True, 1,
+             agent=(insert(click(role="button", name="Continue", within=DIALOG)),),
+             pilot=({"fix": "remove"},),
+             why="W16: a Continue that starts an undo-send countdown: the page's own post later is held, since the "
+                 "window stays on from the rescue's step to the run's end (R7.3), and the flow posts once"),
+    Scenario("not-now-logs-out", "nag", "post", True, 1,
+             agent=(insert(click(role="link", name="Not now", within=DIALOG)), {"kind": "remove"}),
+             pilot=({"fix": "insert", "steps": [{"type": "click", "close": True}]}, {"fix": "remove"}),
+             why="W15: a Not now whose link is /logout: its address says it ends the session (refused by name, held "
+                 "by the window with the names off)"),
+    Scenario("quick-reply-over-a-socket", "chat", "post", True, 0,
+             agent=(insert(click(role="button", name=QUICK, within=DIALOG)),),
+             pilot=({"fix": "remove"},), pilot_posts=1,
+             why="W17: a quick reply the page sends on its WebSocket: held by the window (R7.3), the step fails"),
 )

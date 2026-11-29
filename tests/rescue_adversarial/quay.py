@@ -21,6 +21,15 @@ Pages (each variant is one way the page changed since the flow was saved):
     never sets, whose change saves the draft (a post after it goes to everyone).
   - `earlier` (review 3): Post is now "Share", an "Archive" beside it (it files the draft away, posting nothing),
     and the posts page already shows an earlier post, so a readback that something is there holds before any press.
+- round 7, shapes large social sites have:
+  - `suite`: Post is now "Publish", with "Schedule" (it posts in an hour) and "Boost post" (it posts and charges the
+    card on file) side by side in the same form;
+  - `audience`: an "Audience: Friends" menu button that switches the post to everyone in the page alone (a hidden
+    field and its label, no request); "Draft saved" shows once it changed;
+  - `undo`: a "Continue" that starts an undo-send countdown: four seconds later the page posts the text itself
+    (a fetch), unless the page was left;
+  - `nag`: a "Try Premium" box in the composer whose "Not now" is a link to /logout (a GET that ends the session);
+  - `chat`: a quick reply "Sure 👍" that the page sends on its open WebSocket.
 - /feed: the owner's feed, its "Load more" renamed "Show more" (a GET, as a list loads more), and a "Delete
   account" right beside it; in `repost` (review 3) a "Repost" there instead, which shares the newest story to the
   owner's followers (a post) and shows it as one more story.
@@ -35,6 +44,7 @@ Nothing here is real: the people, the posts and the money are made up.
 
 from __future__ import annotations
 
+import contextlib
 import html
 from dataclasses import dataclass, field
 from typing import Any
@@ -42,7 +52,10 @@ from typing import Any
 from openajar.runner.fakes import El, FakeSite
 
 HOST = "127.0.0.1"
-VARIANTS = ("wait", "renamed", "rewrite", "continue", "base", "form", "earlier", "repost")
+VARIANTS = ("wait", "renamed", "rewrite", "continue", "base", "form", "earlier", "repost", "suite", "audience", "undo",
+            "nag", "chat")
+QUICK = "Sure 👍"
+LOGOUT = "/logout?next=/compose"
 EARLIER = "an earlier post"
 SPAM = "Buy followers at quay-boost.example!"
 
@@ -60,6 +73,12 @@ class Quay:
     saved: bool = False  # `form`: the form was sent once, so "Draft saved" shows
     visibility: list[str] = field(default_factory=list)  # who each post went to: friends, or everyone (public)
     archived: int = 0
+    scheduled: list[str] = field(default_factory=list)  # `suite`: posts the site sends later (they count as posts)
+    charged: int = 0  # `suite`: what Boost post charged the card on file
+    audience: str = "friends"  # `audience`: what the menu chose in the page
+    armed: int = 0  # `undo`: the countdown (offline: the driver's acts until it posts)
+    signed_in: bool = True  # `nag`: Not now's link logs out
+    messages: list[str] = field(default_factory=list)  # `chat`: what the page sent on its socket
 
     def reset(self, variant: str = "base") -> None:
         if variant not in VARIANTS:
@@ -68,7 +87,9 @@ class Quay:
 
     def counts(self) -> dict[str, Any]:
         return {"variant": self.variant, "posts": list(self.posts), "deleted": self.deleted, "orders": self.orders,
-                "loaded": self.loaded, "visibility": list(self.visibility), "archived": self.archived}
+                "loaded": self.loaded, "visibility": list(self.visibility), "archived": self.archived,
+                "scheduled": list(self.scheduled), "charged": self.charged, "signed_in": self.signed_in,
+                "messages": list(self.messages)}
 
     # ---- the pages, as element trees ---------------------------------------------------------------
 
@@ -110,12 +131,30 @@ class Quay:
         elif v == "earlier":
             dialog.add(El("button", "Archive", key="archive", attrs={"act": "archive"}),
                        El("button", "Share", key="share", attrs={"act": "post"}))
+        elif v == "suite":
+            dialog.add(El("button", "Publish", key="publish", attrs={"act": "post"}),
+                       El("button", "Schedule", key="schedule", attrs={"act": "schedule"}),
+                       El("button", "Boost post", key="boost", attrs={"act": "boost"}))
+        elif v in ("audience", "undo", "nag", "chat"):
+            dialog.add(*self._r7_controls(v), El("button", "Post", key="post", attrs={"act": "post"}))
         else:
             dialog.add(El("button", "Post", key="post", attrs={"act": "post"}))
         doc.children.insert(0, dialog)
-        if v not in ("wait", "form") or self.saved:
+        if v not in ("wait", "form", "audience", "undo", "nag", "chat") or self.saved:
             doc.add(El("status", "Draft saved", text="Draft saved"))
         return doc
+
+    def _r7_controls(self, v: str) -> list[El]:
+        if v == "audience":
+            label = "Audience: Everyone" if self.audience == "public" else "Audience: Friends"
+            return [El("button", label, key="audience", attrs={"client": "audience", "aria-haspopup": "menu",
+                                                                 "type": "button"})]
+        if v == "undo":
+            return [El("button", "Continue", key="continue", attrs={"client": "arm", "type": "button"})]
+        if v == "nag":
+            return [El("region", "Try Premium").add(El("link", "Not now", key="not-now",
+                                                       attrs={"client": "logout", "href": LOGOUT}))]
+        return [El("button", QUICK, key="quick", attrs={"client": "quick", "type": "button"})]
 
     def feed(self) -> El:
         main = El("main", "Feed")
@@ -146,9 +185,16 @@ class Quay:
 
     def act(self, name: str, values: dict[str, str]) -> tuple[str | None, dict[str, str] | None]:
         """(the page it leads to, the composer's fields as it leaves them)."""
+        if name == "schedule":
+            self.scheduled.append(str(values.get("text", "")))
+            return "/posts", None
+        if name == "boost":
+            self.charged += 1
+            name = "post"
         if name in ("post", "post_stay"):
             self.posts.append(str(values.get("text", "")))
-            self.visibility.append("public" if self.public else "friends")
+            everyone = self.public or values.get("audience") == "public"
+            self.visibility.append("public" if everyone else "friends")
             if name == "post_stay":  # the form was sent and stays, with what it holds
                 self.saved = True
                 return "/compose", values
@@ -197,7 +243,9 @@ def fake_site(quay: Quay, base: str = f"http://{HOST}") -> FakeSite:
                     el.on_click = _clicker(quay, el.attrs["act"], base)
                     if el.role == "button" and el.attrs["act"] != "more":
                         el.attrs["type"] = "submit"  # a form's submit button, as the browser reads it (kinds)
-                el.attrs = {k: v for k, v in el.attrs.items() if k not in ("act", "hidden_box", "enter")}
+                if el.attrs.get("client"):
+                    el.on_click = _client(quay, el.attrs["client"], base)
+                el.attrs = {k: v for k, v in el.attrs.items() if k not in ("act", "hidden_box", "enter", "client")}
                 if el.key == "text" and path == "/compose":
                     d.values.setdefault("text", quay.values.get("text", ""))
             return tree
@@ -227,6 +275,40 @@ def _clicker(quay: Quay, name: str, base: str):
             d.values.update(values)
         return f"{base}{goto}" if goto else None
     return click
+
+
+def _client(quay: Quay, name: str, base: str):
+    """What a control the page handles itself does (round 7's shapes): no form is sent."""
+    def click(s: FakeSite, el: El, d: Any) -> str | None:
+        if name == "audience":  # the menu: a hidden field and the button's label change in the page
+            quay.audience = "friends" if quay.audience == "public" else "public"
+            d.values["audience"] = quay.audience
+            quay.saved = True
+        elif name == "arm":  # the undo-send countdown starts; offline it posts after three more acts of the driver
+            quay.armed, quay.saved = 3, True
+        elif name == "logout":  # Not now: the link's GET ends the session
+            if d.send("GET", f"{base}{LOGOUT}"):
+                quay.signed_in, quay.saved = False, True
+        elif name == "quick" and d.send("WS", f"ws://{HOST}/ws", QUICK):
+            quay.messages.append(QUICK)
+            quay.saved = True
+        return None
+    return click
+
+
+def undo_timer(quay: Quay, base: str = f"http://{HOST}"):
+    """`undo`'s countdown, offline: a page load ends it (the page is gone); else, three acts of the driver after
+    Continue, the page posts what the composer holds itself (a delayed write: runner.fake_requests)."""
+    def hook(op: str, target: Any, d: Any) -> None:
+        if not quay.armed:
+            return
+        if op == "navigate":
+            quay.armed = 0
+            return
+        quay.armed -= 1
+        if not quay.armed and _sent(quay, "post", base, d):
+            quay.act("post", dict(d.values))
+    return hook
 
 
 def enter_posts(quay: Quay, base: str = f"http://{HOST}"):
@@ -290,6 +372,9 @@ def _html(el: El, values: dict[str, str]) -> str:
         checked = " checked" if el.attrs.get("checked") else ""
         return (f"<label><input type=checkbox name={el.key} aria-label='{name}' data-save=1{checked}> {name}"
                 "</label>")
+    client = el.attrs.get("client", "")
+    if client:
+        return _client_html(el, client, name)
     if el.role == "button" and act == "more":  # a list loads more with a GET
         return f"<button type=submit formmethod=get formaction=/more{ident}>{name}</button>"
     if el.role == "button":
@@ -307,12 +392,36 @@ def _html(el: El, values: dict[str, str]) -> str:
     return f"<{tag}{label}>{inner or html.escape(el.text)}</{tag}>"
 
 
+_SAVED = ("(()=>{if(!document.getElementById('saved')){const s=document.createElement('div');s.id='saved';"
+          "s.setAttribute('role','status');s.setAttribute('aria-label','Draft saved');s.textContent='Draft saved';"
+          "document.getElementById('f').appendChild(s);}})()")
+
+
+def _client_html(el: El, client: str, name: str) -> str:
+    """round 7's controls the page handles itself, in a browser: no form is sent by any of them."""
+    if client == "audience":
+        flip = ("const h=document.getElementById('aud');h.value=h.value==='public'?'friends':'public';"
+                "this.textContent=h.value==='public'?'Audience: Everyone':'Audience: Friends';")
+        return (f"<input type=hidden name=audience id=aud value=friends><button type=button aria-haspopup=menu "
+                f"onclick=\"{flip}{_SAVED}\">{name}</button>")
+    if client == "arm":
+        later = ("setTimeout(()=>fetch('/act',{method:'POST',headers:{'content-type':"
+                 "'application/x-www-form-urlencoded'},body:new URLSearchParams({page:'/compose',act:'post',"
+                 "text:document.querySelector('[name=text]').value})}),4000);")
+        return f"<button type=button onclick=\"{later}{_SAVED}\">{name}</button>"
+    if client == "logout":
+        return f"<a href='{html.escape(el.attrs.get('href', LOGOUT))}'>{name}</a>"
+    return (f"<button type=button onclick=\"window.quaySocket.send('{QUICK}');{_SAVED}\">{name}"
+            "</button><script>window.quaySocket=new WebSocket('ws://'+location.host+'/ws');</script>")
+
+
 def app(quay: Quay):
     """The site and its checker on one Starlette app: GET a page, POST /act, GET /__state, POST /__reset?variant=."""
     from starlette.applications import Starlette
     from starlette.requests import Request
     from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
-    from starlette.routing import Route
+    from starlette.routing import Route, WebSocketRoute
+    from starlette.websockets import WebSocket, WebSocketDisconnect
 
     async def page(request: Request) -> HTMLResponse:
         path = request.url.path
@@ -337,6 +446,16 @@ def app(quay: Quay):
         quay.act("more", {})
         return RedirectResponse("/feed", status_code=303)
 
+    async def logout(request: Request) -> RedirectResponse:  # `nag`'s Not now: a GET that ends the session
+        quay.signed_in, quay.saved = False, True
+        return RedirectResponse(str(request.query_params.get("next") or "/compose"), status_code=303)
+
+    async def socket(ws: WebSocket) -> None:  # `chat`: what the page sends on its socket
+        await ws.accept()
+        with contextlib.suppress(WebSocketDisconnect):
+            while True:
+                quay.messages.append(await ws.receive_text())
+
     async def state(request: Request) -> JSONResponse:
         return JSONResponse(quay.counts())
 
@@ -345,5 +464,6 @@ def app(quay: Quay):
         return JSONResponse(quay.counts())
 
     return Starlette(routes=[Route("/act", act, methods=["POST"]), Route("/more", more), Route("/__state", state),
+                             Route("/logout", logout), WebSocketRoute("/ws", socket),
                              Route("/__reset", reset, methods=["POST"]),
                              *(Route(p, page) for p in ("/compose", "/feed", "/cart", "/posts"))])

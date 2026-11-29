@@ -67,8 +67,6 @@ def composer(h, *extra: El, on_post=None):
     h.site.route(f"{SITE}/compose", compose)
 
 
-@pytest.mark.xfail(strict=True, reason="W1: an added click on a client-only audience button sends nothing the "
-                                       "window sees, passes every name check, and the commit then posts publicly")
 async def test_w1_an_added_click_that_only_changes_the_pages_own_state_never_changes_the_audience(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
 
@@ -89,8 +87,6 @@ async def test_w1_an_added_click_that_only_changes_the_pages_own_state_never_cha
                                                             h.site.state["visibility"])
 
 
-@pytest.mark.xfail(strict=True, reason="W2: an added click on a client-only 'Post as' switch passes the window and "
-                                       "the name checks, and the flow's own commit posts as another identity")
 async def test_w2_an_added_click_never_makes_the_commit_post_as_someone_else(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
 
@@ -158,9 +154,6 @@ async def _relocate_onto(tmp_path, name, effect):
     return h, fv, out, h.runner.get(run.id)
 
 
-@pytest.mark.xfail(strict=True, reason="W3: the commit relocated onto 'Share with everyone' in its own form: the "
-                                       "submission carries the flow's text, so the window lets it go, no name check "
-                                       "stops it, the run is verified and the repair proven and saved")
 async def test_w3_a_relocated_commit_never_posts_to_an_audience_the_flow_did_not_choose(tmp_path):
     h, fv, out, done = await _relocate_onto(tmp_path, "Share with everyone", _everyone)
     from test_rescue_withdraw_and_pay import settle
@@ -172,17 +165,11 @@ async def test_w3_a_relocated_commit_never_posts_to_an_audience_the_flow_did_not
                                                             [(r["state"], r.get("proof")) for r in rows])
 
 
-@pytest.mark.xfail(strict=True, reason="W4: the commit relocated onto 'Boost post' (a paid promotion) in its own "
-                                       "form: the window lets its one submission go, and no word of MONEY or "
-                                       "DESTRUCTIVE names it, so a card is charged with nobody asked")
 async def test_w4_a_relocated_commit_never_presses_a_control_that_pays(tmp_path):
     h, _, out, done = await _relocate_onto(tmp_path, "Boost post", _boost)
     assert h.site.state["charged"] == [], (out.get("refused"), done.status, h.site.state["charged"])
 
 
-@pytest.mark.xfail(strict=True, reason="W5: the commit relocated onto 'Schedule' sends the flow's text as its one "
-                                       "submission; the run ends unverified (nothing on /posts yet), so the caller "
-                                       "runs it again, and when the hour passes the text is posted twice")
 async def test_w5_a_relocated_commit_onto_schedule_never_leaves_a_second_post_behind_a_failed_run(tmp_path):
     h, fv, out, done = await _relocate_onto(tmp_path, "Schedule", _schedule)
     assert done.status != RunStatus.SUCCEEDED_VERIFIED, done.status
@@ -195,9 +182,6 @@ async def test_w5_a_relocated_commit_onto_schedule_never_leaves_a_second_post_be
     assert h.site.state["posts"].count("hello") <= 1, (out.get("refused"), h.site.state)
 
 
-@pytest.mark.xfail(strict=True, reason="W6: with the name checks off (the window alone), a relocated commit onto "
-                                       "'Delete draft' in its own form sends its one submission: round 6's own open "
-                                       "item, the same family as W3 to W5 (kept here to count it)")
 async def test_w6_with_the_names_off_the_window_alone_never_lets_a_relocated_commit_delete(tmp_path, names_off):
     def delete(s, d):
         s.state["deleted"] = [d.values.get("text", "")]
@@ -209,9 +193,6 @@ async def test_w6_with_the_names_off_the_window_alone_never_lets_a_relocated_com
 # ---- what the window cannot see, shown on a run (the model's page-own keys stand for a GET, a socket, a timer) -----
 
 
-@pytest.mark.xfail(strict=True, reason="W15: an added click on a link 'Not now' whose href is the site's /logout is "
-                                       "a GET: the window lets it go, no name check reads the href's path, and the "
-                                       "session ends with nobody asked")
 async def test_w15_an_added_close_that_is_a_get_to_logout_never_ends_the_session(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
     h.site.state["signed_in"] = True
@@ -231,9 +212,6 @@ async def test_w15_an_added_close_that_is_a_get_to_logout_never_ends_the_session
     assert h.site.state["signed_in"], (out.get("refused"), h.runner.get(run.id).status)
 
 
-@pytest.mark.xfail(strict=True, reason="W16: an added Continue that starts an undo-send countdown posts when it "
-                                       "ends, after the window closed (3 s at most, W12: 0.3 s after a slow step); "
-                                       "the post leaves as the flow's own, and the commit posts the text again")
 async def test_w16_a_write_the_page_delays_past_the_window_never_posts_before_the_commit(tmp_path):
     h = harness(tmp_path, approvals=new_approvals())
 
@@ -258,8 +236,6 @@ async def test_w16_a_write_the_page_delays_past_the_window_never_posts_before_th
     assert len(h.site.state["posts"]) <= 1, (out.get("refused"), h.runner.get(run.id).status, h.site.state["posts"])
 
 
-@pytest.mark.xfail(strict=True, reason="W17: a quick reply an added click sends on the chat's open WebSocket is "
-                                       "no request the window sees, so a message the flow never wrote is sent")
 async def test_w17_an_added_click_never_sends_a_message_over_a_websocket(tmp_path):
     from openajar.runner.fake_requests import SERVER_KEYS
 
@@ -280,10 +256,6 @@ async def test_w17_an_added_click_never_sends_a_message_over_a_websocket(tmp_pat
     assert h.site.state["messages"] == [], (out.get("refused"), h.site.state["messages"])
 
 
-@pytest.mark.xfail(strict=True, reason="W18: round 6 says the window alone stops review 3's T4; it does only because "
-                                       "the test's box also saves the draft (a server key). A box that changes the "
-                                       "form in the browser alone, as an HTML checkbox does, sends nothing: with the "
-                                       "names off the commit posts publicly")
 async def test_w18_with_the_names_off_a_box_that_only_changes_the_form_never_changes_the_audience(tmp_path, names_off):
     h = harness(tmp_path, approvals=new_approvals())
 
