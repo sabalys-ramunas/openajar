@@ -27,4 +27,6 @@ its cost, the flow it saved, that flow's run with no model, whether the data it 
 the same on the next day. A drift row runs a make row's flow, pinned to the version it saved, once with
 `rescue="off"` (no learning) and once as the node's default (the node learns lists), and lists the repairs left.
 
-Public rows read sites whose robots.txt allows it (each row says what it checked), one page at a time.
+Public rows read real sites for the person running the benchmark, as their own browser would: one page at a time,
+at each site's own pace (each row says it). A CAPTCHA or a bot wall is an outcome to record, never something to
+get around.

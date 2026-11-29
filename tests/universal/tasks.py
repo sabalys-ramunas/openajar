@@ -10,9 +10,9 @@ Three kinds of rows:
   stories), so a flow that replays yesterday's records fails.
 - **drift** (`d01` to `d08`): no agent. The flow a make row saved runs on the same site with one drift switched on
   (`variant`), once with learning (rescue as the node's default) and once without (`rescue="off"`).
-- `public`: a real site whose robots.txt allows the pages read (checked 2026-11-29, written on each row), one
-  page load per few seconds, at most a few runs a day. Hacker News asks 30 seconds between requests, so its row
-  reads one page.
+- `public`: a real site, read for the person who runs the benchmark as their own browser would (what they ask
+  for is what runs), one page load at a time at the site's own pace (written on each row), at most a few runs a
+  day. Hacker News asks 30 seconds between requests, so its row reads one page.
 
 Judging is by data only: `records` compares the flow's output (Run.output) with `/truth/<what>` field by field,
 text normalised (case, spaces, a date in any of the site's formats), in order, and passes when every expected
@@ -57,7 +57,7 @@ class UniversalTask:
     checks: tuple[dict[str, Any], ...] = ({"kind": "records"},)
     limits: Limits = Limits()
     internet: bool = False
-    robots: str = ""
+    pace: str = ""  # a public site: how fast it is read, one page at a time
     notes: str = ""
 
 
@@ -121,19 +121,18 @@ PUBLIC = [
                    f"page read its title, price and the first sentence of its description. {ASK}"),
                   node="public", lanes=("bench/books",), start="https://books.toscrape.com/", internet=True,
                   truth={"what": "books"}, checks=({"kind": "records", "public": "books_travel"},),
-                  robots="books.toscrape.com: no robots.txt (404), a practice site made for scraping"),
+                  pace="one page a second, a practice site made for scraping"),
     UniversalTask("p02_quotes_tag_pages", "pagination", "Every quote of a tag, across its pages",
                   one("On quotes.toscrape.com, list every quote tagged love (it has more than one page): the quote and its "
                    f"author. {ASK}"),
                   node="public", lanes=("bench/quotes",), start="https://quotes.toscrape.com/", internet=True,
                   truth={"what": "quotes"}, checks=({"kind": "records", "public": "quotes_love"},),
-                  robots="quotes.toscrape.com: no robots.txt (404), a practice site made for scraping"),
+                  pace="one page a second, a practice site made for scraping"),
     UniversalTask("p03_hn_newest", "news-list", "The newest Hacker News submissions, one page",
                   one(f"On Hacker News (news.ycombinator.com/newest), give me the 10 newest submissions: title and age. {ASK}"),
                   node="public", lanes=("bench/hn",), start="https://news.ycombinator.com/newest", internet=True,
                   truth={"what": "hn"}, checks=({"kind": "records", "public": "hn_newest"},),
-                  robots="news.ycombinator.com/robots.txt allows /newest and /item (it disallows /vote, /reply, /login "
-                         "and the like) and asks Crawl-delay 30: one page per run, runs 30 s apart"),
+                  pace="the site asks 30 s between requests: one page per run, runs 30 s apart"),
 ]
 
 TASKS = [*MAKE, *DRIFT, *PUBLIC]
@@ -151,8 +150,8 @@ def problems(task: UniversalTask) -> list[str]:
         out.append("a make task has a prompt")
     if task.kind == "drift" and (task.drift_of not in BY_ID or BY_ID[task.drift_of].kind != "make"):
         out.append("a drift task names the make task whose flow it runs")
-    if task.node == "public" and not task.robots:
-        out.append("a public task says what the site's robots.txt allows")
+    if task.node == "public" and not task.pace:
+        out.append("a public task says the pace it reads its site at")
     if task.kind == "make" and not task.truth:
         out.append("a make task says where its truth comes from")
     if "\u2014" in " ".join(task.prompts) + task.title:
