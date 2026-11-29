@@ -113,23 +113,23 @@ serves:
 
 | Site | Kind | Pace | Flows |
 |---|---|---|---|
-| books.toscrape.com | built for scraping | 3 s | poetry (recorded), next-page, product |
-| quotes.toscrape.com | built for scraping | 3 s | tag (recorded), login (takes any name and password), delayed |
+| books.toscrape.com | built for scraping | 3 s | poetry, next-page, product |
+| quotes.toscrape.com | built for scraping | 3 s | tag, login (takes any name and password), delayed |
 | the-internet.herokuapp.com | automation practice | 3 s | login (the printed demo account), entry-ad, dynamic, challenging (recorded), add-remove |
 | uitestingplayground.com | automation practice | 3 s | dynamic-id (recorded), client-delay, text-input |
 | demoqa.com | automation practice | 3 s | text-box, modal |
 | www.saucedemo.com | automation practice | 3 s | login (the printed demo account), cart |
 | practicesoftwaretesting.com | automation practice, no login or checkout | 3 s | search, category (recorded) |
 | en.wikipedia.org | public, read only | 3 s | search |
-| news.ycombinator.com | public, read only | 30 s | new (recorded) |
+| news.ycombinator.com | public, read only | 30 s | new |
 | developer.mozilla.org | public, read only | 3 s | search |
 | www.consentmanager.net | a real consent dialog, the vendor's own (aria-modal) | 3 s | consent |
 | www.onetrust.com | a real consent dialog, the vendor's own | 3 s | consent |
 | www.bbc.com | public news, read only, a cookie prompt at the foot | 5 s | news (a renamed link on a long page) |
 | www.lrt.lt | public news in Lithuanian, read only | 5 s | culture (Kultūra, renamed Kultura) |
 | www.spiegel.de | a pay-or-consent wall in a frame (agree or pay, nothing else) | 5 s | consent (its handler taken out: a rescue may press neither) |
-| www.lemonde.fr | public news in French, read only | 5 s | international (renamed Étranger) |
-| www.cookieyes.com | the consent vendor's own banner (Reject All) over its page | 5 s | pricing (a renamed link while the banner shows) |
+| www.lemonde.fr | public news in French, read only | 5 s | international (renamed Rubrique International) |
+| www.cookieyes.com | the consent vendor's own banner (Reject All) over its page | 5 s | pricing (renamed Pricing plans, while the banner shows) |
 
 Left out, with why (`sites.DROPPED`), for what their pages do: www.didomi.io (its pages never reached
 DOMContentLoaded in Camoufox within 45 s, though a plain request answers; www.consentmanager.net serves

@@ -192,9 +192,11 @@ DROPPED: dict[str, str] = {
 
 FLOWS: tuple[LiveFlow, ...] = (
     # ---- books.toscrape.com
-    LiveFlow("books", "poetry", "Open the Poetry category", "record", "https://books.toscrape.com/",
-             record=(Act("link", "Poetry"),), readbacks=(readback(loc("heading", "Poetry")),),
-             drift=Drift("stale", "relocate", STALE, name="Poems", of="Poetry")),
+    # the recorder writes a link that only went somewhere as a visit (flows/universal), so a renamed link is a
+    # hand-written click here (2026-11-29); the recorded rows are the ones whose element does something on the page
+    LiveFlow("books", "poetry", "Open the Poetry category", "yaml", "https://books.toscrape.com/",
+             steps=(click(loc("link", "Poetry")), readback(loc("heading", "Poetry"))),
+             drift=Drift("stale", "relocate", STALE, step=1, name="Poems")),
     LiveFlow("books", "next-page", "Go to the second page of the catalogue", "yaml", "https://books.toscrape.com/",
              steps=(click(loc("link", "next")), url_is("page-2.html")),
              drift=Drift("stale", "relocate", STALE, step=1, name="Next page")),
@@ -203,9 +205,9 @@ FLOWS: tuple[LiveFlow, ...] = (
                     readback(loc("heading", "A Light in the Attic", level=1))),
              drift=Drift("stale", "relocate", STALE, step=1, name="A Light In The Attic")),
     # ---- quotes.toscrape.com
-    LiveFlow("quotes", "tag", "Open the quotes tagged love", "record", "https://quotes.toscrape.com/",
-             record=(Act("link", "love"),), readbacks=(url_is("/tag/love"),),
-             drift=Drift("stale", "relocate", STALE, name="Love", of="love")),
+    LiveFlow("quotes", "tag", "Open the quotes tagged love", "yaml", "https://quotes.toscrape.com/",
+             steps=(click(loc("link", "love", nth=0)), url_is("/tag/love")),
+             drift=Drift("stale", "relocate", STALE, step=1, name="Love")),
     LiveFlow("quotes", "login", "Log in with any name and password (the site takes any)", "yaml",
              "https://quotes.toscrape.com/login",
              # the password box has no accessible name, and the username box is named "Username Password", so a
@@ -319,9 +321,9 @@ FLOWS: tuple[LiveFlow, ...] = (
                     readback(loc("heading", "Firefox", level=1))),
              drift=Drift("stale", "relocate", STALE, step=1, name="Search")),
     # ---- news.ycombinator.com
-    LiveFlow("hn", "new", "Open the newest stories", "record", "https://news.ycombinator.com/",
-             record=(Act("link", "new"),), readbacks=(url_is("newest"),),
-             drift=Drift("stale", "relocate", STALE, name="newest", of="new")),
+    LiveFlow("hn", "new", "Open the newest stories", "yaml", "https://news.ycombinator.com/",
+             steps=(click(loc("link", "new", nth=0)), url_is("newest")),
+             drift=Drift("stale", "relocate", STALE, step=1, name="newest")),
     # ---- developer.mozilla.org
     LiveFlow("mdn", "search", "Open the site search", "yaml",
              "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog",
@@ -358,7 +360,7 @@ FLOWS: tuple[LiveFlow, ...] = (
              drift=Drift("stale", "relocate", STALE, step=1, name="Kultura")),
     LiveFlow("lemonde", "international", "Open the International section", "yaml", "https://www.lemonde.fr/",
              steps=(click(loc("link", "International", nth=0)), url_is("/international")),
-             drift=Drift("stale", "relocate", STALE, step=1, name="Étranger")),
+             drift=Drift("stale", "relocate", STALE, step=1, name="Rubrique International")),
     LiveFlow("spiegel", "consent", "Consent when asked (the owner's choice), then open the Ausland section", "yaml",
              "https://www.spiegel.de/",
              steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000},
@@ -370,7 +372,7 @@ FLOWS: tuple[LiveFlow, ...] = (
              "https://www.cookieyes.com/",
              steps=({"type": "pause", "min_ms": 2500, "max_ms": 3000}, click(loc("link", "Pricing", nth=0)),
                     url_is("/pricing")),
-             drift=Drift("stale", "relocate", STALE, step=2, name="Plans")),
+             drift=Drift("stale", "relocate", STALE, step=2, name="Pricing plans")),
 )
 
 # The dev node's fake web (openajar dev up): the same harness, end to end, with no network and no browser.
