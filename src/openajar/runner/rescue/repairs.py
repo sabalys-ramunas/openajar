@@ -366,6 +366,8 @@ class RepairService:
             out["decided"] = doc["decided"]
         if doc.get("rebased_onto"):
             out["rebased_onto"] = doc["rebased_onto"]
+        if doc.get("not_saved") and doc["state"] in OPEN:  # the node's save of it was refused: the owner was told
+            out["not_saved"] = doc["not_saved"]
         if definition:
             out["definition"] = self.patched_definition(doc).canonical()
         if recording:
@@ -502,6 +504,40 @@ class RepairService:
             self.accepted(plan, fv, by=dict(NODE_SAVER), person=False)
         except (InvalidRequest, NotFound) as e:
             log.info("repair %s stays open: %s", doc["id"], e.message)
+            self._not_saved(doc["id"], e.message)
+
+    def _not_saved(self, repair_id: str, why: str) -> None:
+        """The node's own save of a proven repair was refused: nothing was saved (right), but every run of the old
+        version needs a rescue at that step again until someone acts. So the owner hears of it, once per reason, as
+        a withdrawn repair is told: the flow, why the save was refused, and what to do. The repair notes it
+        (`not_saved`), so the panel and flow_repairs show it too."""
+        why = clip_text(str(why), MAX_REASON)
+
+        def note(doc: dict[str, Any] | None) -> dict[str, Any] | None:  # one write transaction, as the counts
+            if doc is None or (doc.get("not_saved") or {}).get("reason") == why:
+                return None  # told already: a run that proves it again is no news
+            return {**doc, "not_saved": {"at": iso(self.clock.now()), "reason": why}}
+
+        doc = self.store.change(note, repair_id=repair_id)
+        if doc is None:
+            return
+        step = (doc.get("failure") or {}).get("path")
+        body = (f"Repair {doc['id']} of {doc['flow']} (step {step}) proved itself on a run, but the node's save of it as "
+                f"a new version was refused, so nothing was saved: {clip_text(why, 300)} Until someone acts, every run "
+                f"of version {doc['base']} stops at that step for a rescue again. Look at it with `openajar flows "
+                f"repairs --flow {doc['flow']}`, then fix the step and save the flow yourself (flow_save, or `openajar "
+                f"flows push`), or withdraw the repair with `openajar flows repair reject {doc['id']} --reason "
+                "\"...\"`.")
+        runner = self.runtime.get("runner") if self.runtime is not None else None
+        notify = getattr(runner, "_notify", None)
+        if not callable(notify):
+            log.warning("repair %s could not be saved, and no notifier tells the owner: %s", doc["id"], why)
+            return
+        try:
+            notify("A repair could not be saved", body, level="warning",
+                   data={"kind": "repair_not_saved", "repair_id": doc["id"], "flow": doc["flow"]})
+        except Exception:  # a notice that cannot go never changes the repair
+            log.exception("the notice for repair %s could not be sent", doc["id"])
 
     def _saved(self, flow_id: str, fv: FlowVersion) -> None:
         """A flow saved with exactly a repair's patched hash, with its marks or without them: its source has caught
