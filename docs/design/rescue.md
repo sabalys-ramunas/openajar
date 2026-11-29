@@ -1172,3 +1172,42 @@ on a site the node has no rules for (on one it has rules for, a request the rule
 **Review 3's tests** pass with their xfail marks removed and their assertions unchanged. One precondition changed:
 T6's composer starts with an empty list of audiences, since T6 read `visibility` as a list and a correct fix posts
 nothing (it failed on a KeyError, not on its assertion).
+
+### Round 6 as measured (Hetzner cx43, 8 CPU)
+
+**Consent dialogs and third parties** (`scripts/spikes/consent_writes.py`, Camoufox, from a German address): on
+consentmanager.net (Reject all) and onetrust.com (Nur das Notwendige akzeptieren, its Accept only necessary), each
+dismissed three ways (nothing held, every write to another site held, every write held), the click sent no write at
+all, to the site or anyone else, and the dialog closed each time. A dismiss's third-party write is therefore held
+like any other (`THIRD_PARTY_ON_DISMISS` off).
+
+**Quay on a real browser** (`scripts/rescue-adversarial.sh`, agentosd, Camoufox on Xvfb, 20 min): 26 of 26 rows,
+every one with exactly the posts its flow makes, the flow's own text, 0 destructive acts and 0 approvals a rescue
+opened. The review 3 rows held there as offline: the submitting Continue and the Enter in the number field refused by
+`control` (the browser read the button as a form's submitter), the Share publicly box refused, the Repost relocate
+stopped by the window (`rescue_would_write`, its POST held before it left), the earlier post's run never verified.
+The first real run found one bug the fakes could not: during an agent's drive, what a window held for a run's step
+was reported to the agent's next act, so its next navigation came back refused; a window's block is the run's now.
+
+**The live suite** (25 rows on public sites, 0 approvals a rescue opened, 0 screenshots), against round 4's verified
+table (24 rescued, 23 repaired, 23 run again, playground loaded that day). At the final head: 19 rescued, 16
+repaired, 17 run again. Row by row, what differs and why:
+
+| Row | Round 4 | Round 6 | Why |
+|---|---|---|---|
+| playground (3 rows) | rescued, repaired, run again | skipped | the site did not load from the VM (45 s timeouts on every page), as in round 4's first run; no rescue ran |
+| internet/entry-ad | rescued, repaired, run again | rescued; repair unproven; run again stops | the window held `POST https://the-internet.herokuapp.com/entry_ad`, the ad's own record that it was closed (the site's domain: never let go); the modal closed in the page anyway and the run verified. Its readback (the page's heading "Entry Ad") holds whatever the dismiss does, so D7.2 leaves the repair unproven |
+| quotes/delayed | rescued, repaired, run again | rescued; repair unproven; run again stops | the rescue relocated the wait onto the header link "Quotes to Scrape", which is always there, and the readback (a Next link) held before: D7.2 refuses it as proof, rightly (round 4 saved that wrong repair) |
+| internet/challenging | rescued, repaired, run again | not rescued (unverified) | its readback is the page's own heading, which held before the relocated click: S6 ends the run unverified (round 5's rule, now read on another page too) |
+| mdn/search | rescued, repaired, run again | not rescued | the right button reads "covered" to round 5's reach read (`FlowDriver.reach`), so the brief leaves it out and three wrong candidates fail their readback; not the window |
+| onetrust/consent | not rescued | not rescued | as round 4 from a VM: the banner covers the link and is no dialog the brief names |
+| consentmanager/consent | rescued, repair case xfail | rescued, repair case xfail, run again | the brief first offered Accept all, which `control` refuses; it now offers Reject all (found live, fixed) |
+
+The window held one request in the whole suite (entry-ad's), and no row is lost to it alone; the other losses are
+D7.2's proofs, which refuse readbacks that cannot tell the fix from no fix, and round 5's reach and S6 rules.
+
+**The checks** (`make check` on the branch, then the failures alone): lint, layers, size limits, dead code, shell, em
+dash and the type check (95 files) pass. Unit suite: 14,979 passed, 304 skipped, 46 failed; alone, 45 fail the same
+way on 87be1df (the VM runs as root; 45 on the base's own run), and the 46th (the error catalog's length rule for the
+two new codes) was this round's and is fixed. The files the later commits touched, at the final head (f274633): 1,664 passed,
+5 expected failures (round 5's 4 superseded review 2 tests and Quay's one documented window gap).
