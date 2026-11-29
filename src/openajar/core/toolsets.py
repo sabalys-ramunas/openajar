@@ -59,8 +59,8 @@ TOOLSETS: tuple[Toolset, ...] = (
         "browser_files", "browser_file_get", "browser_file_delete", "browser_scroll", "browser_challenge",
     ), ("files",), "files, scroll"),
     Toolset("devtools", "why a page broke: its console messages and page errors, its requests and which "
-            "failed, and one response's body", (
-        "browser_console", "browser_network",
+            "failed, one response's body, where an element is and why a click does nothing", (
+        "browser_console", "browser_network", "browser_find", "browser_inspect",
     ), ("devtools",)),
     Toolset("control", "sharing account browsers: who has one, asking a person for it, the queue, a safety check, "
             "a freeze", (
@@ -69,9 +69,11 @@ TOOLSETS: tuple[Toolset, ...] = (
     Toolset("vault", "stored logins: what the vault holds, filling one login field, asking for a log in", (
         "vault_list", "vault_fill", "browser_login_request",
     ), ("vault",), "stored logins"),
-    Toolset("flows", "saved flows and their runs: list, read, run, record, save, cancel, Ask me first", (
-        "flows_list", "flow_get", "flow_run", "flow_save", "flow_record_start", "flow_record_stop", "run_cancel",
-        "ask_first_on",
+    Toolset("flows", "saved flows and their runs: list, read, probe against a page, run, record, save, cancel, "
+            "Ask me first, the repairs rescued runs left and the numbers", (
+        "flows_list", "flow_get", "flow_probe", "flow_run", "flow_save", "flow_record_start", "flow_record_stop", "run_cancel",
+        "ask_first_on", "flow_repairs", "flow_repair_get", "flow_repair_accept", "flow_repair_reject", "flow_stats",
+        "run_trail",
     ), ("flows",), "saved flows and runs"),
     Toolset("workflows", "routines (workflows): a trigger such as a schedule, a webhook or an email, then "
             "steps; save, propose, run, retry, and the leads and opt-outs their mail steps use", (

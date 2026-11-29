@@ -5,7 +5,7 @@ import { clock, elapsed } from '@/lib/format';
 import type { Tone } from '@/lib/labels';
 import { useNow } from '@/lib/use-now';
 
-const OPEN: ReadonlySet<RunStatus> = new Set<RunStatus>(['queued', 'running', 'waiting_approval']);
+const OPEN: ReadonlySet<RunStatus> = new Set<RunStatus>(['queued', 'running', 'waiting_approval', 'waiting_rescue']);
 
 export const isOpenRun = (run: Pick<Run, 'status'>) => OPEN.has(run.status);
 
@@ -56,6 +56,7 @@ function look(status: RunStatus): { tone: Tone; color: string; word: string | nu
     case 'cancelled':
       return { tone: 'idle', color: 'var(--fill-3)', word: 'Cancelled' };
     case 'waiting_approval':
+    case 'waiting_rescue':
       return { tone: 'warn', color: 'var(--mark-partial)', word: 'Waiting' };
     case 'queued':
     case 'running':

@@ -31,6 +31,7 @@ from typing import Any
 
 from openajar.core.driver import DriverFactory, FlowDriver
 from openajar.core.errors import (
+    InvalidRequest,
     LaneBusy,
     LaneQuarantined,
     NotFound,
@@ -44,20 +45,24 @@ from openajar.runner.execution import Outcome
 from openajar.runner.executor import FlowExecutor
 from openajar.runner.flows import FlowService
 from openajar.runner.gate import GateMixin
+from openajar.runner.interruptions import journal_step
 from openajar.runner.memory_summary import write_summary
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepStatus
+from openajar.runner.rescue.stop import patched
+from openajar.runner.rescue.waiting import DEFAULT_TIMEOUT_S, RescueMixin
 from openajar.runner.run_rules import RunExecutor, with_fix
-from openajar.runner.steps import is_idempotent, step_at
+from openajar.runner.steps import is_idempotent
 from openajar.runner.store import RunnerStore
 from openajar.runner.submit import SubmitMixin
 from openajar.runner.util import Clock, Scrubber, clip
 
 log = logging.getLogger("openajar.runner")
 
-class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
+class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin, RescueMixin):
     """The runner. Here: wiring, reads, re-checks and the lifecycle. Queueing is in submit.py,
-    approvals in approvals.py, the gate before a run acts in gate.py, dispatch in dispatch.py."""
+    approvals in approvals.py, the gate before a run acts in gate.py, dispatch in dispatch.py, a run
+    waiting at a broken step for a fix in rescue/waiting.py."""
 
     def __init__(self, store: RunnerStore, flows: FlowService, *, runtime: Any = None,
                  driver_factory: DriverFactory | None = None, clock: Clock | None = None,
@@ -65,7 +70,9 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
                  backoff_base_s: float = 30.0, backoff_max_s: float = 1800.0, max_deferrals: int = 40,
                  approval_timeout_s: float = 7 * 86_400, recheck_delays_s: tuple[float, ...] = (300, 1800, 7200),
                  shots_dir: Path | None = None, ref_base: Path | None = None, poll_s: float = 0.5,
-                 dispatch_interval_s: float = 1.0, approvals_interval_s: float = 15.0):
+                 dispatch_interval_s: float = 1.0, approvals_interval_s: float = 15.0,
+                 rescue_default: str = "off", rescue_scheduled: str = "off",
+                 rescue_timeout_s: float = DEFAULT_TIMEOUT_S, rescue_pay: bool = False):
         self.store, self.flows, self.runtime = store, flows, runtime
         self.clock = clock or Clock()
         self.rng = rng or random.Random()
@@ -97,6 +104,8 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
         self.health: Any = None  # openajar.runner.connectors.health.ConnectorHealth, attached by build()
         self._background: set[asyncio.Task] = set()
         self._control_listener = False
+        self._rescue_setup(default=rescue_default, scheduled=rescue_scheduled, timeout_s=rescue_timeout_s,
+                           pay=rescue_pay)
 
     # ------------------------------------------------------------ wiring
 
@@ -165,6 +174,9 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
                                     "found": rb.get("found"), "note": rb.get("note")}
             if res.get("taken"):
                 item["taken"] = res["taken"]
+            for key in ("matched", "interruption", "interruptions"):  # runner.alternates, runner.interruptions
+                if key in res:
+                    item[key] = res[key]
             if rec.error:
                 item["error"] = rec.error
             out.append(item)
@@ -187,6 +199,7 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
             **({"from_outside": origins[0].get("kind")} if (origins := (run.trigger or {}).get("origins")) else {}),
             "cost": run.cost, "approval_id": run.approval_id,
             "decision_needed": run.decision.get("needed") if run.needs_decision else None,
+            **({"rescue": view} if (view := self.rescue_view(run)) else {}),
             "recheck_at": run.recheck_at.isoformat() if run.recheck_at else None,
             "cancel_requested": run.cancel_requested,
             "principal": {k: run.principal.get(k) for k in ("kind", "id", "thread") if run.principal.get(k)},
@@ -218,6 +231,10 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
             return f"actions reported ok, not verified: {note}"
         if s == RunStatus.WAITING_APPROVAL:
             return "waiting for the owner to approve"
+        if s == RunStatus.WAITING_RESCUE:
+            step = ((run.rescue or {}).get("needed") or {}).get("step") or {}
+            return (f"waiting for a fix at step {step.get('path')} ({(run.error or {}).get('code')}): see rescue, "
+                    "then call run_rescue")
         if s == RunStatus.QUEUED:
             if run.error and run.error.get("code") == "deferred":
                 return f"queued, deferred: {run.error.get('message')}"
@@ -370,13 +387,13 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
             unsafe = None
             if run.kind == RunKind.FLOW and inflight:
                 try:
-                    steps = self.flows.get(run.flow_id or "", run.flow_version).definition.steps
+                    flow = patched(self.flows.get(run.flow_id or "", run.flow_version).definition, run)
                     for rec in inflight:
-                        step = step_at(steps, rec.path)
+                        step = journal_step(flow, rec.path)  # '7.before.0' and an interruption's '7.int0.1' too
                         if not is_idempotent(step):
                             unsafe = (rec.path, step.type)
                             break
-                except (NotFound, KeyError, IndexError):
+                except (NotFound, KeyError, IndexError, InvalidRequest):
                     unsafe = (inflight[0].path, inflight[0].type)
             if unsafe:
                 outcome = FlowExecutor.in_flight_outcome(*unsafe)
@@ -393,6 +410,11 @@ class RunnerService(SubmitMixin, ApprovalMixin, GateMixin, DispatchMixin):
                 if self.store.save_run(run, expect={RunStatus.RUNNING}):
                     stats["requeued"] += 1
                     self._emit(run)
+        from openajar.runner.rescue.refresh import mark_stale
+
+        mark_stale(self)  # a waiting run's brief names the browser the restart ended (rescue/refresh.py)
+        self.rehand_waiting()  # a run the pilot was rescuing when the node stopped goes to the pilot again
+        self._background_call(self.refresh_stale)  # its brief read again from the live page, then handed
         return stats
 
     async def run_until_idle(self, *, rechecks: bool = False, max_rounds: int = 500) -> None:

@@ -350,6 +350,7 @@ class Block:
     driver: dict[str, Any] | None = None
     effect_rule: str | None = None
     frame: bool = False    # the document was to load in a subframe
+    flow: bool = False     # a flow run's own (a rescue's write-proof window held it): never reported to an agent's act
 
     def public(self) -> dict[str, Any]:
         out = {"host": self.host, "rule": self.rule, "reason": self.reason, "kind": self.kind,

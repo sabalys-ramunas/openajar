@@ -7,6 +7,7 @@ resolution that the real FlowDriver must match (see Locator's docstring).
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from openajar.core.driver import AmbiguousLocator, ElementNotFound, ElementState, JsonResponse
-from openajar.core.errors import ApprovalPending, LaneNotFound, NotFound, PolicyDenied
+from openajar.core.errors import ApprovalPending, LaneNotFound, NotFound, PolicyDenied, RefNotFound
 from openajar.core.locator import Locator
 from openajar.core.models import (
     ControlState,
@@ -28,6 +29,7 @@ from openajar.core.models import (
     Principal,
     Signal,
 )
+from openajar.runner.fake_requests import FakeRequestsMixin
 from openajar.runner.util import Clock
 
 # ---------------------------------------------------------------- clock
@@ -226,7 +228,19 @@ class FakeSite:
         self.signed_out: dict[str, bool | None] | Callable[[str, str], dict[str, Any]] = {}
         self.signed_out_reads: list[tuple[str, str]] = []
         self.outline = ""  # what FlowDriver.outline reads: a stored outline, for discovery
+        # True: FlowDriver.outline renders the page itself, a ref on every element (as browser_snapshot does),
+        # and FakeDriver.ref_locator turns a ref back into a locator (node.flow_recorder.structural_locator_for)
+        self.refs = False
         self.json: dict[str, list[JsonResponse]] = {}  # page url -> what its own code fetches as it loads
+        # what FlowDriver.cover reports on top (an overlay no dialog role names): (site, driver) -> facts or None
+        self.cover: Callable[[FakeSite, FakeDriver], dict[str, Any] | None] | None = None
+        # the keys of `state` its server holds (runner.fake_requests: a change to one is a write the page sent);
+        # None: fake_requests.SERVER_KEYS
+        self.server: frozenset[str] | None = None
+        # the keys of `state` its forms hold in the page (hidden fields: fake_requests.FORM_KEYS when None), and those
+        # its page sends on a WebSocket (fake_requests.SOCKET_KEYS when None)
+        self.form: frozenset[str] | None = None
+        self.sockets: frozenset[str] | None = None
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder
@@ -263,13 +277,14 @@ class FakeWatch:
             self.driver.watches.remove(self)
 
 
-class FakeDriver:
+class FakeDriver(FakeRequestsMixin):
     """FlowDriver over a FakeSite. `hooks` run before every operation and may raise (to
-    simulate timeouts, crashes, approvals)."""
+    simulate timeouts, crashes, approvals). What its page sends is runner.fake_requests'."""
 
     def __init__(self, site: FakeSite, *, url: str = "about:blank"):
         self.site = site
         self.url = url
+        self.reloaded = False  # as the node's: the lane reloaded the page when the run took it (a test sets it)
         self.values: dict[str, str] = {}
         self.root = El("document")
         self.hooks: list[Hook] = []        # run before an operation
@@ -277,6 +292,8 @@ class FakeDriver:
         self.log: list[tuple[str, str]] = []
         self.big_text: str | None = None
         self.watches: list[FakeWatch] = []  # open ones
+        self.refs: dict[str, El] | None = None  # the last outline's refs (FakeSite.refs)
+        self._requests_init()
 
     def _hook(self, op: str, target: Any) -> None:
         for h in list(self.hooks):
@@ -284,7 +301,7 @@ class FakeDriver:
 
     def _post(self, op: str, target: Any) -> None:
         for h in list(self.after_hooks):
-            h(op, target, self)
+            self._page_acts(lambda h=h: h(op, target, self))  # a write it makes is a request (fake_requests)
 
     def _render(self) -> None:
         self.root = self.site.build(self.url, self) or _link(El("document", name="Not found"))
@@ -315,8 +332,9 @@ class FakeDriver:
 
     async def click(self, element: El) -> None:
         self._hook("click", element)
-        goto = element.on_click(self.site, element, self) if element.on_click else None
-        if goto and goto != self.url:
+        goto = self._page_acts(lambda: element.on_click(self.site, element, self), element) \
+            if element.on_click else None
+        if goto and goto != self.url and self.navigates(goto):  # a window may hold the page load (fake_requests)
             self.values = {}
             self.url = goto
         self._render()
@@ -350,7 +368,9 @@ class FakeDriver:
 
     async def upload(self, element: El, file_ref: str) -> None:
         self._hook("upload", element)
-        self.values[element.key or element.name] = file_ref
+        # a file input reports the file's name only, as a browser's does (runner.inputs reads it back so)
+        name = file_ref.split(":", 1)[1] if file_ref.startswith("files:") else file_ref
+        self.values[element.key or element.name] = name.replace("\\", "/").rsplit("/", 1)[-1]
         self._after(element, "upload")
 
     async def read_state(self, locator: Locator) -> ElementState:
@@ -382,9 +402,123 @@ class FakeDriver:
         self._hook("account", site)
         return dict(self.site.identity) if self.site.identity else None
 
+    async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
+        self._hook("cover", locator)
+        return self.site.cover(self.site, self) if self.site.cover is not None else None
+
+    async def reach(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """{ref: "unseen" | "covered"} for the elements a test marked so (attrs "unseen", "covered"), as the node's
+        driver reads them (FlowDriver.reach)."""
+        out: dict[str, str] = {}
+        for r in refs[:12]:  # at most 12, as the node's driver reads them
+            el = (self.refs or {}).get(r)
+            for kind in ("unseen", "covered"):
+                if el is not None and el.attrs.get(kind):
+                    out[r] = kind
+        return out
+
+    async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """{ref: "file"} for the elements a test made file inputs (attrs type=file), one that holds one, a label of
+        one, or one whose `for` or `aria-controls` names one (attrs, by key), and {ref: "submit"} for a submit button
+        (attrs type=submit or image), as FlowDriver.kinds reads them (KIND_JS), at most 12."""
+        refs_ = self.refs or {}
+        def file(el: El | None) -> bool:
+            return el is not None and str(el.attrs.get("type", "")).lower() == "file"
+
+        def by_key(key: str | None) -> El | None:
+            return next((e for e in refs_.values() if key and e.key == key), None)
+
+        def wired(el: El) -> bool:
+            if file(el) or any(file(c) for c in _descendants(el)):
+                return True
+            label = el if el.role == "label" else next((a for a in _ancestors(el) if a.role == "label"), None)
+            if label is not None and (file(by_key(label.attrs.get("for"))) or any(file(c) for c in _descendants(label))):
+                return True
+            return any(file(by_key(el.attrs.get(a))) for a in ("for", "aria-controls"))
+
+        def submits(el: El) -> bool:  # a submit button (its type, as KIND_JS reads a submitter)
+            return str(el.attrs.get("type", "")).lower() in ("submit", "image")
+
+        out = {r: "file" for r in refs[:12] if (el := refs_.get(r)) is not None and wired(el)}
+        return {**{r: "submit" for r in refs[:12] if (el := refs_.get(r)) is not None and r not in out
+                   and submits(el)}, **out}
+
+    async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
+        """The outline's line of the one element each locator finds, by its ref (FlowDriver.locator_lines)."""
+        lines = outline.splitlines()
+        out: list[int | None] = []
+        for loc in locators:
+            try:
+                found = [resolve_one(self.root, loc)]
+            except (ElementNotFound, AmbiguousLocator, ValueError):
+                found = []
+            ref = next((r for r, el in (self.refs or {}).items() if len(found) == 1 and el is found[0]), None)
+            out.append(next((i for i, line in enumerate(lines) if ref is not None and f"[ref={ref}]" in line), None))
+        return out
+
+    async def css_lines(self, outline: str, selectors: list[str]) -> dict[str, int]:
+        """The outline's line of the one element each selector finds (FlowDriver.css_lines), by its ref."""
+        self._hook("css_lines", None)
+        lines = outline.splitlines()
+        out: dict[str, int] = {}
+        for css in selectors:
+            try:
+                found = resolve_all(self.root, Locator(css=css))
+            except (ElementNotFound, AmbiguousLocator, ValueError):
+                continue
+            ref = next((r for r, el in (self.refs or {}).items() if len(found) == 1 and el is found[0]), None)
+            at = next((i for i, line in enumerate(lines) if ref is not None and f"[ref={ref}]" in line), None)
+            if at is not None:
+                out[css] = at
+        return out
+
     async def outline(self) -> str:
         self._hook("outline", None)
-        return self.site.outline
+        if not self.site.refs:
+            return self.site.outline
+        self.refs = {}
+        lines: list[str] = []
+        for child in self.root.children:
+            self._outline_lines(child, 0, lines)
+        return "\n".join(lines)
+
+    def _outline_lines(self, el: El, depth: int, lines: list[str]) -> None:
+        ref = f"e{len(self.refs) + 1}"
+        self.refs[ref] = el
+        name = f" {json.dumps(el.name, ensure_ascii=False)}" if el.name else ""
+        text = f": {el.text}" if el.text and el.text != el.name and el.role not in ("textbox", "combobox") else ""
+        # an element's box and disabled state, when a test gives them (attrs "box": "x,y,w,h", "disabled"), as the
+        # node's snapshot writes them: the rescue's element checks read both
+        flags = "".join(f" [{k}]" for k in ("disabled",) if k in el.attrs) + \
+            (f" [box={el.attrs['box']}]" if el.attrs.get("box") else "")
+        lines.append(f"{'  ' * depth}- {el.role}{name}{flags} [ref={ref}]{text}{':' if el.children and not text else ''}")
+        for child in el.children:
+            self._outline_lines(child, depth + 1, lines)
+
+    def ref_locator(self, ref: str) -> Locator:
+        """A locator for the element a ref of the last outline points at, checked to resolve to exactly it:
+        role and name within its nearest named ancestor first (as structural_locator_for), then on the
+        whole page, nth as a last resort."""
+        el = self.refs.get(str(ref).strip().removeprefix("ref=")) if isinstance(self.refs, dict) else None
+        if el is None or el.parent is None:
+            raise RefNotFound(f"ref {ref} is not on the page (stale after a navigation or a newer snapshot). "
+                              "Take a new snapshot.")
+        anchors = [a for a in _ancestors(el) if a.name and a.role != "document"]
+        for within in [*anchors[:2], None]:
+            loc = Locator(role=el.role, name=el.name or None,
+                          within=self.ref_locator_of(within) if within is not None else None)
+            try:
+                if resolve_all(self.root, loc) == [el]:
+                    return loc
+            except (ElementNotFound, AmbiguousLocator):
+                continue
+        loc = Locator(role=el.role, name=el.name or None)
+        return loc.model_copy(update={"nth": resolve_all(self.root, loc).index(el)})
+
+    def ref_locator_of(self, el: El) -> Locator:
+        loc = Locator(role=el.role, name=el.name or None)
+        found = resolve_all(self.root, loc)
+        return loc if len(found) == 1 else loc.model_copy(update={"nth": found.index(el)})
 
     async def extract_items(self, items: Locator, fields: dict[str, Any], max_items: int,
                             pick: str | None = None) -> tuple[list[dict[str, str | None]], int]:
@@ -578,6 +712,15 @@ class FakeApprovals:
 
         bound = {"kind": "action", "binding": BINDING_CALL, "content_digest": content_digest(fields.get("content"))}
         self.items[approval_id] = {"id": approval_id, "state": "pending", **bound, **fields}
+
+    def ask_for_action(self, binding: Any, requester: Any, reason: str | None, **card: Any) -> Any:
+        """A card made the one way the policy makes one (openajar.policy.approvals.ask_for_action)."""
+        from types import SimpleNamespace
+
+        aid = f"ap_card_{len(self.items) + 1}"
+        self.create(aid, content=binding.content, summary=binding.summary, lane=binding.lane, tool=binding.tool,
+                    effect=binding.effect, reason=reason, grant_id=card.get("grant_id"))
+        return SimpleNamespace(id=aid)
 
     def set(self, approval_id: str, state: str) -> None:
         self.items[approval_id]["state"] = state

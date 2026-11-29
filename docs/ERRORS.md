@@ -65,6 +65,7 @@ carries one of these codes:
 | [`export_failed`](#export_failed) | A workspace export could not be written. | yes, once the cause is fixed |
 | [`export_refused`](#export_refused) | The workspace export or import cannot go ahead as asked. Nothing was changed. | no |
 | [`file_not_found`](#file_not_found) | The file a flow step wants to upload is not in the browser's inbox. | no |
+| [`fix_check_failed`](#fix_check_failed) | A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have. | no |
 | [`form_changed`](#form_changed) | The form this click or Enter would submit changed after it was read for the approval, or the page could not be read to see what it would send, so nothing was clicked: the owner did not see what it would send now. | yes, once the cause is fixed |
 | [`frozen`](#frozen) | This browser, its workspace, the node or the whole mesh is frozen: no agent acts there, whatever its grant, until the owner unfreezes it. Grants that reached only that were revoked (every agent grant, for a node or mesh freeze). | no |
 | [`grant_expired`](#grant_expired) | The grant this run was started under has expired, so the run never touched the browser. | no |
@@ -77,6 +78,7 @@ carries one of these codes:
 | [`identity_unknown`](#identity_unknown) | The run could not read which account or Page the browser acts as, so it did nothing. | no |
 | [`import_failed`](#import_failed) | A workspace import could not be completed. Nothing partial was kept. | no |
 | [`in_flight_unknown`](#in_flight_unknown) | A step was running when the node stopped. It may or may not have happened, and it is not safe to repeat by itself. | no |
+| [`inputs_changed`](#inputs_changed) | After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted. | no |
 | [`internal`](#internal) | The node hit an unexpected error while answering the request. | yes, after 5 s |
 | [`invalid`](#invalid) | The request is malformed or a value is out of range. | no |
 | [`invalid_pattern`](#invalid_pattern) | A flow step's pattern is not a valid regular expression once the params are filled in. | no |
@@ -158,6 +160,8 @@ carries one of these codes:
 | [`repo_connect_failed`](#repo_connect_failed) | A token or deploy key given on a repository card did not work, so nothing was kept: the host refused it, it cannot see or read the repository, it waits for SSO or an approval, or the key is not added. | no |
 | [`repo_not_connected`](#repo_not_connected) | environment_open named a repository the node cannot clone: not connected (declared for env, with a key or token in the vault) and not public, or its key or token was refused. Nothing was rented. | no |
 | [`repo_not_found`](#repo_not_found) | environment_open named a repository that the host answered not found for, with a login or token that should see it: it does not exist, or that login cannot see it. Nothing was rented. | no |
+| [`rescue_replay_unsafe`](#rescue_replay_unsafe) | After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have. | no |
+| [`rescue_would_write`](#rescue_would_write) | A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have. | no |
 | [`resources_low`](#resources_low) | The node is short of memory or disk, so the browser was not started. | yes, after 60 s |
 | [`restore_failed`](#restore_failed) | The environment could not be resumed from its save. The save is untouched, and its new machine was deleted. | no |
 | [`rollback_refused`](#rollback_refused) | A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, so the rollback changed nothing. | no |
@@ -744,6 +748,15 @@ The file a flow step wants to upload is not in the browser's inbox.
 - **Retry:** no
 - **Raised by:** `openajar.node.flow_driver.FileNotInInbox`
 
+## fix_check_failed
+
+A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have.
+
+- **Agent:** Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user.
+- **You:** Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.form_guard`, `openajar.runner.rescue.goes_on`
+
 ## form_changed
 
 The form this click or Enter would submit changed after it was read for the approval, or the page could not be read to see what it would send, so nothing was clicked: the owner did not see what it would send now.
@@ -852,6 +865,15 @@ A step was running when the node stopped. It may or may not have happened, and i
 - **Retry:** no
 - **Runs fail with it in:** `openajar.runner.executor`
 
+## inputs_changed
+
+After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted.
+
+- **Agent:** Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited.
+- **You:** Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.inputs`, `openajar.runner.rescue.form_guard`
+
 ## internal
 
 The node hit an unexpected error while answering the request.
@@ -860,7 +882,7 @@ The node hit an unexpected error while answering the request.
 - **You:** Check `openajar logs --level error --since 10m`; report it if it keeps happening.
 - **Retry:** yes, after 5 s
 - **Raised by:** `openajar.api.errors.ApiError`
-- **Runs fail with it in:** `openajar.runner.dispatch`
+- **Runs fail with it in:** `openajar.runner.dispatch`, `openajar.runner.rescue.waiting`
 
 ## invalid
 
@@ -1585,6 +1607,24 @@ environment_open named a repository that the host answered not found for, with a
 - **Retry:** no
 - **Raised by:** `openajar.environments.errors.RepoNotFound`
 
+## rescue_replay_unsafe
+
+After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have.
+
+- **Agent:** Do not run the flow again blindly: read the page first to see whether that step's effect is there already, then run it again or tell the user.
+- **You:** Look at the page in its live view. Mark the flow's commit with writes: true, or the steps that publish nothing with publishes: false, so a replay knows what it may do again.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.goes_on`
+
+## rescue_would_write
+
+A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have.
+
+- **Agent:** Do not retry the same fix: the element does something on the site. Rescue the run again with another element, or tell the user.
+- **You:** Look at the page in its live view: the element the fix named posts, saves or changes something. Answer the next rescue with another element, or fix the flow.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.window`
+
 ## resources_low
 
 The node is short of memory or disk, so the browser was not started.
@@ -1867,7 +1907,7 @@ A flow step waited too long for the page.
 - **You:** Check the browser's network and proxy, or give the step a longer wait.
 - **Retry:** yes, after 5 s
 - **Raised by:** `openajar.core.driver.DriverTimeout`
-- **Runs fail with it in:** `openajar.runner.execution`, `openajar.runner.executor`
+- **Runs fail with it in:** `openajar.runner.alternates`, `openajar.runner.execution`, `openajar.runner.executor`
 
 ## too_large
 

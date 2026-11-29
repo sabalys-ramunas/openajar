@@ -32,8 +32,10 @@ class ApprovalMixin:
         run = self.get(run_id)
         if run.terminal and not run.needs_decision:
             return run
-        if run.status in (RunStatus.QUEUED, RunStatus.WAITING_APPROVAL) or run.needs_decision:
+        if run.status in (RunStatus.QUEUED, RunStatus.WAITING_APPROVAL, RunStatus.WAITING_RESCUE) or run.needs_decision:
             prev = run.status
+            if run.rescue:  # a rescue it waited for ends with it (the recording of the rescuer's acts too)
+                self.end_rescue(run, "cancelled", reason=f"cancelled by {by or 'the owner'}")
             run.status = RunStatus.CANCELLED
             run.finished_at = self.clock.now()
             run.decision = None
@@ -116,7 +118,7 @@ class ApprovalMixin:
             if approvals is not None and run.approval_id:
                 state = await self._approval_state(approvals, run.approval_id)
             changed += await self._resolve_wait(run, state)
-        return changed
+        return changed + await self.poll_rescues()
 
     async def settle(self, run: Run) -> Run:
         """The run, with an approval it waits on that a person already decided taken into account now

@@ -57,6 +57,8 @@ SELF_AUTHORIZED_LANE_PARAM = {
 # Tools with lane_arg=None whose lane comes from another argument: the handler resolves it and
 # authorizes or checks it itself.
 SELF_AUTHORIZED_INDIRECT = {
+    "run_rescue": "run id -> its lane; seen_run, then ctx.authorize(DRAFT, lane_id=run.target)",
+    "run_trail": "run id -> its lane; seen_run, then ctx.authorize(READ, lane_id=run.target)",
     "shell_write": "session -> lane; ctx.authorize(EXEC, lane_id=s.lane_id)",
     "shell_read": "session -> lane; ctx.authorize(READ, lane_id=s.lane_id)",
     "shell_close": "session -> lane; ctx.authorize(EXEC, lane_id=s.lane_id)",
@@ -66,6 +68,11 @@ SELF_AUTHORIZED_INDIRECT = {
     "trigger_propose": "target and grant lanes checked with ctx.can_access_lane; DRAFT on the first",
     "flow_save": "definition.lane; ctx.authorize(DRAFT, lane_id=lane) unless it is a pattern",
     "flow_get": "the saved flow's lane (seen_flow); ctx.authorize(READ, lane_id=lane) unless it is a pattern",
+    "flow_repairs": "results filtered by flow_seen on the flow's lane and the run's lane (ctx.can_access_lane)",
+    "flow_repair_get": "repair id -> its run's lane (seen_repair); ctx.authorize(READ, lane_id=lane)",
+    "flow_repair_accept": "repair id -> seen_repair, then flow_save itself (DRAFT on the flow's lane)",
+    "flow_repair_reject": "repair id -> seen_repair; require_lane_patterns and ctx.authorize(DRAFT, lane_id=lane)",
+    "flow_stats": "numbers of the flows whose lane flow_seen reaches (ctx.can_access_lane)",
     "workflow_save": "each step names its account; the run authorizes every step's lane",
     "workflow_run": "each step authorizes its own account (runner/workflows/engine.py)",
     "workflow_retry": "re-runs steps that authorize their own account",

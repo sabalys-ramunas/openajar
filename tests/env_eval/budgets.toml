@@ -13,3 +13,13 @@ tool_description_chars_max = 800     # the longest description among the everyda
 everyday_tools = 30                  # tools in the everyday list (28 today; test_toolsets's budget is 30 with the meta tools)
 everyday_description_chars = 10200   # their descriptions together (9,778 today)
 everyday_params_undescribed = 0      # their arguments with no description: only shrinks
+
+# The rescue measure (tests/env_eval/rescue.py, docs/EVALS.md "The rescue measure"): the dev node in this
+# process, the live suite's scripted rescuer, per flow. Measured on 2026-11-28 (rescue/round2): authoring the
+# composer flow read 104 tokens, its brief 195, the rescue 868 in 2 calls, no screenshot.
+[rescue]
+author_read_tokens = 160             # tool output read while authoring one flow (104 today)
+brief_tokens = 260                   # the rescue brief (256 today: round 2's 195, round 3's `acted`, round 4's `checks`; the plan's target is under 600)
+rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (795 today)
+rescuer_calls = 3                    # the rescuer's tool calls (2 today)
+screenshots = 0                      # nothing in authoring, rescue or debugging may need one

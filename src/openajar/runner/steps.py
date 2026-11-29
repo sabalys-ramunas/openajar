@@ -2,11 +2,23 @@
 
 A step's effect: navigation, waits, scrolls and reads are `read`; any input step is `commit`,
 unless the owner marked it `"publishes": false` (then `draft`).
+
+For rescue (docs/design/rescue.md 3, 5.1), all optional and left out of the canonical form when
+not used, so a flow without them keeps its version:
+
+    alternates     up to 4 more locators on a step that finds an element (LOCATOR_STEP_TYPES)
+    before         steps a fix inserted right before a step ('7.before.0'), so no path moves
+    Interruption   something that may stand in the way at any step, on FlowDefinition.interruptions
+    repair         which repair the node saved this step from (D7.3): a step it added, or one it gave a locator
+
+A step a fix adds (in `before` or in an interruption) is a click, press, wait_for or pause that
+saves nothing, writes nothing and has no readback (check_added_steps).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -14,6 +26,7 @@ from pydantic import (
     Field,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -35,10 +48,38 @@ class Readback(StrictModel):
 
 # ---------------------------------------------------------------- steps
 
+MAX_ALTERNATES = 4
+MAX_BEFORE = 10  # steps inserted before one step
+MAX_INTERRUPTIONS = 8
+MAX_INTERRUPTION_STEPS = 4
+# what a fix may add: the steps of an interruption and the steps inserted before a step
+FIX_STEP_TYPES = frozenset({"click", "press", "wait_for", "pause"})
+# the keys such a press may send: they move focus, scroll or close, and none of them types a character or
+# pastes (docs/design/rescue.md 2: a fix never enters text). Enter submits, so it counts as publishing as
+# every added press and click does, and an added Enter must name the element it presses (rescue/fix_checks.py)
+ADDED_KEYS = frozenset({"Escape", "Tab", "Shift+Tab", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+                        "PageUp", "PageDown", "Home", "End"})
+# the steps that find an element with their own `locator`, and so take alternates
+LOCATOR_STEP_TYPES = frozenset({"wait_for", "click", "type", "fill", "select", "upload", "press", "scroll_to",
+                                "readback"})
+
+
+class RepairMark(StrictModel):
+    """Which repair a saved version holds this step from (docs/design/rescue.md 13, D7.3), hashed with the version:
+    `id` the repair; `locator` the index (in locators_of order) of the first locator it gave the step, None when it
+    added the step; `was` the step's own locator before it. Such a step is a rescue's on every run: it acts inside the
+    write-proof window, and an added one is checked on the page before it presses (rescue.goes_on, rescue.window)."""
+    id: str = Field(pattern=r"^rp_[A-Za-z0-9_-]{1,64}$")
+    locator: int | None = Field(default=None, ge=0, le=MAX_ALTERNATES)
+    was: Locator | None = None
+
 
 class _StepBase(StrictModel):
     label: str | None = None
     idempotent: bool | None = None  # override the step type's default
+    repair: RepairMark | None = None  # D7.3: the repair a saved version holds this step from
+    # steps a fix inserted, run right before this one: '<path>.before.<i>' (rescue/patch.py)
+    before: list[Step] | None = Field(default=None, max_length=MAX_BEFORE)
 
     @model_validator(mode="before")
     @classmethod
@@ -47,13 +88,48 @@ class _StepBase(StrictModel):
             raise ValueError(REF_MESSAGE)
         return data
 
+    @field_validator("before")
+    @classmethod
+    def _inserted(cls, v: list[Any] | None) -> list[Any] | None:
+        if not v:
+            return None  # an empty list is no list: the canonical form stays the same
+        check_added_steps(v, "inserted step")
+        return v
+
+
+class _Alternates(StrictModel):
+    """Up to MAX_ALTERNATES more locators, tried in order when the primary finds nothing. Each obeys
+    every rule the primary does: it is a Locator, and its templates are checked with the step's."""
+
+    alternates: list[Locator] | None = Field(default=None, max_length=MAX_ALTERNATES)
+
+    @field_validator("alternates")
+    @classmethod
+    def _empty(cls, v: list[Locator] | None) -> list[Locator] | None:
+        return v or None
+
+    @model_validator(mode="after")
+    def _alternates(self) -> Any:
+        if self.alternates is None:
+            return self
+        primary = getattr(self, "locator", None)
+        if primary is None:
+            raise ValueError("alternates need the step's own locator: they are tried after it")
+        for i, alt in enumerate(self.alternates):
+            if alt == primary:
+                raise ValueError(f"alternate {i} is the same as the step's locator")
+            for j in range(i):
+                if alt == self.alternates[j]:
+                    raise ValueError(f"alternate {i} is the same as alternate {j}")
+        return self
+
 
 class NavigateStep(_StepBase):
     type: Literal["navigate"] = "navigate"
     url: str
 
 
-class WaitForStep(_StepBase):
+class WaitForStep(_StepBase, _Alternates):
     """Wait for an element (visible) or for it to go away (gone). `any` reads without
     waiting, which with `save_as` captures a baseline (for example a post count)."""
 
@@ -64,7 +140,7 @@ class WaitForStep(_StepBase):
     save_as: str | None = None
 
 
-class _ActionStep(_StepBase):
+class _ActionStep(_StepBase, _Alternates):
     locator: Locator
     writes: bool = False  # changes the target's state: needs a readback
     publishes: bool | None = None  # false: the owner vouches this input publishes nothing
@@ -117,7 +193,7 @@ class UploadStep(_ActionStep):
     param: str  # a file param: a path on the node or a files ref
 
 
-class PressStep(_StepBase):
+class PressStep(_StepBase, _Alternates):
     type: Literal["press"] = "press"
     key: str
     locator: Locator | None = None
@@ -127,13 +203,13 @@ class PressStep(_StepBase):
     timeout_ms: int = Field(default=10_000, ge=0, le=300_000)
 
 
-class ScrollToStep(_StepBase):
+class ScrollToStep(_StepBase, _Alternates):
     type: Literal["scroll_to"] = "scroll_to"
     locator: Locator
     timeout_ms: int = Field(default=10_000, ge=0, le=300_000)
 
 
-class ReadbackStep(_StepBase):
+class ReadbackStep(_StepBase, _Alternates):
     type: Literal["readback"] = "readback"
     locator: Locator | None = None
     condition: Condition
@@ -458,8 +534,30 @@ Step = Annotated[
     | AssertIdentityStep | PreflightStep | ExtractStep | ReadJsonStep | ForEachStep,
     Field(discriminator="type"),
 ]
-BranchStep.model_rebuild()
-ForEachStep.model_rebuild()
+
+
+class Interruption(StrictModel):
+    """Something that may stand in the way at any step: a cookie banner, a "rate us" dialog, a tour.
+    When a step is about to fail and `when` resolves, `steps` run and the step runs once more
+    (docs/design/rescue.md 3.2). Its steps only dismiss: a click, press, wait_for or pause, at most
+    four, that saves nothing, writes nothing and has no readback. Its clicks count toward the flow's
+    effective effect as any click does."""
+
+    name: str = Field(min_length=1, max_length=60, pattern=r"^\S(.*\S)?$")
+    when: Locator
+    steps: list[Step] = Field(min_length=1, max_length=MAX_INTERRUPTION_STEPS)
+    repair: str | None = Field(default=None, pattern=r"^rp_[A-Za-z0-9_-]{1,64}$")  # D7.3: the repair that added it
+
+    @model_validator(mode="after")
+    def _dismiss_only(self) -> Interruption:
+        check_added_steps(self.steps, f"interruption {self.name!r} step")
+        return self
+
+
+for _model in (NavigateStep, WaitForStep, ClickStep, TypeStep, FillStep, SelectStep, PressStep, ScrollToStep,
+               UploadStep, ReadbackStep, BranchStep, PauseStep, AssertIdentityStep, PreflightStep, ExtractStep,
+               ReadJsonStep, ForEachStep, Interruption):
+    _model.model_rebuild()  # `before` and `steps` name Step, defined after them
 STEPS_ADAPTER: TypeAdapter[list[Any]] = TypeAdapter(list[Step])
 
 ACTION_TYPES = frozenset({"click", "type", "fill", "select", "press", "upload"})
@@ -496,10 +594,48 @@ def may_publish(step: Any, *, owner_saved: bool) -> bool:
     return not (owner_saved and getattr(step, "publishes", None) is False)
 
 
-def steps_effect(steps: list[Any], *, owner_saved: bool) -> tuple[Effect, str | None]:
-    """The effect a flow's steps can have, and the first step that sets it."""
+def check_added_steps(steps: list[Any], what: str) -> None:
+    """The steps a fix adds (inserted before a step, or an interruption's) only get past something:
+    a click, press, wait_for or pause that saves nothing, writes nothing, has no readback and has no
+    steps inserted before it, and a press only of a key that enters no text (ADDED_KEYS)."""
+    for i, step in enumerate(steps):
+        where = f"{what} {i} ({step.type})"
+        if step.type not in FIX_STEP_TYPES:
+            raise ValueError(f"{where}: only click, press, wait_for and pause can be added, so a fix never enters "
+                             "text, uploads, leaves the page or reads")
+        if getattr(step, "save_as", None):
+            raise ValueError(f"{where} saves nothing: no later step may depend on what a fix added")
+        if getattr(step, "writes", False) or getattr(step, "readback", None) is not None:
+            raise ValueError(f"{where} writes nothing and has no readback: only the flow's own steps prove a run")
+        if step.before:
+            raise ValueError(f"{where}: an added step inserts nothing before itself")
+        if step.type == "press" and step.key not in ADDED_KEYS:
+            raise ValueError(f"{where}: an added press sends one of {', '.join(sorted(ADDED_KEYS))}, never "
+                             f"{step.key!r}: a key that types a character or pastes would enter text")
+
+
+def locators_of(step: Any) -> list[Locator]:
+    """How a step finds its element: its locator, then its alternates (empty for a step with none)."""
+    primary = getattr(step, "locator", None)
+    if primary is None or step.type not in LOCATOR_STEP_TYPES:
+        return []
+    return [primary, *(getattr(step, "alternates", None) or [])]
+
+
+def interruption_steps(interruptions: list[Interruption] | None) -> Iterator[tuple[str, Any]]:
+    """(path, step) for every step of the flow's interruptions: 'interruptions.<k>.steps.<i>'. Not on
+    the flow's path, so iter_steps leaves them out and no main path moves; FlowDefinition.all_steps
+    yields both."""
+    for k, interruption in enumerate(interruptions or []):
+        for i, step in enumerate(interruption.steps):
+            yield f"interruptions.{k}.steps.{i}", step
+
+
+def steps_effect(steps: list[Any], *, owner_saved: bool,
+                 interruptions: list[Interruption] | None = None) -> tuple[Effect, str | None]:
+    """The effect a flow's steps can have (an interruption's clicks too), and the first step that sets it."""
     worst, why = Effect.READ, None
-    for path, step in iter_steps(steps):
+    for path, step in [*iter_steps(steps), *interruption_steps(interruptions)]:
         if step.type not in ACTION_TYPES:
             continue
         eff = Effect.COMMIT if may_publish(step, owner_saved=owner_saved) else Effect.DRAFT
@@ -508,11 +644,15 @@ def steps_effect(steps: list[Any], *, owner_saved: bool) -> tuple[Effect, str | 
     return worst, why
 
 
-def iter_steps(steps: list[Any], prefix: str = ""):
-    """Yield (path, step) for every step, depth first. Paths: '3', '5.then.0', '6.steps.1'
-    (a for_each's steps; in the run journal each iteration has its own: '6.each2.1')."""
+def iter_steps(steps: list[Any], prefix: str = "") -> Iterator[tuple[str, Any]]:
+    """Yield (path, step) for every step, depth first, in the order a run takes them. Paths: '3',
+    '5.then.0', '6.steps.1' (a for_each's steps; in the run journal each iteration has its own:
+    '6.each2.1'), and '3.before.0' for a step a fix inserted before step 3, yielded right before it.
+    An interruption's steps are not here (interruption_steps)."""
     for i, step in enumerate(steps):
         path = f"{prefix}{i}"
+        for j, inserted in enumerate(getattr(step, "before", None) or []):
+            yield f"{path}.before.{j}", inserted
         yield path, step
         if isinstance(step, BranchStep):
             yield from iter_steps(step.then, f"{path}.then.")
@@ -543,6 +683,8 @@ def step_at(steps: list[Any], path: str) -> Any:
                 cur = step.then if key == "then" else step.else_
             elif (key == "steps" or re.fullmatch(r"each\d+", key)) and isinstance(step, ForEachStep):
                 cur = step.steps
+            elif key == "before" and step.before:
+                cur = step.before
             else:
                 raise KeyError(path)
             i += 1

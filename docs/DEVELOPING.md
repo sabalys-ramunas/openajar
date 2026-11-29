@@ -59,6 +59,13 @@ and the live view; hand it back from the panel once you have looked.
 For the devtools tools, `browser_navigate` to `https://social.example/u/biz-a`, then
 `tools_call` `browser_console` (level `error`) and `browser_network` (`failed_only`, then `id` of
 the 500 to read its body).
+For rescue (docs/WORKFLOWS.md, "Rescue and repairs"), `browser_navigate` to
+`https://social.example/dev/switches` and click a switch: a cookie popup over the feed, "New post"
+renamed to "Create", or "Share" renamed to "Post now" (`src/openajar/dev/breaks.py`). Then save
+the flow `caption_flow()` in that file gives (`flow_save`), `flow_run` it: it stops with status
+`waiting_rescue` and a brief, and `run_rescue` with a ref from the brief fixes it. A rename of Share is the commit step, so its fix
+waits for your yes in the panel. `test_dev_rescue.py` does this over MCP for plan scenarios 1, 3,
+4, 7 and 8.
 
 Tests for this path: `uv run pytest tests/unit/test_dev_*.py`. `test_dev_up.py` runs the node
 in process, calls MCP over HTTP with the printed agent grant (and checks a post after reading a
@@ -742,6 +749,35 @@ gone. Everything returned also passes the vault scrub like every tool result, an
 untrusted page data (it taints the grant family as a snapshot does). Tests:
 `tests/unit/test_devtools_capture.py` and `tests/unit/test_devtools_tools.py`; on a node,
 `tests/node/test_devtools_node.py`.
+
+### Debugging without screenshots
+
+A screenshot costs thousands of tokens and has no refs, so nothing in authoring, rescue or
+debugging should need one. Three reads answer the questions that used to send an agent to one,
+each in a few capped lines:
+
+- `browser_find(on, role?, name?, text?, locator?, within?)` (`devtools`, at most about 3,000
+  characters): the count and up to 10 matches, one line each with a ref. With `locator`, the flow
+  driver's own counts say where it stopped (the anchor; N with the role, none with the name, and
+  their names; M matched, and what tells them apart) and up to 5 candidates.
+- `browser_inspect(on, ref)` (`devtools`, about 2,500): visible or not and why (zero size, off
+  screen, transparent or clipped by an ancestor), enabled, focused, what covers it (with its ref,
+  and the control that closes a dialog), its box, value (never a password's), text, attributes
+  and a durable locator.
+- `flow_probe(name or definition, on, from_step?, params?)` (`flows`, about 6,000): per step,
+  resolves (matched 0, or n for the nth alternate), not_found, ambiguous, or cannot_tell (behind a
+  click, a key press or a navigation, or it needs a param). It never acts. Hidden params and
+  vault values never appear.
+
+The matching, explaining and ranking live in one pure module, `src/openajar/node/locate.py`
+(`explain`, `candidates`, `blocking`), with the driver's counts read by
+`src/openajar/node/locate_page.py` (`gather`, `explain_on`, read_state only), so the rescue brief
+and the tools never disagree. Reads come from the interaction (`tree`, `element_facts` in
+`node/interaction/inspect.py`; on the dev node `src/openajar/dev/debugpage.py`, whose
+`/settings` page has a covered button, hidden ones, two buttons with one name and a password
+field). Tests: `tests/unit/test_locate.py`, `test_locate_parity.py` (explain agrees with the
+driver's find on every locator parity case), `test_debug_tools.py`, `test_flow_probe.py`; on a
+node, `tests/node/test_debug_tools_node.py`.
 
 ## Where things live
 

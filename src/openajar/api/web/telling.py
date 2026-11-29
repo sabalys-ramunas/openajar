@@ -26,6 +26,7 @@ OUTCOME_OF_RUN = {
     "queued": "pending",
     "running": "pending",
     "waiting_approval": "pending",
+    "waiting_rescue": "pending",
 }
 
 # Why something failed, from the node's own words, in plain ones. The first match wins.

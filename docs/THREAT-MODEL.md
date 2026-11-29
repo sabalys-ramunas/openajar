@@ -637,6 +637,28 @@ What this does not stop: whoever can publish a release of the repository (its ma
 with write access, a poisoned build dependency) ships both the code and the web app, and the installer
 trusts them as it trusts the code. The check stops a file swapped on a published release, not a bad release.
 
+## Flow rescue with nobody asked (docs/design/rescue.md 2 and 13)
+
+A flow run that stops at a changed step is fixed by an agent or the node's pilot, and no fix asks a person
+(the owner's decision, D6). **An attacker who controls page text** can put words and elements on the page the
+rescuer reads, and steer which allowed fix it sends. It cannot make a rescue act after the flow's commit, post
+twice, post anything but the flow's own text, enter text, leave the page, change a param, a URL or the effect,
+press an element that is hidden, disabled, in another site's frame, of another role, outside the step's own
+area (the composer), named or labelled with a destructive word (delete, discard, log out, pay and the like),
+the flow's own commit early, or already pressed by an added step, and it cannot make a flow that only reads
+post, or a flow that pays be fixed (unless the owner turned `rescue_pay` on). The pilot cannot even name an
+element on a step that may publish: it picks an index into the node's own ranked candidates. What it can do:
+pick, among the elements that pass every check, the wrong one with a harmless name and the right role in the
+right area (a "Schedule" button where "Publish" was), and the flow's readbacks then decide: a run that does
+not prove itself leaves a failed repair that is never reused. **An agent that saves its own flows** can save
+any flow its grant allows, as before; a rescue adds nothing to that. Its fixes and the repairs the node saves
+from them are an agent's versions, so they never lower a flow below its steps, and a repair that stops
+proving itself is withdrawn and rolled back on its own. **What the owner gives up** compared with approving
+each fix: a person's eye on the one case the checks cannot judge (two elements equal by every mark the page
+gives, or a page whose meaning changed and its markup did not), and on a repair the node now saves as a new
+version on its own; the owner gets a notice when one is withdrawn, never a question, and can still reject one
+(withdraw it and roll it back) or turn "Ask me first" on for a flow.
+
 ## What this does not stop
 
 - **An agent with the node's root.** It can read `node.toml` and write `panel.db`, so it is the owner. Keep agents

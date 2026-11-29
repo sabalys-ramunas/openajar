@@ -37,13 +37,16 @@ from openajar.runner.names import (
 from openajar.runner.owner import is_owner
 from openajar.runner.steps import (
     ACTION_TYPES,
+    MAX_INTERRUPTIONS,
     STEPS_ADAPTER,
     BranchStep,
     ExtractStep,
     ForEachStep,
+    Interruption,
     PreflightStep,
     ReadbackStep,
     Step,
+    interruption_steps,
     iter_steps,
     steps_effect,
     watchers,
@@ -91,8 +94,12 @@ class FlowDefinition(StrictModel):
     lane: str  # a lane id ("biz-a/instagram") or a pattern ("biz-*/instagram")
     domain: str | None = None
     effect: Effect = Effect.READ
+    # who may rescue a run that waits at a broken step (docs/design/rescue.md 4.2); None: the node's default
+    rescue: Literal["off", "caller", "pilot"] | None = None
     params: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
     steps: list[Step] = Field(min_length=1, max_length=500)
+    # what may stand in the way at any step, and how to get past it (docs/design/rescue.md 3.2)
+    interruptions: list[Interruption] | None = Field(default=None, max_length=MAX_INTERRUPTIONS)
     expose_as_tool: bool = True
     tags: list[str] = Field(default_factory=list)
     # set only by the connector compiler: the operation's contract and what the runner needs
@@ -102,8 +109,27 @@ class FlowDefinition(StrictModel):
 
 
     def iter_steps(self) -> Any:
-        """(path, step) for every step of the flow, depth first (iter_steps)."""
+        """(path, step) for every step on the flow's path, depth first (iter_steps): the paths the run
+        journal and a patch use. An interruption's steps are not among them (all_steps)."""
         return iter_steps(self.steps)
+
+    def all_steps(self) -> list[tuple[str, Any]]:
+        """iter_steps, then every interruption's steps ('interruptions.<k>.steps.<i>'): for what must
+        see every step a run may take (the effect, the template checks, the lint)."""
+        return [*iter_steps(self.steps), *interruption_steps(self.interruptions)]
+
+    @field_validator("interruptions")
+    @classmethod
+    def _interruptions(cls, v: list[Interruption] | None) -> list[Interruption] | None:
+        if not v:
+            return None  # an empty list is no list: the canonical form stays the same
+        names: set[str] = set()
+        for i in v:
+            if i.name in names:
+                raise ValueError(f"an interruption is named {i.name!r} twice: names tell them apart in the journal")
+            names.add(i.name)
+        return v
+
     @field_validator("id")
     @classmethod
     def _id(cls, v: str) -> str:
@@ -182,7 +208,7 @@ class FlowDefinition(StrictModel):
 
     @model_validator(mode="after")
     def _references(self) -> FlowDefinition:
-        _check_references(self.steps, set(self.params.get("properties", {})))
+        _check_references(self.steps, set(self.params.get("properties", {})), interruptions=self.interruptions)
         _check_writes(self.steps, "")
         _check_watches(self.steps, "")
         if self.connector is None and any(s.type == "read_json" for _, s in iter_steps(self.steps)):
@@ -210,7 +236,7 @@ class FlowDefinition(StrictModel):
     def effective_effect(self, *, owner_saved: bool) -> tuple[Effect, str | None]:
         """(effect, why): the stricter of the declared effect and the steps' effect; `why`
         names the step that raised it above the declaration, else None."""
-        steps, why = steps_effect(self.steps, owner_saved=owner_saved)
+        steps, why = steps_effect(self.steps, owner_saved=owner_saved, interruptions=self.interruptions)
         if steps.rank > self.effect.rank:
             return steps, why
         return self.effect, None
@@ -223,10 +249,12 @@ class FlowDefinition(StrictModel):
         return n
 
 
-def _check_references(steps: list[Any], declared: set[str], *, what: str = "step") -> None:
-    """Saved names are unique, and every template, param and baseline a step names exists."""
+def _check_references(steps: list[Any], declared: set[str], *, what: str = "step",
+                      interruptions: list[Interruption] | None = None) -> None:
+    """Saved names are unique, and every template, param and baseline a step names exists (an
+    interruption's `when` and steps included)."""
     saved: set[str] = set()
-    all_steps = list(iter_steps(steps))
+    all_steps = [*iter_steps(steps), *interruption_steps(interruptions)]
     for _, step in all_steps:
         name = getattr(step, "save_as", None)
         if name:
@@ -259,6 +287,10 @@ def _check_references(steps: list[Any], declared: set[str], *, what: str = "step
                 raise ValueError(f"{where}: changed_from {cond.changed_from!r} is never saved with save_as")
         if isinstance(step, ForEachStep) and step.over not in saved:
             raise ValueError(f"{where}: over {step.over!r} is never saved with save_as")
+    for interruption in interruptions or []:
+        for root in {r for text in interruption.when.strings() for r in template_roots(text)}:
+            if root not in declared and root not in SCOPE_ROOTS:
+                raise ValueError(f"interruption {interruption.name!r}: ${{{root}}} is not a declared param")
 
 
 def _step_strings(step: Any) -> list[str]:
@@ -270,6 +302,8 @@ def _step_strings(step: Any) -> list[str]:
     loc = getattr(step, "locator", None)
     if loc is not None:
         out += loc.strings()
+    for alt in getattr(step, "alternates", None) or []:
+        out += alt.strings()
     rb = getattr(step, "readback", None)
     if rb is not None:
         out += rb.condition.strings() + (rb.locator.strings() if rb.locator else []) + ([rb.url] if rb.url else [])

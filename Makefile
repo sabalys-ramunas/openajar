@@ -112,3 +112,4 @@ web-asset:
 # tests/env_eval/budgets.toml, with no node, no Docker and no model. CI runs them with the unit tests.
 eval-smoke:
 	uv run python tests/env_eval/run.py smoke
+	uv run python tests/env_eval/run.py rescue

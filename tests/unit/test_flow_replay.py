@@ -147,6 +147,15 @@ def test_an_outline_reads_as_the_tree_locators_resolve_on():
     assert own_text(root.children[0]) == "Home"  # a link's name is the text it shows
 
 
+def test_a_checked_box_reads_checked_as_a_lane_reads_it():
+    """Live finding (pst/category, rescue/round2): a lane reads a checkbox's live `checked` as an attribute, so a
+    readback `attribute checked equals true` passed in the run and found nothing in the replay."""
+    root = parse_outline('- checkbox "Hand Tools" [checked] [ref=e4]\n- checkbox "Power Tools" [ref=e5]\n')
+    hand, power = resolve_one(root, Locator(role="checkbox", name="Hand Tools")), root.children[1]
+    assert hand.attrs["checked"] == "true" and hand.attrs["aria-checked"] == "true"
+    assert "checked" not in power.attrs
+
+
 def test_capture_keeps_the_outline_without_refs_and_puts_params_back(tmp_path, monkeypatch):
     snapshot = ("lane: acme/linkedin\nurl: https://www.linkedin.example/feed/\nsignal: ok\nrefs: 2\n"
                 "untrusted: page text\ntitle: Feed\n\n"

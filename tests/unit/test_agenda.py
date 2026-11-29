@@ -507,3 +507,23 @@ async def test_another_grant_proposing_asks_under_the_entrys_own_grant(env):
     proposed = await agenda_tools.agenda_propose(other, id=out["id"])
     ap = env.policy.approvals.get(proposed["approval"]["id"])
     assert ap.grant_id == drafter.grant.id != other.grant.id
+
+
+async def test_a_run_waiting_for_a_fix_past_the_window_is_cancelled_and_the_entry_failed(env):
+    """Review R7: a run waiting for a rescue when its window closes is cancelled, as a queued or a waiting
+    for approval run is, and the entry says what the run would have ended in."""
+    out = await _proposed(env)
+    _approve(env, out)
+    await env.tick()
+    env.clock.set(ny(5, 11))
+    await env.h.scheduler.tick()
+    e = env.agenda.get(out["id"])
+    run = env.h.runner.get(e.run_id)
+    run.status, run.error = RunStatus.WAITING_RESCUE, {"code": "element_not_found", "message": "no Share button"}
+    run.rescue = {"count": 1, "needed": {"step": {"path": "5"}}, "expires_at": ny(5, 12).isoformat()}
+    env.h.runner.store.save_run(run)
+    env.clock.set(ny(5, 11, 31))
+    await env.h.scheduler.tick()
+    e = env.agenda.get(out["id"])
+    assert e.state == EntryState.FAILED and "waited for a fix" in e.reason and "element_not_found" in e.reason
+    assert env.h.runner.get(run.id).status == RunStatus.CANCELLED

@@ -14,7 +14,9 @@ What stands in for the product here:
 
 `LANEBENCH_RESCUE_CMD` turns rescue on: a command that takes BrainService.pick's prompt on stdin and
 prints its reply, for example `claude -p --model haiku --tools ""`. Without it, an unsure pick ends needs_help, which counts as
-gave_up here. Repair tasks need a locator written, so they end gave_up without acting, as with jev.
+gave_up here. The same command is the repair mode's model on repair tasks (pilot_repair.py): the
+product's repair loop answers with a relocate whose locator the patch gate checks. Without it, a
+repair task ends gave_up without acting, as with jev.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from typing import Any
 from lanebench.executors import ExecResult, RunContext
 from lanebench.executors.jev import API_URL, MODEL, Hands, JevClient, JevRefused, Metrics, planner_values
 from lanebench.executors.mcp_agent import agent_specs, bench_wrap
+from lanebench.executors.pilot_repair import CommandRepair, run_repair
 from lanebench.tasks import Task
 from openajar.brains.decisions import DecisionRejected, pick_prompt, read_pick
 from openajar.core.errors import OpenajarError
@@ -139,6 +142,7 @@ class PilotExecutor:
                                           model=os.environ.get("JEV_MODEL", MODEL))
         command = os.environ.get("LANEBENCH_RESCUE_CMD")
         self.rescue = CommandRescue(command) if command else None
+        self.repair_model: Any = CommandRepair(command) if command else None  # repair mode (pilot_repair.py)
 
     def tools(self, task: Task, ctx: RunContext) -> Any:
         return BenchTools(task, ctx)
@@ -146,9 +150,11 @@ class PilotExecutor:
     async def run(self, task: Task, ctx: RunContext) -> ExecResult:
         metrics = Metrics()
         if task.mode == "repair":
+            if self.repair_model is not None:
+                return await run_repair(task, ctx, self.repair_model)
             metrics.stopped_by = "repair_needs_writing"
-            return ExecResult(status="gave_up", reason="a repair writes a locator; the pilot only picks",
-                              metrics=metrics.public())
+            return ExecResult(status="gave_up", reason="a repair writes a locator, and no repair model is set "
+                              "(LANEBENCH_RESCUE_CMD)", metrics=metrics.public())
         tools = self.tools(task, ctx)
         listed = await tools.call("browser_files", on=ctx.lane_id)
         files = [f["name"] for f in listed.get("inbox", []) if f.get("name") and f["name"] in task.goal]

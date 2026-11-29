@@ -28,6 +28,9 @@ LANE_MEMORY_MIN_MB = 1536
 LANE_MEMORY_DEFAULT_MB = 1536
 
 
+RESCUE_MODES = ("off", "caller", "pilot")
+
+
 class NodeConfig(BaseModel):
     name: str = "node-1"
     home: Path = DEFAULT_HOME
@@ -72,6 +75,19 @@ class NodeConfig(BaseModel):
     # The agenda (openajar.agenda, docs/AGENDA.md): a request in Needs you for an entry planned weeks
     # ahead stays open until the entry's start, but never more than this many days after it was proposed.
     agenda_approval_max_days: int = 14
+    # Rescue (docs/WORKFLOWS.md "Rescue"): a flow run whose step no longer finds its element waits at the
+    # step for a fix instead of failing. Who fixes it by default (off, caller, pilot), for a run an agent
+    # or a person started and for one a schedule started, and how long it waits.
+    rescue_default: str = "caller"
+    rescue_scheduled: str = "pilot"
+    rescue_minutes: int = 15
+    # Repairs (docs/design/rescue.md 5.3, 13 A5): which proven repair of a rescued run the node saves as a
+    # new flow version on its own, with nobody asked. proven (the default), proven_reads (a read or draft
+    # flow, no input step changed), never.
+    rescue_accept: str = "proven"
+    # A flow whose declared effect is pay or irreversible is not rescued at or before its commit unless this
+    # is on (A7): it fails as it did before rescue existed.
+    rescue_pay: bool = False
 
     # Controller channel (docs/PROTOCOL.md), written by `openajar node join`. The node key is
     # secrets/node.key; with controller_url and node_id set, agentosd keeps the channel up.
@@ -131,6 +147,12 @@ class NodeConfig(BaseModel):
                             "controller_standing_max_active (1000000 at most)")
         if not 1 <= self.controller_standing_max_days <= 90:
             problems.append("controller_standing_max_days must be between 1 and 90")
+        if self.rescue_default not in RESCUE_MODES or self.rescue_scheduled not in RESCUE_MODES:
+            problems.append("rescue_default and rescue_scheduled are off, caller or pilot")
+        if not 1 <= self.rescue_minutes <= 1440:
+            problems.append("rescue_minutes must be between 1 and 1440")
+        if self.rescue_accept not in ("never", "proven_reads", "proven"):
+            problems.append("rescue_accept is never, proven_reads or proven")
         if not 1 <= self.agenda_approval_max_days <= 90:
             problems.append("agenda_approval_max_days must be between 1 and 90")
         if not 1 <= self.controller_standing_confirm_hours <= 720:

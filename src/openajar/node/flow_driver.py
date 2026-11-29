@@ -45,7 +45,7 @@ import functools
 import logging
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,12 +62,20 @@ from openajar.core.driver import (
     ElementState,
     JsonResponse,
 )
-from openajar.core.errors import AgentPaused, HumanInControl, InvalidRequest, PolicyDenied, ServiceUnavailable
+from openajar.core.errors import (
+    AgentPaused,
+    EngineError,
+    HumanInControl,
+    InvalidRequest,
+    PolicyDenied,
+    ServiceUnavailable,
+)
 from openajar.core.locator import Locator
 from openajar.core.models import NavigateResult, Signal, parse_lane_id
 from openajar.core.text import first_line
 from openajar.node import egress, human, human_fields
 from openajar.node.flow_bodies import _bare, _ChromiumBodies, _on_chromium
+from openajar.node.flow_form import FormReads
 from openajar.node.flow_lanes import (
     Gate,
     LaneAgentPaused,
@@ -78,6 +86,8 @@ from openajar.node.flow_lanes import (
     install_take_over_pause,
 )
 from openajar.node.flow_match import (
+    ANCHOR_ROLES,
+    NO_NEST_ROLES,
     _browser_error,
     _norm,
     attr_css,
@@ -91,6 +101,7 @@ from openajar.node.flow_scripts import (
     _IS_CONNECTED_JS,
     _UPLOAD_KIND_JS,
     ATTR_ROWS_JS,
+    COVER_JS,
     LIMITED_ROWS_JS,
     PATH_JS,
     PATHS_JS,
@@ -102,6 +113,8 @@ from openajar.node.interaction import PlaywrightInteraction
 
 # Names other packages import from here; they live in the modules above.
 __all__ = [
+    "ANCHOR_ROLES",
+    "NO_NEST_ROLES",
     "TakeOverPause",
     "install_take_over_pause",
 ]
@@ -123,10 +136,7 @@ LOAD_TIMEOUT_MS = 10_000
 MAX_TEXT = 20_000
 MAX_ATTRS = 80
 DWELL_MS = (600, 1500)       # a look at a freshly loaded page before acting on it
-NO_NEST_ROLES = frozenset({"", "generic", "none", "presentation"})
 OUTLINE_MAX_CHARS = 400_000  # a site API's discovery reads a whole page; no model reads this
-ANCHOR_ROLES = ("article", "dialog", "alertdialog", "form", "region", "listitem", "row", "tabpanel", "group",
-                "feed", "navigation", "main", "complementary", "search", "banner", "contentinfo")
 MAX_ANCHOR_DEPTH = 3
 # what an extract looks at, far above any max_items: past this a page only costs the node time
 MAX_EXTRACT_MATCHES = 5000
@@ -303,14 +313,16 @@ class JsonWatch:
 # ---------------------------------------------------------------- the driver
 
 
-class PlaywrightFlowDriver:
-    """FlowDriver over one lane page. `gate` raises when a human holds the lane."""
+class PlaywrightFlowDriver(FormReads):
+    """FlowDriver over one lane page. `gate` raises when a human holds the lane. The commit's form reads of a rescue
+    (form_state, settle) are flow_form's."""
 
     def __init__(self, page: Page, *, lane_id: str, files_dir: Path | str | None = None,
                  interaction: Any = None, gate: Gate | None = None, files: Any = None,
                  dwell_ms: tuple[int, int] = DWELL_MS,
-                 signed_out: Callable[..., Awaitable[dict[str, Any]]] | None = None):
+                 signed_out: Callable[..., Awaitable[dict[str, Any]]] | None = None, reloaded: bool = False):
         self.page = page
+        self.reloaded = reloaded  # the egress guard reloaded the page when this session took it (open_lane says)
         self._signed_out = signed_out  # (url, text, timeout_ms=) -> the lane manager's read_signed_out
         self.lane_id = lane_id
         self.files_dir = Path(files_dir) if files_dir else default_inbox(lane_id)
@@ -334,6 +346,31 @@ class PlaywrightFlowDriver:
         if guard is not None:
             await guard.scope_flow(egress.FlowCommit.of(flow_id, request))
 
+    @asynccontextmanager
+    async def elsewhere(self) -> AsyncIterator[PlaywrightFlowDriver]:
+        """A page of its own in the lane's browser (a side tab), for a readback on another page read before a
+        rescue's step acts (runner.rescue.own_proof): this page stays as it is. Closed on the way out."""
+        self._check_gate()
+        page = await self.page.context.new_page()
+        try:
+            yield PlaywrightFlowDriver(page, lane_id=self.lane_id, files_dir=self.files_dir,
+                                       interaction=self.interaction, gate=self.gate, dwell_ms=(0, 0))
+        finally:
+            with suppress(Exception):
+                await page.close()
+
+    @asynccontextmanager
+    async def write_window(self, scope: Any) -> AsyncIterator[Any]:
+        """The write-proof window for one rescue step (runner.rescue.window): the lane's egress guard aborts every
+        write to the site the page sends while it is open (openajar.node.egress.write_window). A lane with no guard
+        cannot hold it, and the step does not act (EngineError)."""
+        guard = egress.guard_for(self.page)
+        if guard is None:
+            raise EngineError("this browser has no egress guard, so a rescue's step cannot be held to the "
+                              "write-proof window")
+        async with guard.write_window(scope) as log:
+            yield log
+
     # ---- navigation and page reads ----
     async def navigate(self, url: str) -> NavigateResult:
         self._check_gate()
@@ -349,8 +386,104 @@ class PlaywrightFlowDriver:
         return self.page.url
 
     async def outline(self) -> str:
+        """The page's outline. A page between two documents (a link's navigation that landed after the click
+        returned) is read once it has loaded, and once more when the first read met the old document going."""
         self._check_gate()
-        return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+        await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+        try:
+            return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+        except EngineError:
+            await quietly(self.page.wait_for_load_state("domcontentloaded", timeout=LOAD_TIMEOUT_MS))
+            return (await self.interaction.snapshot(self.page, max_chars=OUTLINE_MAX_CHARS)).text
+
+    async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
+        """What is on top at `locator`'s element (when it resolves to one) or at the page's centre: an overlay
+        no dialog role names, with what closes it (flow_scripts.COVER_JS). With `outline` (the read the brief
+        is built from), the overlay's own ref there when one of its nodes is that element. Read only."""
+        found = await self._cover(locator)
+        if found and outline and found.get("path"):
+            found["ref"] = await self._ref_at(outline, found)
+        return found
+
+    async def _ref_at(self, outline: str, cover: dict[str, Any]) -> str | None:
+        """The outline's ref for the cover: among the nodes of its role that hold something named like a
+        close (or all of its role), the one whose element is at the cover's path, reading at most 8."""
+        from openajar.node.locate import Outline, closes
+
+        page = Outline.parse(outline)
+        same = [n for n in page.nodes if n.ref and n.role == (cover.get("role") or "generic")]
+        same.sort(key=lambda n: not any(closes(page.nodes[i].name) for i in page.descendants(n.index)))
+        for n in same[:8]:
+            with suppress(Exception):
+                target = self.page.locator(f"aria-ref={n.ref}")
+                if await target.count() == 1 and await target.evaluate(PATH_JS, timeout=3000) == cover["path"]:
+                    return n.ref
+        return None
+
+    async def css_lines(self, outline: str, selectors: list[str]) -> dict[str, int]:
+        """For a rescued run's recording (runner.trail.mark_css): the outline's line of the one element each CSS
+        selector finds (openajar.node.flow_css). Read only."""
+        from openajar.node.flow_css import css_lines
+
+        return await css_lines(self.page, outline, selectors)
+
+    async def reach(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """For a rescue (runner.rescue.stop, fix_checks): {ref: "unseen" | "covered"} for those of these outline
+        refs a person could not see or whose click something else takes now (flow_scripts.REACH_JS). Read only,
+        at most 12."""
+        from openajar.node.flow_scripts import REACH_JS
+
+        out: dict[str, str] = {}
+        for ref in refs[:12]:
+            with suppress(Exception):
+                target = self.page.locator(f"aria-ref={ref}")
+                if await target.count() == 1:
+                    got = await target.evaluate(REACH_JS, timeout=3000)
+                    if got in ("unseen", "covered"):
+                        out[ref] = str(got)
+        return out
+
+    async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """For a rescue brief (runner.rescue.stop): {ref: "file"} for those of these outline refs that are a file
+        input or a control wired to one (flow_scripts.KIND_JS), which a role alone does not tell. Read only, at
+        most 12."""
+        from openajar.node.flow_scripts import KIND_JS
+
+        out: dict[str, str] = {}
+        for ref in refs[:12]:
+            with suppress(Exception):
+                target = self.page.locator(f"aria-ref={ref}")
+                if await target.count() == 1 and (kind := await target.evaluate(KIND_JS, timeout=3000)):
+                    out[ref] = str(kind)
+        return out
+
+    async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
+        """For a rescue's element checks (runner.rescue.fix_checks): the outline's line of the one element each
+        locator resolves to by the run's rules, or None. Read only."""
+        from openajar.node.flow_css import locator_lines
+
+        targets: list[Any] = []
+        for loc in locators:
+            try:
+                targets.append((await self._resolve_one(loc)).loc)
+            except Exception:  # noqa: BLE001 - one that does not resolve to one element is placed nowhere
+                targets.append(self.page.locator("css=openajar-none"))
+        return await locator_lines(self.page, outline, targets)
+
+    async def _cover(self, locator: Locator | None) -> dict[str, Any] | None:
+        from openajar.node.locate import CLOSE_WORDS
+
+        target = None
+        if locator is not None:
+            with suppress(Exception):
+                found = await self._resolve_all(locator)
+                if len(found) == 1:
+                    target = await found[0].loc.element_handle(timeout=CALL_TIMEOUT_S * 1000)
+        try:
+            return await asyncio.wait_for(self.page.evaluate(COVER_JS, [target, CLOSE_WORDS]), CALL_TIMEOUT_S)
+        except Exception as e:  # noqa: BLE001 - a page that cannot say has no cover to name
+            log.debug("no cover read: %s", first_line(e))
+            return None
 
     async def screenshot(self) -> bytes:
         return await self.interaction.screenshot(self.page)
@@ -829,9 +962,12 @@ def driver_factory(runtime: Any, *, interaction: Any = None, dwell_ms: tuple[int
                 if check is not None:
                     await stack.enter_async_context(guard.flow_identity(check))
             read = getattr(lanes, "read_signed_out", None)
+            # reloaded: the guard reloaded the page an agent acted on, so what the run did since its last navigate is
+            # gone and a rescued run goes back there (runner.rescue.goes_on)
             yield PlaywrightFlowDriver(page, lane_id=lane_id, files_dir=inbox_dir(runtime, lane_id),
                                        interaction=interaction or runtime.get("interaction"), gate=gate,
                                        files=runtime.get("files"), dwell_ms=dwell_ms,
-                                       signed_out=functools.partial(read, lane_id) if read else None)
+                                       signed_out=functools.partial(read, lane_id) if read else None,
+                                       reloaded=bool(getattr(guard, "flow_reloaded", False)))
 
     return open_lane

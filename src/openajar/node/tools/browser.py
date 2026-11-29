@@ -4,14 +4,16 @@ browser_scroll and browser_screenshot.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
-from openajar.core.errors import EgressRefused, InvalidRequest
+from openajar.core.errors import EgressRefused, InvalidRequest, PolicyDenied
 from openajar.core.models import ActionKind, Effect
 from openajar.core.tools import ToolContext, ToolImage
-from openajar.node import commitgate, deadlines, egress, human
+from openajar.node import commitgate, deadlines, egress, human, rescue_looks
 from openajar.node.claims import READ
 from openajar.node.tools.form_check import check_form_unchanged, form_before_submit
 from openajar.node.tools.guarding import guarded, main_frame_block, with_blocks
@@ -157,6 +159,9 @@ async def browser_act(
     target = normalize_ref(ref)
     if action in NEEDS_TEXT and not text:
         raise InvalidRequest(f"action {action.value} needs `text`")
+    look = rescue_looks.is_look(ctx)  # a rescue's look: no click, and nothing it does writes (node.rescue_looks)
+    if look and (why := rescue_looks.look_problem(action.value, text)):
+        raise PolicyDenied(why)
     if text is not None and len(text) > MAX_TEXT_CHARS:
         raise InvalidRequest(f"text is {len(text)} characters; the limit is {MAX_TEXT_CHARS} (typing is "
                              "human-paced, so longer text would hold the browser for too long)")
@@ -182,7 +187,7 @@ async def browser_act(
     gate = commitgate.ActGate(ctx, on, call={"ref": target, "action": action.value, "text": text},
                               submit_like=egress._press_mode(action.value, text) is not None)
     async with driven_session(ctx, on, extra_s=deadlines.typing_s(text) if action in NEEDS_TEXT else 0.0) as page:
-        async with guarded(ctx, on, page, gate=gate) as report:
+        async with guarded(ctx, on, page, gate=gate) as report, _look_window(page, look):
             guard = egress.guard_for(page)
             if guard is not None:  # the link or form this would follow, read before acting
                 await guard.check_action(page, target, action, text)
@@ -212,6 +217,22 @@ async def browser_act(
     trace_read_back(ctx, on, result)
     out = with_blocks(page_result(on, result), report)
     return with_outline(out, outline) if outline is not None else out
+
+
+@contextlib.asynccontextmanager
+async def _look_window(page: Any, look: bool) -> AsyncIterator[None]:
+    """A rescue's look acts inside the lane's write-proof window (node.rescue_looks): a lane with no guard refuses it."""
+    if not look:
+        yield
+        return
+    guard = egress.guard_for(page)
+    if guard is None:
+        raise PolicyDenied("a rescue's look needs the browser's egress guard to hold what it sends, and this one has none")
+    from openajar.node.egress.write_window import WriteScope
+
+    site = egress.host_of(getattr(page, "url", "") or "") or ""
+    async with guard.write_window(WriteScope(why="look", site=site)):
+        yield
 
 
 def trace_read_back(ctx: ToolContext, on: str, result: Any) -> None:

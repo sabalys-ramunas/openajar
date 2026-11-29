@@ -1,11 +1,12 @@
 """Composition: build(runtime) creates the runner, flows, recorder and scheduler.
 
-Registers four runtime services:
+Registers five runtime services:
   runner    RunnerService   (durable runs; `.scheduler` holds schedules and triggers, `.health`
                              the connector operations' health)
   flows     FlowService     (saved flow versions; `.recorder` turns actions into drafts)
   surfaces  SurfaceService  (AUD-01 surfaces: who connector runs act as, and on which lane)
   workflows WorkflowService (a trigger, then steps: docs/WORKFLOWS.md; `.sends`, `.mail`)
+  repairs   RepairService   (rescued runs' fixes kept as patches: docs/design/rescue.md 5)
 
 Every finished connector run updates its operation's health on its surface and labels its
 grant family with the taint its output carries (openajar.runner.connectors.health, .taint).
@@ -29,6 +30,7 @@ from openajar.runner.connectors.surfaces import SurfaceService
 from openajar.runner.connectors.taint import record_run
 from openajar.runner.flows import FlowService
 from openajar.runner.recorder import Recorder
+from openajar.runner.rescue import repairs
 from openajar.runner.runner import RunnerService
 from openajar.runner.schedules import Scheduler
 from openajar.runner.siteapis import service as siteapis
@@ -57,6 +59,9 @@ def build(runtime: Any, *, home: Path | None = None, driver_factory: DriverFacto
     if "max_concurrent" not in options and cfg is not None:
         # leave one warm slot free for interactive agent work
         options["max_concurrent"] = max(1, min(2, cfg.max_warm_lanes - 1))
+    if cfg is not None and "rescue_default" not in options:  # the node's default; a bare runner has rescue off
+        options.update(rescue_default=cfg.rescue_default, rescue_scheduled=cfg.rescue_scheduled,
+                       rescue_timeout_s=cfg.rescue_minutes * 60.0, rescue_pay=cfg.rescue_pay)
     runner = RunnerService(store, flows, runtime=runtime, driver_factory=driver_factory, clock=clock, rng=rng,
                            shots_dir=home / "runner" / "shots", ref_base=home, **options)
     runner.scheduler = Scheduler(store, runner, flows, runtime=runtime, clock=clock)
@@ -66,6 +71,7 @@ def build(runtime: Any, *, home: Path | None = None, driver_factory: DriverFacto
     runner.on_finished.append(lambda run: record_run(runtime, run))
     workflows.build(runner, runtime if register else None, transport=options_transport)
     siteapis.build(runner, runtime if register else None, sites=options_sites)
+    repairs.build(runner, runtime, register=register)  # rescued runs' fixes (docs/design/rescue.md 5)
     if register and runtime is not None:
         runtime.register("flows", flows)
         runtime.register("runner", runner)

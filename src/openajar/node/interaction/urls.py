@@ -24,6 +24,18 @@ def normalize_ref(ref: str) -> str:
     return value
 
 
+async def ref_matches(target: Any) -> int:
+    """How many elements an `aria-ref=` locator matches. 0 also when Playwright cannot place the ref at
+    all: a ref of a frame the page no longer has raises "Invalid frame in aria-ref selector", and that is
+    a ref that is not on the page (ref_not_found, take a new snapshot), not an engine failure."""
+    try:
+        return int(await target.count())
+    except Exception as e:
+        if "aria-ref" in str(e):
+            return 0
+        raise
+
+
 def _ip_of(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """The address a browser would use for a literal host, including legacy spellings that
     browsers accept for IPv4 (2130706433, 0x7f.1, 0177.0.0.1, 127.1)."""

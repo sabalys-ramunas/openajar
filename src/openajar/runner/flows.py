@@ -17,11 +17,11 @@ from pydantic import ValidationError
 
 from openajar.core import globs
 from openajar.core.errors import InvalidRequest, NotFound, PolicyDenied
-from openajar.core.models import LANE_ID_RE, Effect, Principal
+from openajar.core.models import LANE_ID_RE, Effect, Principal, RunStatus
 from openajar.runner.flowdoc import FlowDefinition, FlowVersion
 from openajar.runner.names import CONNECTOR_RESERVED, is_connector_id, lane_matches
 from openajar.runner.owner import INSTALL_KINDS, NodeInstall, is_owner
-from openajar.runner.steps import ACTION_TYPES, ReadbackStep, iter_steps
+from openajar.runner.steps import ACTION_TYPES, ReadbackStep, iter_steps, locators_of
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, Scrubber, clip_text, json_size
 
@@ -31,7 +31,8 @@ MAX_PARAMS_BYTES = 256 * 1024
 TOOL_PREFIX = "flow_"
 # the static tools in openajar.runner.tools; a flow id never takes one of these names
 STATIC_TOOL_NAMES = frozenset({"flows_list", "flow_get", "flow_run", "run_status", "run_cancel", "flow_save",
-                               "flow_record_start", "flow_record_stop", "ask_first_on"})
+                               "flow_record_start", "flow_record_stop", "ask_first_on", "flow_repairs",
+                               "flow_repair_get", "flow_repair_accept", "flow_repair_reject", "flow_stats"})
 
 
 def validation_message(e: ValidationError, limit: int = 6) -> str:
@@ -91,7 +92,6 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
     """Warnings that do not block saving, but limit what a run can prove. `effect` is the
     effective effect when known (FlowVersion.effect), else the declared one."""
     warnings: list[str] = []
-    steps = list(iter_steps(defn.steps))
     effect = effect or defn.effect
     if effect.rank and defn.readback_count() == 0:
         warnings.append(f"the flow's effect is {effect} but it declares no readback, so its runs can "
@@ -102,14 +102,32 @@ def lint(defn: FlowDefinition, *, effect: Effect | None = None) -> list[str]:
             and not any(isinstance(s, ReadbackStep) for s in top[last_action + 1:])):
         warnings.append(f"the last action (step {last_action}, {top[last_action].type}) is not "
                         "checked by any readback")
-    for path, step in steps:
-        loc = getattr(step, "locator", None)
-        if loc is not None and loc.role is None and loc.attr is None:
-            warnings.append(f"step {path} uses a css-only locator; prefer role and name (or attr), which survive "
-                            "redesigns")
-        if loc is not None and loc.nth is not None and loc.within is None:
-            warnings.append(f"step {path} picks by nth without an anchor (within), so it depends on page order")
+    warnings += [_reads_the_button(path, step) for path, step in defn.all_steps() if _reads_the_button(path, step)]
+    located: list[tuple[str, Any]] = []
+    for path, step in defn.all_steps():
+        locs = locators_of(step) or [loc for loc in [getattr(step, "locator", None)] if loc is not None]
+        located += [(f"step {path}" + (f" alternate {n - 1}" if n else ""), loc) for n, loc in enumerate(locs)]
+    located += [(f"interruption {i.name!r}", i.when) for i in defn.interruptions or []]
+    for who, loc in located:
+        if loc.role is None and loc.attr is None:
+            warnings.append(f"{who} uses a css-only locator; prefer role and name (or attr), which survive redesigns")
+        if loc.nth is not None and loc.within is None:
+            warnings.append(f"{who} picks by nth without an anchor (within), so it depends on page order")
     return warnings
+
+
+def _reads_the_button(path: str, step: Any) -> str | None:
+    """A click or a press whose readback has no locator reads the element it pressed: a condition on text there can
+    hold only if the button itself shows that text, and after a click that leaves the page it finds nothing (the
+    real-agent matrix's f10: "text contains ${text}" on Post, failed on every run). Say where to read instead."""
+    rb = getattr(step, "readback", None)
+    if step.type not in ("click", "press") or rb is None or rb.locator is not None or rb.url is not None:
+        return None
+    if rb.condition.kind not in ("text", "count", "exists"):
+        return None  # a state the pressed control itself shows (aria-pressed, checked) is what such a readback reads
+    return (f"step {path}'s readback has no locator, so it reads the {step.type}ed element itself, not the page: "
+            f"to prove what the step made, give the readback a locator (where the post or the result shows) or a "
+            "url, or add a readback step after it")
 
 
 def _same_lane(a: str, b: str) -> bool:
@@ -129,6 +147,8 @@ class FlowService:
         self._shown: dict[tuple[str, str], frozenset[str]] = {}  # versions are immutable
         # set by build(): the policy's "Ask me first" switches (openajar.policy.ask_first), when present
         self.ask_first_source: Callable[[], Any] | None = None
+        # set by build(): flow id (or None: every flow) -> {flow id: its numbers} (openajar.runner.rescue.stats)
+        self.numbers: Callable[..., dict[str, dict[str, Any]]] | None = None
 
     def _switches(self) -> Any:
         return self.ask_first_source() if self.ask_first_source is not None else None
@@ -177,8 +197,9 @@ class FlowService:
         with `publishes: false` (a bare id string counts as not the owner). `agent`: an agent saves
         it (by default when `by` says so; a bearer token says so whatever its principal)."""
         defn = self.parse(definition)
-        version = defn.content_hash()
         saved_by = _saved_by(by)
+        defn = self._keep_marks(defn, saved_by, agent)
+        version = defn.content_hash()
         installed = isinstance(by, NodeInstall)
         if is_connector_id(defn.id) != installed:  # only ConnectorService and SiteApiService install connector.* ids
             raise PolicyDenied(CONNECTOR_RESERVED if not installed else
@@ -204,6 +225,16 @@ class FlowService:
         created = self.store.put_flow(fv)
         self._changed(defn.id, fv)
         return fv, created
+
+    def _keep_marks(self, defn: FlowDefinition, saved_by: dict[str, Any] | None, agent: bool | None) -> FlowDefinition:
+        """A save that is not a person's keeps the head's `repair` marks on what it leaves unchanged (R7.5,
+        rescue.provenance.carry_marks); the node's repair service withdrawing its own repair may drop them."""
+        head = self.store.get_flow(defn.id)
+        if head is None or (is_owner(saved_by) and not agent) or (saved_by or {}).get("via") == "repair":
+            return defn
+        from openajar.runner.rescue.provenance import carry_marks
+
+        return carry_marks(head.definition, defn)
 
     def _check_tool_name(self, defn: FlowDefinition, head: FlowVersion | None) -> None:
         """A flow that starts serving a tool (a new id, or one that served none) never takes a name in
@@ -359,7 +390,8 @@ class FlowService:
 
     # ---- the catalog ----
     def summary(self, fv: FlowVersion, tools: dict[str, str] | None = None,
-                lane_seen: Callable[[str], bool] | None = None) -> dict[str, Any]:
+                lane_seen: Callable[[str], bool] | None = None,
+                numbers: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
         """The flow's shape for flows_list and the panel. `effect` is the effective effect
         (what grants and approvals see); `declared_effect` is what the definition says. With
         `lane_seen`, a last run on a lane it does not see is left out."""
@@ -385,7 +417,19 @@ class FlowService:
         }
         if fv.effect_reason:
             out["effect_note"] = fv.effect_reason
+        self._add_numbers(out, d.id, numbers)
         return out
+
+    def _add_numbers(self, out: dict[str, Any], flow_id: str | None, numbers: dict[str, dict[str, Any]] | None) -> None:
+        """The short numbers (runs, share with no model, rescues, repairs waiting), when there are any."""
+        if self.numbers is None and numbers is None:
+            return
+        from openajar.runner.rescue.stats import node_numbers, short
+
+        numbers = numbers if numbers is not None else (self.numbers(flow_id) if self.numbers else {})
+        brief = short(numbers.get(flow_id) if flow_id else node_numbers(numbers))
+        if brief:
+            out["numbers"] = brief
 
     def catalog(self, prefix: str | None = None, limit: int = 50, *, seen: Callable[[str], bool] | None = None,
                 lane_seen: Callable[[str], bool] | None = None, lane: str | None = None) -> dict[str, Any]:
@@ -414,11 +458,20 @@ class FlowService:
             "namespaces": [{"prefix": ns, "flows": n} for ns, n in sorted(children.items())],
         }
         tools = self.tool_names()
+        every = self.numbers() if self.numbers is not None else None
+        seen_numbers = {fv.id: every[fv.id] for fv in matching if fv.id in every} if every is not None else None
         if len(matching) <= limit:
-            out["flows"] = [self.summary(fv, tools, lane_seen) for fv in matching]
+            out["flows"] = [self.summary(fv, tools, lane_seen, seen_numbers) for fv in matching]
         else:
-            out["flows"] = [self.summary(fv, tools, lane_seen) for fv in matching if fv.id.count(".") == depth][:limit]
+            out["flows"] = [self.summary(fv, tools, lane_seen, seen_numbers) for fv in matching
+                            if fv.id.count(".") == depth][:limit]
             out["hint"] = "Many flows match. Call flows_list again with one of the namespace prefixes."
+        waiting = Counter(r.flow_id for r in self.store.list_runs(status=RunStatus.WAITING_RESCUE, limit=500))
+        for item in out["flows"]:  # runs stopped at a broken step, waiting for a fix (run_rescue)
+            if waiting.get(item["id"]):
+                item["waiting_rescue"] = waiting[item["id"]]
+        if seen_numbers:
+            self._add_numbers(out, None, seen_numbers)
         return out
 
 

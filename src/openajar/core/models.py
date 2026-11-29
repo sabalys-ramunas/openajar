@@ -206,6 +206,8 @@ class RunStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     WAITING_APPROVAL = "waiting_approval"
+    # stopped at a broken step with the page as it is, waiting for a fix (run_rescue): not an end
+    WAITING_RESCUE = "waiting_rescue"
     SUCCEEDED_VERIFIED = "succeeded_verified"
     SUCCEEDED_UNVERIFIED = "succeeded_unverified"
     PARTIAL = "partial"

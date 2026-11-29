@@ -31,13 +31,15 @@ from openajar.core.errors import (
 from openajar.core.locator import Locator
 from openajar.core.models import RunStatus, Signal
 from openajar.core.signals import RUN_SIGNAL_CODES
-from openajar.core.template import TemplateError
+from openajar.core.template import TemplateError, render
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.proof import ResolvedCheck
 from openajar.runner.records import Run, StepRecord, StepStatus
 from openajar.runner.steps import (
     ACTION_TYPES,
+    iter_steps,
     may_publish,
+    static_path,
 )
 from openajar.runner.store import RunnerStore
 from openajar.runner.util import Clock, Scrubber, clip
@@ -72,7 +74,7 @@ TOLD = ("message", "expected", "found", "locator", "locator_text", "check", "che
 
 @dataclass
 class Outcome:
-    action: Literal["finish", "retry", "defer", "park", "decide", "requeue", "cancel"]
+    action: Literal["finish", "retry", "defer", "park", "decide", "requeue", "cancel", "rescue"]
     status: RunStatus | None = None
     proof: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
@@ -86,6 +88,10 @@ class Outcome:
     signal: Signal | None = None  # report this to the lane, as a page's signal is: it rests or holds the lane
     output: dict[str, Any] | None = None  # a connector run's typed result (Run.output)
     paced: dict[str, Any] | None = None  # a defer for the lane's posting pace: rule, next_at, moved_to (AUD-13)
+    # "rescue" (openajar.runner.rescue.stop): the run may wait at the step for a fix. `fallback` is the outcome
+    # it gets when it does not (rescue off, none left, retries first): exactly what it got before rescue existed
+    fallback: Outcome | None = None
+    rescue: dict[str, Any] | None = None  # {"path", "needed": the brief, "pages": {"failure": outline}}
 
 
 class Journal:
@@ -159,8 +165,15 @@ class StepFailure(Exception):
         self.index = 0
         self.step_type = ""
         self.screenshot: str | None = None
+        # what else the step tried before it failed (runner.alternates, runner.interruptions): set only
+        # for a step with alternates or a flow with interruptions, so other failures read as before
+        self.tried: dict[str, Any] | None = None
+        self.page_missing = False  # a readback whose page did not load as the flow knows it (rescue.own_proof)
 
     def to_dict(self) -> dict[str, Any]:
+        tried = {"tried": self.tried} if self.tried is not None else {}
+        if self.page_missing:
+            tried["page_missing"] = True
         return clip({
             "code": self.code, "message": self.message, "step": self.path, "index": self.index,
             "type": self.step_type,
@@ -170,6 +183,7 @@ class StepFailure(Exception):
             "acted": self.acted, "transient": self.transient,
             "repair": ("Fix the step with flow_save (it creates a new version), then run again."
                        if self.code in ("element_not_found", "ambiguous_locator", "readback_failed") else None),
+            **tried,
         }, max_str=500)
 
 
@@ -183,6 +197,9 @@ class ExecState:
     readbacks: list[dict[str, Any]] = field(default_factory=list)  # as shown (scrubbed)
     writes_done: int = 0  # acted steps flagged writes: true
     acted: int = 0  # acted input steps that can publish (any of them makes a failure partial)
+    # of those, the ones that may have published on their own: every one but text entered into a field (a fill,
+    # a type with no newline). On a flow that declares no commit, only these block a rescue (rescue.stop, D1)
+    acted_submits: int = 0
     last_url: str | None = None
     owner_saved: bool = False
     # a learned operation's run (saved_by kind `learned`): its commit scope is strict (FlowCommit.strict)
@@ -193,6 +210,63 @@ class ExecState:
     journal: Journal | None = None
     watches: dict[str, ResponseWatch] = field(default_factory=dict)  # read_json step path -> its open watch
     picked: set[str] = field(default_factory=set)  # read_json step paths whose page a caller's param chose
+    # runner.interruptions: the name of the interruption whose steps run now, and how many this run handled
+    interrupting: str | None = None
+    interruptions_run: int | None = None  # None: not counted from the journal yet
+    # the flow's commit acted (rescue.stop: a run past it is never rescued): a step with writes: true, the
+    # connector's commit step, or any step after one of those in the run's order (commit_side)
+    committed: bool = False
+    # the input steps that acted in this run, in order: (path, type, may it publish), for the rescue brief and
+    # the card a person decides a fix on (docs/design/rescue.md 4.3)
+    acted_steps: list[tuple[str, str, bool]] = field(default_factory=list)
+    trail_outline: str | None = None  # runner.trail: the page's outline after the last step, for the next delta
+    rescue_page: tuple[str, dict[str, Any]] | None = None  # runner.trail: the last page a rescued run kept
+    rescue_fresh: bool = False  # runner.trail: that page was read once it had settled
+    rescue_fix_read: bool = False  # runner.trail: the page right after the fix was read
+    last_found: Locator | None = None  # the element the last input step acted on, as rendered (rescue.brief)
+    # rescue.goes_on: what this run's patch added (inserted steps' static paths, interruption indexes), checked
+    # on the page before they press; and the failed step a replay since the last navigate runs up to
+    added_before: frozenset[str] = frozenset()
+    added_ints: frozenset[int] = frozenset()
+    replay_until: str | None = None
+    base_publishes: bool = True  # the flow version the run pinned may publish (rescue.element_checks `raise`)
+    # runner.inputs: a step a fix added acted since what the flow entered was last read back, so it is read again
+    # right before the commit
+    inputs_dirty: bool = False
+    # rescue.goes_on: the definition before this run's fixes or the repair this version is (its origin), and per
+    # relocated step (static path) the first of its locators a fix gave it; the readback steps whose check held
+    # already before a relocated step acted, so they prove nothing
+    origin: Any = None
+    relocated: dict[str, int] = field(default_factory=dict)
+    held_before: set[str] = field(default_factory=set)
+    # rescue.window: the static paths of steps a saved repair added (their `repair` mark, D7.3), and every request
+    # a write-proof window held back in this run
+    marked_added: frozenset[str] = frozenset()
+    was: dict[str, Locator] = field(default_factory=dict)  # per relocated step, its locator before (its mark)
+    window_blocked: list[dict[str, Any]] = field(default_factory=list)
+    # rescue.window (round 7, R7.3): once a rescue's step acted, the run's own window stays open until the run ends
+    # (an AsyncExitStack); rescue.form_guard (R7.2): the commit's form as it was before the first rescue step acted,
+    # and the anchor it was read in; rescue.window (R7.1): the commit requests recorded for this flow (static path:
+    # shape) and those this run's commit sent (stored when it is verified)
+    run_window: Any = None
+    rescue_acted: bool = False
+    form_snap: dict[str, Any] | None = None
+    form_anchor: Any = None
+    commit_shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    seen_shapes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # rescue.own_proof (D7.2): the later readbacks were read before the first step a rescue added or moved acted
+    # (that step's static path), and those that did not hold then (a pass after it is this run's own proof)
+    baseline_taken: bool = False
+    first_rescued: str | None = None
+    own_paths: set[str] = field(default_factory=set)
+    read_before: dict[str, bool | None] = field(default_factory=dict)  # each check read before it, read once
+    side_read: set[str] = field(default_factory=set)  # those read in a side tab that did not hold there (R7.4)
+    # runner.inputs: what the field held right after the last fill or type (normalised), and the typed steps that are
+    # entered again as a fill (a password, whose value cannot be read: cleared first)
+    last_held: str | None = None
+    refill: set[str] = field(default_factory=set)
+    _order: dict[str, int] | None = field(default=None, repr=False)
+    _first_commit: int | None = field(default=None, repr=False)
 
     @property
     def meta(self) -> dict[str, Any]:
@@ -209,11 +283,71 @@ class ExecState:
         reads = Scrubber({k: v for k, v in saved.items() if v})
         return {**failure, **{k: reads(failure[k]) for k in TOLD if failure.get(k) is not None}} if reads else failure
 
+    def unread_text(self, value: Any) -> Any:
+        """Any shown value of a connector run with what the run saved taken out (as `unread` does a failure)."""
+        if self.flow.connector is None:
+            return value
+        saved = {k: _texts(v) for k, v in self.scope["vars"].items()}
+        reads = Scrubber({k: v for k, v in saved.items() if v})
+        return reads(value) if reads else value
+
+    def commit_side(self, step: Any, path: str) -> bool:
+        """Is this step the flow's commit, or after it? A step with writes: true, the connector's commit step,
+        and every step after the first of those in the order a run takes them (iter_steps). An interruption's
+        step ('7.int0.0') sits right before the step that met it; a for_each's iteration ('6.each2.1') at its
+        body's step."""
+        if step.type in ACTION_TYPES and (getattr(step, "writes", False) or (
+                self.commit_label and getattr(step, "label", None) == self.commit_label)):
+            return True
+        if self._order is None:
+            self._order = {}
+            for i, (p, s) in enumerate(iter_steps(self.flow.steps)):
+                self._order[p] = i
+                if self._first_commit is None and s.type in ACTION_TYPES and (getattr(s, "writes", False) or (
+                        self.commit_label and getattr(s, "label", None) == self.commit_label)):
+                    self._first_commit = i
+        if self._first_commit is None:
+            return False
+        met = _INT_RE.sub("", path)
+        at = self._order.get(static_path(met))
+        if at is None:
+            return False
+        return at > self._first_commit  # an interruption met at the commit step itself is before it
+
+    @property
+    def declares_commit(self) -> bool:
+        """Does the flow say which step is its commit (a step with writes: true, or a connector's commit step)?
+        Only then may inputs before the commit act and the run still wait for a rescue (rescue.stop, D1)."""
+        if self.commit_label:
+            return True
+        return any(s.type in ACTION_TYPES and getattr(s, "writes", False) for _, s in iter_steps(self.flow.steps))
+
+    def note_acted(self, step: Any, path: str) -> None:
+        """An input step acted: kept for the brief, which shows the last few (rescue.brief.MAX_ACTED)."""
+        if step.type in ACTION_TYPES and not any(p == path for p, _, _ in self.acted_steps):
+            self.acted_steps.append((path, step.type, self.publishes(step)))
+
     def publishes(self, step: Any) -> bool:
         """An input step that may publish; a connector's commit step always does."""
         if step.type in ACTION_TYPES and self.commit_label and getattr(step, "label", None) == self.commit_label:
             return True
         return may_publish(step, owner_saved=self.owner_saved)
+
+
+def submits(step: Any, scope: dict[str, Any], result: dict[str, Any] | None = None) -> bool:
+    """Could this input step, once it acted, have published on its own? Text entered into a field (a fill or a
+    type whose text holds no newline: the node enters both key by key and presses Enter for a line break) posts
+    nothing by itself: a click, a press, a choice or an upload may (rescue.stop: on a flow that declares no
+    commit, only those block a rescue)."""
+    if step.type not in ("fill", "type") or (result or {}).get("sent"):
+        return True  # `sent`: the page acted on what was entered by itself (a code box that submits when full)
+    try:
+        value = scope.get(step.param) if step.param is not None else render(step.text, scope)
+    except Exception:  # noqa: BLE001 - a value that cannot be read again counts as one that may have submitted
+        return True
+    if value is None:
+        return True
+    return "\n" in str(value) or "\r" in str(value)
 
 
 def classify(e: BaseException, phase: str) -> StepFailure:
@@ -258,6 +392,7 @@ async def guarded(coro: Any, phase: str, locator: Locator | None = None) -> Any:
         raise f from e
 
 
+_INT_RE = re.compile(r"\.int\d+\.\d+$")  # an interruption's step, as runner.interruptions names it
 _MATCH_PARAM = re.compile(r"\$\{([a-z][a-z0-9_]{0,40})\}")
 
 

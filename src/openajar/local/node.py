@@ -74,6 +74,7 @@ LOCAL_TOOLS: tuple[str, ...] = (
     "openajar.node.io_tools",  # browser_tabs, browser_dialog, browser_upload and the files they use
     "openajar.node.control_tools",  # browser_wait_handback: the human took the browser over
     "openajar.node.devtools_tools",  # browser_console, browser_network: why a page broke
+    "openajar.node.debug_tools",  # browser_find, browser_inspect: where an element is, why a click does nothing
     "openajar.freeze.tools",
     "openajar.policy.tools",
     "openajar.git.tools",

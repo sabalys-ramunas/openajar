@@ -256,6 +256,12 @@ def normalise_text(text: str) -> str:
     stripped (rich text that splits a run), case folded, and everything that is not a letter or a
     digit dropped (spaces, punctuation, the markup's own quotes). Both the stream and a body go
     through it, so a change one makes the other makes too."""
+    return "".join(c for c in decoded_text(text, tag="").casefold() if c.isalnum())
+
+
+def decoded_text(text: str, *, tag: str) -> str:
+    """normalise_text's decoding: JSON and URL escapes and HTML entities (a few layers deep), each tag replaced with
+    `tag` ("" joins the run it split; a separator marks where a word may end: write_window.carries)."""
     from html import unescape
     from urllib.parse import unquote_plus
 
@@ -268,8 +274,7 @@ def normalise_text(text: str) -> str:
             text = unescape(text)
         if text == before:
             break
-    text = _TAG.sub("", text)
-    return "".join(c for c in text.casefold() if c.isalnum())
+    return _TAG.sub(tag, text)
 
 
 def _b64_texts(data: bytes) -> list[str]:

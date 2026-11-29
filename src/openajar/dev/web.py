@@ -16,13 +16,17 @@ failing API call and page error.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+import contextlib
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from openajar.core.driver import ElementNotFound
 from openajar.core.errors import InvalidRequest, RefNotFound
 from openajar.core.models import ActionKind, ActionResult, NavigateResult, Signal, SnapshotResult
+from openajar.dev import breaks
+from openajar.dev.breaks import name_of
+from openajar.dev.debugpage import SETTINGS_URL, element_facts, settings_page
 from openajar.dev.image import Color, Raster
 from openajar.dev.lanes import FakePage
 from openajar.node.interaction import WAIT_MAX_S, UploadResult, WaitFor, WaitResult, _Watch, url_matches
@@ -84,7 +88,7 @@ def _compose(site: FakeSite, driver: FakeDriver) -> El:
         dialog.add(El("status", "Photo", text=f"{driver.values[FILE_KEY]} attached"))
     dialog.add(
         El("textbox", "Write a caption...", key="caption"),
-        El("button", "Share", key=PUBLISH_KEY, on_click=share),
+        El("button", name_of(site, "Share"), key=PUBLISH_KEY, on_click=share),
     )
     if site.state.get("share_failed"):
         dialog.add(El("status", "Not shared", text="Couldn't share your post. Try again."))
@@ -94,9 +98,12 @@ def _compose(site: FakeSite, driver: FakeDriver) -> El:
 def dev_site() -> FakeSite:
     """The site one lane's tab sees: each lane has its own profile, so its own state."""
     site = social_site()
+    breaks.install(site)  # the feed's cookie popup and renamed buttons, off until switched on
     site.route(f"{BASE}/compose", _compose)
     site.route(CHALLENGE_URL, _challenge)
+    site.route(SETTINGS_URL, settings_page)
     site.route("about:blank", _blank)
+    site.server = frozenset()  # what the site's server takes, its tabs send as requests (openajar.dev.net)
     return site
 
 
@@ -107,6 +114,7 @@ class DevDriver(FakeDriver):
     def __init__(self, site: FakeSite, *, url: str = "about:blank"):
         super().__init__(site, url=url)
         self.net: Any = None  # openajar.dev.net.DevContext, set by new_tab
+        self.page: Any = None  # the tab (FakePage), set by new_tab
         self.version = 0
         self._loaded: str | None = None  # the page whose traffic the network last played
         self.after_hooks.append(self._changed)
@@ -117,6 +125,15 @@ class DevDriver(FakeDriver):
         if self.net is not None and (op == "navigate" or self.url != self._loaded):
             self._loaded = self.url
             self.net.load(self.url, found=self.root.name != "Not found")
+
+    async def outline(self) -> str:
+        """What a flow run reads of the page (the rescue brief, run_trail): the outline an agent's
+        snapshot reads, with the same refs, which become the tab's refs as a snapshot's do."""
+        self._hook("outline", None)
+        text, refs = outline(self)
+        if self.page is not None:
+            self.page.refs, self.page.refs_root = refs, self.root
+        return text
 
     async def navigate(self, url: str) -> NavigateResult:
         fetch = getattr(self, "fetch", None)  # an environment's browser lane (openajar.dev.proxied)
@@ -147,6 +164,25 @@ class DevDriver(FakeDriver):
         await super().upload(element, file_ref)
         self._render()  # the composer shows what it holds
 
+    @contextlib.asynccontextmanager
+    async def write_window(self, scope: Any) -> AsyncIterator[Any]:
+        """A rescue's write-proof window on the tab's own egress guard, which judges every request the tab sends
+        (openajar.dev.net), as a lane's guard does on a real browser; a request the page sends itself (`send`) is
+        judged on the same log."""
+        from openajar.node import egress
+
+        guard = egress.guard_for(self.page) if self.page is not None else None
+        if guard is None:
+            async with super().write_window(scope) as log:
+                yield log
+            return
+        async with guard.write_window(scope) as log:
+            previous, self.window = self.window, log
+            try:
+                yield log
+            finally:
+                self.window = previous
+
     async def signal(self) -> Signal:
         return signal_for(self.url)
 
@@ -159,6 +195,7 @@ def new_tab(lane_id: str) -> FakePage:
 
     driver = DevDriver(dev_site())
     page = FakePage(lane_id, driver=driver)
+    driver.page = page  # a flow run's outline (the rescue brief) gives the same refs as a snapshot
     attach(page, driver)
     return page
 
@@ -182,49 +219,96 @@ def render_page(driver: DevDriver) -> Raster:
     return raster
 
 
-def _draw(raster: Raster, driver: DevDriver, el: El, cur: _Cursor) -> None:
+Boxes = dict[int, tuple[int, int, int, int]]  # id(El) -> x, y, width, height, as drawn
+
+
+def _draw(raster: Raster, driver: DevDriver, el: El, cur: _Cursor, boxes: Boxes | None = None) -> None:
+    """Draw `el` at the cursor and move it down. `boxes` collects each drawn element's box (the
+    debugging tools' layout, openajar.dev.debugpage). An element whose `data-opacity` is 0 takes
+    its place but is not drawn; one with `data-overlay` ("x,y,w,h") is drawn at that rectangle, on
+    top, without moving the cursor."""
     if cur.y >= HEIGHT - 24:
         return
-    role = el.role
-    if role == "heading":
-        raster.rect(cur.x, cur.y, min(560, 10 * len(el.name) + 60), 24, INK)
-        cur.y += 40
-    elif role in ("text", "status"):
-        label = el.text or el.name
-        raster.rect(cur.x, cur.y + 4, min(640, 7 * len(label) + 20), 8, MUTED)
-        cur.y += 24
-    elif role == "button":
-        pressed = el.attrs.get("aria-pressed") == "true"
-        width = max(120, 9 * len(el.name or el.text) + 40)
-        raster.rect(cur.x, cur.y, width, 32, BUTTON_ON if pressed else BUTTON)
-        raster.outline(cur.x, cur.y, width, 32, LINE, 1)
-        cur.y += 44
-    elif role == "link":
-        raster.rect(cur.x, cur.y + 6, 8 * len(el.name) + 20, 2, LINK)
-        cur.y += 28
-    elif role == "checkbox":
-        raster.outline(cur.x, cur.y, 22, 22, INK, 2)
-        if el.attrs.get("aria-checked") == "true":
-            raster.rect(cur.x + 5, cur.y + 5, 12, 12, CHECK)
-        cur.y += 34
-    elif role == "textbox":
-        raster.rect(cur.x, cur.y, 420, 32, FIELD)
-        raster.outline(cur.x, cur.y, 420, 32, LINE, 1)
-        value = driver.values.get(el.key or el.name)
-        if value:
-            raster.rect(cur.x + 10, cur.y + 11, min(400, 7 * len(value)), 10, INK)
-        cur.y += 44
-    elif role in ("article", "dialog"):
-        top, left = cur.y, cur.x
-        cur.x, cur.y = left + 16, cur.y + 12
+    if el.attrs.get("data-overlay"):
+        x, y, w, h = (int(v) for v in el.attrs["data-overlay"].split(","))
+        raster.rect(x, y, w, h, PAPER)
+        raster.outline(x, y, w, h, INK, 2)
+        if boxes is not None:
+            boxes[id(el)] = (x, y, w, h)
+        inner = _Cursor(x + 24, y + 16)
         for child in el.children:
-            _draw(raster, driver, child, cur)
-        cur.x, cur.y = left, cur.y + 12
-        raster.outline(left - 8, top - 4, min(WIDTH - 2 * left, 600), cur.y - top + 8,
-                       INK if role == "dialog" else LINE, 2)
+            _draw(raster, driver, child, inner, boxes)
+        return
+    if el.attrs.get("data-opacity") == "0":
+        raster = Raster(WIDTH, HEIGHT, PAPER)  # laid out as usual, drawn on a scrap picture
+    box = _draw_one(raster, driver, el, cur, boxes)
+    if box is not None:
+        if boxes is not None:
+            boxes[id(el)] = box
         return
     for child in el.children:
-        _draw(raster, driver, child, cur)
+        _draw(raster, driver, child, cur, boxes)
+
+
+def _draw_one(raster: Raster, driver: DevDriver, el: El, cur: _Cursor,
+              boxes: Boxes | None) -> tuple[int, int, int, int] | None:
+    """Draw one element that has a box of its own and return the box; None for a plain container."""
+    role, x, y = el.role, cur.x, cur.y
+    if el.attrs.get("data-size") == "0":
+        return x, y, 0, 0
+    if role == "heading":
+        width = min(560, 10 * len(el.name) + 60)
+        raster.rect(x, y, width, 24, INK)
+        cur.y += 40
+        return x, y, width, 24
+    if role in ("text", "status"):
+        label = el.text or el.name
+        width = min(640, 7 * len(label) + 20)
+        raster.rect(x, y + 4, width, 8, MUTED)
+        cur.y += 24
+        return x, y, width, 16
+    if role == "button":
+        pressed = el.attrs.get("aria-pressed") == "true"
+        width = max(120, 9 * len(el.name or el.text) + 40)
+        raster.rect(x, y, width, 32, BUTTON_ON if pressed else BUTTON)
+        raster.outline(x, y, width, 32, LINE, 1)
+        cur.y += 44
+        return x, y, width, 32
+    if role == "link":
+        width = 8 * len(el.name) + 20
+        raster.rect(x, y + 6, width, 2, LINK)
+        cur.y += 28
+        return x, y, width, 16
+    if role == "checkbox":
+        raster.outline(x, y, 22, 22, INK, 2)
+        if el.attrs.get("aria-checked") == "true":
+            raster.rect(x + 5, y + 5, 12, 12, CHECK)
+        cur.y += 34
+        return x, y, 22, 22
+    if role == "textbox":
+        raster.rect(x, y, 420, 32, FIELD)
+        raster.outline(x, y, 420, 32, LINE, 1)
+        value = driver.values.get(el.key or el.name)
+        if value:
+            raster.rect(x + 10, y + 11, min(400, 7 * len(value)), 10, INK)
+        cur.y += 44
+        return x, y, 420, 32
+    if role in ("article", "dialog"):
+        cur.x, cur.y = x + 16, y + 12
+        for child in el.children:
+            _draw(raster, driver, child, cur, boxes)
+        cur.x, cur.y = x, cur.y + 12
+        width = min(WIDTH - 2 * x, 600)
+        raster.outline(x - 8, y - 4, width, cur.y - y + 8, INK if role == "dialog" else LINE, 2)
+        return x - 8, y - 4, width, cur.y - y + 8
+    return None
+
+
+def layout(driver: DevDriver) -> Boxes:
+    """Where each element of the tab is drawn (render_page's own layout)."""
+    boxes: Boxes = {}
+    _draw(Raster(WIDTH, HEIGHT, PAPER), driver, driver.root, _Cursor(48, BAR + 28), boxes)
+    return boxes
 
 
 def frame_of_page(page: FakePage) -> tuple[int, Raster]:
@@ -276,9 +360,13 @@ def outline(driver: DevDriver) -> tuple[str, dict[str, El]]:
     return "\n".join(lines), refs
 
 
+LAYOUT_ATTRS = frozenset({"data-size", "data-opacity", "data-overlay", "type"})  # the dev page's own layout
+
+
 def _attrs(driver: DevDriver, el: El) -> str:
-    out = "".join(f" {key.removeprefix('aria-')}={value}" for key, value in sorted(el.attrs.items()))
-    if el.role == "textbox":
+    out = "".join(f" {key.removeprefix('aria-')}={value}" for key, value in sorted(el.attrs.items())
+                  if key not in LAYOUT_ATTRS)
+    if el.role == "textbox" and el.attrs.get("type") != "password":  # a password is never shown
         value = driver.values.get(el.key or el.name)
         if value:
             out += f' value="{value}"'
@@ -443,6 +531,25 @@ class DevInteraction:
         return WaitResult(met=stopped == "met", stopped=stopped, waited_s=waited, url=driver.url,
                           conditions=list(watch.conditions.values()), reread=spec.reads_tree, signal=signal,
                           detail=detail, signal_detail="challenge page" if signal is Signal.CAPTCHA else None)
+
+    async def tree(self, page: FakePage) -> tuple[str, str]:
+        """(url, the outline) for the debugging tools; its refs replace the last snapshot's, as on a
+        real lane (the fake numbers them the same way while the page stays the same)."""
+        driver = page.driver
+        text, refs = outline(driver)
+        page.refs, page.refs_root = refs, driver.root
+        return driver.url, text
+
+    async def element_facts(self, page: FakePage, ref: str, **limits: int) -> dict[str, Any] | None:
+        element = page.refs.get(ref) if page.refs_root is page.driver.root else None
+        if element is None:
+            return None
+        return element_facts(page.driver, element, layout(page.driver), page.refs, height=HEIGHT, width=WIDTH,
+                             **limits)
+
+    def page_driver(self, page: FakePage, lane_id: str) -> FakeDriver:
+        """The FlowDriver over the tab, for reads (the fake driver a flow replays on)."""
+        return page.driver
 
     def _element(self, page: FakePage, ref: str) -> El:
         element = page.refs.get(ref) if page.refs_root is page.driver.root else None

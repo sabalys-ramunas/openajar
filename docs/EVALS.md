@@ -206,6 +206,23 @@ above the product today: lower one when the product shrinks, raise one only with
 commit. They run in CI with the unit tests (`tests/unit/test_env_eval.py`), next to the default list's
 token budget in `tests/unit/test_toolsets.py`.
 
+## The rescue measure
+
+`run.py rescue` (and `make eval-smoke`, after the smoke checks) measures what a rescue costs an agent, as
+docs/design/rescue.md section 10 promised: per authored flow and per rescue, the tokens of tool output the
+agent read, and the screenshots it took (target 0). It is free: the dev node (`openajar dev up`'s
+composition and its fake web) in this process, no Docker, no browser, no model. The live suite's own harness
+does the work (`tests/live/stages.py`, `tests/env_eval/rescue.py`): it saves the dev site's composer flow over
+MCP with an agent's grant, breaks it with yesterday's name for one step, and rescues the waiting run with the
+scripted rescuer from the brief, `browser_find` and `browser_inspect` alone. Every call goes through
+`tests/live/meter.py`, which counts each result (characters / 4) and fails on a screenshot or an image.
+
+The numbers are held to `[rescue]` in `tests/env_eval/budgets.toml` and run in CI with the unit tests
+(`tests/unit/test_env_eval.py`), so a change that makes a rescue or an authored flow read more, or brings a
+screenshot back, is a failing test, as a longer tool description is. On 2026-11-28: authoring read 104
+tokens, the brief was 195, the whole rescue read 868 in 2 calls, no screenshot. A dev tab has no recorder, so
+a recorded flow is measured by the live suite on real pages (docs/BENCH.md, the `read tok` column).
+
 ## Gate a release with it
 
 1. On the release candidate, on a quiet computer: `make eval-smoke`, then `make eval`. `perfect`

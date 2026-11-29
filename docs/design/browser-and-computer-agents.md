@@ -271,14 +271,16 @@ Rules that hold in every mode:
 
 | Mode | Triggered by | Effect ceiling | Allowed actions | Output |
 |---|---|---|---|---|
-| `repair` | A connector or flow step fails before its commit (`connector_contract_broken`, `ref_not_found`, ambiguous locator) | `draft` (never `commit`), with the commit step masked | navigate inside the lane's sites, scroll, open menus, type into a composer, snapshot | A **locator patch** (structural: role, `attr`, `names` per language), dry-run through the preflight, sent for review; the run itself stays `failed` |
+| `repair` | A scheduled flow run waits at a broken step in rescue mode `pilot` (docs/design/rescue.md 4 and 6): `element_not_found`, `ambiguous_locator`, a wait that timed out before any publish | The run's own effect, at most `commit`; the commit gate holds a press that would publish, and a rescue never sends one | snapshot, `browser_find`, `browser_inspect`, wait, a click, hover or key press; no screenshot, no typing, no navigation | One fix through `run_rescue` (relocate, dismiss, insert, remove), within $0.05, 6 turns, the run's tries and its time limit; a fix on a publishing step waits for a person; or a give up, and the owner gets one notification per breakage |
 | `login_assist` | A login flow ends in `unknown` or an unrecognized interstitial | `secret` plus `read`; `draft` for consent toggles | dismiss, "not now", choose account, vault fill, accept a known consent | `logged_in` (verified by the session cookie signal) or a hold with a reason; a new benign-screen recipe proposed for review |
 | `resolve` | A connector needs "which element is the like button of this post" | `read` | snapshot, scroll, hover, screenshot | A ref plus evidence (why this is the target); the **deterministic step acts**, with human input and readback |
 | `goal` | An agent calls `lane_do(on, goal)` | The caller's grant, capped at `draft` unless the call carries an approval | the mode's full allowlist | The result and a trace; any `commit`, `pay` or `irreversible` step becomes an approval with the exact content |
 
 This keeps the connector rule from connectors.md section 4.8 intact: **no model performs a
-commit step at run time**. In `repair`, the pilot fixes the map, a human (or the reviewed
-catalog path) accepts it, and the next scheduled run is deterministic again. In `resolve`, the
+commit step at run time**. In `repair`, the pilot fixes the map for this run and the flow's own
+readbacks judge it; the fix becomes a repair that a person (or the node's `rescue.accept` rule)
+accepts, and the next scheduled run is deterministic again. Built: `goal` and `repair`
+(`openajar.pilot.modes`, src/openajar/pilot/README.md). In `resolve`, the
 model points and the node acts. Only `goal` mode can reach a commit, and only through an
 approval that names the exact effect, like every other tool.
 

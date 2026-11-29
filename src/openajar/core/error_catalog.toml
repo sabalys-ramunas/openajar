@@ -160,6 +160,21 @@ meaning = "This connector operation is broken on this site (the site changed), s
 agent = "Do not fall back to clicking through the page. Tell the user the connector needs a repair."
 fix = "Install a repaired version of the connector; `openajar connector` shows which operation broke."
 
+[fix_check_failed]
+meaning = "A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have."
+agent = "Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user."
+fix = "Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element."
+
+[rescue_would_write]
+meaning = "A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have."
+agent = "Do not retry the same fix: the element does something on the site. Rescue the run again with another element, or tell the user."
+fix = "Look at the page in its live view: the element the fix named posts, saves or changes something. Answer the next rescue with another element, or fix the flow."
+
+[rescue_replay_unsafe]
+meaning = "After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have."
+agent = "Do not run the flow again blindly: read the page first to see whether that step's effect is there already, then run it again or tell the user."
+fix = "Look at the page in its live view. Mark the flow's commit with writes: true, or the steps that publish nothing with publishes: false, so a replay knows what it may do again."
+
 [mail_confirm_hosts]
 meaning = "These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet."
 agent = "Tell the person a mailbox waits for them. Only they can say yes, on the form or at the CLI."
@@ -435,6 +450,11 @@ fix = "Check free disk space and the message, then import again."
 meaning = "A step was running when the node stopped. It may or may not have happened, and it is not safe to repeat by itself."
 agent = "Do not retry. Tell the user, who checks the browser and decides."
 fix = "Look at the browser, then decide with `openajar runs decide <run> retry`, `skip` (it did happen) or `fail`."
+
+[inputs_changed]
+meaning = "After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted."
+agent = "Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited."
+fix = "Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself."
 
 [internal]
 meaning = "The node hit an unexpected error while answering the request."
