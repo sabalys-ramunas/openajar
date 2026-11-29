@@ -22,9 +22,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-SITES = {
-    "consentmanager": ("https://www.consentmanager.net/", "button", "Reject all"),
-    "onetrust": ("https://www.onetrust.com/", "button", "Accept only necessary"),
+SITES = {  # the button's name in English, or as the site shows it from a German address
+    "consentmanager": ("https://www.consentmanager.net/", "button", r"Reject all|Alle ablehnen"),
+    "onetrust": ("https://www.onetrust.com/", "button", r"Accept only necessary|Nur das Notwendige akzeptieren"),
 }
 
 
@@ -61,7 +61,9 @@ async def one(browser: Any, url: str, role: str, name: str, hold: str) -> dict[s
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=45_000)
         await page.wait_for_timeout(4000)
-        button = page.get_by_role(role, name=name)
+        import re
+
+        button = page.get_by_role(role, name=re.compile(name))
         out["shown"] = await button.count() > 0
         if out["shown"]:
             clicked["at"] = True
