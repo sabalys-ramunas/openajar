@@ -101,7 +101,7 @@ class OwnProofMixin:
 
     def _own(self, spec: Any, path: str, state: ExecState) -> bool:
         """Is this readback, once it passed, this run's own proof (the docstring)?"""
-        if not state.baseline_taken:
+        if not getattr(state, "baseline_taken", False):
             return False
         if static_path(path) in state.own_paths:
             return True

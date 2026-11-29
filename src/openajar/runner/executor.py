@@ -594,7 +594,7 @@ class FlowExecutor(InterruptionsMixin, AlternatesMixin, ConnectorStepsMixin, Tra
                             readback=public_readback(rb))
             f.page_missing = rb.get("http_status") is not None  # its page did not load (rescue.own_proof, T13)
             raise f
-        if static_path(path) in state.held_before:  # it held already before the step a rescue moved acted
+        if static_path(path) in getattr(state, "held_before", ()):  # it held already before a step a rescue moved
             rb = proves_nothing(rb)
         out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
                **self._matched(locs, matched)}
