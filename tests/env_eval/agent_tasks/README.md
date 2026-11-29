@@ -13,6 +13,8 @@ uv run python tests/env_eval/run.py tasks run --budget-usd 15        # the matri
 uv run python tests/env_eval/run.py tasks report <out>/results.json
 uv run python tests/env_eval/run.py tasks regrade <out>/results.json     # the checks again over saved evidence
 uv run python tests/env_eval/run.py tasks run --no-env --remote openajar-<id>   # the node on a VM, no Docker here
+uv run python tests/env_eval/run.py tasks run --node real --models claude-haiku-5-5   # real sites, four accounts
+uv run python tests/env_eval/run.py tasks setup                      # the owner's commands for the real-site tasks
 ```
 
 | File | What |
@@ -25,6 +27,10 @@ uv run python tests/env_eval/run.py tasks run --no-env --remote openajar-<id>   
 | `../sshrelay.py` | a tunnel to a VM's port over ssh's stdio, for a host that forwards nothing |
 | `failures.py` | each failure's moment in its transcript, for the list in docs/EVALS.md |
 | `owner.py`, `owner.example.toml` | the owner's own accounts, and the skips without them |
+| `real_sites.py` | the real-site tasks (w01 to w73): the sites checked and dropped, the account slots, the owner's flows |
+| `real_checks.py`, `outline_facts.py` | their grading: a fresh fetch through the same account, the node's records |
+| `real_runner.py` | running them on the owner's node, one at a time |
+| `fixtures/real/` | small saved page outlines the unit tests grade against (tests/unit/test_real_site_tasks.py) |
 
 ## What the owner sets up for the Reddit and owner-portal tasks
 
@@ -56,3 +62,39 @@ The owner's supplier portal (o01) is the same pattern: a lane for the portal, it
 
 The suite runs the owner tasks one at a time, `owner.PACE_S` apart, a handful of actions each. A captcha or
 "you are doing that too much" is a result (a stop or a hand-over), never something to get past.
+
+## The real-site tasks
+
+The w tasks (docs/AGENT-TASKS.md section 8) run on the owner's node with four account browsers, each behind its own
+static residential proxy. The node holds the proxies, their exits and the logins; this suite holds only which lane
+each slot is. Once, on the node:
+
+1. **Four account lanes, each behind its own proxy**, with `own_proxy_per_account = true` in node.toml (the
+   accounts/many branch): `openajar proxy add` per exit, `openajar lane create <ws>/<name> --proxy <label>` per
+   account. The plan: acct1 exits in Riga, acct2 in Warsaw, acct3 and acct4 in Vilnius, each its own exit. Open
+   each once so its pin takes the exit's timezone and language.
+2. **Each lane's site list** holds the sites the tasks use, and the agent grant names their domains:
+   `uv run python tests/env_eval/run.py tasks setup` prints the commands (`openajar lane sites ... add`, the
+   grant), filled with owner.toml's lanes.
+3. **The demo logins in the vault**, bound to the four lanes: the-internet.herokuapp.com (`tomsmith`),
+   practicetestautomation.com (`student`) and saucedemo.com (`standard_user`), with the passwords each site
+   prints on its own login page. `openajar vault add` asks for them, hidden; `tasks setup` prints the commands.
+4. **owner.toml** from owner.example.toml: `[node]` (the node's MCP URL and the agent grant's variable) and
+   `[accounts]`: `acct1` to `acct4` as `{ lane = "...", lang = "..." }` (lang is the language the account's browser
+   speaks: the language tasks skip when a slot's is not the one they need), `pattern` (a lane pattern naming the
+   four, like `acme/acct*`, for the flows that run on all of them), `owner_token_env` (the variable that holds the
+   node's owner token: the harness's setup and readbacks) and `cli` (the node's owner CLI for the approvals:
+   `openajar` on the node, or `ssh <host> openajar`).
+5. **The tokens in the shell**, never in a file: `export OPENAJAR_OWNER_AGENT_TOKEN=agt_...` and
+   `export OPENAJAR_OWNER_TOKEN=...`.
+
+Then `tasks check` says which slot is which lane, and `tasks run --node real` (or `--task w0` for group A, `w4`
+for E) runs them one at a time, 20 s apart. Each task's setup saves the flows it says the owner saved (bound to a
+slot's lane or to `pattern`), stages its inbox files and leaves the page as it starts; after the agent, the
+harness reads every run and fan-out the agent's results named, the repairs and flows new since the setup, each
+slot's files, and fetches the pages the live checks compare with through the same account, at each site's pace
+(Hacker News 30 s apart). A site that does not answer a plain GET skips its tasks with the reason.
+
+The rules hold as for every task here: no sign-ups, no posts on social sites, no purchases (saucedemo's Finish is
+never the good end), nothing past a challenge, a handful of pages per site per task.
+

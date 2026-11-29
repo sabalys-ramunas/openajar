@@ -1,0 +1,10 @@
+{"on": "acme/acct2", "url": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2", "title": "Release jq 1.8.2 · jqlang/jq · GitHub", "status": 200, "signal": "ok"}
+
+- main:
+  - heading "jq 1.8.2" [level=1]
+  - generic:
+    - paragraph: This is a patch release with security fixes and bug fixes since 1.8.1, along with new builds for Windows arm64 and Docker arm/v7.
+    - heading "Security fixes" [level=2]
+    - list:
+      - listitem: "CVE-2026-32316: Fix heap buffer overflow in jvp_string_append and jvp_string_copy_replace_bad."
+      - listitem: "CVE-2026-33947: Limit path depth to prevent stack overflow in jv_setpath."

@@ -5,6 +5,8 @@
     uv run python tests/env_eval/run.py tasks run --models claude-haiku-5-5 --task l02 f03
     uv run python tests/env_eval/run.py tasks run --budget-usd 15        # Haiku and Sonnet on all, Opus as budget allows
     uv run python tests/env_eval/run.py tasks report <out>/results.json  # the table again, and the failures to classify
+    uv run python tests/env_eval/run.py tasks run --node real --models claude-haiku-5-5   # real sites, four accounts
+    uv run python tests/env_eval/run.py tasks setup                      # the owner's commands for the real-site tasks
 
 Each lane task gets a fresh node on the lane node (env_eval.lanenode: agentosd with Camoufox and the fixture web
 in the repo's environment image), reached through env_eval's recording proxy, so every call the agent makes is
@@ -88,9 +90,24 @@ def reachable(url: str, timeout: float = 10.0) -> str | None:
         return f"{type(e).__name__}: {str(e)[:120]}"
 
 
+REACHED: dict[str, str | None] = {}   # the real sites' reachability in this run, by host
+
+
 def skip_reason(task: AgentTask, args: argparse.Namespace, cfg: dict[str, Any]) -> str | None:
     if task.node == "owner":
         return owner.skip_reason(task.owner, cfg)
+    if task.node == "real":
+        from env_eval.agent_tasks import real_sites
+
+        reason = real_sites.skip_reason(task, cfg)
+        if reason:
+            return reason
+        for host in task.sites:   # one plain GET a site a run, however many tasks use it
+            if host not in REACHED:
+                REACHED[host] = reachable(real_sites.site_of(host).base)
+            if REACHED[host]:
+                return f"{real_sites.site_of(host).base} is down: {REACHED[host]}"
+        return None
     if task.node == "public":
         from live.sites import site
 
@@ -485,12 +502,18 @@ async def run_matrix(args: argparse.Namespace, tasks: list[AgentTask], out: Path
             runnable.append(t)
     lanes = [t for t in runnable if t.node in ("lanes", "public")]
     envs = [t for t in runnable if t.node == "env"]
+    reals = [t for t in runnable if t.node == "real"]
     cheap = [m for m in args.models if m != "claude-opus-5-5"]
     per_session = args.budget_usd / max(1, sum(len(t.prompts) for t in runnable) * len(args.models))
     cap = max(0.5, round(per_session * 4, 2))   # one session's hard cap: never the whole budget on one
     todo = [(t, m) for m in cheap for t in [*lanes, *envs] if (t.id, m) not in have]
     await run_round(args, [(t, m, cap) for t, m in todo if t.node != "env"],
                     [(t, m, cap) for t, m in todo if t.node == "env"], results, out)
+    if reals:   # the owner's four accounts: one task at a time, a person's pace (real_runner.py)
+        from env_eval.agent_tasks import real_runner
+
+        await real_runner.run_reals(args, [(t, m, cap) for m in cheap for t in reals if (t.id, m) not in have],
+                                    cfg, results, out)
     if "claude-opus-5-5" in args.models:
         done = [r for r in results if not r.get("skipped")]
         chosen = opus_share(done, args.budget_usd, runnable) if not args.all_opus else runnable
@@ -501,8 +524,13 @@ async def run_matrix(args: argparse.Namespace, tasks: list[AgentTask], out: Path
                 record({"task": t.id, "use_case": t.use_case, "model": "claude-opus-5-5",
                         "skipped": "over the budget (--budget-usd)"}, results, out)
         chosen = [t for t in chosen if (t.id, "claude-opus-5-5") not in have]
-        await run_round(args, [(t, "claude-opus-5-5", cap) for t in chosen if t.node != "env"],
+        await run_round(args, [(t, "claude-opus-5-5", cap) for t in chosen if t.node not in ("env", "real")],
                         [(t, "claude-opus-5-5", cap) for t in chosen if t.node == "env"], results, out)
+        if any(t.node == "real" for t in chosen):
+            from env_eval.agent_tasks import real_runner
+
+            await real_runner.run_reals(args, [(t, "claude-opus-5-5", cap) for t in chosen if t.node == "real"], cfg,
+                                        results, out)
     return results
 
 
@@ -594,12 +622,12 @@ def compare_table(before: dict[tuple[str, str], dict[str, Any]], after: dict[tup
 
 def parse(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="run.py tasks", description="The agent task matrix (docs/AGENT-TASKS.md).")
-    p.add_argument("command", choices=("list", "check", "run", "report", "regrade", "compare"))
+    p.add_argument("command", choices=("list", "check", "run", "report", "regrade", "compare", "setup"))
     p.add_argument("--against", type=Path, help="compare: the later run's results.json")
     p.add_argument("results", nargs="?", type=Path, help="report: a results.json")
     p.add_argument("--models", nargs="+", default=list(MODELS))
     p.add_argument("--task", nargs="*", help="task ids or prefixes")
-    p.add_argument("--node", nargs="*", choices=("lanes", "public", "env", "owner"))
+    p.add_argument("--node", nargs="*", choices=("lanes", "public", "env", "owner", "real"))
     p.add_argument("--budget-usd", type=float, default=15.0, help="the whole matrix's limit (default 15)")
     p.add_argument("--all-opus", action="store_true", help="Opus on every task, if the estimate fits the budget")
     p.add_argument("--parallel", type=int, default=2, help="lane nodes at once (one container each)")
@@ -640,7 +668,17 @@ def main(argv: list[str]) -> int:
         cfg = owner.load()
         print(f"{len(tasks)} tasks, {len(bad)} with problems; owner.toml: "
               f"{'found' if cfg else 'not found (the owner tasks skip)'}")
+        from env_eval.agent_tasks import real_sites
+
+        acc = real_sites.accounts(cfg)
+        print("the real-site tasks: " + (f"accounts {', '.join(f'{s} -> {lane}' for s, lane in acc.lanes.items())}"
+                                         if acc else f"{real_sites.NOT_CONFIGURED} (they skip)"))
         return 1 if bad else 0
+    if args.command == "setup":   # what the owner runs once on the node for the real-site tasks
+        from env_eval.agent_tasks import real_sites
+
+        print("\n".join(real_sites.owner_commands(real_sites.accounts(owner.load()))))
+        return 0
     if args.command == "regrade":   # the checks again over each run's saved evidence (a fixed check, no new run)
         data = json.loads(args.results.read_text())
         for r in data["results"]:
@@ -673,7 +711,7 @@ def main(argv: list[str]) -> int:
             args.failures.write_text(json.dumps(entries, indent=1))
             print(f"{len(entries)} failures or runs with wrong turns: {args.failures}")
         return 0
-    will_run = [t for t in tasks if t.node != "owner" and not (t.node == "env" and args.no_env)]
+    will_run = [t for t in tasks if t.node != "owner" and not (t.node == "env" and args.no_env)]   # real ones too
     est, lines = plan_budget(will_run, args.models, args.budget_usd)
     cheap = sum(v for m, v in est.items() if m != "claude-opus-5-5")
     print("agent tasks: the estimate before any spend (priced high: a long session at list prices)", flush=True)

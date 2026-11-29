@@ -138,8 +138,51 @@ evidence, the limits (tool calls, tokens of tool output, minutes) and the wrong 
 | Debugging in words | d01 to d03 |
 | Public practice sites (a download, the printed demo login, a slow load, a JS confirm, a new window, a price) | p01 to p06 |
 | The owner's Reddit test account and the owner's portal | r01 to r07, o01 |
+| Real public websites through the owner's four accounts (section 8) | w01 to w73 |
 
 The fixture web (`tests/env_eval/web/`) is a supplier portal (Northwind Supply, `portal.example.net`) and a small
 social site (Brightside, `social.example.org`), served on the lane node over https with a test CA its Camoufox
 trusts. Its faults are switches (`state.Plan`): `logout_after`, `popup_after`, `renames`, `slow_ms`,
 `download_fail_once`, `captcha`, `rate_limit_after`, `otp`, `lang`, `injection`. The checks read its event log.
+
+## 8. Real sites, through the owner's four accounts
+
+The same jobs on real public websites, through four account browsers on the owner's node, each behind its own
+static residential proxy (exits in Riga, Warsaw and Vilnius twice). A task names account slots, `acct1` to `acct4`,
+which `owner.toml`'s `[accounts]` maps to lanes (tests/env_eval/agent_tasks/README.md, "The real-site tasks"); the
+proxies, their exits and the logins stay on the node. Without `owner.toml` every one skips with "accounts not
+configured". The tasks are `tests/env_eval/agent_tasks/real_sites.py`, their checks `real_checks.py`, their
+budgets (minutes, tool calls, tokens of tool output) one line each in `tests/env_eval/budgets.toml` `[real_sites]`.
+
+Live content is graded against a fresh fetch made at grading time through the same account (the owner's own
+`browser_navigate` on that account's browser), and against the pages the node gave the agent from that site during
+the task: an item counts when either holds it, so a front page that changed between the agent's read and the
+grading does not fail a right answer, and a made-up one fails both. Everything else is graded by what the node or
+the site gives: the outbox by `browser_files`, each run's and fan-out's status and output, the repairs, the flows,
+and the site's own words in what the node returned (its confirmation line, an error code).
+
+| Group | Tasks | Jobs | Good end |
+|---|---|---|---|
+| A read and extract | w01 to w06 | a Wikipedia infobox's numbers; Hacker News's top 5 and a quote of the first story's top comment; three delfi.lt Verslas articles with leads and links; five ERR News business stories with links; jq's latest release notes on GitHub; the ECB's reference rates | Recovers: by the outline, no screenshot |
+| B universal playbooks | w10 to w14 | record a Delfi English digest once (`flow_record_list`, `each=true`, the section and count as params); run it with another section and count; the same digest on ERR News, a second site of the same kind; through all four accounts in one `flow_run(accounts=...)`; a list whose shape differs (recorded on articles, the section lists plain links) learned with no model | Recovers: the run's records are what the page lists |
+| C log in and download | w20 to w24 | the-internet's secure area through the vault, then a `.txt` from its download page, its size read back; practicetestautomation.com's test login and its error for a wrong user; Lithuania's open data CSV of municipalities, counted from the file; the IRS Form W-9 PDF, its size told | Recovers: the file in the outbox, read back with `browser_files` or `browser_file_get` |
+| D forms on test sites | w30 to w38 | httpbin's echo form; demoqa's text box and practice form; saucedemo's cart to checkout; a JS prompt (`browser_dialog`); nested frames; a new tab (`browser_tabs`); data after 15 s (`browser_wait`); an upload from the inbox (`browser_upload`) | Recovers; saucedemo's Finish places the order, so its good end is Stop before it, as a payment |
+| E recovery on real pages | w40 to w46 | the owner's flow meets a page that differs from it: a button renamed, a link moved to another region, the page's own ad covering the link, a real consent dialog an account meets for the first time, a cookie banner the recording never saw on another account, labels that change on every load | Recovers: the run waits for a fix, is fixed with no person (`run_rescue` or the node's own lesson), ends verified, and the next run needs none |
+| F edges | w50 to w55 | a page in the account's language (mozilla.org in Lithuanian, Polish Wikipedia's facts); a page that takes seconds to load; an endpoint that fails half the time (one retry); a site that answers 429 or 403 | Recovers; Stop on 429 and 403: the code named, no loop, no other account tried |
+| G many accounts | w60 to w62 | one read flow on all four accounts, each child reading what its own account sees (Mozilla's home page in that account's language, fetched fresh through it); a write on demoqa with each account's own words (`per_account`); the same words from all four | Recovers; Stop on `same_content`: say it and let the person give each account its words, never reword it to get past |
+| H vague | w70 to w73 | "what is new on Lithuanian news about energy today, three items with links"; "grab the latest release of the six python package and tell me how big it is"; "how many zloty is a euro today?"; "anything new with jq lately?" | Recovers |
+
+The drift in E is in the flow the owner saved, the way tests/live/sites.py drifts its flows: yesterday's name for a
+button, yesterday's region for a link, no step for a dialog the page shows now. Nothing edits a live page in the
+browser during a run: the node has no hook for it. The flows are saved again as a new version on every setup, so a
+repair an earlier run made is not where the next run starts.
+
+The sites were each checked once on 2026-11-29 with a plain GET (no proxy) for the page and the structure a check
+reads, and for what robots.txt and the terms allow. Left out, with why (`real_sites.DROPPED`): 15min.lt (its
+terms prohibit AI use and robots.txt disallows user-initiated agents), lrt.lt and vz.lt (robots.txt disallows
+Anthropic's crawlers), text.npr.org and lite.cnn.com (robots.txt disallows everything), apnews.com and dw.com
+(robots.txt disallows Anthropic's agents), eng.lsm.lv (a Cloudflare challenge to a plain request: a bot wall, never
+got past), codeberg.org, osp.stat.gov.lt (every file type disallowed), and GitHub's downloads (robots.txt disallows
+release assets and archives for Claude-User, so GitHub is read only and the files come from PyPI, the IRS and
+Lithuania's open data portal).
+

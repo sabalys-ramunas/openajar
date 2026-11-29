@@ -17,3 +17,15 @@ username = "acme_test_account"     # the throwaway account's name, for the readb
 url = "https://portal.example.com/" # the owner's own supplier portal
 lane = "acme/supplier"
 vault_entry = "supplier portal"
+
+# The real-site tasks (real_sites.py, README.md "The real-site tasks"): the node's four account browsers, each
+# behind its own static residential proxy set up on the node (`openajar proxy add`, `openajar lane create --proxy`,
+# own_proxy_per_account = true). Only lanes here: the proxies, their exits and their logins stay on the node.
+[accounts]
+owner_token_env = "OPENAJAR_OWNER_TOKEN"   # the node's owner token, exported in the shell: the harness's setup and readbacks
+cli = "openajar"                           # the node's owner CLI for approvals: here on the node, or "ssh <host> openajar"
+pattern = "acme/acct*"                     # a lane pattern naming the four, for the flows that run on all of them
+acct1 = { lane = "acme/acct1", lang = "lv" }   # lang: the language the account's browser speaks (its pin's)
+acct2 = { lane = "acme/acct2", lang = "pl" }
+acct3 = { lane = "acme/acct3", lang = "lt" }
+acct4 = { lane = "acme/acct4", lang = "lt" }
