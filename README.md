@@ -618,11 +618,11 @@ The default list is the loop of an agent on its own computer:
 |:--|:--|
 | `environment_open(title, repo, keep)` | opens a computer (or resumes the one with that title) with the repo in `/work/<name>` and a browser; it saves when idle unless `keep="none"`; returns `on`, which every later call carries |
 | `environment()` | what is open and saved, the cost so far, ports, git, and the pull request link |
-| `environment_close(note)` | the last call when the task is done: saved with a note for the next agent (a single-use one is deleted) |
+| `environment_close(note)` | the last call when the task is done: saved with a note for the next agent (a single-use one is deleted); `keep_open=true` leaves it running for the next chat |
 | `environment_save(note)` | saves the whole machine now |
 | `environment_upload()`, `environment_download(path)` | one-use links to send a local checkout up, or a file down to you |
 | `terminal_exec`, `terminal_job_start`, `terminal_job_read(until_port=3000)`, `terminal_job_cancel` | run a command in its terminal; dev servers and long jobs, waiting until a port listens |
-| `file_read`, `file_write`, `file_edit` | read (several files in one call), write and edit code |
+| `file_read`, `file_write`, `file_edit` | read (several files in one call), write and edit code (several edits in one call) |
 | `ssh openajar-<id>` (local mode) | the agent's own shell on the machine, with `scp` and `rsync` |
 | `browser_navigate`, `browser_snapshot`, `browser_act`, `browser_wait`, `browser_tabs`, `browser_dialog` | its browser, tabs and dialogs: read the page as an outline, act by reference |
 | `browser_wait_handback` | waits while you have taken the browser over |
@@ -638,7 +638,8 @@ windows, real clicks, keys and typing, starting an app), `accounts` (driving you
 account browsers on a server node: list, open, claim, live view, uploads), `browser` (a browser's
 downloads, scrolling a feed),
 `terminals` (terminals and services the node keeps, raw VMs, forgetting saves), `studio` (checking
-a page you build), `devtools`, `control`, `vault`, `flows`, `workflows`, `mail`, `memory`,
+a page you build), `devtools`, `control`, `vault`, `flows` (saved playbooks: record one, read lists,
+fix a run that waits), `workflows`, `mail`, `memory`,
 `profiles` and more.
 
 The other tools load in groups when the agent needs them: [docs/TOOLS.md](docs/TOOLS.md). If a
@@ -651,11 +652,13 @@ title replaces it with a fresh one. The skill that teaches an agent the loop:
 ## Status
 
 > [!NOTE]
-> **Alpha, at 0.8.1.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
+> **Alpha, at 0.9.0.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
 > new name. 0.6 gave its browser an address of your own: a static residential proxy or this computer's
 > connection, with the proxy's credentials kept off the machine. 0.7 added your own captcha-solving
-> service, off until you add one. 0.8 adds a machine of your own in place of a rented VM, and
-> DigitalOcean as an experimental provider.
+> service, off until you add one. 0.8 added a machine of your own in place of a rented VM, and
+> DigitalOcean as an experimental provider. 0.9 makes the everyday loop faster and its results shorter,
+> lets a saved flow wait for a fix when a page changes instead of failing, records flows that read lists,
+> and runs one flow for several accounts.
 > Computers that stay and their logins are new, and the tools may still change between minor versions:
 > see the [changelog](CHANGELOG.md) and the [releases](https://github.com/sabalys-ramunas/openajar/releases).
 > On a laptop there is no `ui_check` yet (it needs a server), and the laptop must be awake while a VM works.
