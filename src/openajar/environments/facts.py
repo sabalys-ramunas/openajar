@@ -37,7 +37,7 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 echo "arch $(uname -m)"
 echo "uid $(id -u)"
 if [ "$(id -u)" != 0 ] && sudo -n true 2>/dev/null; then echo "sudo yes"; fi
-cores=$(nproc 2>/dev/null || echo 0)
+cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 0)
 if read -r q p < /sys/fs/cgroup/cpu.max 2>/dev/null && [ "$q" != max ] && [ "$p" -gt 0 ]; then
   c=$(( (q + p - 1) / p )); [ "$c" -lt "$cores" ] && cores=$c
 fi
