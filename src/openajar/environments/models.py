@@ -97,8 +97,8 @@ class EnvSettings(BaseModel):
     # computer's own connection, with no proxy (openajar.environments.thiscomputer). Empty: no proxy.
     browser_proxies: list[str] = Field(default_factory=list)
     # The language a proxied browser claims (navigator.languages, Accept-Language, Intl): "exit" follows the exit's
-    # country (lt-LT, lt, en-US, en at a Lithuanian exit), as a browser there would; or fixed tags ("en-US", or
-    # "de-DE, de, en") for an agent that should read sites in that language wherever the exit is.
+    # country (lt, en-US, en, ru, pl at a Lithuanian exit), as the Firefox a person there installs; or fixed tags
+    # ("en-US", or "de-DE, de, en") for an agent that should read sites in that language wherever the exit is.
     browser_language: str = "exit"
     # Pausing (openajar.environments.pausing): on a provider that pauses with memory (Morph), a save that
     # ends the machine pauses it instead of a snapshot and a delete (false: as on any other provider).

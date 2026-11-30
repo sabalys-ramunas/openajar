@@ -314,6 +314,15 @@ def redteam_cmd(
                                                         "input path, not the node's pins, Xvfb or proxy.")] = False,
     slot: Annotated[int | None, typer.Option(help="Node test slot (11 to 59) for scratch lanes with the "
                                                   "production engine and pins (Linux node).")] = None,
+    vm: Annotated[bool, typer.Option("--vm", help="An environment's browser on its machine (browser = \"vm\"), "
+                                                  "run on such a machine itself: the production launch, its "
+                                                  "control script, pin, keyboard and hand, on a screen of the "
+                                                  "bench's own.")] = False,
+    exit_country: Annotated[str, typer.Option("--exit-country", help="With --vm: pretend a proxy that goes out "
+                                                                     "in this country (LT, DE...), so the launch "
+                                                                     "claims its place and languages and goes out "
+                                                                     "through a forwarder; empty: no proxy.")] = "",
+    bare: Annotated[bool, typer.Option("--bare", help="With --vm: no desktop session under the browser.")] = False,
     lanes: Annotated[int, typer.Option(min=1, max=8, help="Lanes, each its own device.")] = 1,
     runs: Annotated[int, typer.Option(min=1, max=50, help="Visits per lane (pooled detectors want 3 or more).")] = 3,
     os_names: Annotated[str, typer.Option("--os", help="Identity OSes to cycle over the lanes, comma separated "
@@ -331,6 +340,7 @@ def redteam_cmd(
                                                                          "placed as the engine places it).")]
     = None,
     gauntlet: Annotated[bool, typer.Option("--gauntlet", help="Instead of our detector site: one scratch lane "
+                                                              "(--slot, or --vm's browser) "
                                                               "through --proxy-file visits public bot-detection "
                                                               "panels and sites behind Cloudflare, DataDome, Akamai "
                                                               "and F5 (docs/design/redteam.md).")] = False,
@@ -358,8 +368,9 @@ def redteam_cmd(
     if serve is not None:
         _redteam_serve(serve, host, humans[0] if humans else Path("bench/redteam-humans"))
         return
-    if local == (slot is not None):
-        _fail("pick one: --local (Camoufox on this machine) or --slot S (scratch lanes on this node)")
+    if sum((local, slot is not None, vm)) != 1:
+        _fail("pick one: --local (Camoufox on this machine), --slot S (scratch lanes on this node) or --vm (an "
+              "environment's browser, on its machine)")
     names = [n.strip() for n in os_names.split(",") if n.strip()]
     unknown = sorted(set(names) - {"windows", "macos", "linux"})
     if unknown:
@@ -381,11 +392,21 @@ def redteam_cmd(
             _fail(f"cannot read the proxy file: {e}")
     if gauntlet and test_proxy is None:
         _fail("the gauntlet visits public sites: give it a proxy (--proxy-file), never the node's own IP")
-    if not gauntlet and test_proxy is not None:
+    if not gauntlet and test_proxy is not None and not vm:  # the machine's browser asks loopback itself
         _fail("our detector site is on loopback, which a proxied lane cannot reach; use --proxy-file with --gauntlet")
     home: Path | None = None
     if local:
         lab: Any = runner.LocalLab(proxy=test_proxy)
+    elif vm:
+        from openajar.environments import vmlab
+
+        why = vmlab.supported()
+        if why:
+            _fail(why)
+        if exit_country and test_proxy is not None:
+            _fail("--exit-country pretends a proxy; with --proxy-file the exit is the real proxy's own")
+        lab = vmlab.VmLab(exit=vmlab.pretend_exit(exit_country) if exit_country else None, desktop=not bare,
+                          proxy=test_proxy)
     else:
         from openajar.stealth import stealthcheck
         if not sys.platform.startswith("linux") or shutil.which("Xvfb") is None:

@@ -237,15 +237,19 @@ async def test_per_launch_keys_are_not_pinned(pinned):
         await r.mgr.shutdown()
 
 
-async def test_the_launchs_languages_and_voices_follow_the_launch(pinned):
-    """The locale (the exit country's, with a proxy) is the launch's: its keys and the voices drawn for it
-    come from the machine's resolve of this launch, never from the pin, and are never left out."""
+async def test_the_device_keeps_the_languages_of_its_first_launch(pinned):
+    """A person who travels keeps the Firefox they installed: the zone follows the exit, the language does not.
+    An environment whose exit moved to another country came back as that country's Firefox with the same device
+    (the red team's F40). The first launch's languages go in the pin's meta; a later launch at another exit
+    keeps them (Camoufox draws the voices from them). Never in the device's config keys."""
     r = pinned
     await r.mgr.start()
     try:
         await _create(r.mgr, LANE)
         await _open_close(r)
-        assert not [k for k in _pin(r) if k.startswith(("locale:", "voices"))]
+        pin = _pin(r)
+        assert not [k for k in pin if k.startswith(("locale:", "voices"))]
+        assert pin["agentos:pin"][vmpin.LANGUAGES]["locale"] == "en-US"
         original = r.vm._launch
 
         async def in_lithuanian(spec, env, tunnel, steps, *, profile_dir):
@@ -255,10 +259,40 @@ async def test_the_launchs_languages_and_voices_follow_the_launch(pinned):
         r.vm._launch = in_lithuanian
         await _open_close(r)
         first, second = _running(r)
-        assert second["config"]["locale:language"] == "lt" and second["config"]["voices:blockIfNotDefined"] is True
-        assert second["config"]["voices"] and _identity(second["config"]) == _identity(first["config"])
+        assert second["config"].get("locale:language", "en") == first["config"].get("locale:language", "en") == "en"
+        assert _identity(second["config"]) == _identity(first["config"])
     finally:
         await r.mgr.shutdown()
+
+
+def test_kept_languages_win_over_the_exits_unless_the_owner_fixed_them(tmp_path):
+    from types import SimpleNamespace
+
+    from openajar.node.camoufox.pin import Pin
+
+    kept = {"locale": "pl-PL", "config": {"locale:language": "pl", "locale:all": "pl, en-US, en"}}
+    pin = Pin({"navigator.userAgent": "ua"}, {"version": 1, vmpin.LANGUAGES: kept})
+    at_vilnius = {"locale": "lt-LT", "config": {"timezone": "Europe/Vilnius", "locale:language": "lt",
+                                                "locale:region": "LT", "locale:all": "lt, en-US, en, ru, pl"}}
+    svc = SimpleNamespace(home=tmp_path, browser_language=lambda: "exit")
+    options = json.loads(json.dumps(at_vilnius))
+    vmpin.keep_languages(svc, "e1", "env/e1-browser", pin, options)
+    assert options["locale"] == "pl-PL" and options["config"] == {"timezone": "Europe/Vilnius", **kept["config"]}
+
+    fixed = SimpleNamespace(home=tmp_path, browser_language=lambda: "de-DE, de, en")
+    options = json.loads(json.dumps(at_vilnius))
+    vmpin.keep_languages(fixed, "e1", "env/e1-browser", pin, options)
+    assert options == at_vilnius  # the owner's fixed language is what counts, as the setting says
+
+    # a pin from before languages were kept takes this launch's, once, and writes them
+    old = Pin({"navigator.userAgent": "ua"}, {"version": 1})
+    path = vmpin.pin_path(tmp_path, "e1")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(old.to_json()))
+    options = json.loads(json.dumps(at_vilnius))
+    got = vmpin.keep_languages(svc, "e1", "env/e1-browser", old, options)
+    assert options == at_vilnius and got.meta[vmpin.LANGUAGES]["locale"] == "lt-LT"
+    assert json.loads(path.read_text())["agentos:pin"][vmpin.LANGUAGES]["config"]["locale:language"] == "lt"
 
 
 async def test_a_new_environment_draws_its_own_device(pinned):
@@ -406,11 +440,47 @@ def test_serve_puts_the_pin_in_place_of_what_camoufox_drew(tmp_path, monkeypatch
                       "navigator.hardwareConcurrency": 2},
            "keep": ["addons"], "keep_prefixes": ["screen."], "prefs": {"webgl.enable-webgl2": True}}
     config, seen, opts = _serve(tmp_path, monkeypatch, drawn, pin)
+    # the screen is the one the launch runs on (1920 by 1080 here), whatever was drawn or pinned
     assert config == {"navigator.userAgent": "pinned", "fonts": ["Pinned"], "timezone": "Europe/Vilnius",
-                      "navigator.hardwareConcurrency": 2, "addons": ["/new/addon"], "screen.width": 1}
+                      "navigator.hardwareConcurrency": 2, "addons": ["/new/addon"], "screen.width": 1920,
+                      "screen.height": 1080}
     assert json.loads(seen["env"]["CAMOU_PREFS_1"]) == {"a": 1, "webgl.enable-webgl2": True}
     assert seen["firefox_user_prefs"]["webgl.enable-webgl2"] is True and seen["env"]["PATH"] == "/b"
     assert not opts.exists()  # the options file is gone once read
+
+
+def test_serve_claims_the_real_screen_and_the_nodes_languages(tmp_path, monkeypatch):
+    """A draw now and then claims a wider screen than it was told to (2048 for 1920), and Camoufox's launcher
+    writes its own languages, always with a country: the browser gets the launch's screen and the node's
+    locale:* keys (the list of the Firefox build a person at the exit has), on a first draw and with a pin."""
+    drawn = {"screen.width": 2048, "screen.height": 1080, "locale:language": "lt", "locale:region": "LT",
+             "locale:all": "lt-LT, lt, en-US, en", "navigator.userAgent": "drawn"}
+    said = {"locale:language": "lt", "locale:script": "Latn", "locale:all": "lt, en-US, en, ru, pl"}
+
+    def with_config(pin):
+        import json as _json
+
+        real = Path.write_text
+
+        def write(self, text, *a, **kw):  # the options the node sent carry its config
+            if self.name == "opts.json":
+                text = _json.dumps({**_json.loads(text), "config": dict(said)})
+            return real(self, text, *a, **kw)
+
+        monkeypatch.setattr(Path, "write_text", write)
+        try:
+            return _serve(tmp_path, monkeypatch, drawn, pin)[0]
+        finally:
+            monkeypatch.setattr(Path, "write_text", real)
+
+    first = with_config(None)
+    assert (first["screen.width"], first["screen.height"]) == (1920, 1080)
+    assert {k: v for k, v in first.items() if k.startswith("locale:")} == said  # no region: Intl's locale is `lt`
+    pin = {"config": {"navigator.userAgent": "pinned", "screen.width": 2048, **said}, "keep": [],
+           "keep_prefixes": ["locale:"], "prefs": {}}
+    later = with_config(pin)
+    assert later["screen.width"] == 1920 and later["navigator.userAgent"] == "pinned"
+    assert {k: v for k, v in later.items() if k.startswith("locale:")} == said
 
 
 @pytest.mark.parametrize(("pinned_cores", "machine", "shown"), [
@@ -466,3 +536,19 @@ def test_a_pin_that_does_not_read_stops_the_launch_with_what_to_do(tmp_path):
         vmpin.load(svc, "e1234567890", LANE)
     assert vmpin.load(types.SimpleNamespace(home=None), "e1234567890", LANE) is None
     assert not Path(tmp_path / "x").exists()
+
+
+def test_serve_starts_the_browser_in_the_timezone_it_claims(tmp_path, monkeypatch):
+    """Camoufox's timezone reaches scripts only: document.lastModified and XSLT's date-time are written in the
+    process's own zone, so a browser left on the machine's UTC read an hour behind its own scripts at a Warsaw
+    exit (the red team's F31). The process gets the claimed zone as TZ, when the machine knows that zone."""
+    import os
+
+    real = os.path.isfile
+    monkeypatch.setattr(os.path, "isfile", lambda p: str(p) == "/usr/share/zoneinfo/Europe/Warsaw" or real(p))
+    _config, seen, _opts = _serve(tmp_path, monkeypatch, {"timezone": "Europe/Warsaw", "x": 1}, None)
+    assert seen["env"]["TZ"] == "Europe/Warsaw"
+    pin = {"config": {"timezone": "Europe/Warsaw"}, "keep": [], "keep_prefixes": [], "prefs": {}}
+    assert _serve(tmp_path, monkeypatch, {"x": 1}, pin)[1]["env"]["TZ"] == "Europe/Warsaw"
+    for unknown in ({"timezone": "Europe/Nowhere-9"}, {"timezone": "../../etc/passwd"}, {}):
+        assert "TZ" not in _serve(tmp_path, monkeypatch, {**unknown, "x": 1}, None)[1]["env"]  # the machine's own

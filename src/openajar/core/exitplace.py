@@ -12,6 +12,14 @@ exitplaces.json, which ships with openajar so a node needs neither Camoufox nor 
   Wallonia and Brussels French, Romandy French, Ticino Italian.
 - "zones": each country's IANA zones with their coordinates (tzdata's zone.tab), its most populous zone first:
   the timezone and position when the answer left them out.
+
+The languages themselves are the ones the Firefox a person there installs shows, to the letter: the build of
+that language (FIREFOX_LOCALES, the locales Firefox ships in), and that build's own default list
+(firefox_languages, Firefox's locale_service_default_accept_languages). A Lithuanian Firefox says
+`lt, en-US, en, ru, pl`, a German one `de, en-US, en`, a Spanish one `es-ES, es, en-US, en`: the first tag has
+a country only where the build's name has one, and Intl's default locale is that first tag. Measured against
+Mozilla's own Firefox 158.0.1 builds (lt and es-ES, 2026-11-29): navigator.languages, Intl's locale and the
+Accept-Language header (`lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6`: q falls by 0.1 a language).
 """
 
 from __future__ import annotations
@@ -63,17 +71,105 @@ def country_language(country: str | None, region: str | None = None) -> str | No
     return str(got) if got else None
 
 
-def exit_languages(info: dict[str, Any]) -> list[str] | None:
-    """navigator.languages for a browser at the exit: the country's language with the country, the language
-    alone, then English (en-US, en) after it, the shape Firefox's localized builds and most browsers set up
-    in the country have (lt-LT, lt, en-US, en). An English country: en-<country>, en. None when the answer
-    has no country this knows."""
+# The locales Firefox ships in (its shipped-locales; read from the 158 build's own chrome/<locale> folders).
+FIREFOX_LOCALES = frozenset({
+    "ach", "af", "an", "ar", "ast", "az", "be", "bg", "bn", "br", "bs", "ca", "cak", "cs", "cy", "da", "de", "dsb",
+    "el", "en-CA", "en-GB", "en-US", "eo", "es-AR", "es-CL", "es-ES", "es-MX", "et", "eu", "fa", "ff", "fi", "fr",
+    "fur", "fy-NL", "ga-IE", "gd", "gl", "gn", "gu-IN", "he", "hi-IN", "hr", "hsb", "hu", "hy-AM", "ia", "id", "is",
+    "it", "ja", "ka", "kab", "kk", "km", "kn", "ko", "lij", "lt", "lv", "mk", "mr", "ms", "my", "nb-NO", "ne-NP",
+    "nl", "nn-NO", "oc", "pa-IN", "pl", "pt-BR", "pt-PT", "rm", "ro", "ru", "sat", "sc", "sco", "si", "sk", "skr",
+    "sl", "son", "sq", "sr", "sv-SE", "szl", "ta", "te", "tg", "th", "tl", "tr", "trs", "uk", "ur", "uz", "vi",
+    "xh", "zh-CN", "zh-TW"})
+# A language whose builds all carry a country: the build of a country that has none of its own.
+_BUILD_ELSEWHERE = {"sv": "sv-SE", "nb": "nb-NO", "no": "nb-NO", "nn": "nn-NO", "hi": "hi-IN", "gu": "gu-IN",
+                    "pa": "pa-IN", "ne": "ne-NP", "fy": "fy-NL", "ga": "ga-IE", "hy": "hy-AM", "pt": "pt-PT"}
+_SPANISH_AMERICA = frozenset({"MX", "US", "GT", "SV", "HN", "NI", "CR", "PA", "CU", "DO", "PR", "CO", "VE", "EC", "PE",
+                              "BO", "PY", "UY"})  # es-MX is theirs
+_CHINESE_TRADITIONAL = frozenset({"TW", "HK", "MO"})
+# Firefox's own default for each build (intl/locale/rust/locale_service_glue, locale_service_default_accept_
+# languages, release 158): the build's language -> its list, and whether "en-US, en" follows. A language not
+# here gets "<lang>[-<REGION>, <lang>], en-US, en".
+_FIREFOX_LISTS: dict[str, tuple[str, bool]] = {
+    "ach": ("ach, en-GB", True), "af": ("af, en-ZA, en-GB", True), "an": ("an, es-ES, es, ca", True),
+    "ast": ("ast, es-ES, es", True), "az": ("az-AZ, az", True), "br": ("br, fr-FR, fr", True),
+    "bs": ("bs-BA, bs", True), "cak": ("cak, kaq, es", True), "cs": ("cs, sk", True), "cy": ("cy-GB, cy", True),
+    "dsb": ("dsb, hsb, de", True), "el": ("el-GR, el", True), "et": ("et, et-EE", True), "fa": ("fa-IR, fa", True),
+    "ff": ("ff, fr-FR, fr, en-GB", True), "fi": ("fi-FI, fi", True), "fr": ("fr, fr-FR", True),
+    "fur": ("fur-IT, fur, it-IT, it", True), "fy": ("fy-NL, fy, nl", True), "ga": ("ga-IE, ga, en-IE, en-GB", True),
+    "gd": ("gd-GB, gd, en-GB", True), "gl": ("gl-ES, gl", True), "gn": ("gn, es", True), "he": ("he, he-IL", True),
+    "hr": ("hr, hr-HR", True), "hsb": ("hsb, dsb, de", True), "hu": ("hu-HU, hu", True), "it": ("it-IT, it", True),
+    "ja": ("ja", True), "ka": ("ka-GE, ka", True), "kab": ("kab-DZ, kab, fr-FR, fr", True),
+    "kk": ("kk, ru, ru-RU", True), "kn": ("kn-IN, kn", True), "ko": ("ko-KR, ko", True), "lij": ("lij, it", True),
+    "lt": ("lt, en-US, en, ru, pl", False), "mk": ("mk-MK, mk", True), "mr": ("mr-IN, mr", True),
+    "my": ("my, en-GB, en", False), "nb": ("nb-NO, nb, no-NO, no, nn-NO, nn", True),
+    "nn": ("nn-NO, nn, no-NO, no, nb-NO, nb", True), "oc": ("oc, ca, fr, es, it", True), "pa": ("pa, pa-IN", True),
+    "rm": ("rm, rm-CH, de-CH, de", True), "ro": ("ro-RO, ro-GB, en", False), "ru": ("ru-RU, ru", True),
+    "sc": ("sc, it-IT, it", True), "sco": ("sco, en-GB, en", False), "si": ("si-LK, si", True), "sk": ("sk, cs", True),
+    "sl": ("sl, en-GB, en", False), "son": ("son, son-ML, fr", True), "sq": ("sq, sq-AL", True),
+    "sr": ("sr-RS, sr", True), "szl": ("szl, pl-PL, pl, en, de", False), "ta": ("ta-IN, ta", True),
+    "te": ("te-IN, te", True), "tl": ("tl-PH, tl", True), "tr": ("tr-TR, tr", True), "trs": ("trs, es-MX, es", True),
+    "uk": ("uk-UA, uk", True), "ur": ("ur-PK, ur", True), "uz": ("uz, ru", True), "vi": ("vi-VN, vi", True),
+    "xh": ("xh-ZA, xh", True),
+}
+_ENGLISH_LISTS = {"CA": "en-CA, en-US, en", "GB": "en-GB, en", "ZA": "en-ZA, en-GB, en-US, en"}
+
+
+def firefox_build(lang: str | None, country: str | None) -> str:
+    """The Firefox build (its locale code) of a person who speaks `lang` in `country`: the language's build for
+    that country (es-ES, pt-BR, en-GB), else the language's one build (lt, de, fr), else its build of another
+    country (sv-SE, es-MX in Spanish America, zh-TW for traditional script). A language Firefox does not ship
+    in: en-US, the build people there use."""
+    lang, country = (lang or "").lower(), (country or "").upper()
+    if f"{lang}-{country}" in FIREFOX_LOCALES:
+        return f"{lang}-{country}"
+    if lang in FIREFOX_LOCALES:
+        return lang
+    if lang == "es":
+        return "es-MX" if country in _SPANISH_AMERICA else "es-ES"
+    if lang == "zh":
+        return "zh-TW" if country in _CHINESE_TRADITIONAL else "zh-CN"
+    return _BUILD_ELSEWHERE.get(lang, "en-US")  # English outside the US, Britain and Canada is the en-US build
+
+
+def firefox_languages(build: str) -> list[str]:
+    """navigator.languages of an untouched Firefox of this build (Firefox's own table and rule, see above)."""
+    lang, _, region = build.partition("-")
+    if lang == "en":
+        return _ENGLISH_LISTS.get(region, "en-US, en").split(", ")
+    if build == "zh-CN":
+        tags, more = "zh-CN, zh, zh-TW, zh-HK", True
+    elif lang in _FIREFOX_LISTS:
+        tags, more = _FIREFOX_LISTS[lang]
+    else:
+        tags, more = (f"{lang}-{region}, {lang}" if region else lang), True
+    return tags.split(", ") + (["en-US", "en"] if more else [])
+
+
+def exit_build(info: dict[str, Any]) -> str | None:
+    """The Firefox build a person at the exit installs (lt, de, es-ES, en-US); None when the answer has no
+    country this knows."""
     country = country_of(info)
     lang = country_language(country, str(info.get("region") or ""))
-    if not country or not lang:
-        return None
-    tags = [f"{lang}-{country}", lang] + ([] if lang == "en" else ["en-US", "en"])
-    return list(dict.fromkeys(tags))
+    return firefox_build(lang, country) if country and lang else None
+
+
+def exit_languages(info: dict[str, Any]) -> list[str] | None:
+    """navigator.languages for a browser at the exit: the list of the Firefox build a person in that country
+    installs (`lt, en-US, en, ru, pl` in Lithuania, `de, en-US, en` in Germany, `es-ES, es, en-US, en` in
+    Spain, `en-US, en` where the language has no build). None when the answer has no country this knows."""
+    build = exit_build(info)
+    return firefox_languages(build) if build else None
+
+
+def launcher_locale(tags: list[str], country: str | None = None) -> str:
+    """The one locale Camoufox's launcher is given (it takes only a language with a country: en-US, lt-LT): the
+    first tag, with the exit's country when it has none of its own. It decides the browser's own language and
+    its voices; what a page reads is locale_config's, which the machine sets after it (vmbrowser_ctl SERVE)."""
+    first = tags[0]
+    if "-" in first:
+        return first
+    cc = (country or "").upper()
+    return f"{first}-{cc}" if COUNTRY_RE.fullmatch(cc) else f"{first}-{first.upper()}"
 
 
 def parse_languages(value: str) -> list[str]:
@@ -92,20 +188,11 @@ def parse_languages(value: str) -> list[str]:
 
 
 def accept_language(tags: list[str]) -> str:
-    """The Accept-Language header Firefox sends for these languages (nsHttpHandler's PrepareAcceptLanguages:
-    q falls by 1/n from 1, one decimal below 10 tags): en-US, en is "en-US,en;q=0.5"; lt-LT, lt, en-US, en is
-    "lt-LT,lt;q=0.8,en-US;q=0.5,en;q=0.3". Camoufox's own header has Chrome's steps (0.9, 0.8...)."""
-    n = len(tags)
-    parts = []
-    for i, tag in enumerate(tags):
-        q = 1.0 - i / n
-        if i == 0:
-            parts.append(tag)
-        elif n < 10:
-            parts.append(f"{tag};q=0.{int(q * 10 + 0.5)}")
-        else:
-            parts.append(f"{tag};q=0.{int(q * 100 + 0.5):02d}")
-    return ",".join(parts)
+    """The Accept-Language header Firefox sends for these languages: q falls by 0.1 a language, never under
+    0.1. Measured on Mozilla's Firefox 158.0.1: `lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6` and
+    `es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7`. The browser makes it itself from its languages (locale:all); this is
+    for checking what a server got. (Firefox before 2026 used steps of 1/n: `en-US,en;q=0.5`.)"""
+    return ",".join(tag if i == 0 else f"{tag};q=0.{max(1, 10 - i)}" for i, tag in enumerate(tags))
 
 
 def with_language(tags: list[str]) -> list[str]:
@@ -115,19 +202,30 @@ def with_language(tags: list[str]) -> list[str]:
     return tags
 
 
-def locale_config(tags: list[str]) -> dict[str, str]:
-    """The locale:* config keys Camoufox's handle_locales makes of these tags (camoufox 0.5.9): the first one's
-    language, country and script (its Suppress-Script, when the language has one), and all of them, joined.
-    Set by the node too, so they win over a pinned fingerprint's (vmpin), as the exit's place does."""
-    lang, _, rest = tags[0].partition("-")
-    region = rest.rsplit("-", 1)[-1]
-    out = {"locale:language": lang, "locale:region": region}
+def locale_config(tags: list[str], build: str | None = None) -> dict[str, str]:
+    """The locale:* config keys for these languages, as the browser must end up with them. Intl's default
+    locale is the Firefox build's own name (`build`: `lt` in a Lithuanian Firefox, `ru` in a Russian one whose
+    languages begin `ru-RU`, `es-ES` in a Spanish one), so locale:language and, only when the name has one,
+    locale:region are its parts; without a build (the owner's fixed browser_language) they are the first tag's.
+    locale:script is the language's Suppress-Script when it has one, and locale:all is all of the tags, joined:
+    navigator.languages, and what the browser makes its Accept-Language header from. Camoufox's launcher writes
+    its own (always with a country, and no more languages than it is given), so the machine puts these in after
+    it (vmbrowser_ctl SERVE), and they win over a pinned fingerprint's (vmpin)."""
+    lang, _, rest = (build or tags[0]).partition("-")
+    out = {"locale:language": lang}
+    if rest:
+        out["locale:region"] = rest.rsplit("-", 1)[-1]
     script = places()["scripts"].get(lang)
     if script:
         out["locale:script"] = str(script)
-    if len(tags) > 1:
-        out["locale:all"] = ", ".join(tags)
+    out["locale:all"] = ", ".join(tags)
     return out
+
+
+def intl_locale(config: dict[str, Any]) -> str | None:
+    """Intl's default locale as locale_config set it (`lt`, `es-ES`), or None when the config names none."""
+    lang = config.get("locale:language")
+    return f"{lang}-{config['locale:region']}" if lang and config.get("locale:region") else (str(lang) if lang else None)
 
 
 def known_zone(name: str) -> bool:
@@ -219,9 +317,9 @@ def accept_tags(header: str) -> list[str]:
     return [part.split(";")[0].strip() for part in str(header).split(",") if part.split(";")[0].strip()]
 
 
-def language_mismatches(seen: dict[str, Any], langs: list[str] | None) -> list[str]:
-    """navigator.languages, the Accept-Language header and Intl's default locale against the locale the
-    launch gave, and against each other."""
+def language_mismatches(seen: dict[str, Any], langs: list[str] | None, intl: str | None = None) -> list[str]:
+    """navigator.languages, the Accept-Language header and Intl's default locale against the languages the
+    launch gave (`intl`: its Intl locale, by default its first language), and against each other."""
     out: list[str] = []
     page = [str(x) for x in seen.get("languages") or []]
     if langs and page and page[:len(langs)] != langs:  # one tag ("en-US"): Firefox adds its language (en)
@@ -233,10 +331,10 @@ def language_mismatches(seen: dict[str, Any], langs: list[str] | None) -> list[s
         out.append(f"the Accept-Language header ({header}) is not the exit's languages ({', '.join(langs)})")
     elif header is not None and page and header.replace(" ", "") != accept_language(page):
         out.append(f"the Accept-Language header ({header}) is not the one Firefox sends ({accept_language(page)})")
-    intl = seen.get("intl_locale")
-    first = langs[0] if langs else (page[0] if page else None)
-    if intl is not None and first and str(intl).lower() != first.lower():
-        out.append(f"Intl's locale is {intl}, the browser's first language is {first}")
+    got = seen.get("intl_locale")
+    first = intl or (langs[0] if langs else (page[0] if page else None))
+    if got is not None and first and str(got).lower() != first.lower():
+        out.append(f"Intl's locale is {got}, the browser's own is {first}")
     return out
 
 

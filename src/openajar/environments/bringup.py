@@ -415,7 +415,8 @@ class BringUp:
                 gateway = await git.vm_listener(env.terminal_lane)
             except Exception as e:  # noqa: BLE001 - the environment works without git through the node
                 log.warning("environment %s: no git gateway listener: %s", env.id, e)
-        on_vm = {"vm_browser": True, "browser_port": old.browser_port if old else None} if env.browser == "vm" else {}
+        on_vm = ({"vm_browser": True, "browser_port": old.browser_port if old else None,
+                  "vm_browser_at": getattr(old, "vm_browser_at", None)} if env.browser == "vm" else {})
         tunnel = Tunnel(vms.remote(rec), gateway_port=gateway, socks_port=old.socks_port if old else None, **on_vm)
         tunnel.free_first = bool(getattr(old, "remote_taken", False))  # the machine refused its -R: free it first
         tunnel.net_forwards = await self.net_forwards(env)  # a closed network's proxy, the secret swap

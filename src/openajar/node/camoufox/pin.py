@@ -193,10 +193,16 @@ def hardened(meta: dict[str, Any]) -> bool:
 
 
 def browser_view(config: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
-    """The config the browser is handed: a hardened lane's position stays in the pin only."""
+    """The config the browser is handed. A hardened lane's position stays in the pin only. And the exit's
+    address for WebRTC (WEBRTC_KEYS) stays there on every lane, as the record of where the pin was made: with
+    it Camoufox writes candidates no server gave (a reflexive one for a STUN server that cannot answer, some
+    under the relay-only policy, all beside an ICE that failed at once on a proxied lane: the red team's F33
+    and F34). Without it a proxied lane lists none, as a Firefox whose WebRTC is kept to its proxy
+    (prefs.WEBRTC_PROXY_PREFS), and a lane with no proxy gathers as stock Firefox does."""
+    out = {k: v for k, v in config.items() if k not in WEBRTC_KEYS}
     if not hardened(meta):
-        return config
-    return {k: v for k, v in config.items() if not k.startswith(GEOLOCATION_PREFIX)}
+        return out
+    return {k: v for k, v in out.items() if not k.startswith(GEOLOCATION_PREFIX)}
 
 
 # Canvas readback is covered (random data, as with resistFingerprinting) when this pref names the

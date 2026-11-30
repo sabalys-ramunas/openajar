@@ -430,8 +430,8 @@ async def test_the_browser_exits_through_this_computer_with_a_direct_forwarder_a
         [browser] = [a for a in here["asked"] if a["action"] == "browser"]
         opts = browser["options"]
         assert opts["firefox_user_prefs"]["network.proxy.ssl_port"] == 3132
-        assert opts["config"]["timezone"] == "Europe/Vilnius" and opts["config"]["webrtc:ipv4"] == HOME_EXIT["ip"]
-        assert opts["locale"] == ["lt-LT", "lt", "en-US", "en"]
+        assert opts["config"]["timezone"] == "Europe/Vilnius" and "webrtc:ipv4" not in opts["config"]
+        assert opts["locale"] == "lt-LT" and opts["config"]["locale:all"] == "lt, en-US, en, ru, pl"
     finally:
         await session.close()
     assert here["probed"] == [None]  # the direct check, no proxy
@@ -610,7 +610,7 @@ def test_proxy_test_this_computer_checks_the_direct_exit(home, monkeypatch):  # 
     out = _cli("proxy", "test", THIS_COMPUTER)
     assert out.exit_code == 0, out.output
     assert f"{THIS_COMPUTER}  exit {HOME_EXIT['ip']}  Vilnius, LT  Europe/Vilnius" in out.output
-    assert "browser: Europe/Vilnius, lt-LT" in out.output and asked == [None]
+    assert "browser: Europe/Vilnius, lt, en-US, en, ru, pl" in out.output and asked == [None]
     _cli("proxy", "this-computer")
     asked.clear()
     assert _cli("proxy", "test").exit_code == 0 and asked == [None]  # every exit: this computer is one

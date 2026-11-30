@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -328,7 +329,10 @@ async def test_snapshot_shows_the_dialog_instead_of_hanging():
     snap = await asyncio.wait_for(PlaywrightInteraction().snapshot(page), 10)
     lines = snap.text.splitlines()
     assert lines[0].startswith('- confirm dialog is open on this tab: "Delete this draft?"')
-    assert "browser_dialog(accept=...)" in lines[0] and "dismissed automatically in 60 s" in lines[0]
+    assert "browser_dialog(accept=...)" in lines[0]
+    # about a minute, and not the same number on every dialog (a page that times its own confirm() would read it)
+    left = re.search(r"dismissed automatically in (\d+) s", lines[0])
+    assert left and 38 <= int(left.group(1)) <= 96
     assert lines[1].startswith("- tabs: 2 open, this is tab 0")
     assert "frozen" in lines[2] and snap.ref_count == 0
     assert guard.pending_on(other) is None

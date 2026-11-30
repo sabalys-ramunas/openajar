@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import shutil
 from dataclasses import dataclass
 
@@ -69,8 +70,16 @@ class XKeyboard:
         """Press and release the key for `ch`, held `hold_ms`. False when it could not be sent; the
         caller then inserts the letter, and this keyboard is not tried again."""
         sym = KEYSYMS[ch]
-        sent = await _run(_env(self.display, self.xauthority), "xdotool", "keydown", sym,
-                          "sleep", f"{hold_ms / 1000:.3f}", "keyup", sym)
+        keys = ["keydown", sym, "sleep", f"{hold_ms / 1000:.3f}", "keyup", sym]
+        if sym[:1].isupper():
+            # a capital: Shift goes down first and comes up last, as under a hand, around the letter's own key.
+            # xdotool pressed both in one go, so a page read Shift and Š in the same millisecond beside
+            # capitals with a hand's lead (the red team's kbd.modifier_lead)
+            low = sym[:1].lower() + sym[1:]
+            keys = ["keydown", "Shift_L", "sleep", f"{random.uniform(0.045, 0.12):.3f}", "keydown", low, "sleep",
+                    f"{hold_ms / 1000:.3f}", "keyup", low, "sleep", f"{random.uniform(0.015, 0.05):.3f}", "keyup",
+                    "Shift_L"]
+        sent = await _run(_env(self.display, self.xauthority), "xdotool", *keys)
         if not sent:
             self.broken = True
             log.warning("the X keyboard on %s failed; letters go in as text from now on", self.display)

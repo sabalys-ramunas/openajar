@@ -285,8 +285,9 @@ What is different from a rented VM, said plainly:
 - Every command goes through two ssh connections (to the machine, then to the container), so each
   call takes a moment longer than on docker on this computer: about a quarter of a second in all when
   the machine is near, more over a slow link.
-- The browser claims no timezone of its own (like docker); give it a proxy, or `this-computer`, when
-  the place matters ([The browser's proxy](#the-browsers-proxy)).
+- The browser claims no timezone of its own (docker on this computer claims this computer's, since it goes
+  out from this computer's address); give it a proxy, or `this-computer`, when the place matters
+  ([The browser's proxy](#the-browsers-proxy)).
 
 #### The whole machine
 
@@ -415,7 +416,7 @@ reads it back from the running browser and keeps it with the environment's data
 (`environments/<id>/fingerprint.json` in the node's home, never on the VM), and every later launch
 gets exactly that one. A save carries it, so a resumed environment, in any chat and on a new machine,
 is the same device; a new environment draws its own. What a pin never holds follows each launch: the
-timezone and WebRTC address come from the browser proxy's exit (with no proxy, from the machine's own
+timezone comes from the browser proxy's exit (with no proxy, from the machine's own
 place, below), the languages (and the speech
 voices drawn for them) from the launch's locale, and the screen and window from the launch when it
 asks for another size (full screen or the desktop's window). When the VM's
@@ -894,15 +895,25 @@ browser claims what a browser at that address would, nothing of the datacenter's
   (the red team's `engine.geo_permission`), and with the position given it answers at once even when the
   permission says `prompt` (measured), so the browser gets no position at all. `openajar proxy test`
   still names the place the exit is near.
-- WebRTC: the exit's IP; the machine's own addresses are hidden behind mDNS names, and ICE goes only
-  through the proxy.
-- Its languages: `navigator.languages`, the `Accept-Language` header (with Firefox's own q values),
-  `Intl`'s default locale (how numbers and dates are written) and the browser's own language (a form's
-  messages), the same in pages, frames and workers.
+- Its clock everywhere: the browser's process itself runs in the exit's zone, so `document.lastModified`,
+  a page dated by its server and XSLT's date-time agree with what scripts read.
+- WebRTC: nothing. ICE goes only through the proxy, so a page gets no candidates, no address of the exit
+  or of the machine, and no packet leaves the machine for it, as in a Firefox whose WebRTC is kept to its
+  proxy. A WebRTC call or data channel cannot connect from a proxied browser. (The browser used to be
+  handed the exit's address, and listed candidates no server had given beside a connection that had
+  failed: a mix no Firefox has.)
+- Its languages: `navigator.languages`, the `Accept-Language` header (which the browser makes from them
+  itself, as Firefox does), `Intl`'s default locale (how numbers and dates are written) and the browser's
+  own language (a form's messages), the same in pages, frames and workers.
 - Its keyboard: the machine's screen gets the layout of that language (Lithuanian, German, Polish...), and a
   letter the US layout lacks (ą, ß, é) is typed on its key through the X server, as a person there types it,
-  not inserted with no key press. English keeps the US layout; a language with no layout here, or a
-  machine that cannot (no libXtst), types those letters as text, as before.
+  not inserted with no key press. A letter that layout has no key for either (Lithuanian text at a German
+  exit, or at an English one) is typed as a person with two layouts types it: on the layout that has it, as
+  the screen's second one, with the keyboard switched to it for that key. One second layout is picked for a
+  whole text, the one that types the most of its letters. A page cannot see the switch, only the key. A
+  character no layout has (an emoji) and a machine that cannot (no libXtst) put it in as text, as before.
+- Its sound: a stereo output at 48 kHz that plays to nowhere (PulseAudio, started with the browser). Without
+  it a page read an output of 0 channels at 44100 Hz, which a person's computer does not have.
 
 The language follows `browser_language` in `environments.toml`:
 
@@ -911,20 +922,33 @@ browser_language = "exit"      # the default: the exit country's language, then 
 # browser_language = "en-US"   # a fixed language, wherever the exit is ("de-DE, de, en" for several)
 ```
 
-With `"exit"`, a Lithuanian exit gives `lt-LT, lt, en-US, en` (Intl writes `1 234 567,891`), a Japanese one
-`ja-JP, ja, en-US, en`, a Brazilian one `pt-BR, pt, en-US, en`: the language first, then English, as
-Firefox's own builds for those languages and most browsers set up there look. The language is the
-official one most people in the country speak (CLDR's tables, the ones Camoufox's GeoIP draws from, but
-always the main one: a draw by speaker share gives a Lithuanian address Russian about one time in three). Where
-English is an official language a good part of the people use (India, Nigeria, the Philippines), it is
-English (`en-IN, en`). Canada, Belgium and Switzerland follow the region: Quebec, Wallonia and Brussels,
-and Romandy are French, Ticino Italian. A fixed `"en-US"` suits an agent that should read sites in
+With `"exit"`, an environment's browser takes the language of the exit it first launched at and keeps it,
+as a person who travels keeps the Firefox they installed: the timezone follows the exit on every launch, the
+language stays (it is kept with the device, in its pin and in a save). An environment whose exit later moves
+to another country used to come back as that country's Firefox with the same device, which a site with an
+account sees. An environment first opened with no proxy keeps that launch's language (English). To change
+the language, set fixed tags: those count on every launch, whatever the device kept.
+
+At its first launch the browser reads as the Firefox a person in that country installs, to the letter: the
+build of that language, and that build's own default list. A Lithuanian exit gives `lt, en-US, en, ru, pl`
+(Intl's locale is `lt` and writes `1 234 567,891`), a German or Austrian one `de, en-US, en`, a Spanish one
+`es-ES, es, en-US, en`, a Brazilian one `pt-BR, pt, en-US, en`, a Japanese one `ja, en-US, en`. The first
+tag has a country only where the build's name has one, and the lists are Firefox's own (its
+`locale_service_default_accept_languages`), checked against Mozilla's Firefox 158.0.1 in Lithuanian and
+Spanish: the same `navigator.languages`, the same Intl locale and the same header
+(`lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6`). Before 0.9 every country got `<language>-<COUNTRY>,
+<language>, en-US, en` and a header with the q values of an older Firefox, which no Firefox 158 sends. The
+language is the official one most people in the country speak (CLDR's tables, the ones Camoufox's GeoIP
+draws from, but always the main one: a draw by speaker share gives a Lithuanian address Russian about one
+time in three). English outside the United States, Britain and Canada, and a language Firefox does not ship
+in, is the en-US build (`en-US, en`), the one people there use. Canada, Belgium and Switzerland follow the
+region: Quebec, Wallonia and Brussels, and Romandy are French, Ticino Italian. A fixed `"en-US"` suits an agent that should read sites in
 English: an English browser at a Lithuanian address is common and no reason to block by itself, but it
 does not match the place, and sites answer in the language the browser asks for. `openajar proxy test` shows what the browser claims through each proxy:
 
 ```
 lt1  exit 203.0.113.7  Vilnius, LT  Europe/Vilnius
-     browser: Europe/Vilnius, lt-LT, lt, en-US, en (exit near 54.69,25.28)
+     browser: Europe/Vilnius, lt, en-US, en, ru, pl (exit near 54.69,25.28)
      second source: geojs.io agrees (Vilnius, LT)
 ```
 
@@ -955,7 +979,7 @@ after the wait (the "Verify you are human" checkbox) holds the browser for the h
 
 With no proxy the browser goes out from its machine's own address, and claims that machine's place: the
 timezone of where ipinfo.io places the machine's public address (asked from this computer once per
-machine), and that address for WebRTC. When ipinfo.io does not answer, the timezone is the one of the
+machine). WebRTC works as in any Firefox there and shows that same address. When ipinfo.io does not answer, the timezone is the one of the
 server's location (Hetzner's `nbg1` and `fsn1` are Europe/Berlin, `hel1` Europe/Helsinki, `ash`
 America/New_York, `hil` America/Los_Angeles, `sin` Asia/Singapore). When neither is known (a docker
 machine on this computer), the browser starts as before, its clock UTC, and the node's log says so. The
@@ -1085,7 +1109,7 @@ the save and the resume treat it like any label, and `environment()` shows it as
 The browser's forwarder for it has no upstream: it connects to the sites itself, from this computer, so
 the browser's traffic goes machine, SSH tunnel, this computer, site. Before each launch the node asks
 ipinfo.io straight from this computer (with the same second source as for a proxy), and the browser
-claims that exit's timezone, languages and WebRTC address. The check asks over IPv4 first, and the
+claims that exit's timezone and languages. The check asks over IPv4 first, and the
 forwarder connects over the family the check answered over, so a dual stack home shows sites one
 address; it uses the other family only for a name that has none in this one. When the check fails
 (this computer offline or asleep) the browser does not start.

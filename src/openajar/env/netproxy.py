@@ -21,6 +21,7 @@ import asyncio
 import base64
 import ipaddress
 import logging
+import random
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -106,6 +107,46 @@ class Upstream:
         return f"Proxy-Authorization: Basic {token}\r\n"
 
 
+# How an upstream refuses for a moment (_tunnelled): its own no to this client. Not 502 or 503, which is how it
+# says that a name does not exist or a host cannot be reached: asked again, every failed request of a page
+# took the waits below, 1.9 s for a made-up name where the proxy alone takes 0.1 s (the red team's F36).
+UPSTREAM_BUSY = frozenset({"403", "429"})
+UPSTREAM_AGAIN_S = ((0.3, 0.6), (0.9, 1.5))  # the waits before it is asked again, each drawn from its range
+REFUSALS_HELD = 16  # refused clients kept waiting at once (Forwarder.refusal_wait)
+
+
+class _Stale(Exception):
+    """An origin connection kept from an earlier request was closed by the origin meanwhile."""
+
+
+class _Kept:
+    """The origin connection a client's connection keeps between its plain-http requests."""
+
+    def __init__(self) -> None:
+        self.key: tuple[str, int] | None = None
+        self.streams: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+
+    def take(self, key: tuple[str, int]) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
+        """The kept connection when it goes to `key` and is still open; any other is closed."""
+        streams, was = self.streams, self.key
+        self.key = self.streams = None
+        if streams is None:
+            return None
+        if was == key and not streams[1].is_closing() and not streams[0].at_eof():
+            return streams
+        streams[1].close()
+        return None
+
+    def keep(self, key: tuple[str, int], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.close()
+        self.key, self.streams = key, (reader, writer)
+
+    def close(self) -> None:
+        if self.streams is not None:
+            self.streams[1].close()
+        self.key = self.streams = None
+
+
 class Forwarder:
     def __init__(self, lane_id: str, policy: EgressPolicy, *, upstream: Upstream | None = None,
                  on_event: Callable[[dict], None] | None = None, max_conns: int = 64,
@@ -117,6 +158,16 @@ class Forwarder:
         # the upstream's credentials are then never in a request whose target and headers the client chose
         # (a proxy that passed Proxy-Authorization on would hand them to that host).
         self.tunnel_http = tunnel_http
+        self.refusal_wait: Callable[[], float] | None = None  # seconds a refused client waits (_refused); None: none
+        self.upstream_again_s: tuple[tuple[float, float], ...] = UPSTREAM_AGAIN_S  # before a busy upstream is asked again
+        # A browser's own forwarder (browserproxy.as_a_browsers): a plain-http request is never answered in
+        # words of ours. A page on an http origin reads the status, the body and the header names of what its
+        # own origin answers, and read "openajar egress: ..." with X-Agentos-Egress there (the red team's F32).
+        # Its connection is closed with no answer instead, which is what a browser with no proxy has when a
+        # connection fails. A CONNECT keeps its answer: no page reads a proxy's answer to a CONNECT.
+        self.quiet = False
+        self._tunnels: set[asyncio.StreamWriter] = set()  # clients that asked for a CONNECT
+        self._holding = 0
         self.on_event = on_event
         self.idle_timeout = idle_timeout
         self.connect_timeout = connect_timeout
@@ -179,7 +230,37 @@ class Forwarder:
                 self._tasks.discard(task)
             writer.close()
 
+    async def _refused(self, writer: asyncio.StreamWriter, why: str) -> None:
+        """A destination this forwarder does not carry: 403 at once. With `refusal_wait` (a browser's own
+        forwarder on an open network, where the only refusals are addresses no site can be at) the client waits
+        first, as a browser with no proxy waits on such an address, and gets a gateway's timeout: an answer in
+        milliseconds told a page that a filtering proxy sits beside the browser (the red team's
+        proxy.private_answer). At most REFUSALS_HELD wait at once; the rest are answered at once."""
+        wait = self.refusal_wait
+        if wait is None or self._holding >= REFUSALS_HELD:
+            await self._reply(writer, 403, why)
+            return
+        self._holding += 1
+        try:
+            await asyncio.sleep(max(0.0, float(wait())))
+        finally:
+            self._holding -= 1
+        await self._reply(writer, 504, why)
+
+    def _muted(self, writer: asyncio.StreamWriter, status: int, message: str) -> bool:
+        """True when this answer must not be written (`quiet`, and the client did not ask for a CONNECT): the
+        connection is dropped, and the reason goes to the log."""
+        if not self.quiet or writer in self._tunnels:
+            return False
+        log.info("forwarder for %s: closed a plain-http request with no answer (%d: %s)", self.lane_id, status, message)
+        transport = writer.transport
+        if transport is not None:
+            transport.abort()
+        return True
+
     async def _reply(self, writer: asyncio.StreamWriter, status: int, message: str) -> None:
+        if self._muted(writer, status, message):
+            return
         reason = {400: "Bad Request", 403: "Forbidden", 411: "Length Required", 431: "Headers Too Large",
                   502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout"}.get(status, "Error")
         body = f"openajar egress: {message}\n".encode()
@@ -191,22 +272,41 @@ class Forwarder:
             pass
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """One client connection: a CONNECT, or plain-http requests one after another while the client keeps it
+        (a browser's keep-alive; each one is checked against the policy as the first was)."""
+        kept = _Kept()
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
-        except asyncio.LimitOverrunError:
-            await self._reply(writer, 431, "request headers too large")
-            return
-        lines = head.decode("latin-1").split("\r\n")
-        try:
-            method, target, version = lines[0].split(" ", 2)
-        except ValueError:
-            await self._reply(writer, 400, "malformed request line")
-            return
-        headers = [h for h in lines[1:] if h]
-        if method.upper() == "CONNECT":
-            await self._connect(reader, writer, target)
-        else:
-            await self._http(reader, writer, method, target, version, headers)
+            first = True
+            while True:
+                try:
+                    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30 if first else self.idle_timeout)
+                except asyncio.LimitOverrunError:
+                    await self._reply(writer, 431, "request headers too large")
+                    return
+                except (asyncio.IncompleteReadError, TimeoutError):
+                    if first:
+                        raise
+                    return  # the client is done with the connection it kept
+                lines = head.decode("latin-1").split("\r\n")
+                try:
+                    method, target, version = lines[0].split(" ", 2)
+                except ValueError:
+                    await self._reply(writer, 400, "malformed request line")
+                    return
+                headers = [h for h in lines[1:] if h]
+                if method.upper() == "CONNECT":
+                    kept.close()
+                    self._tunnels.add(writer)
+                    try:
+                        await self._connect(reader, writer, target)
+                    finally:
+                        self._tunnels.discard(writer)
+                    return
+                if not await self._http(reader, writer, method, target, version, headers, kept):
+                    return
+                first = False
+        finally:
+            kept.close()
 
     async def _resolve(self, host: str, port: int) -> list[str]:
         if _is_ip(host):
@@ -244,23 +344,60 @@ class Forwarder:
         log.info("forwarder for %s: its upstream proxy did not answer: %s", self.lane_id, e)
         return "the upstream proxy did not answer"
 
-    async def _tunnel(self, writer, up_r, up_w, host: str, port: int) -> bool:
-        """CONNECT host:port at the upstream, with its credentials. False, and a 502 to the client, when the
-        upstream refuses or does not answer."""
+    async def _ask_tunnel(self, up_r, up_w, host: str, port: int) -> str | None:
+        """CONNECT host:port at the upstream, with its credentials. None when the tunnel is open, else the
+        upstream's status ("000" for an answer that is no HTTP). No answer raises."""
         assert self.upstream is not None
         hp = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        up_w.write(f"CONNECT {hp} HTTP/1.1\r\nHost: {hp}\r\n{self.upstream.auth_header()}\r\n".encode())
+        await up_w.drain()
         try:
-            up_w.write(f"CONNECT {hp} HTTP/1.1\r\nHost: {hp}\r\n{self.upstream.auth_header()}\r\n".encode())
-            await up_w.drain()
             resp = await asyncio.wait_for(up_r.readuntil(b"\r\n\r\n"), self.connect_timeout)
-        except (TimeoutError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:
+            raise ConnectionError("the upstream closed before it answered") from e
+        status = resp.split(b" ", 2)[1].decode(errors="replace") if b" " in resp else "000"
+        return None if status == "200" else status
+
+    async def _tunnelled(self, host: str, port: int):
+        """A tunnel to host:port through the upstream: (reader, writer), or the status it refused with. An
+        upstream that refuses as a busy one does (UPSTREAM_BUSY: a connection cap, a moment's overload) is
+        asked again on a new connection after a short wait, so one refused request among a page's hundred is
+        not a resource the page lost or a navigation that failed. A refusal of the credentials (407) and every
+        other status is final at once."""
+        status = "000"
+        for wait in (None, *self.upstream_again_s):
+            if wait is not None:
+                await asyncio.sleep(random.uniform(*wait))
+            up_r, up_w = await self._open(host, port)
+            try:
+                refused = await self._ask_tunnel(up_r, up_w, host, port)
+            except BaseException:
+                up_w.close()
+                raise
+            if refused is None:
+                return up_r, up_w
+            up_w.close()
+            status = refused
+            if status not in UPSTREAM_BUSY:
+                break
+        return status
+
+    async def _reach(self, writer, host: str, port: int, *, tunnel: bool):
+        """The connection one request goes out on: to the target itself, to the upstream, or (tunnel) through
+        the upstream's CONNECT. None when it did not open: the client then has its refusal or its 502."""
+        try:
+            got = await self._tunnelled(host, port) if tunnel else await self._open(host, port)
+        except PermissionError as e:
+            self._event(host, port, False, str(e))
+            await self._refused(writer, str(e))
+            return None
+        except (TimeoutError, OSError, ConnectionError) as e:
             await self._reply(writer, 502, self._unreachable(e))
-            return False
-        status = resp.split(b" ", 2)[1] if b" " in resp else b"000"
-        if status != b"200":
-            await self._reply(writer, 502, f"upstream proxy refused ({status.decode(errors='replace')})")
-            return False
-        return True
+            return None
+        if isinstance(got, str):
+            await self._reply(writer, 502, f"upstream proxy refused ({got})")
+            return None
+        return got
 
     async def _connect(self, reader, writer, target: str) -> None:
         try:
@@ -271,57 +408,62 @@ class Forwarder:
         ok, why = self.policy.check(host, port)
         self._event(host, port, ok, why)
         if not ok:
-            await self._reply(writer, 403, why)
+            await self._refused(writer, why)
             return
+        up = await self._reach(writer, host, port, tunnel=self.upstream is not None)
+        if up is None:
+            return
+        up_r, up_w = up
         try:
-            up_r, up_w = await self._open(host, port)
-        except PermissionError as e:
-            self._event(host, port, False, str(e))
-            await self._reply(writer, 403, str(e))
-            return
-        except (TimeoutError, OSError, ConnectionError) as e:
-            await self._reply(writer, 502, self._unreachable(e))
-            return
-        try:
-            if self.upstream and not await self._tunnel(writer, up_r, up_w, host, port):
-                return
             writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
             await writer.drain()
             await self._splice(reader, writer, up_r, up_w)
         finally:
             up_w.close()
 
-    async def _http(self, reader, writer, method: str, target: str, version: str, headers: list[str]) -> None:
+    async def _http(self, reader, writer, method: str, target: str, version: str, headers: list[str],
+                    kept: _Kept | None = None) -> bool:
+        """One plain-http request. True when the client's connection may carry another (it asked to keep it, and
+        the answer ended where it said it would); the origin's connection then waits in `kept` for it."""
         u = urlsplit(target)
         if u.scheme != "http" or not u.hostname:
             await self._reply(writer, 400, "only absolute http:// requests or CONNECT are accepted")
-            return
+            return False
         host, port = u.hostname.lower().rstrip("."), u.port or 80
         ok, why = self.policy.check(host, port)
         self._event(host, port, ok, why)
         if not ok:
-            await self._reply(writer, 403, why)
-            return
+            await self._refused(writer, why)
+            return False
         length = 0
         out_headers = []
+        kept_alive = False
         for h in headers:
             name, _, value = h.partition(":")
             lname = name.strip().lower()
+            if lname == "connection" and value.strip().lower() == "keep-alive" and not kept_alive:
+                # a browser's own line, kept as it wrote it and where it wrote it: an origin that got
+                # `Connection: close` at the end of the headers saw a request no Firefox sends. The answer
+                # is read to its own end here (_answer), and the connection is kept as the line says.
+                out_headers.append(h)
+                kept_alive = True
+                continue
             if lname in HOP_HEADERS:
                 continue
             if lname == "transfer-encoding":
                 await self._reply(writer, 411, "chunked request bodies are not forwarded; send Content-Length")
-                return
+                return False
             if lname == "content-length":
                 try:
                     length = int(value.strip())
                 except ValueError:
                     await self._reply(writer, 400, "bad Content-Length")
-                    return
+                    return False
             out_headers.append(h)
         if not any(h.lower().startswith("host:") for h in out_headers):
             out_headers.insert(0, f"Host: {u.netloc}")
-        out_headers.append("Connection: close")
+        if not kept_alive:
+            out_headers.append("Connection: close")
         if self.upstream and not self.tunnel_http:
             line = f"{method} {target} {version}\r\n"
             extra = self.upstream.auth_header()
@@ -331,29 +473,111 @@ class Forwarder:
                 path += "?" + u.query
             line = f"{method} {path} {version}\r\n"
             extra = ""
+        request = (line + "\r\n".join(out_headers) + "\r\n" + extra + "\r\n").encode("latin-1")
+        # the origin's connection this client kept from its request before, when it is to the same place: a
+        # browser sends a page's requests on a few connections, and an origin that saw one connection a request
+        # from a client that says keep-alive saw no browser
+        waiting = kept.take((host, port)) if kept is not None and kept_alive else None
+        for _attempt in range(2):
+            up = waiting or await self._reach(writer, host, port, tunnel=bool(self.upstream and self.tunnel_http))
+            if up is None:
+                return False
+            up_r, up_w = up
+            again = False
+            try:
+                up_w.write(request)
+                await up_w.drain()
+                body = asyncio.create_task(self._copy(reader, up_w, limit=length, eof=False, out=True))
+                try:
+                    if kept_alive:
+                        again = await self._answer(up_r, writer, method, reused=waiting is not None and not length)
+                    else:
+                        await self._copy(up_r, writer, limit=None, eof=True, out=False)
+                finally:
+                    if not body.done():  # the answer came before the request's body was through: nothing to keep
+                        body.cancel()
+                        again = False
+                if again and kept is not None:
+                    kept.keep((host, port), up_r, up_w)
+                    return True
+                return False
+            except _Stale:
+                waiting = None  # the origin had closed the kept connection: once more, on a new one
+            finally:
+                if not (again and kept is not None):
+                    up_w.close()
+        return False
+
+    async def _answer(self, up_r: asyncio.StreamReader, writer: asyncio.StreamWriter, method: str, *,
+                      reused: bool = False) -> bool:
+        """One answer from an origin that was asked to keep the connection, passed on as the origin wrote it, up
+        to its own end (its Content-Length, its last chunk, or the origin's close when it names neither), since
+        the origin will not close after it. True when both connections can carry another request. `reused`: on
+        a connection kept from an earlier request, an origin that closed it meanwhile raises _Stale."""
         try:
-            up_r, up_w = await self._open(host, port)
-        except PermissionError as e:
-            self._event(host, port, False, str(e))
-            await self._reply(writer, 403, str(e))
-            return
-        except (TimeoutError, OSError, ConnectionError) as e:
-            await self._reply(writer, 502, self._unreachable(e))
-            return
-        try:
-            if self.upstream and self.tunnel_http and not await self._tunnel(writer, up_r, up_w, host, port):
-                return
-            up_w.write((line + "\r\n".join(out_headers) + "\r\n" + extra + "\r\n").encode("latin-1"))
-            await up_w.drain()
-            body = asyncio.create_task(self._copy(reader, up_w, limit=length, eof=False, out=True))
+            while True:
+                head = await asyncio.wait_for(up_r.readuntil(b"\r\n\r\n"), self.idle_timeout)
+                lines = head[:-4].split(b"\r\n")
+                status = int(lines[0].split(b" ", 2)[1])
+                self.stats.bytes_in += len(head)
+                writer.write(head)
+                await writer.drain()
+                if not 100 <= status < 200 or status == 101:
+                    break  # 100 Continue and the like: the answer itself follows
+        except asyncio.LimitOverrunError:  # headers past the reader's limit: as it comes, to the origin's close
             await self._copy(up_r, writer, limit=None, eof=True, out=False)
-            body.cancel()
-        finally:
-            up_w.close()
+            return False
+        except asyncio.IncompleteReadError as e:  # the origin closed inside its headers: what there was
+            if reused and not e.partial:
+                raise _Stale from None
+            writer.write(e.partial)
+            return False
+        except (ValueError, IndexError):
+            raise ConnectionError("the origin's answer is no HTTP response") from None
+        seen: dict[bytes, bytes] = {}
+        for line in lines[1:]:
+            name, _, value = line.partition(b":")
+            seen.setdefault(name.strip().lower(), value.strip())
+        closing = b"close" in seen.get(b"connection", b"").lower() or lines[0].startswith(b"HTTP/1.0")
+        if method.upper() == "HEAD" or status in (204, 304):
+            return not closing
+        if b"chunked" in seen.get(b"transfer-encoding", b"").lower():
+            return await self._chunks(up_r, writer) and not closing
+        if b"content-length" in seen:
+            try:
+                left = int(seen[b"content-length"])
+            except ValueError:
+                raise ConnectionError("the origin's Content-Length is no number") from None
+            return await self._copy(up_r, writer, limit=left, eof=False, out=False) == left and not closing
+        await self._copy(up_r, writer, limit=None, eof=True, out=False)
+        return False
+
+    async def _chunks(self, up_r: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bool:
+        """A chunked body, as it is, up to and with its last chunk and trailers. True when it ended there."""
+        while True:
+            line = await asyncio.wait_for(up_r.readline(), self.idle_timeout)
+            if not line:
+                return False
+            writer.write(line)
+            try:
+                size = int(line.split(b";", 1)[0].strip() or b"0", 16)
+            except ValueError:
+                raise ConnectionError("the origin's chunk size is no number") from None
+            if size < 0:
+                raise ConnectionError("the origin's chunk size is no number")
+            if size == 0:
+                while line not in (b"\r\n", b"\n", b""):  # trailers, to the empty line
+                    line = await asyncio.wait_for(up_r.readline(), self.idle_timeout)
+                    writer.write(line)
+                await writer.drain()
+                return line != b""
+            if await self._copy(up_r, writer, limit=size + 2, eof=False, out=False) != size + 2:  # the chunk and its CRLF
+                return False
 
     async def _copy(self, src: asyncio.StreamReader, dst: asyncio.StreamWriter, *, limit: int | None,
-                    eof: bool, out: bool) -> None:
-        remaining = limit
+                    eof: bool, out: bool) -> int:
+        """Pass on up to `limit` bytes (all of them with None). Returns how many went through."""
+        remaining, passed = limit, 0
         try:
             while remaining is None or remaining > 0:
                 n = 65536 if remaining is None else min(65536, remaining)
@@ -366,12 +590,14 @@ class Forwarder:
                     self.stats.bytes_in += len(data)
                 dst.write(data)
                 await dst.drain()
+                passed += len(data)
                 if remaining is not None:
                     remaining -= len(data)
             if eof and dst.can_write_eof():
                 dst.write_eof()
         except (TimeoutError, ConnectionError, OSError):
             pass
+        return passed
 
     async def _splice(self, cr, cw, ur, uw) -> None:
         a = asyncio.create_task(self._copy(cr, uw, limit=None, eof=True, out=True))

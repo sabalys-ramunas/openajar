@@ -280,8 +280,10 @@ async def test_open_with_neither_title_nor_repo_says_what_it_needs(node):
 class FakeContext:
     def __init__(self, state=None):
         self.state, self.cookies, self.scripts = state, [], []
+        self.listeners: dict = {}
+        self.pages: list = []
 
-    async def storage_state(self):
+    async def storage_state(self, indexed_db=None):
         return self.state
 
     async def add_cookies(self, cookies):
@@ -289,6 +291,42 @@ class FakeContext:
 
     async def add_init_script(self, script):
         self.scripts.append(script)
+        return SimpleNamespace(dispose=self._gone(script))
+
+    def _gone(self, script):
+        async def dispose():
+            self.scripts.remove(script)
+
+        return dispose
+
+    def on(self, event, fn):
+        self.listeners.setdefault(event, []).append(fn)
+
+
+class FakePage:
+    def __init__(self):
+        self.listeners: dict = {}
+
+    def on(self, event, fn):
+        self.listeners.setdefault(event, []).append(fn)
+
+    async def goes_to(self, url, has=()):
+        """A document of `url` loaded: the frame's navigation reaches every listener."""
+        frame = FakeFrame(url, has)
+        for fn in self.listeners.get("framenavigated", []):
+            fn(frame)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        return frame
+
+
+class FakeFrame:
+    def __init__(self, url, has=()):
+        self.url, self.storage, self.ran = url, set(has), []
+
+    async def evaluate(self, script, arg=None):
+        self.ran.append((script, arg))
+        self.storage.discard(arg)
 
 
 def with_sessions(node) -> dict:
@@ -334,6 +372,94 @@ async def test_sign_ins_are_saved_sealed_and_come_back(node):
         await listener(new_lane, SimpleNamespace(context=ctx))
     assert ctx.cookies == kept["cookies"] and "ls-secret" in ctx.scripts[0]
     assert signins.pending(node["mgr"], again["id"]) is None  # once: the profile keeps them now
+
+
+async def test_a_restore_leaves_nothing_in_a_sites_storage_and_fills_an_origin_once():
+    """Which origins are restored is kept on the node: the script that fills an origin leaves the browser once
+    that origin has loaded, and no key of ours is ever written where a page could read it."""
+    state = {"cookies": [], "origins": [
+        {"origin": "https://shop.example", "localStorage": [{"name": "token", "value": "ls-one"}]},
+        {"origin": "http://localhost:3000", "localStorage": [{"name": "t", "value": "ls-two"}]}]}
+    ctx, page = FakeContext(), FakePage()
+    ctx.pages.append(page)
+    restoring = await signins.apply(ctx, state)
+    [script] = ctx.scripts
+    assert "ls-one" in script and "ls-two" in script
+    assert "setItem(" in script and script.count("removeItem(") == 1  # it sets the saved items and nothing else
+    assert "__openajar" not in script.replace(f'"{signins.LEGACY_MARK}"', "")  # only to take the old marker out
+    await page.goes_to("https://elsewhere.example/")  # another origin: nothing changes
+    assert ctx.scripts == [script]
+    await page.goes_to("https://shop.example/account?x=1")  # its document loaded with the script: it is done
+    [left] = ctx.scripts
+    assert "ls-one" not in left and "ls-two" in left and sorted(restoring.pending) == ["http://localhost:3000"]
+    late = FakePage()  # a tab opened later is watched too
+    for fn in ctx.listeners["page"]:
+        fn(late)
+    await late.goes_to("http://localhost:3000/")
+    assert ctx.scripts == [] and restoring.pending == {}  # every origin done: no script of ours is left
+
+
+def test_a_saved_state_never_carries_the_old_marker():
+    state = {"cookies": [], "origins": [
+        {"origin": "https://shop.example", "localStorage": [{"name": signins.LEGACY_MARK, "value": "1"},
+                                                            {"name": "token", "value": "x"}]},
+        {"origin": "https://only-marked.example", "localStorage": [{"name": signins.LEGACY_MARK, "value": "1"}]}]}
+    assert signins.clean(state)["origins"] == [
+        {"origin": "https://shop.example", "localStorage": [{"name": "token", "value": "x"}]}]
+
+
+async def test_a_node_browser_drops_the_old_marker_from_each_site_once():
+    ctx, page = FakeContext(), FakePage()
+    ctx.pages.append(page)
+    signins.Scrub(ctx).watch()
+    frame = await page.goes_to("https://shop.example/", has={signins.LEGACY_MARK, "token"})
+    assert frame.storage == {"token"} and frame.ran == [(signins.SCRUB_SCRIPT, signins.LEGACY_MARK)]
+    again = await page.goes_to("https://shop.example/cart")
+    assert again.ran == []  # once an origin
+    assert (await page.goes_to("about:blank")).ran == []
+
+
+def test_a_sites_databases_are_kept_with_its_sign_ins_and_go_first_when_the_state_is_too_large():
+    base = {"name": "visitor", "version": 1, "stores": [{"name": "ids", "records": [{"key": "id", "value": "v-123"}]}]}
+    state = {"cookies": [{"name": "sid", "value": "s", "domain": "shop.example", "path": "/"}], "origins": [
+        {"origin": "https://shop.example", "localStorage": [{"name": "t", "value": "x"}], "indexedDB": [base]},
+        {"origin": "https://only-db.example", "localStorage": [], "indexedDB": [base, "junk"]},
+        {"origin": "https://empty.example", "localStorage": []}]}
+    kept = signins.clean(state)
+    assert [o["origin"] for o in kept["origins"]] == ["https://shop.example", "https://only-db.example"]
+    assert kept["origins"][0]["indexedDB"] == [base] and kept["origins"][1]["indexedDB"] == [base]
+    # a huge database goes before any cookie or local storage item does
+    big = {"name": "cache", "version": 1, "stores": [{"name": "blobs", "records": [{"key": "k", "value": "x" * (4 << 20)}]}]}
+    state["origins"][0]["indexedDB"] = [big]
+    kept = signins.clean(state)
+    assert kept["cookies"] and kept["origins"][0] == {"origin": "https://shop.example",
+                                                      "localStorage": [{"name": "t", "value": "x"}]}
+    assert kept["origins"][1]["indexedDB"] == [base]  # the small one stays
+
+
+async def test_the_state_is_read_with_its_databases_and_without_them_when_the_browser_cannot():
+    class Ctx:
+        def __init__(self, fails_with_databases):
+            self.fails, self.asked = fails_with_databases, []
+
+        async def storage_state(self, indexed_db=None):
+            self.asked.append(indexed_db)
+            if indexed_db and self.fails:
+                raise RuntimeError("not supported")
+            return {"cookies": [{"name": "sid", "value": "s", "domain": "shop.example", "path": "/"}], "origins": []}
+
+    ctx = Ctx(False)
+    assert (await signins.read_state(ctx))["cookies"] and ctx.asked == [True]
+    ctx = Ctx(True)
+    assert (await signins.read_state(ctx))["cookies"] and ctx.asked == [True, None]
+
+
+def test_an_origin_is_written_as_the_page_writes_it():
+    assert signins.origin_of("https://Shop.Example:443/a?b#c") == "https://shop.example"
+    assert signins.origin_of("http://localhost:3000/x") == "http://localhost:3000"
+    assert signins.origin_of("http://[::1]:8080/") == "http://[::1]:8080"
+    for other in ("about:blank", "file:///etc/hosts", "data:text/html,x", "", None, "http://"):
+        assert signins.origin_of(other) is None
 
 
 async def test_sign_ins_opt_out_per_environment(node):

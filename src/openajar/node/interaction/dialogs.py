@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import random
 import weakref
 from collections import deque
 from collections.abc import Awaitable
@@ -174,7 +176,7 @@ class DialogGuard:
         dtype = str(dialog.type)
         entry = PageDialog(id=f"d{self._seq}", type=dtype, message=str(dialog.message or "")[:2000],
                            default=(dialog.default_value or "") if dtype == "prompt" else None,
-                           url=_url_of(page), opened_at=utcnow(), deadline=loop.time() + self.timeout,
+                           url=_url_of(page), opened_at=utcnow(), deadline=loop.time() + self._patience(),
                            page=page, dialog=dialog)
         if self._closed:
             self._spawn(self._answer(entry, accept=dtype in AUTO_ACCEPT, text=None, by="lane_closed"))
@@ -185,6 +187,14 @@ class DialogGuard:
             if (owner is page or page is None) and not fut.done():
                 fut.set_result(entry)
         self._spawn(self._expire(entry))
+
+    def _patience(self) -> float:
+        """How long this dialog waits for an answer: about the timeout, never the same number twice. A page that
+        times its own confirm() read 60.08 s on every unattended one (the red team's dialog.auto_dismiss). A wait
+        under ten seconds is a test's, and is kept exact."""
+        if self.timeout < 10:
+            return self.timeout
+        return self.timeout * min(max(math.exp(random.gauss(0.0, 0.2)), 0.65), 1.6)
 
     def _on_page_closed(self, page: Any) -> None:
         self._watched.discard(page)

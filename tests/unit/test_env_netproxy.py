@@ -165,6 +165,105 @@ async def test_chains_to_an_upstream_proxy_with_credentials(echo):
     srv.close()
 
 
+FIREFOX = ("User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0\r\nAccept: text/html\r\n"
+           "Accept-Language: lt,en-US;q=0.9,en;q=0.8\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n"
+           "Upgrade-Insecure-Requests: 1\r\nPriority: u=0, i\r\n\r\n")
+
+
+async def _answer_of(reader) -> bytes:
+    """One answer off a kept connection: its head, and its body by its own length (a chunked one to its end)."""
+    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 3)
+    if b"100 Continue" in head:
+        head += await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 3)
+    if b"chunked" in head:
+        return head + await asyncio.wait_for(reader.readuntil(b"0\r\n"), 3) + await reader.readuntil(b"\r\n\r\n")
+    length = [int(ln.split(b":")[1]) for ln in head.split(b"\r\n") if ln.lower().startswith(b"content-length")]
+    return head + (await asyncio.wait_for(reader.readexactly(length[0]), 3) if length and b" 304 " not in head else b"")
+
+
+async def test_a_browsers_plain_http_requests_reach_the_origin_as_it_wrote_them_on_a_connection_it_keeps():
+    """Firefox's own header lines in its own order, `Connection: keep-alive` among them, and its next request
+    on the same connection: an origin that got `Connection: close` at the end, or one connection a request
+    from a client that says keep-alive, saw no Firefox. Each answer still ends where it says."""
+    seen: list[list[str]] = []
+    answers = [b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\nok",
+               b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=1\r\nde\r\n0\r\nX-T: 1\r\n\r\n",
+               b"HTTP/1.1 304 Not Modified\r\nETag: \"a\"\r\n\r\n",
+               b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nz"]
+
+    async def origin(r, w):
+        mine: list[str] = []
+        seen.append(mine)
+        while True:  # it keeps the connection, as it was asked to
+            try:
+                mine.append((await r.readuntil(b"\r\n\r\n")).decode())
+            except asyncio.IncompleteReadError:
+                break
+            w.write(answers[sum(len(c) for c in seen) - 1])
+            await w.drain()
+        w.close()
+    srv, oport = await _server(origin)
+    fwd, port = await _forwarder(EgressPolicy([f"127.0.0.1:{oport}"], "deny"))
+    host = f"Host: 127.0.0.1:{oport}\r\n"
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    got = []
+    for path in "abcd":
+        writer.write(f"GET http://127.0.0.1:{oport}/{path} HTTP/1.1\r\n{host}{FIREFOX}".encode())
+        await writer.drain()
+        got.append(await _answer_of(reader))
+    assert len(seen) == 1  # four requests, one connection to the origin
+    assert seen[0] == [f"GET /{path} HTTP/1.1\r\n{host}{FIREFOX}" for path in "abcd"]  # line for line
+    assert got[0] == answers[0] and got[1] == answers[1]  # and the answers as the origin wrote them
+    assert got[2] == answers[2] and got[3] == answers[3]
+    # a request to a host off the list on the same kept connection is refused like any first one
+    writer.write(f"GET http://evil.example/x HTTP/1.1\r\nHost: evil.example\r\n{FIREFOX}".encode())
+    await writer.drain()
+    assert (await asyncio.wait_for(reader.read(200), 3)).startswith(b"HTTP/1.1 403")
+    writer.close()
+    assert all("evil.example" not in line for line in seen[0])
+    await fwd.close()
+    srv.close()
+
+
+async def test_a_refusal_can_wait_as_an_address_no_site_is_at_does_in_a_browser_with_no_proxy():
+    fwd, port = await _forwarder(EgressPolicy([], "deny"))
+    began = asyncio.get_running_loop().time()
+    out = await _request(port, b"CONNECT 10.255.255.1:443 HTTP/1.1\r\nHost: 10.255.255.1:443\r\n\r\n")
+    assert out.startswith(b"HTTP/1.1 403") and asyncio.get_running_loop().time() - began < 0.4  # at once, by default
+    fwd.refusal_wait = lambda: 0.6
+    began = asyncio.get_running_loop().time()
+    out = await _request(port, b"GET http://10.255.255.1/ HTTP/1.1\r\nHost: 10.255.255.1\r\n\r\n")
+    assert out.startswith(b"HTTP/1.1 504") and asyncio.get_running_loop().time() - began >= 0.55
+    fwd._holding = 16  # as many as may wait are waiting: the next is answered at once
+    began = asyncio.get_running_loop().time()
+    out = await _request(port, b"GET http://10.255.255.1/ HTTP/1.1\r\nHost: 10.255.255.1\r\n\r\n")
+    assert out.startswith(b"HTTP/1.1 403") and asyncio.get_running_loop().time() - began < 0.4
+    await fwd.close()
+
+
+async def test_an_origin_that_closed_a_kept_connection_gets_the_request_on_a_new_one():
+    conns = []
+
+    async def origin(r, w):
+        conns.append(1)
+        await r.readuntil(b"\r\n\r\n")
+        w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        await w.drain()
+        w.close()  # it says nothing of closing, and closes
+    srv, oport = await _server(origin)
+    fwd, port = await _forwarder(EgressPolicy([f"127.0.0.1:{oport}"], "deny"))
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    for _ in range(2):
+        writer.write(f"GET http://127.0.0.1:{oport}/ HTTP/1.1\r\nHost: 127.0.0.1:{oport}\r\n{FIREFOX}".encode())
+        await writer.drain()
+        assert (await _answer_of(reader)).endswith(b"ok")
+        await asyncio.sleep(0.1)
+    assert len(conns) == 2
+    writer.close()
+    await fwd.close()
+    srv.close()
+
+
 async def test_plain_http_through_an_upstream_can_ride_a_tunnel_so_its_credentials_stay_out_of_the_request():
     seen = []
 
@@ -206,3 +305,118 @@ async def test_an_upstream_that_does_not_answer_is_not_named_to_the_client():
         assert str(uport).encode() not in out and b"127.0.0.1" not in out
     await fwd.close()
     dead.close()
+
+
+async def _refusing_upstream(statuses: list[str], asked: list[str]):
+    """An upstream that answers each CONNECT with the next status of `statuses` (the last one for good)."""
+    async def upstream(r, w):
+        asked.append((await r.readuntil(b"\r\n\r\n")).decode().split("\r\n")[0])
+        status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
+        if status == "200":
+            w.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            await w.drain()
+            w.write(await r.read(100))  # an echo, so the tunnel is seen to carry bytes
+            await w.drain()
+        else:
+            w.write(f"HTTP/1.1 {status} No\r\nX-Response-Origin: proxy-server\r\nContent-Length: 0\r\n\r\n".encode())
+            await w.drain()
+        w.close()
+    return await _server(upstream)
+
+
+async def test_an_upstream_that_refuses_for_a_moment_is_asked_again_on_a_new_connection():
+    """A proxy with a connection cap answers 403 now and then: one refused request among a page's hundred is
+    asked again, so the page does not lose a resource or a navigation."""
+    asked: list[str] = []
+    srv, uport = await _refusing_upstream(["403", "429", "200"], asked)
+    fwd, port = await _forwarder(EgressPolicy(["example.test"], "deny"),
+                                 upstream=Upstream("127.0.0.1", uport, "user", "s3cret"))
+    fwd.upstream_again_s = ((0.0, 0.01), (0.0, 0.01))
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"CONNECT example.test:443 HTTP/1.1\r\n\r\n")
+    await writer.drain()
+    assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 200")
+    writer.write(b"ping")
+    await writer.drain()
+    assert await reader.read(4) == b"ping"
+    assert asked == ["CONNECT example.test:443 HTTP/1.1"] * 3
+    writer.close()
+    await fwd.close()
+    srv.close()
+
+
+async def test_an_upstream_that_keeps_refusing_or_refuses_the_credentials_is_a_502_with_its_status():
+    # 502 and 503 are how an upstream says that a name does not exist or a host cannot be reached: asked again,
+    # every failed request of a page would take the waits (the red team's F36)
+    for statuses, asks, status in ((["403"], 3, b"403"), (["407"], 1, b"407"), (["404"], 1, b"404"),
+                                   (["502"], 1, b"502"), (["503"], 1, b"503")):
+        asked: list[str] = []
+        srv, uport = await _refusing_upstream(list(statuses), asked)
+        fwd, port = await _forwarder(EgressPolicy(["example.test"], "deny"),
+                                     upstream=Upstream("127.0.0.1", uport, "user", "s3cret"))
+        fwd.upstream_again_s = ((0.0, 0.01), (0.0, 0.01))
+        out = await _request(port, b"CONNECT example.test:443 HTTP/1.1\r\n\r\n")
+        assert out.startswith(b"HTTP/1.1 502") and b"upstream proxy refused (" + status + b")" in out
+        assert len(asked) == asks  # the credentials' refusal and a plain no are final at once
+        await fwd.close()
+        srv.close()
+
+
+async def test_plain_http_in_a_tunnel_is_asked_again_too():
+    asked: list[str] = []
+
+    async def upstream(r, w):
+        asked.append((await r.readuntil(b"\r\n\r\n")).decode().split("\r\n")[0])
+        if len(asked) == 1:
+            w.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        else:
+            w.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            await w.drain()
+            await r.readuntil(b"\r\n\r\n")
+            w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nvia")
+        await w.drain()
+        w.close()
+    srv, uport = await _server(upstream)
+    fwd = Forwarder("ws/x", EgressPolicy(["example.test"], "deny"), connect_timeout=3, tunnel_http=True,
+                    upstream=Upstream("127.0.0.1", uport, "user", "s3cret"))
+    fwd.upstream_again_s = ((0.0, 0.01),)
+    lsock = socket.socket()
+    lsock.bind(("127.0.0.1", 0))
+    lsock.listen()
+    await fwd.serve(lsock)
+    out = await _request(lsock.getsockname()[1], b"GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\n\r\n")
+    assert out.endswith(b"via") and asked == ["CONNECT example.test:80 HTTP/1.1"] * 2
+    await fwd.close()
+    srv.close()
+
+
+async def test_a_quiet_forwarder_never_answers_a_plain_http_request_in_its_own_words():
+    """A browser's forwarder: a page on an http origin reads the status, body and header names of what its own
+    origin answers, and read "openajar egress: ..." and X-Agentos-Egress there (the red team's F32). Quiet, the
+    connection is closed with no answer; a CONNECT keeps its answer, which no page reads."""
+    asked: list[str] = []
+    srv, uport = await _refusing_upstream(["403"], asked)
+    fwd, port = await _forwarder(EgressPolicy(["example.test"], "deny"),
+                                 upstream=Upstream("127.0.0.1", uport, "user", "s3cret"))
+    fwd.upstream_again_s, fwd.tunnel_http, fwd.quiet = (), True, True
+
+    async def said(request: bytes) -> bytes:
+        try:
+            return await _request(port, request)
+        except ConnectionError:
+            return b""
+
+    plain = (b"GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\n\r\n",          # the upstream refuses
+             b"GET http://not-listed.test/ HTTP/1.1\r\nHost: not-listed.test\r\n\r\n",    # the policy refuses
+             b"nonsense\r\n\r\n",                                                        # no request line
+             b"POST http://example.test/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",  # a body we do not carry
+             b"GET http://example.test/ HTTP/1.1\r\nX-Big: " + b"a" * 70_000 + b"\r\n\r\n")  # past the reader's limit
+    for request in plain:
+        assert await said(request) == b"", request[:40]
+    out = await said(b"CONNECT example.test:443 HTTP/1.1\r\n\r\n")
+    assert out.startswith(b"HTTP/1.1 502") and b"upstream proxy refused (403)" in out
+    fwd.quiet = False  # a program's forwarder says why, as before
+    out = await said(plain[1])
+    assert out.startswith(b"HTTP/1.1 403") and b"openajar egress" in out
+    await fwd.close()
+    srv.close()

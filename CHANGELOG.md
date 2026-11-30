@@ -10,7 +10,9 @@ All notable changes to openajar are recorded here. The format follows
 
 This version makes an agent's everyday loop on its computer faster and lighter, lets a saved flow wait for a fix
 when a page changes instead of failing, makes a flow that reads a list (a news section, then each story's page) as
-easy to record as a click, and runs one flow for several accounts, each through its own proxy.
+easy to record as a click, runs one flow for several accounts, each through its own proxy, and makes an
+environment's browser harder to tell from a person's Firefox. It also carries everything prepared as 0.8.2, which
+was never published on its own.
 
 Faster and lighter. Tool results are one line of JSON with only the fields that apply, a terminal's output comes
 back within 6,000 characters, a read can wait up to 280 s in one call, and the commands of one machine share one
@@ -24,6 +26,12 @@ element it names with no model, and a fix the flow's own readbacks prove is kept
 run. A flow that reads lists fixes its lists itself. A flow with no alternates, no interruptions and `rescue: off`
 runs, hashes and journals exactly as before.
 
+Harder to tell from a person's Firefox. A red team built its own detectors and judged the browser against Mozilla's
+Firefox 158.0.1 on the same machine, first with a pretended proxy and then through real residential proxies in Poland
+and Lithuania. What it found is under Fixed. Through a real exit the browser passed 33 of 35 public bot panels and
+protected sites outright on both paths (an environment's machine and a server node's lane), and the other two let it
+in after a challenge; nothing blocked it. What is still open is in [docs/design/redteam.md](docs/design/redteam.md).
+
 What may need a change from you (before 1.0, a minor version may change tools and settings):
 
 - A flow run whose step fails now waits for a fix, up to 15 minutes, instead of failing at once: runs an agent or a
@@ -36,6 +44,9 @@ What may need a change from you (before 1.0, a minor version may change tools an
   out what is empty or at its default. Code that reads a result should take a missing field as its default.
 - A new flow version whose Post click reads back the text the flow typed on the button itself is refused at save,
   with what to write instead. Versions saved before still run.
+- An environment's browser keeps the language of its first launch, and only its timezone follows the exit; with
+  `browser_language = "exit"` the languages are now Firefox's own list for the exit's country (`lt, en-US, en, ru, pl`
+  in Lithuania), so sites see a new list from the next launch.
 - Cron schedules now use croniter 7: a field that starts at its own maximum with a step (`59/15`, `23/6`, `SAT/2`)
   means that one value, as cron does, not the whole field. Write `*/15` for "every 15 minutes".
 
@@ -157,6 +168,19 @@ What may need a change from you (before 1.0, a minor version may change tools an
   the delete) and wakes from its newest snapshot with every account as it was.
 - The dev node's site can be broken on demand (a cookie popup, renamed buttons) at
   `https://social.example/dev/switches`, with a flow to try rescue on.
+- `openajar lane redteam --vm` runs the red-team bench on a machine against an environment's browser as it is
+  really launched (`browser = "vm"`): the production launch, the control script, the pinned device, the
+  keyboard and the hand, on a screen of the bench's own. `--exit-country LT` pretends a proxy there, and
+  `--proxy-file F` uses a real one: each launch asks where it exits and goes out through it, as an
+  environment with the owner's proxy does. With `--gauntlet` that browser visits the public panels and
+  protected sites, which only a server node's lane could do before.
+- The browser has a sound device. A page on a machine with no sound server read an audio output of 0 channels
+  at 44100 Hz. Now it reads a stereo output at 48 kHz, on an environment's machine (PulseAudio with an output
+  that plays to nowhere, which `browser.sh` installs and an older machine gets as it comes up) and on a server
+  node (`deploy/install-node.sh` installs it).
+- A letter the screen's keyboard layout has no key for (Lithuanian text at a German or an English exit) is a
+  real key press now, on a second layout that has it, as a person with two layouts types. It was inserted as
+  text with no key at all, which the red team's keyboard check caught on every visit.
 
 ### Changed
 
@@ -258,6 +282,16 @@ What may need a change from you (before 1.0, a minor version may change tools an
   no DoH, no telemetry or Safe Browsing polls), so nothing it sends leaves another way than its proxy.
 - Cron schedules use croniter 7.0. A field that starts at its maximum with a step (`59/15 * * * *`) now fires
   at that one value, as cron does; before it fired across the whole field. Write `*/15` for "every 15".
+- An environment's browser keeps the language of its first launch. With `browser_language = "exit"` the
+  language came from the exit's country on every launch, so an environment whose proxy moved from Warsaw to
+  Vilnius came back as a Lithuanian Firefox with the same device: a sign on any site with an account. Now the
+  first launch's language is kept with the device (in its pin, so a save carries it) and only the timezone
+  follows the exit, as for a person who travels. An environment pinned before this release keeps the language
+  of its next launch. Fixed tags in `browser_language` still count on every launch.
+- With `browser_language = "exit"` the browser's languages are those of the Firefox a person at the exit
+  installs: `lt, en-US, en, ru, pl` in Lithuania, `de, en-US, en` in Germany, `es-ES, es, en-US, en` in Spain,
+  with Intl's locale the build's own name (`lt`, not `lt-LT`). The lists are Firefox's own and were checked
+  against Mozilla's Firefox 158.0.1. Sites will see the new list from the next launch.
 
 ### Fixed
 
@@ -312,6 +346,71 @@ What may need a change from you (before 1.0, a minor version may change tools an
 - A page an account's proxy refuses while it carries other sites (NS_ERROR_PROXY_FORBIDDEN: many providers do
   not carry government sites) names the proxy and the site and says not to try another account, instead of a
   bare `engine_error`; the lane stays open for its other sites.
+- The browser's own clock zone no longer shows beside the claimed one. Camoufox's timezone reaches scripts
+  only: `document.lastModified`, a page dated by its server and XSLT's date-time were written in the machine's
+  zone (UTC), one hour behind the page's own scripts at a Warsaw exit and two at a Vilnius one. No real Firefox
+  has two zones. The browser's process now starts in the claimed zone (`TZ`), on an environment's machine and
+  on a server node's lane, and all of them agree.
+- WebRTC no longer lists candidates that no server gave. The browser was handed the exit's address for WebRTC,
+  and Camoufox wrote candidates from it: a public address from a STUN server that does not exist, candidates
+  under the relay-only policy, all beside a connection that had failed in 5 ms behind a proxy. No Firefox
+  setting gives that mix. The browser gets no such address now. Behind a proxy it lists no candidates and
+  sends nothing, as a Firefox does whose WebRTC is kept to its proxy; with no proxy it gathers as stock Firefox
+  does. A pinned lane on a server node keeps the address in its pin, as the record of its exit.
+- On a plain-http site the browser's forwarder no longer answers a page in openajar's name. A page on an
+  `http://` origin could read `openajar egress: ...` and an `X-Agentos-Egress` header as the answer to a
+  request of its own (one with a 70 KB header, or any request while the proxy refused). On an open network the
+  forwarder now closes such a connection with no answer, which is what a browser with no proxy has when a
+  connection fails, and it carries a request head of up to 2 MB (it stopped at 64 KiB).
+- A proxy that refuses a connection for a moment no longer costs the page a resource or the agent a
+  navigation. Some providers answer a request now and then with 403 or 429 (a connection allowance used up);
+  the browser got a 502 for it. The forwarder now asks such an upstream again on a new connection, twice at
+  most, after waits that differ each time. A refusal of the credentials (407), and a 502 or 503 (how a proxy
+  says that a name does not exist), are final at once.
+- The browser's forwarder keeps Firefox's patience. It gave up on a connection after 15 s (Firefox waits 90)
+  and cut a connection nobody spoke on at 300 s, so a silent WebSocket or a long poll ended there; both were
+  constants a page could time.
+- The `Accept-Language` header of a proxied browser had the q values of a Firefox before 2026
+  (`lt-LT,lt;q=0.8,en-US;q=0.5,en;q=0.3`). Firefox 158 sends steps of 0.1, and the browser now makes the header
+  itself from its languages, in pages and workers alike.
+- A restore of sign-ins no longer leaves a key named after openajar in a site's own local storage, where any
+  page of that site could read it. Which sites are restored is kept on the node, a saved state never carries
+  the old key, and a browser on the node takes it out of each site it visits.
+- The browser server on a machine listened on a known port of 127.0.0.1 (47613), which a page in that browser
+  could find. It now listens on an address and port of the machine's loopback drawn for each environment.
+- A page can no longer open openajar's own ports on the machine's 127.0.0.1 (the git gateway's 3129, the
+  network's proxies): the browser refuses them as it refuses its own banned ports, with the errors of a closed
+  port. Every other port of the machine stays open to your own app.
+- About one first launch in sixty claimed a 2048 pixel wide screen on the machine's 1920 one, and kept it as
+  the environment's device. The screen a page reads is now always the one the browser runs on.
+- A browser in a docker machine on this computer, with no proxy, said UTC while it went out from this
+  computer's own address. It now claims this computer's timezone and address, looked up as `this-computer`
+  looks them up.
+- A plain `http://` request through the browser's proxy reached the site with `Connection: close` at the end
+  of its headers, and every request on a connection of its own, which no Firefox does. Requests now arrive line
+  for line as the browser wrote them, on connections that are kept as the browser keeps them.
+- One wheel notch read as 8.25 lines (181.5 px) on every lane and environment: a multiplier set for an older
+  build. Nothing is set now, and a notch reads as a real wheel's in Firefox on Linux: 6 lines, 132 px (measured
+  on Mozilla's Firefox 158.0.1 with an X wheel click).
+- Every press landed in the middle 40% of its target, drawn flat with hard edges. Presses now fall around a
+  point near the middle with a hand's spread and tails, a little differently on each lane.
+- Letters typed at a dropdown to pick an option were down for 0 to 2 ms. They are held as every other key.
+- A dialog nobody answered was dismissed at exactly 60 s. Each one now waits its own time, about a minute.
+- A restart of an environment's browser brought back a site's cookies and local storage but not its IndexedDB.
+  Its databases are now kept with the sign-ins, across a restart and a save (up to 3 MB; the sign-ins go first).
+- A page's request to an address no site can be at (a private one) was answered in milliseconds by the
+  browser's proxy. On an open network it now waits, as in a browser with no proxy.
+- Shift and AltGr pressed for a letter on the machine's keyboard went down in the same instant as the letter.
+  They go down before it and come up after it now.
+- A chord (Control+v) went down as one: both keys in the same millisecond. The modifier goes down first now.
+  The same for a capital with a diacritic on a server node's lane.
+- A server node's Linux lanes read every canvas and WebGL picture back as random data, new on each read (a
+  flat fill was not flat), since their GPU got a name. They read what the node draws now, for new lanes and
+  pinned ones alike; the old pin is kept beside the new one.
+- A file was in an upload field with no press on it, or 30 ms after one. The field is pressed now and the
+  file picked after the time a person takes.
+- A dropdown in an environment's browser sent the page an arrow key and a change for every step. It is opened
+  with a real press and its open list moved with real keys now, so the page sees one change, as from a person.
 
 ## [0.8.1] - 2026-11-27
 

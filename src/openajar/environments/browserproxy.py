@@ -46,13 +46,16 @@ from typing import Any
 from openajar.core.errors import EngineError
 from openajar.core.exitplace import (
     EXIT_LANGUAGE,
-    accept_language,
     clock_mismatches,
+    country_of,
+    exit_build,
     exit_languages,
     exit_position,
     exit_timezone,
+    intl_locale,
     known_zone,
     language_mismatches,
+    launcher_locale,
     locale_config,
     parse_languages,
     place_mismatches,
@@ -75,6 +78,31 @@ LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 def known_labels(proxies: dict[str, Any]) -> set[str]:
     """The labels an environment can exit through: the owner's proxies, and this computer itself."""
     return {*proxies, THIS_COMPUTER}
+
+
+REFUSAL_WAIT_S = (8.0, 20.0)  # how long a page's ask for an address no site can be at goes unanswered
+# A browser's forwarder keeps Firefox's own patience, not a program's: Firefox waits 90 s for a connection
+# (network.http.connection-timeout), and a connection nobody speaks on stays open (a silent WebSocket was cut
+# at 300.2 s where stock Firefox kept it for the server's own 600 s: the red team's F37; a dropped port failed
+# at 15.0 s where the same proxy with no forwarder took 20.1 s: F36).
+BROWSER_CONNECT_S = 90.0
+BROWSER_IDLE_S = 24 * 3600.0
+BROWSER_HEAD_LIMIT = 2 << 20  # a request's head: Firefox sends up to about 1 MB of it (asyncio's limit is 64 KiB)
+
+
+def patient(fwd: Any, closed: Any) -> None:
+    """A browser's forwarder, as a page must find it: Firefox's own patience (BROWSER_CONNECT_S, BROWSER_IDLE_S),
+    and on an open network two more things. It refuses only addresses no site can be at (OpenPolicy, and
+    this-computer's own networks), so a page that asks for one waits, as in a browser with no proxy, before the
+    forwarder answers (netproxy.Forwarder._refused). And it never answers a plain-http request in words of its
+    own (netproxy.Forwarder.quiet): the connection is closed instead. On a closed network a refusal is the
+    owner's list, and it is said at once, in words the agent can read."""
+    fwd.connect_timeout, fwd.idle_timeout = BROWSER_CONNECT_S, BROWSER_IDLE_S
+    if closed is None:
+        import random
+
+        fwd.refusal_wait = lambda: random.uniform(*REFUSAL_WAIT_S)
+        fwd.quiet = True
 
 
 def pick(pool: list[str], known: dict[str, Any] | set[str], in_use: list[str]) -> str | None:
@@ -110,10 +138,17 @@ class OpenPolicy(EgressPolicy):
 
 
 def location_config(info: dict[str, Any]) -> dict[str, Any]:
-    """Camoufox config keys (camoufox 0.5.9: timezone, geolocation:latitude, :longitude and :accuracy,
-    webrtc:ipv4 or :ipv6, the keys its own GeoIP sets) for the exit the probe described. A timezone or
-    position it left out (or a timezone that is no real zone) comes from the exit's country
-    (openajar.core.exitplace); without a country it stays unset."""
+    """Camoufox config keys (camoufox 0.5.9: timezone, geolocation:latitude, :longitude and :accuracy) for the
+    exit the probe described. A timezone or position it left out (or a timezone that is no real zone) comes
+    from the exit's country (openajar.core.exitplace); without a country it stays unset.
+
+    Not the exit's address for WebRTC (webrtc:ipv4, which Camoufox's own GeoIP sets): with it Camoufox writes
+    candidates no server gave. A reflexive candidate came 35 to 75 ms after the host one for a STUN server
+    at a documentation address, candidates came under the relay-only policy, and behind a proxy they stood
+    beside an ICE that had failed in 5 ms (the red team's F33 and F34, measured against stock Firefox 158).
+    Without it a proxied browser lists none, as a Firefox does whose WebRTC is kept to its proxy
+    (media.peerconnection.ice.proxy_only), and one with no proxy gathers as stock Firefox does, its
+    reflexive address the machine's own from a server that answered."""
     out: dict[str, Any] = {}
     tz, source = exit_timezone(info)
     if tz:
@@ -124,11 +159,6 @@ def location_config(info: dict[str, Any]) -> dict[str, Any]:
     position = exit_position(info)
     if position is not None:
         out["geolocation:latitude"], out["geolocation:longitude"], out["geolocation:accuracy"] = position
-    try:
-        ip = ipaddress.ip_address(str(info.get("ip") or ""))
-    except ValueError:
-        return out
-    out[f"webrtc:ipv{ip.version}"] = str(ip)
     return out
 
 
@@ -141,20 +171,29 @@ def browser_languages(info: dict[str, Any], language: str = EXIT_LANGUAGE) -> li
 
 
 def exit_options(info: dict[str, Any], language: str = EXIT_LANGUAGE) -> dict[str, Any]:
-    """Everything a launch takes from the exit (EXIT_OPTION_KEYS): Camoufox config keys under "config" and
-    the locale at the top level, which Camoufox turns into locale:language, :region, :script and :all,
-    navigator.languages, Accept-Language, Intl's default locale, the browser's own language and its voices."""
+    """Everything a launch takes from the exit (EXIT_OPTION_KEYS): Camoufox config keys under "config", among
+    them the languages a page reads (exitplace.locale_config: navigator.languages, Intl's default locale, and
+    what the browser makes its Accept-Language header from), and at the top level the one locale Camoufox's
+    launcher takes, for the browser's own language and its voices."""
     out: dict[str, Any] = {"config": location_config(info)}
     langs = browser_languages(info, language)
     if langs:
-        out["locale"] = langs
-        out["config"].update(locale_config(langs))
-        out["config"]["headers.Accept-Language"] = accept_language(langs)  # Firefox's own q values
+        build = None if parse_languages(language) else exit_build(info)  # the owner's own tags name no build
+        out["locale"] = launcher_locale([build] if build else langs, country_of(info))
+        out["config"].update(locale_config(langs, build))
     return out
 
 
+def claimed_languages(options: dict[str, Any]) -> list[str] | None:
+    """navigator.languages as exit_options set them (its locale:all), or None when it set none."""
+    joined = str((options.get("config") or {}).get("locale:all") or "")
+    return [t.strip() for t in joined.split(",") if t.strip()] or None
+
+
 # What exit_options sets: a fingerprint pinned for an environment keeps none of these, so they always follow
-# the exit of this launch (Camoufox also derives locale:* and voices from "locale").
+# the exit of this launch (Camoufox also derives voices from "locale"). headers.Accept-Language is no longer
+# set (the browser makes the header from its languages, as Firefox does); a pin of an older launch that holds
+# one drops it.
 EXIT_CONFIG_KEYS = ("timezone", "geolocation:latitude", "geolocation:longitude", "geolocation:accuracy",
                     "webrtc:ipv4", "webrtc:ipv6", "headers.Accept-Language", "locale:language", "locale:region", "locale:script",
                     "locale:all", "voices")
@@ -166,7 +205,7 @@ def claims_words(info: dict[str, Any], language: str = EXIT_LANGUAGE) -> str:
     """One line on what the browser claims at this exit (`openajar proxy test`), and where the exit is: the
     browser itself hands out no position (vmharden)."""
     got = exit_options(info, language)
-    config, langs = got["config"], got.get("locale")
+    config, langs = got["config"], claimed_languages(got)
     where = ("near {:.2f},{:.2f}".format(config["geolocation:latitude"], config["geolocation:longitude"])
              if "geolocation:latitude" in config else "no position")
     return (f"browser: {config.get('timezone') or 'no timezone'}, {', '.join(langs) if langs else 'the lane locale'}"
@@ -180,7 +219,7 @@ def exit_mismatches(seen: dict[str, Any], info: dict[str, Any], language: str = 
     latitude and longitude (geolocation, when it gave one), ips (the addresses in WebRTC candidates)."""
     want = exit_options(info, language)
     out = clock_mismatches(seen, want["config"].get("timezone"))
-    out += language_mismatches(seen, want.get("locale"))
+    out += language_mismatches(seen, claimed_languages(want), intl_locale(want["config"]))
     out += place_mismatches(seen, want["config"], str(info.get("ip") or ""))
     return out
 
@@ -353,7 +392,8 @@ class BrowserProxies:
         fwd = EnvForwarder(env.id, policy, node.blocked, intercept=getattr(closed, "intercept", None),
                            upstream=Upstream(proxy.host, proxy.port, proxy.username, proxy.password),
                            max_conns=BROWSER_MAX_CONNS)
-        server = await asyncio.start_server(fwd._client, "127.0.0.1", 0)
+        patient(fwd, closed)
+        server = await asyncio.start_server(fwd._client, "127.0.0.1", 0, limit=BROWSER_HEAD_LIMIT)
         node.servers.append(server)
         node.browser_forwarder, node.browser_upstream = fwd, proxy
         node.browser_proxy_port = int(server.sockets[0].getsockname()[1])
@@ -369,7 +409,8 @@ class BrowserProxies:
         policy = closed.policy if closed is not None else OpenPolicy()
         fwd = DirectForwarder(env.id, policy, node.blocked, intercept=getattr(closed, "intercept", None),
                               max_conns=BROWSER_MAX_CONNS)
-        server = await asyncio.start_server(fwd._client, "127.0.0.1", 0)
+        patient(fwd, closed)
+        server = await asyncio.start_server(fwd._client, "127.0.0.1", 0, limit=BROWSER_HEAD_LIMIT)
         node.servers.append(server)
         node.browser_forwarder, node.browser_upstream, node.browser_direct = fwd, None, True
         node.browser_proxy_port = int(server.sockets[0].getsockname()[1])

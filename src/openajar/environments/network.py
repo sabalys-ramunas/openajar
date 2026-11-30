@@ -296,3 +296,14 @@ def vm_browser_prefs(level: str, *, proxied: bool = False) -> dict[str, object]:
     return prefs
 
 
+def own_ports_prefs(ports: tuple[int, ...] | list[int]) -> dict[str, object]:
+    """Firefox's setting that keeps a page off openajar's own listeners on the machine's 127.0.0.1 (the git
+    gateway's 3129, a closed network's proxy and swap, the browser's own proxy 3132: tunnels.Tunnel.machine_ports).
+    On the machine localhost is the machine, so a page could ask any port there, and those answering told it
+    whose machine this is. A banned port fails for a page as a closed one does, with the same errors (measured on
+    Firefox 158: fetch, WebSocket and an image against a closed port, 6000 and a port banned here), and the
+    browser's own use of its proxy on such a port is not a page's request, so it goes on (measured too). Only the
+    ports this environment really holds: any other stays open to the owner's own app."""
+    held = sorted({int(p) for p in ports if 0 < int(p) < 65536})
+    return {"network.security.ports.banned": ",".join(map(str, held))} if held else {}
+

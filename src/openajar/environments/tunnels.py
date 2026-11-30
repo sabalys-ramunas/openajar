@@ -48,6 +48,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import shutil
 import socket
 import sys
@@ -61,7 +62,10 @@ from openajar.vms.ssh import ssh_base
 log = logging.getLogger("openajar.environments")
 
 GATEWAY_PORT_ON_VM = 3129  # as inside an isolated lane (openajar.git.service.LANE_PORT)
-VM_BROWSER_PORT = 47613    # the browser server on the machine's loopback (vmbrowser_ctl.py)
+# The browser server on the machine (vmbrowser_ctl.py) listens where vm_browser_place draws, never on one known
+# port: a page in that browser reaches the machine's loopback (localhost there is the machine), so a fixed port
+# of ours answering on 127.0.0.1 told any page that looked that this is openajar's machine (it was 47613).
+VM_BROWSER_PORTS = (20000, 29999)  # below Linux's ephemeral range, which the machine's own connections draw from
 VM_VNC_SOCKET = "/run/agentos-browser/vnc.sock"  # its VNC server (vmbrowser_ctl.py)
 VM_DESK_SOCKET = "/run/agentos-browser/desk.sock"  # its desktop's helper (desktop/desk.py), when the desktop runs
 START_WAIT_S = 10.0
@@ -123,6 +127,14 @@ def free_remote_command(ports: tuple[int, ...]) -> str:
     which = " or ".join(f"sport = :{int(p)}" for p in sorted(set(ports)))
     return (f"ss -Htlnp '( {which} )' | grep -oE '\"sshd(-session)?\",pid=[0-9]+' | grep -oE '[0-9]+$' "
             "| sort -u | xargs -r kill")
+
+
+def vm_browser_place() -> tuple[str, int]:
+    """Where a machine's browser server listens: an address of the machine's loopback other than 127.0.0.1 (all
+    of 127/8 is the machine's own on Linux) and a port, both drawn for this tunnel. A page would have to try
+    sixteen million addresses times ten thousand ports to find it."""
+    draw = secrets.SystemRandom().randint
+    return f"127.{draw(1, 254)}.{draw(0, 255)}.{draw(2, 254)}", draw(*VM_BROWSER_PORTS)
 
 
 class _RemoteTaken(OSError):
@@ -239,13 +251,16 @@ class Tunnel:
     `-R`, and the guard in front of the SOCKS socket. `start` returns once the SOCKS port answers."""
 
     def __init__(self, remote: RemoteHost, *, gateway_port: int | None, socks_port: int | None = None,
-                 vm_browser: bool = False, browser_port: int | None = None, split_git: bool = True):
+                 vm_browser: bool = False, browser_port: int | None = None, split_git: bool = True,
+                 vm_browser_at: tuple[str, int] | None = None):
         self.remote = remote
         self.gateway_port = gateway_port
         self.socks_port = socks_port or free_port()
         # the browser on the machine (vm_browser): its live view and its server, forwarded too
         self.vm_browser = vm_browser
         self.browser_port = (browser_port or free_port()) if vm_browser else None
+        # where its server listens on the machine (address, port): this tunnel's own draw, or the tunnel's before it
+        self.vm_browser_at = (vm_browser_at or vm_browser_place()) if vm_browser else None
         self.proc: asyncio.subprocess.Process | None = None
         self.git_proc: asyncio.subprocess.Process | None = None  # the gateway's -R, on its own connection
         self.net_forwards: tuple[tuple[int, int], ...] = ()  # the network's -R (openajar.environments.networking)
@@ -291,8 +306,13 @@ class Tunnel:
         if not self.vm_browser or not self.dir:
             return ()
         return ((os.path.join(self.dir, "vnc"), VM_VNC_SOCKET),
-                (os.path.join(self.dir, "browser"), f"127.0.0.1:{VM_BROWSER_PORT}"),
+                (os.path.join(self.dir, "browser"), "{}:{}".format(*self.vm_browser_at)),
                 (os.path.join(self.dir, "desk"), VM_DESK_SOCKET))
+
+    def machine_ports(self) -> tuple[int, ...]:
+        """The ports this tunnel holds on the machine's 127.0.0.1 (the git gateway's, the network's proxies): the
+        machine's browser is told never to open them for a page (network.own_ports_prefs)."""
+        return self._remote_ports()
 
     def _remote_ports(self) -> tuple[int, ...]:
         return ((GATEWAY_PORT_ON_VM,) if self.gateway_port else ()) + tuple(on_vm for on_vm, _ in self.net_forwards)

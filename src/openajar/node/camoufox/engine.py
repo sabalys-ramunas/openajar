@@ -33,6 +33,7 @@ lookups), window (the window's size and place), prefs, pages (PageTracker) and s
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -57,7 +58,6 @@ from openajar.node.browser_output import (
 )
 from openajar.node.camoufox.config import (
     _app_version,  # noqa: F401  (served at the old path)
-    _ip_family,
     _oscpu,  # noqa: F401  (served at the old path)
     brief,
     canvas_covered,
@@ -71,6 +71,7 @@ from openajar.node.camoufox.config import (
     pinned_prefs,
     snap_cores,  # noqa: F401  (served at the old path)
     with_config,
+    zone_env,
 )
 from openajar.node.camoufox.launch import (
     CamoufoxGeo,
@@ -171,6 +172,26 @@ EXIT_LOCALE = "_openajar_exit_locale"
 DEFAULT_LOCALE = "en-US"  # LaneSpec.locale when nobody chose one
 
 
+def uncovered(pin: Pin, path: Path, lane_id: str) -> Pin:
+    """A Linux lane pinned with its canvas covered (a pin made between the GPU hardening and 0.9) gets it
+    uncovered, once: written, the old pin kept beside it. The cover is random data on every read, so no site
+    ever saw one canvas from this lane, and none is lost; what it did see was a browser whose flat fill is
+    not flat. Another OS's identity keeps its cover (Camoufox's own choice for it). On a write that fails,
+    this launch still has it."""
+    if os_of(pin.config) != "linux" or pin.meta.get("canvas_noise") is not True or pin.version != PIN_VERSION:
+        return pin
+    better = Pin(pin.config, {**pin.meta, "canvas_noise": False, "canvas_uncovered": True})
+    try:
+        backup_pin(path, pin.version, label="canvas-covered")
+        write_private_json(path, better.to_json())
+        log.info("%s: the pinned device's canvas is no longer covered with random data (a page read a flat "
+                 "fill as noise); it reads what the node draws", lane_id)
+    except OSError as e:
+        log.warning("%s: could not write the pin with its canvas uncovered (%s); this launch has it anyway",
+                    lane_id, e)
+    return better
+
+
 class CamoufoxEngine:
     name = "camoufox"
 
@@ -188,8 +209,10 @@ class CamoufoxEngine:
         identity: Any = None,
         identity_os: list[str] | None = None,
         browser_version: Callable[[], str | None] | None = None,
+        sound: Any = None,
     ):
         self.screen = screen
+        self.sound = sound  # openajar.node.sound.NodeSound: the browsers' sound device, or None
         # The OS a new lane's identity claims (Camoufox's `os`: windows, macos, linux), drawn on its
         # first launch only; every later launch replays the pin. None: Camoufox's own mix.
         self.identity_os = list(identity_os) if identity_os else None
@@ -272,6 +295,11 @@ class CamoufoxEngine:
             opts["os"] = list(self.identity_os)
             if self.identity_os == ["linux"] and self.software_rendering:
                 opts["webgl_config"] = random.choice(SOFTWARE_HOST_GPUS)
+                # a named GPU makes Camoufox cover canvas and WebGL read-outs with random data, new on every
+                # read: a flat fill then reads back another colour and one drawing hashes two ways in a page,
+                # which no browser does (the red team's host.canvas_noise). Uncovered, a Linux identity on a
+                # Linux node reads what the node draws, as an environment's browser does (vmharden.first_draw).
+                opts.setdefault("canvas_noise", False)
         if pin is not None:
             # A version 1 pin goes in exactly as stored: Camoufox seeds fonts, voices, media devices
             # and WebGL from a hash of the config it is given, so this is what reproduces what every
@@ -414,7 +442,7 @@ class CamoufoxEngine:
                 self._check_exit(lane_id, Pin(config, meta), final, opts.get("proxy"), notes)
             self._hold_prefs(lane_id, meta, prefs, resolved)
         final = browser_view(final, meta)
-        resolved["env"] = with_config(resolved.get("env") or {}, final)
+        resolved["env"] = zone_env(with_config(resolved.get("env") or {}, final), final)
         return LaunchPlan(resolved, final, first=pin is None, pin=new_pin,
                           old_version=pin.version if pin is not None else None, notes=notes,
                           backup_label=backup_label)
@@ -454,9 +482,12 @@ class CamoufoxEngine:
             raise ProxyUnreachable(f"{lane_id}: its proxy did not carry the exit lookup", why=proxy_why(e)) from e
 
     def _exit_languages(self, lane_id: str, ip: str) -> list[str] | None:
-        """navigator.languages for a browser at `ip`'s country (openajar.core.exitplace, as an environment's
-        browser has them), or None when the country is not known: the lane's own locale stays."""
-        from openajar.core.exitplace import exit_languages
+        """navigator.languages for a browser at `ip`'s country, or None when the country is not known: the lane's
+        own locale stays. The country's Firefox list (openajar.core.exitplace), with the first language and the
+        exit's country in front (lv-LV, lv, en-US, en): Camoufox's launcher draws a region at random for a first
+        tag without one, and an environment's machine sets the page's locale after the launcher, which a lane
+        does not."""
+        from openajar.core.exitplace import exit_languages, launcher_locale
 
         try:
             country = self.geo.locate(ip).get("country")
@@ -465,6 +496,7 @@ class CamoufoxEngine:
             return None
         langs = exit_languages({"country": country})
         if langs:
+            langs = list(dict.fromkeys([launcher_locale(langs, country), *langs]))
             log.info("%s: a first launch in %s takes its languages: %s", lane_id, country, ", ".join(langs))
         return langs
 
@@ -482,8 +514,8 @@ class CamoufoxEngine:
 
     def _check_exit(self, lane_id: str, pin: Pin, final: dict[str, Any], proxy: dict[str, str] | None,
                     notes: list[tuple[str, dict[str, Any]]]) -> None:
-        """The pinned location is never derived again. Warn when the exit has moved away from it,
-        and let WebRTC report a changed exit IP (it is the network address, not the device)."""
+        """The pinned location is never derived again. Warn when the exit has moved away from it, and say
+        when its address changed (the network's, not the device's)."""
         pinned = pinned_location(pin)
         try:
             ip = self.geo.exit_ip(proxy)
@@ -499,14 +531,9 @@ class CamoufoxEngine:
                         lane_id, moved)
             notes.append(("fingerprint_location_changed", {"pinned": pinned, "exit": here, "change": moved}))
         if pinned["ip"] and ip != pinned["ip"]:
-            key = {4: "webrtc:ipv4", 6: "webrtc:ipv6"}.get(_ip_family(ip) or 0)
-            if key and key in final:
-                final[key] = ip
-                log.warning("%s: the exit IP is %s, not the pinned %s; WebRTC reports the new exit (what sites see), "
-                            "every other pinned value stays", lane_id, ip, pinned["ip"])
-            else:
-                log.warning("%s: the exit IP is %s, not the pinned %s; WebRTC keeps the pinned address", lane_id,
-                            ip, pinned["ip"])
+            # the browser is handed no WebRTC address (pin.browser_view), so nothing it shows follows this
+            log.warning("%s: the exit IP is %s, not the pinned %s (what sites see); every pinned value stays",
+                        lane_id, ip, pinned["ip"])
             notes.append(("fingerprint_exit_ip_changed", {"pinned": pinned["ip"], "exit": ip}))
 
     def _hold_prefs(self, lane_id: str, meta: dict[str, Any], prefs: dict[str, Any],
@@ -613,8 +640,15 @@ class CamoufoxEngine:
                         len(stale))
             await kill_processes(stale)
         pin = load_pin(fingerprint_path, spec.id) if fingerprint_path.exists() else None
+        if pin is not None:
+            pin = uncovered(pin, fingerprint_path, spec.id)
         opts = self._options(spec, profile_dir=profile_dir, display=display, proxy=proxy, pin=pin,
                              xauthority=xauthority)
+        if self.sound is not None:  # a stereo output that plays to nowhere, as a computer has one (node/sound.py)
+            with contextlib.suppress(Exception):
+                server = await self.sound.server()
+                if server:
+                    opts["env"]["PULSE_SERVER"] = server
 
         async def start() -> tuple[LaunchPlan, Any]:
             plan = await asyncio.to_thread(self.plan_launch, spec.id, opts, pin)

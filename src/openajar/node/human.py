@@ -26,6 +26,8 @@ from typing import Any
 
 from openajar.core.errors import InvalidRequest
 from openajar.node import agent_pointer
+from openajar.node.human_aim import aim_lean, aim_share
+from openajar.node.human_keys import _chord, _type_fast
 from openajar.node.human_pace import _Pace
 
 Page = Any    # playwright.async_api.Page
@@ -228,12 +230,12 @@ async def _rest(page: Page, area: dict) -> None:
 
 
 # A wheel call is not a distance, it is whole notches. Camoufox's humanize re-snaps every call to
-# the browser's own notch, so a page sees notch-sized steps and never the delta asked for: at the
-# browser's stock setting that is 48 px, a size no mouse of ours sends. `WHEEL_PREFS` (engine) sets
-# the notch to 132 px, the size the owner's mouse sends, so what a page records is one real mouse's
-# step and only the number of notches follows the distance a gesture wants. A page sees the count
-# in the calls and in how close together they are, which is how a real wheel reads too.
-NOTCH_PX = 132      # what a page scrolls for one notch, once the multiplier is set
+# the browser's own notch, so a page sees notch-sized steps and never the delta asked for. The notch
+# is Firefox's own, 132 px (6 lines), what a real wheel sends in an untouched Firefox on Linux and
+# what the owner's mouse sends: no pref changes it (camoufox/prefs.py WHEEL_PREFS says why). Only the
+# number of notches follows the distance a gesture wants. A page sees the count in the calls and in
+# how close together they are, which is how a real wheel reads too.
+NOTCH_PX = 132      # what a page scrolls for one notch
 ASK_PX = 110        # what to ask for one notch; a call snaps up to the next notch past about 150
 NOTCH_JITTER = 0.12  # around a call's ask, so the browser sees 98 and 124 rather than one number
 MAX_JITTER = 0.2     # the widest a gesture's spread may draw
@@ -482,12 +484,13 @@ async def _aim(page: Page, target: Target, attempts: int = 5) -> tuple[float, fl
 
 async def _aim_once(page: Page, target: Target, attempts: int) -> tuple[float, float]:
     vw, vh = await _inner_size(page)
+    lean_x, lean_y = aim_lean(lane_offset(page))
     for _ in range(attempts):
         part = _visible_part(await target.bounding_box(), vw, vh)
         if part is None:
             raise TargetNotVisible("the target is not visible in the viewport (hidden, zero size or off screen)")
-        x = part["x"] + part["width"] * random.uniform(0.3, 0.7)
-        y = part["y"] + part["height"] * random.uniform(0.3, 0.7)
+        x = part["x"] + part["width"] * aim_share(part["width"], lean_x)
+        y = part["y"] + part["height"] * aim_share(part["height"], lean_y)
         if await _hits(target, x, y):
             return x, y
     raise TargetCovered("another element covers the target (a banner, dialog or sticky header?); "
@@ -943,6 +946,10 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     if _FAST.get():
         await _type_fast(page, text, before_key)
         return
+    plan = getattr(x_keyboard(page), "plan", None)
+    if plan is not None:  # an environment's machine: which layout types this text's letters (vmkeys.VmKeys.plan)
+        with suppress(Exception):
+            await plan(text)
     hands = _Hands(page, before_key)
     try:
         for kind, ch in _keystrokes(text, typos):
@@ -961,31 +968,27 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     await page.wait_for_timeout(random.randint(70, 190))
 
 
-_FAST_KEYS = {"\n": "Enter", "\r": "Enter", "\t": "Tab"}
-
-
-async def _type_fast(page: Page, text: str, before_key: Callable[[], Awaitable[None]] | None) -> None:
-    """Fast hands: each run of text goes in as one text insertion (an input event per run, as Playwright's
-    fill), and a newline or a tab between runs is a real Enter or Tab key, as it is when typed by hand."""
-    if before_key is not None:
-        await before_key()
-    run: list[str] = []
-    for ch in text:
-        key = _FAST_KEYS.get(ch)
-        if key is None:
-            run.append(ch)
-            continue
-        if run:
-            await page.keyboard.insert_text("".join(run))
-            run = []
-        await page.keyboard.press(key)
-    if run:
-        await page.keyboard.insert_text("".join(run))
-
-
 async def press(page: Page, key: str) -> None:
-    """A short look, then one real key press held for a human length of time (at once with fast hands)."""
+    """A short look, then one real key press held for a human length of time (at once with fast hands). A chord
+    (Control+v) is pressed as fingers press one: the modifier first, the key a moment after, and the modifier let
+    go last. In one driver call both went down in the same millisecond, where this lane's own typing gives Shift
+    50 to 120 ms of lead (the red team's kbd.chord_lead). Fast hands press a chord in one call."""
     await still(page)
     await _pause(page, 120, 380)
     await _check_before_press()
-    await page.keyboard.press(key, delay=0 if _FAST.get() else random.randint(50, 130))
+    fast = _FAST.get()
+    *mods, last = _chord(key)
+    if not mods or fast:
+        await page.keyboard.press(key, delay=0 if fast else random.randint(50, 130))
+        return
+    held: list[str] = []
+    try:
+        for mod in mods:
+            await page.keyboard.down(mod)
+            held.append(mod)
+            await page.wait_for_timeout(random.randint(45, 130))
+        await page.keyboard.press(last, delay=random.randint(50, 130))
+    finally:
+        for mod in reversed(held):
+            await quietly(page.wait_for_timeout(random.randint(15, 60)), timeout=2.0)
+            await quietly(page.keyboard.up(mod), timeout=2.0)
