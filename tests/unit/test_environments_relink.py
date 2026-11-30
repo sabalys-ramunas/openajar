@@ -26,7 +26,9 @@ class PortTunnel:
     held: ClassVar[set[int]] = set()
     made: ClassVar[list[PortTunnel]] = []
 
-    def __init__(self, remote, *, gateway_port, socks_port=None, vm_browser=False, browser_port=None):
+    def __init__(self, remote, *, gateway_port, socks_port=None, vm_browser=False, browser_port=None,
+                 vm_browser_at=None):
+        self.vm_browser_at = (vm_browser_at or ("127.44.5.6", 21001)) if vm_browser else None
         self.remote, self.gateway_port = remote, gateway_port
         self.socks_port = socks_port or 41000 + len(PortTunnel.made)
         self.vm_browser = vm_browser

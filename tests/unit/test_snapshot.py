@@ -51,7 +51,7 @@ def test_parse_line_handles_quoted_keys_and_tricky_names():
 
 def test_render_line_keeps_refs_only_on_actionable_nodes():
     assert render_line(parse_line('- button "Like 12" [pressed] [ref=e12] [cursor=pointer] [box=1,2,3,4]')) == \
-        '- button "Like 12" [pressed] [ref=e12] [cursor=pointer]'
+        '- button "Like 12" [pressed] [ref=e12]'  # the pointer says nothing on an actionable role
     assert render_line(parse_line('  - heading "Feed" [level=1] [ref=e3] [box=1,2,3,4]')) == \
         '  - heading "Feed" [level=1]'
     assert render_line(parse_line("- paragraph [ref=e10] [box=1,2,3,4]: Some [ref=e9] text")) == \
@@ -67,8 +67,8 @@ def test_build_outline_small_page_is_complete():
     assert refs == 7  # Home, Like 12, Comments, Like 12, Like 4, Share, Like 5
     assert "[box=" not in text
     assert "- main:" in text and "[ref=e7]" not in text
-    assert '- link "Home" [ref=e5] [cursor=pointer]:' in text
-    assert "- /url: /index.html" in text
+    assert '- link "Home" [ref=e5] -> /index.html\n' in text  # its target on its own line, no colon left
+    assert "/url:" not in text
 
 
 def test_find_refs_scopes_to_the_post_not_its_comments():

@@ -319,11 +319,40 @@ def test_on_the_desktop_the_browser_draws_its_own_title_bar_in_its_own_look(ctl,
     ns["_running"] = lambda name: 4242 if name == "xvfb" else None  # the screen runs, no browser yet
     ns["_wait"] = lambda proc, name, ready, wait_s: None
     ns["_spawn"] = lambda name, argv, env: envs.append(env) or FakeProc()
+    ns["_sound"] = lambda: None  # a machine with no PulseAudio
     monkeypatch.setenv("GTK_THEME", "Adwaita:dark")  # the agent's commands carry it, and this script is one
+    monkeypatch.setenv("PULSE_SERVER", "unix:/home/agent/pulse")  # and a sound server of the agent's own, if it has one
     ns["browser"]({"port": 1, "ws_path": "/x", "options": {}, "own_titlebar": True})
     ns["browser"]({"port": 1, "ws_path": "/x", "options": {}})
     assert envs[0]["MOZ_GTK_TITLEBAR_DECORATION"] == "client" and "MOZ_GTK_TITLEBAR_DECORATION" not in envs[1]
     assert all("GTK_THEME" not in e for e in envs)  # the browser's look is GTK's default, as a page sees it
+    assert all("PULSE_SERVER" not in e for e in envs)  # and never a sound server but its own
+
+
+def test_the_browser_gets_a_sound_device_of_its_own_and_a_place_no_page_finds(ctl, capsys):
+    ns = ctl.ns
+    spawned: list[tuple[str, list, dict]] = []
+    ns["_running"] = lambda name: 4242 if name == "xvfb" else None
+    waits: list = []
+    ns["_wait"] = lambda proc, name, ready, wait_s: waits.append(name)
+    ns["_spawn"] = lambda name, argv, env: spawned.append((name, argv, env)) or FakeProc()
+    ns["_sound"] = lambda: "unix:" + ns["PULSE_SOCK"]
+    ns["browser"]({"host": "127.44.5.6", "port": 21001, "ws_path": "/x", "options": {}})
+    [(name, _argv, env)] = spawned
+    assert name == "browser" and env["PULSE_SERVER"] == "unix:" + ns["PULSE_SOCK"]
+    assert ns["PULSE_SOCK"] == "/run/agentos-browser/pulse.sock"  # behind the folder only root opens, as the screen's
+    out = _answer(capsys)
+    assert out["ok"] is True and out["sound"] is True
+    # the sound device: one stereo output at 48 kHz that plays to nowhere, and nothing else loaded
+    sound = " ".join(ns["SOUND"])
+    assert ns["SOUND"][0] == "pulseaudio" and " -n " in sound and "module-null-sink" in sound
+    assert "rate=48000 channels=2" in sound and "module-native-protocol-unix socket=" + ns["PULSE_SOCK"] in sound
+    assert "tcp" not in sound and "x11" not in sound and "udev" not in sound
+    # the server's address: one of the machine's loopback, the node's draw, and never another machine's
+    assert ns["_loopback"]("127.44.5.6") == "127.44.5.6" and ns["_loopback"](None) == "127.0.0.1"
+    for bad in ("0.0.0.0", "10.0.0.5", "127.0.0", "127.1.2.3.4", "127.300.1.1", "localhost", "::1"):
+        with pytest.raises(RuntimeError):
+            ns["_loopback"](bad)
 
 
 def test_the_screen_is_xvnc_on_its_socket_with_no_tcp_listener(ctl):

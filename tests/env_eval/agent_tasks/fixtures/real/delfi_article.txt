@@ -1,0 +1,6 @@
+{"on": "acme/acct3", "url": "https://www.delfi.lt/verslas/energetika/patvirtintos-didesnes-elektros-ir-duju-kainos-kiek-teks-moketi-120338639", "title": "Patvirtintos didesnės elektros ir dujų kainos: kiek teks mokėti? - Delfi verslas", "status": 200, "signal": "ok"}
+
+- main:
+  - heading "Patvirtintos didesnės elektros ir dujų kainos: kiek teks mokėti?" [level=1]
+  - generic: Nuo sausio gyventojams brangsta dujos ir visuomeninis elektros tiekimas. Šimtams tūkstančių elektros vartotojų elektra kainuos bent penktadaliu daugiau.
+  - paragraph: Valstybinė energetikos reguliavimo taryba (VERT) penktadienį patvirtino bendrovės „Ignitis“ visuomeninio elektros tiekimo kainas.

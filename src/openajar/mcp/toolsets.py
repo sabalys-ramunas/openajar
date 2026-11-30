@@ -16,9 +16,14 @@ and an agent loads the rest when it needs them.
   (`/mcp?toolsets=files,flows`), plus the toolsets the agent loaded in this MCP session with
   `tools_more`. `full` (in either place) shows every tool and no meta tools, as before toolsets.
 - Two meta tools are added to every list that is not full: `tools_more` (the toolsets and,
-  for one, its tools with descriptions and argument schemas; it also adds that toolset to this
-  session's list and sends notifications/tools/list_changed) and `tools_call` (call any tool by
-  name, for clients that do not re-read their list).
+  for one, its tools; it also adds that toolset to this session's list and sends
+  notifications/tools/list_changed) and `tools_call` (call any tool by name, for clients that do
+  not re-read their list). A toolset's answer is compact: each tool's name, its first sentence and
+  its arguments (`?` marks an optional one), one line each; tools_more(<a tool's name>) gives that
+  tool's whole description and argument schema. A whole listing was most of what a small model read
+  in the agent task suite of 2026-11-28 (tools_more("accounts") was 10,216 characters before any page).
+- A wrong guess (`tools_more("routines")`) names the toolset the word belongs to (WORDS), and a
+  toolset that is often taken for another says where to look instead (Toolset.instead).
 
 A toolset only decides what tools/list shows. It never decides what a caller may call: every
 call, direct or through tools_call, takes the same path (the per-token visible filter, the
@@ -30,6 +35,7 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import json
 import logging
 import re
 from collections import OrderedDict
@@ -40,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs
 
 from openajar.core import toolnames
-from openajar.core.toolsets import CORE, FULL_ALIASES, NAMES, OTHER, TOOLSET_ALIASES, TOOLSETS
+from openajar.core.toolsets import CORE, FULL_ALIASES, NAMES, OTHER, TOOLSET_ALIASES, TOOLSETS, WORDS
 
 if TYPE_CHECKING:  # kept out of the import: `openajar connect` reads the names and stays light
     from mcp.types import Tool
@@ -58,6 +64,7 @@ META_TOOLS = frozenset({TOOLS_MORE, TOOLS_CALL})
 
 _BY_TOOL = {tool: ts.name for ts in TOOLSETS for tool in ts.tools}
 _SUMMARY = {ts.name: ts.summary for ts in TOOLSETS} | {OTHER: "tools no other toolset holds"}
+_INSTEAD = {ts.name: ts.instead for ts in TOOLSETS if ts.instead}
 _SPLIT_RE = re.compile(r"[\s,]+")
 
 
@@ -164,11 +171,15 @@ class Loaded:
 
 # ---- the meta tools ----
 
-def more_description() -> str:
-    names = ", ".join(f"{ts.name} ({ts.hint})" if ts.hint else ts.name for ts in TOOLSETS if ts.name != CORE)
+def more_description(have: Iterable[str] | None = None) -> str:
+    """tools_more's description: the toolsets by name, only those `have` names when given (the ones this caller
+    has tools in: an agent grant cannot load memory, and every model of the task suite asked for it)."""
+    keep = None if have is None else set(have)
+    names = ", ".join(f"{ts.name} ({ts.hint})" if ts.hint else ts.name for ts in TOOLSETS
+                      if ts.name != CORE and (keep is None or ts.name in keep))
     return ("More openajar tools, by toolset: "
-            f"{names}. tools_more(toolset) adds its tools to your list and returns their arguments (a tool's "
-            "name works too); with none, it lists them all. tools_call runs any tool, listed or not.")
+            f"{names}. tools_more(toolset) adds its tools to your list, a line each (a tool's name: that tool in "
+            "full); with none, the toolsets. tools_call runs any tool.")
 
 
 CALL_DESCRIPTION = ("Call any openajar tool by name with its arguments, also one not in your list (see "
@@ -176,11 +187,12 @@ CALL_DESCRIPTION = ("Call any openajar tool by name with its arguments, also one
                     "argument checks, and the tool's own result.")
 
 
-def meta_tools() -> list[Tool]:
+def meta_tools(have: Iterable[str] | None = None) -> list[Tool]:
+    """tools_more and tools_call; tools_more's description names the toolsets in `have` (None: every one)."""
     from mcp.types import Tool, ToolAnnotations
 
     return [
-        Tool(name=TOOLS_MORE, description=more_description(), annotations=ToolAnnotations(read_only_hint=True),
+        Tool(name=TOOLS_MORE, description=more_description(have), annotations=ToolAnnotations(read_only_hint=True),
              input_schema={"type": "object", "properties": {"toolset": {
                  "type": "string", "description": "A toolset name, or a tool's name to load its toolset."}}}),
         Tool(name=TOOLS_CALL, description=CALL_DESCRIPTION,
@@ -197,12 +209,44 @@ def overview(groups: dict[str, list[Any]], shown: frozenset[str]) -> dict[str, A
              "tools": [t.name for t in groups[name]]}
             for name in (*NAMES, OTHER) if groups.get(name)]
     return {"toolsets": rows,
-            "next": "Call tools_more with a toolset to get its tools' arguments, or tools_call to run one."}
+            "next": "Call tools_more with a toolset to list its tools, or tools_call to run one."}
 
 
-def detail(name: str, tools: list[Any], *, state: str) -> dict[str, Any]:
-    """tools_more(toolset): its tools as an agent needs them to call one. `state`: "listed" (they
-    already were), "loaded" (added to this session's list now) or "not_listed" (no session)."""
+DOES_CHARS = 120   # a tool's line in a listing: its first sentence, cut here
+ARGS_SHOWN = 6     # arguments named on a tool's line; past that, "+N more"
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z(`])")
+
+
+def first_sentence(text: str, limit: int = DOES_CHARS) -> str:
+    """A description's first sentence on one line, at most `limit` characters (cut at a word, with ...)."""
+    flat = " ".join((text or "").split())
+    one = _SENTENCE_END.split(flat, maxsplit=1)[0] if flat else ""
+    if len(one) <= limit:
+        return one
+    cut = one[:limit - 3].rsplit(" ", 1)[0].rstrip(",;:(")
+    return cut + "..."
+
+
+def arg_line(schema: dict[str, Any] | None) -> str:
+    """A tool's arguments in one line: required ones first, `?` after an optional one, the rest counted."""
+    props = list(((schema or {}).get("properties") or {}).keys())
+    required = [p for p in (schema or {}).get("required") or [] if p in props]
+    optional = [p for p in props if p not in required]
+    names = required + [f"{p}?" for p in optional]
+    shown = names[:ARGS_SHOWN]
+    more = len(names) - len(shown)
+    return ", ".join(shown) + (f", +{more} more" if more > 0 else "")
+
+
+def line_of(tool: Any) -> dict[str, str]:
+    """One tool in a toolset's listing: its name, what it does in a line, and its arguments."""
+    return {"name": tool.name, "does": first_sentence(tool.description or ""), "args": arg_line(tool.input_schema)}
+
+
+def detail(name: str, tools: list[Any], *, state: str, whole: bool = False) -> dict[str, Any]:
+    """tools_more(toolset): its tools, one line each (`whole`: one tool asked for by name, with its whole
+    description and argument schema). `state`: "listed" (they already were), "loaded" (added to this
+    session's list now) or "not_listed" (no session)."""
     if state == "listed":
         how = "These tools are already in your list."
     elif state == "loaded":
@@ -210,10 +254,41 @@ def detail(name: str, tools: list[Any], *, state: str) -> dict[str, Any]:
                "was sent). If they do not appear, call them with tools_call(name, arguments).")
     else:
         how = "Call them with tools_call(name, arguments)."
-    return {"toolset": name, "summary": _SUMMARY.get(name, ""),
-            "tools": [{"name": t.name, "description": t.description or "", "input_schema": t.input_schema}
-                      for t in tools],
-            "next": how}
+    if whole:
+        rows: list[Any] = [{"name": t.name, "description": t.description or "", "input_schema": t.input_schema}
+                           for t in tools]
+    else:  # listed already: the client's list has each one in full
+        rows = [line_of(t) for t in tools]
+        if state != "listed":
+            how += " tools_more(\"<a tool's name>\") gives one tool's whole description and arguments."
+    out: dict[str, Any] = {"toolset": name, "summary": _SUMMARY.get(name, ""), "tools": rows, "next": how}
+    instead = _INSTEAD.get(name)
+    if instead and not whole:
+        out["not_here"] = instead
+    return out
+
+
+def render(result: dict[str, Any]) -> str:
+    """A tools_more answer as JSON text with each row of a list on a line of its own: the shape of the
+    structured content, a third of indented JSON's characters, and still a line per tool to read."""
+    parts = []
+    for key, value in result.items():
+        if isinstance(value, list) and value:
+            rows = ",\n  ".join(json.dumps(v, ensure_ascii=False, separators=(", ", ": ")) for v in value)
+            parts.append(f"{json.dumps(key)}: [\n  {rows}\n]")
+        else:
+            parts.append(f"{json.dumps(key)}: {json.dumps(value, ensure_ascii=False, separators=(', ', ': '))}")
+    return "{" + ",\n".join(parts) + "}"
+
+
+def word_toolset(word: str, groups: dict[str, list[Any]]) -> str | None:
+    """The toolset a person's word for it belongs to (`routines`: flows), when the caller has it."""
+    key = word.strip().lower().replace("-", " ").replace("_", " ")
+    for candidate in (key, key.rstrip("s"), key.removesuffix("es")):
+        found = WORDS.get(candidate)
+        if found and found in groups:
+            return found
+    return None
 
 
 def more(groups: dict[str, list[Any]], shown: frozenset[str] | None, wanted: Any,
@@ -235,15 +310,21 @@ def more(groups: dict[str, list[Any]], shown: frozenset[str] | None, wanted: Any
             shown_name = key if len(key) <= 64 else key[:61] + "..."
             instead = toolnames.use_instead(key)  # a name removed in 0.5.0: say the one to ask for
             told = f"{instead}, removed in {toolnames.REMOVED}; " if instead else ""
+            meant = word_toolset(key, groups)
+            if meant is not None:  # a person's word for a toolset: say which, and what it holds
+                holds = _SUMMARY[meant][:1].upper() + _SUMMARY[meant][1:]
+                return None, (f"invalid: toolset: no toolset named {shown_name!r}. {holds}: "
+                              f"tools_more(\"{meant}\")"), False
             return None, (f"invalid: toolset: no toolset or tool of yours named {shown_name!r} "
                           f"({told}yours: {known})"), False
         key, tool = owner, key
     tools = [t for t in groups[key] if tool is None or t.name == tool]
+    whole = tool is not None
     if key in everything:
-        return detail(key, tools, state="listed"), None, False
+        return detail(key, tools, state="listed", whole=whole), None, False
     if load(key):
-        return detail(key, tools, state="loaded"), None, True
-    return detail(key, tools, state="not_listed"), None, False
+        return detail(key, tools, state="loaded", whole=whole), None, True
+    return detail(key, tools, state="not_listed", whole=whole), None, False
 
 
 def call_target(arguments: dict[str, Any]) -> tuple[str, dict[str, Any]] | str:

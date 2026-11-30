@@ -69,7 +69,8 @@ The package, by module: `base` (_Lane, the callback types, the refusals Resource
 LaneFormatMismatch, clean_reason), `resources` (memory and disk probes and floors, ScopeLimiter),
 `watch` (SignalWatch), and LaneManagerImpl in `manager`, made of the mixins `specs` (create,
 import, delete, proxy, sites), `launch` (open and close), `resources`, `quarantine` (the exit IP
-self-check, quarantine), `access` (using, the queue and claims) and `control` (control and holds),
+self-check, quarantine), `own_exit` (each account behind its own exit, its switch checked and
+recorded), `access` (using, the queue and claims) and `control` (control and holds),
 with DevicesMixin from openajar.node.devices. This module re-exports every name the single file had,
 private ones too. A name tests patch is read in its home module, so patch it there:
 `resources.available_memory_mb`, `resources.disk_free_bytes` and `resources.default_scopes_fit`

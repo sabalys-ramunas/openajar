@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from openajar.core import clock
+from openajar.core import clock, progress
 from openajar.core.errors import InvalidRequest, LaneExists, NotFound, OpenajarError
 from openajar.core.models import ProxyConfig, utcnow
 from openajar.environments.activity import Activity
@@ -41,10 +41,12 @@ from openajar.environments.bringup import BringUp
 from openajar.environments.browserproxy import BrowserProxies
 from openajar.environments.caller import binding_of, grant_family
 from openajar.environments.checkpoints import Checkpoints
+from openajar.environments.closing import Closing, left_words
 from openajar.environments.downloads import Downloads
 from openajar.environments.errors import (
     EnvironmentFailed,
     EnvironmentLimit,
+    MachineLeft,
     SaveFailed,
     SaveLimit,
     UnsavedWork,
@@ -99,6 +101,10 @@ ID_LENGTH = 10
 OPENING_KEPT = 256
 GONE_CHECKS, GONE_WAIT_S = 5, 2.0              # asking the provider whether a deleted machine is gone
 LANE_DELETE_TRIES, LANE_DELETE_WAIT_S = 3, 1.0  # a browser still exiting holds its lane a moment
+# A close's steps before its machine is deleted each get this long at most, and the delete itself DELETE_STEP_S:
+# a step that never returned (a stop sent to the machine, a port's last connection) once held a close forever,
+# and with it the machine, billed (field report 2026-11-29)
+TEARDOWN_STEP_S, DELETE_STEP_S = 45.0, 180.0
 SWEEP_RECENT, SWEEP_WINDOW = 100, timedelta(days=1)
 REPO_CHECK_WAITS_S = (2.0, 4.0, 8.0)  # between tries of a repository check the host did not answer: ~15 s
 REPO_RETRY_TIMEOUT_S = 10.0           # each try after the first
@@ -153,7 +159,7 @@ def check_ref(ref: str | None) -> str | None:
     return ref
 
 
-class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downloads, Pausing, Saving, Activity,
+class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploads, Downloads, Pausing, Saving, Activity,
                          SshAccess, Updates, Network, BrowserProxies, Preparing, PrepBuild, WarmPool, Replay,
                          Checkpoints, Watching, Waking, Recording, Fleet, Logins, Liveness, Relink, Reaping):
     """The environments service. Which environment a call means and attaching by title (Picking), its
@@ -263,7 +269,7 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
         """Stop the reaper, the bring-ups and the tunnels. The VMs stay: a restart of the node must
         not end an agent's work. The next start brings the tunnels back."""
         tasks = [t for t in (self._reaper, *self._tasks.values(), *self._warming, *self.side_tasks(),
-                                       *self.recording_tasks()) if t is not None]
+                                       *self.recording_tasks(), *self.ssh_followers()) if t is not None]
         for t in tasks:
             t.cancel()
         for t in tasks:
@@ -419,20 +425,25 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
 
     def record_call(self, lane_id: str, tool: str, *, ok: bool, summary: str = "",
                     scrub: list[str] | tuple[str, ...] = (), exit_code: int | None = None,
-                    error: str | None = None) -> None:
+                    error: str | None = None, at: datetime | None = None, chat: str | None = None,
+                    reader: bool = False) -> None:
         """One call on an environment's lane, for environment()'s last calls: `ok` is the tool's own
-        answer, `exit_code` a command's (terminal_exec), `error` the code of a refusal or a failure."""
+        answer, `exit_code` a command's (terminal_exec), `error` the code of a refusal or a failure. `at`:
+        when it started, for one read later (the agent's own ssh, sshaccess), and `chat`, who held it then. A
+        `reader`'s call (a read-only handle) is listed, and is not the holder's use: its quiet time and the
+        idle rule go on."""
         found = self.lane_env(lane_id)
         if found is None:
             return
         now = self._clock()
-        call = Call(at=now, tool=tool, summary=self._scrub(summary, scrub), ok=ok, exit_code=exit_code, error=error,
-                    client=current_client())
+        call = Call(at=at or now, tool=tool, summary=self._scrub(summary, scrub), ok=ok, exit_code=exit_code,
+                    error=error, client=None if at is not None else current_client(), chat=chat)
 
         def change(env: Environment) -> bool:
             if not env.open:
                 return False
-            env.last_call_at = now
+            if not reader:
+                env.last_call_at = max(call.at, env.last_call_at) if env.last_call_at else call.at
             env.calls.append(call)
             del env.calls[:-CALLS_KEPT]
             if env.unsaved_noticed and ok:
@@ -570,12 +581,17 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
             if not env.open:
                 return env
             if env.keep == "save" and not discard and env.state == "ready":
+                env = self._mark_closing(env.id, reason)  # on the record: a node killed meanwhile saves it on start
                 try:
                     saved = await self.save_env(env, kind="save", reason=reason, then_delete=True)
                 except (SaveFailed, SaveLimit) as e:
-                    await self._tell_failed(env, e.message)
+                    await self._tell_failed(self._unmark_closing(env.id), e.message)  # the machine is kept, and works on
                     raise
+                except Exception:
+                    self._unmark_closing(env.id)
+                    raise  # cancelled (the node stops): it stays closing, and the node saves it on start
                 reason = f"{reason}, saved as {saved.id}"
+                self.store.update(env_id, lambda e: setattr(e, "closed_reason", reason))  # its record says which save
             elif not discard and env.state == "ready":
                 repos = await self.git_repos(env)
                 if repos is None:
@@ -594,6 +610,10 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
             return await self._teardown(self.store.get(env_id), reason=reason)
 
     async def _teardown(self, env: Environment, *, reason: str, final: str = "closed") -> Environment:
+        """Everything of a closing environment goes, its machine last. Each step before the machine's delete is
+        bounded and its own (`_close_step`): one that fails or does not end is logged and left behind, so the delete
+        always comes. A delete that fails keeps it closing and raises MachineLeft, naming the machine and how
+        to delete it (the reaper tries again on its next pass)."""
         pushed = [Push(branch=p["branch"], commit=p["commit"] or "", at=datetime.fromisoformat(p["at"]),
                        deleted=bool(p.get("deleted"))) for p in self.pushes(env)][:50]
         why = env.closed_reason
@@ -603,33 +623,39 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
             e.closed_reason = e.closed_reason or why
 
         env = self.store.update(env.id, closing)
-        self.ssh_down(env)  # the agent's `ssh openajar-<id>` goes first: its machine is going
-        self.drop_downloads(env.id)  # its download links end, and their archives go (openajar.environments.downloads)
-        await self.stop_browser_start(env.id)  # a browser still starting (bringup.start_browser) is not waited for
+        step = self._close_step
+        await step(env, "its last ssh commands", self.ssh_last(env))  # into the call log, while the machine answers
+        await step(env, "its ssh entry", self.ssh_down, env)  # the agent's `ssh openajar-<id>` goes first
+        await step(env, "its download links", self.drop_downloads, env.id)  # links end, their archives go
+        await step(env, "a browser still starting", self.stop_browser_start(env.id))  # not waited for
         gone = env.gone_at is not None  # its machine stopped: nothing on it answers, so nothing there is waited for
         if not gone:
-            await self.last_looks(env, "close")  # its recording kept, the browser's last frame (recording, replay)
-        if env.browser == "vm" and not gone:  # its browser and screen stop on the machine while the tunnel still reaches it
-            await self._remove_browser(env)
+            await step(env, "its recording", self.last_looks(env, "close"))  # kept, and the browser's last frame
+        if env.browser == "vm" and not gone:  # its browser and screen stop on the machine while the tunnel reaches it
+            await step(env, "its browser lane", self._remove_browser(env))
             if self._vm_browsers is not None:
-                await self._vm_browsers.drop_screen(env)
+                await step(env, "its screen", self._vm_browsers.drop_screen(env))
         tunnel = self._tunnels.pop(env.id, None)
         if tunnel is not None:
-            await tunnel.stop()
-        await self.net_down(env.id)  # its proxy and swap stop; the CA's key and the placeholders go
+            await step(env, "its tunnel", tunnel.stop())
+        await step(env, "its network", self.net_down(env.id))  # its proxy and swap stop; the CA's key goes
         git = self._get("git")
-        if git is not None and callable(getattr(git, "vm_down", None)):
-            try:  # its gateway token ends here, with the listener its tunnel reached
-                await git.vm_down(env.terminal_lane)
-            except Exception:  # the gateway checks that the environment is open as well
-                log.exception("environment %s: could not close its git listener", env.id)
+        if git is not None and callable(getattr(git, "vm_down", None)):  # its gateway token ends, with its listener
+            await step(env, "its git listener", git.vm_down(env.terminal_lane))
         from openajar.node.interaction import VM_PROXIED_LANES
+        from openajar.node.interaction.urls import set_fast_hands
 
         VM_PROXIED_LANES.discard(env.browser_lane)
-        await self._remove_browser(env)
-        await ended(self, env.id)  # its shared ports close, and the node's copy of its sign-ins goes
-        cost, vm_state = await self._delete_machine(env, reason)
-        await self._remove_terminal(env)
+        set_fast_hands(env.browser_lane, False)
+        await step(env, "its browser lane", self._remove_browser(env))
+        await step(env, "its shared ports and sign-ins", ended(self, env.id))
+        try:
+            cost, vm_state = await progress.abandon_after(self._delete_machine(env, reason), DELETE_STEP_S)
+        except Exception as e:  # noqa: BLE001 - the machine may still run: never called closed (F1)
+            why = "no answer in time" if isinstance(e, TimeoutError) else str(getattr(e, "message", e))
+            log.warning("environment %s: its close could not delete its machine %s: %s", env.id, env.vm_id, why)
+            raise MachineLeft(left_words(env, why)) from None
+        await step(env, "its terminal lane", self._remove_terminal(env))
 
         def closed(e: Environment) -> None:
             e.state = final  # type: ignore[assignment]
@@ -641,6 +667,26 @@ class EnvironmentManager(Picking, Sizing, BringUp, Views, Proofs, Uploads, Downl
         env = self.store.update(env.id, closed)
         log.info("environment %s %s (%s), its machine %s", env.id, final, reason, vm_state)
         return env
+
+    async def _close_step(self, env: Environment, what: str, work: Any, *args: Any,
+                    timeout_s: float | None = None) -> bool:
+        """One step of a close before its machine is deleted: `work` (an awaitable, or a function called with
+        `args`) within TEARDOWN_STEP_S. One that fails or does not end in time is logged and left, and the close
+        goes on: what it leaves (a lane, a link) is swept later; a machine left running is billed. True when it
+        ended."""
+        limit = TEARDOWN_STEP_S if timeout_s is None else timeout_s
+        try:
+            if callable(work):
+                work(*args)
+            else:
+                await progress.abandon_after(work, limit)
+            return True
+        except TimeoutError:
+            log.warning("environment %s: its close went on without %s (no answer in %.0f s)", env.id, what, limit)
+        except Exception as e:  # one step's failure is no reason to keep the machine
+            log.warning("environment %s: its close went on without %s: %s", env.id, what, getattr(e, "message", e),
+                        exc_info=True)
+        return False
 
     async def _delete_machine(self, env: Environment, reason: str) -> tuple[float | None, str]:
         """Delete the environment's VM: (its cost, what became of it). "deleted" only when the provider

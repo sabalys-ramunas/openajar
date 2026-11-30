@@ -611,12 +611,15 @@ agent's own shell reaches the VM: `ssh`, `scp`, `rsync`, git.
 | Which key | one made for that environment (`~/.openajar/ssh/<id>/id_ed25519`, 0600), not the node's VM key; deleted when the environment closes, fails or is saved, and a new one on resume |
 | Which host | the VM's host key that openajar made and gave the VM, pinned (`StrictHostKeyChecking yes`, a known_hosts file of one line under the entry's own alias): a reused IP after the VM is deleted is refused, and the entry is removed first anyway |
 | What the key may do on the VM | `restrict,pty` and a forced command (`/usr/local/lib/agentos-env/agent-ssh`) in root's authorized_keys: a terminal and the asked command, sftp for scp; no port forwarding either way (a `-R` would let code on the VM reach the laptop's loopback, where openajar and the git gateway listen), no ssh agent (the person's keys never reach the VM), no X11. The entry also sets `ForwardAgent no` and `IdentityAgent none` |
-| What is logged | only that a session ran (its start, and whether it is running, for the idle rule, read over the node's own connection). The commands are **not** in openajar's call log, and policy (effects, Ask me first, taint) does not see them. The VM's git gateway still applies the push rules to every push, ssh or not |
+| What is logged | each command's start, end, exit status and text (at most 3,000 bytes), written by the forced command on the machine (`/var/lib/openajar-ssh`, 0700, root's) and read by the node every 5 s over its own connection, and once more before a close, into the environment's call log as `ssh` calls: redacted as every summary is, with a short hash of the binding of the chat that held the environment. Not logged: what is typed inside a login shell or an sftp session, and any output. A root process on the machine can edit or empty that file before it is read: the log says what the agent's sessions asked for, not proof of it. The VM's git gateway still applies the push rules to every push, ssh or not |
+| What policy sees | a freeze of the lane or the node, or a revoked grant of the agent that opened it, makes the node write a pause file the forced command reads: every session is then refused with the reason, within 5 s. Nothing else of policy applies to a session: no budget, no stop when the audit log cannot be written (`audit_fail_closed_s`), no wait for a person (in the agent's own environment terminal_exec never waits for one either, `_inside_environment`). Any process of the person's user on the laptop can use the key: the one-chat rule (only the chat holding the `on` handle reaches the machine) does not hold over ssh |
+| The shared connection | `ControlMaster auto` with the socket in `~/.openajar/ssh/<id>/cm` (or `/tmp/openajar-ssh-<uid>/` when that path is too long for a socket), a 0700 folder checked to be the user's own, `ControlPersist 300`. The node sends it `ssh -O exit` before it removes the entry and the key, so it never outlives them |
 | Does it widen what the agent reaches | no. The agent already runs as the person on the laptop, and `terminal_exec` already runs any command as root on the VM. The VM holds no key or token of the person: its one credential is the gateway token for the environment's own repository (`openajar.git.service.vm_token`: bound to that VM's lane and its listener, `repos=(that repo,)`, revoked by `vm_down` at close), in `~/.config/agentos/gitconfig` on the VM. The person's GitHub token stays sealed in the vault on the laptop |
 | Server nodes | no entry and no `ssh` field: the agent is on another computer, and works through the tools only |
 
-What this gives up: a person who reads the call log to see what an agent did on its machine sees the ssh
-sessions' times, not their commands. Pushes and pull requests are still recorded by the gateway.
+What this gives up against terminal_exec: the one-chat rule, any output in the log, and approvals
+that wait for a person (none apply in an agent's own environment today). Pushes and pull requests are
+still recorded by the gateway.
 
 ## The web app's download (docs/LOCAL.md, `openajar web install`)
 
@@ -633,6 +636,28 @@ session, so whoever can change the archive can act as the owner in the panel. Wh
 What this does not stop: whoever can publish a release of the repository (its maintainers, a stolen token
 with write access, a poisoned build dependency) ships both the code and the web app, and the installer
 trusts them as it trusts the code. The check stops a file swapped on a published release, not a bad release.
+
+## Flow rescue with nobody asked (docs/design/rescue.md 2 and 13)
+
+A flow run that stops at a changed step is fixed by an agent or the node's pilot, and no fix asks a person
+(the owner's decision, D6). **An attacker who controls page text** can put words and elements on the page the
+rescuer reads, and steer which allowed fix it sends. It cannot make a rescue act after the flow's commit, post
+twice, post anything but the flow's own text, enter text, leave the page, change a param, a URL or the effect,
+press an element that is hidden, disabled, in another site's frame, of another role, outside the step's own
+area (the composer), named or labelled with a destructive word (delete, discard, log out, pay and the like),
+the flow's own commit early, or already pressed by an added step, and it cannot make a flow that only reads
+post, or a flow that pays be fixed (unless the owner turned `rescue_pay` on). The pilot cannot even name an
+element on a step that may publish: it picks an index into the node's own ranked candidates. What it can do:
+pick, among the elements that pass every check, the wrong one with a harmless name and the right role in the
+right area (a "Schedule" button where "Publish" was), and the flow's readbacks then decide: a run that does
+not prove itself leaves a failed repair that is never reused. **An agent that saves its own flows** can save
+any flow its grant allows, as before; a rescue adds nothing to that. Its fixes and the repairs the node saves
+from them are an agent's versions, so they never lower a flow below its steps, and a repair that stops
+proving itself is withdrawn and rolled back on its own. **What the owner gives up** compared with approving
+each fix: a person's eye on the one case the checks cannot judge (two elements equal by every mark the page
+gives, or a page whose meaning changed and its markup did not), and on a repair the node now saves as a new
+version on its own; the owner gets a notice when one is withdrawn, never a question, and can still reject one
+(withdraw it and roll it back) or turn "Ask me first" on for a flow.
 
 ## What this does not stop
 

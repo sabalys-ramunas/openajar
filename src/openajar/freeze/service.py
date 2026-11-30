@@ -75,7 +75,7 @@ SERVICE_NAME = "freeze"
 POLL_S = 1.0                 # the freeze directory is read again this often (a CLI freeze while the API is down)
 STOP_WAIT_S = 3.0            # freeze() waits this long for interrupted calls to stop
 LINK_TTL_S = 1800            # a push's Freeze link works for 30 minutes, once
-ACTIVE_RUNS = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL)
+ACTIVE_RUNS = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL, RunStatus.WAITING_RESCUE)
 OPEN_BRAIN_TASKS = frozenset({"queued", "starting", "running", "waiting_approval", "interrupted"})
 
 

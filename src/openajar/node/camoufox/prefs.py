@@ -49,6 +49,38 @@ function FindProxyForURL(url, host) {
 # what a site sees on a normal page does not change.
 WEBRTC_PROXY_PREFS: dict[str, Any] = {"media.peerconnection.ice.proxy_only": True}
 
+# A proxied browser makes no request of its own, beside the pages': each of these would either leave without
+# the proxy or show the exit as a browser whose background traffic no person's browsing makes. Camoufox's build
+# sets most of them as its defaults (camoufox.cfg); as prefs of the launch they hold whatever a build ships.
+# Not in its defaults, and Firefox's own are the risky way: failover_direct (true) and the DoH mode.
+PROXIED_QUIET_PREFS: dict[str, Any] = {
+    # a proxy that fails is never skipped for a direct connection from the machine's datacenter address
+    "network.proxy.failover_direct": False,
+    # the connectivity and captive portal checks (detectportal.firefox.com on a timer): a failed one marks
+    # the browser offline or behind a portal, and they run whatever the page does
+    "network.connectivity-service.enabled": False, "network.captive-portal-service.enabled": False,
+    # DNS over HTTPS off by choice (5): names are the proxy's to look up, never a resolver of the browser's
+    "network.trr.mode": 5,
+    # telemetry, health reports, studies (Normandy) and the region lookup: uploads and polls to Mozilla
+    "toolkit.telemetry.enabled": False, "datareporting.healthreport.uploadEnabled": False,
+    "datareporting.policy.dataSubmissionEnabled": False, "app.normandy.enabled": False,
+    "app.shield.optoutstudies.enabled": False, "browser.region.update.enabled": False,
+    "browser.region.network.url": "",
+    # Safe Browsing: its lists are polled from Google every half hour while it is on
+    "browser.safebrowsing.malware.enabled": False, "browser.safebrowsing.phishing.enabled": False,
+}
+
+# An account lane behind its own proxy (docs/design/many-accounts.md): nothing it sends may leave another
+# way, not even before its first page. Names go to the proxy (an HTTP proxy resolves them), so DNS prefetch,
+# the predictor's early connections and link prefetch are off, HTTP/3 (UDP, which an HTTP proxy cannot carry)
+# is off, and the quiet prefs above keep the browser's own background traffic from leaving at all.
+OWN_EXIT_PREFS: dict[str, Any] = {
+    "network.http.http3.enable": False, "network.dns.disablePrefetch": True,
+    "network.dns.disablePrefetchFromHTTPS": True, "network.predictor.enabled": False,
+    "network.prefetch-next": False, **PROXIED_QUIET_PREFS,
+}
+
+
 CACHE_PREFS: dict[str, Any] = {
     "browser.cache.disk.smart_size.enabled": False,
     "browser.cache.disk.capacity": 262144,  # KB
@@ -62,13 +94,15 @@ STEADY_CHROME_PREFS: dict[str, Any] = {
     "browser.startup.couldRestoreSession.count": -1,
 }
 
-# What a wheel notch scrolls. Camoufox's humanize re-snaps every wheel call to whole notches, so a
-# page never sees the distance asked for, only notch-sized steps of it: at Firefox's own setting on
-# this platform a notch is 48 px, a size no mouse of ours sends and one that reads as too small for
-# a notched wheel. The multiplier sets the notch to 132 px, the size the owner's own mouse sends in
-# this Firefox (measured from the human reference sessions: every wheel event is 132 px, in and
-# out). A page now sees one mouse's step and the calls decide how many of them.
-WHEEL_PREFS: dict[str, Any] = {"mousewheel.default.delta_multiplier_y": 275}
+# What a wheel notch scrolls: nothing is set, on purpose. A notch of a real wheel in an untouched Firefox 158 on
+# Linux reads 6 lines (deltaMode first) or 132 px (deltaY first), wheelDelta 120, and scrolls 132 px (measured
+# with an X button 5 click on stock Firefox 158.0.1 on a Hetzner machine, 2026-11-29: Firefox doubles the
+# system's 3 lines while the multiplier is at its default). Camoufox's humanize re-snaps every wheel call to
+# whole notches of the browser's own, so with no pref a page reads exactly that, and human.py's NOTCH_PX is it.
+# Up to 0.8.1 the multiplier was 275, set when a build's notch was 48 px: on the current build a page then
+# read 8.25 lines and 181.5 px a notch, a count of lines no wheel sends, the same on every lane (the red
+# team's wheel.line_delta), and every gesture scrolled 1.4 times what human.py counted on.
+WHEEL_PREFS: dict[str, Any] = {}
 
 # Text a page measures on a Linux node. Firefox's GTK font fallback can measure the first use of a
 # character that only a bundled font has before that font's character map is loaded, so canvas

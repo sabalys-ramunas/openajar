@@ -226,6 +226,7 @@ const RESULT_OF: Record<RunStatus, Result> = {
   running: 'working',
   queued: 'working',
   waiting_approval: 'waiting',
+  waiting_rescue: 'waiting',
 };
 
 
@@ -322,6 +323,11 @@ export function storyOf(source: Source, businessName: (workspace: string) => str
       label = 'Waiting for you';
       verdict = 'It waits for a yes.';
       because = 'Nothing happens until someone decides in Needs you.';
+      break;
+    case 'waiting_rescue':
+      label = 'Waiting for a fix';
+      verdict = 'It stopped at a step that changed.';
+      because = `${capital(site)} looks different at one step, so the run waits there for a fix instead of guessing. If nobody fixes it in time, it ends as it would have.`;
       break;
     default:
       label = 'Working now';

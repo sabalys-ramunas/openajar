@@ -395,9 +395,17 @@ def test_a_job_read_names_what_was_refused_since_its_job_began():
             asked.append(since)
             return ["rates.example.com"]
 
-    rt = SimpleNamespace(get=lambda name: Svc() if name == "environments" else None)
-    job = {"id": "job-1", "lane": "env/e1", "started_at": "2026-11-18T10:00:00Z", "state": "exited"}
-    out = routing.finish(rt, "terminal_job_read", job, None)
+    class Envs:  # the job's own record: a read's result no longer repeats its lane and start
+        def job(self, job_id):
+            info = SimpleNamespace(lane="env/e1", started_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC))
+            if job_id != "job-1":
+                raise LookupError(job_id)
+            return SimpleNamespace(info=info)
+
+    rt = SimpleNamespace(get=lambda name: Svc() if name == "environments" else Envs() if name == "envs" else None)
+    read = {"state": "exited", "exit_code": 0, "stdout": "", "stderr": ""}
+    out = routing.finish(rt, "terminal_job_read", read, None, arguments={"job": "job-1"})
     assert out["network"]["blocked_now"] == ["rates.example.com"]
+    assert "network" not in routing.finish(rt, "terminal_job_read", read, None, arguments={"job": "job-2"})
     assert asked == [datetime(2026, 11, 18, 10, 0, tzinfo=UTC)]
     assert "network" not in routing.finish(rt, "browser_navigate", {"url": "x"}, None)

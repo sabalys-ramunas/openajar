@@ -3,9 +3,9 @@ environment, and where the exit's location moved."""
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import math
+from pathlib import Path
 from typing import Any
 
 from openajar.node.camoufox.pin import (
@@ -155,6 +155,22 @@ def with_config(env: dict[str, Any], config: dict[str, Any], chunk: int = ENV_CH
     return out
 
 
+ZONEINFO = Path("/usr/share/zoneinfo")
+
+
+def zone_env(env: dict[str, Any], config: dict[str, Any], zoneinfo: Path = ZONEINFO) -> dict[str, Any]:
+    """`env` with TZ set to the timezone the browser is told (config["timezone"]), when this computer knows
+    that zone. Camoufox's `timezone` reaches scripts only: document.lastModified, a page its server dated and
+    XSLT's date-time are written in the process's own zone, so a lane left on the node's UTC read an hour
+    behind its own scripts at a Warsaw exit (the red team's F31, measured; with TZ all of them agree)."""
+    zone = config.get("timezone")
+    if not isinstance(zone, str) or not zone or ".." in zone or zone.startswith("/"):
+        return env
+    if not (zoneinfo / zone).is_file():
+        return env
+    return {**env, "TZ": zone}
+
+
 def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
     (lat1, lon1), (lat2, lon2) = (tuple(map(math.radians, p)) for p in (a, b))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
@@ -184,10 +200,3 @@ def pinned_location(pin: Pin) -> dict[str, Any]:
     ip = geo.get("ip") or next((pin.config[k] for k in WEBRTC_KEYS if pin.config.get(k)), None)
     return {"ip": ip, "country": geo.get("country"), "timezone": pin.config.get("timezone"),
             "latitude": pin.config.get("geolocation:latitude"), "longitude": pin.config.get("geolocation:longitude")}
-
-
-def _ip_family(ip: Any) -> int | None:
-    try:
-        return ipaddress.ip_address(str(ip)).version
-    except ValueError:
-        return None

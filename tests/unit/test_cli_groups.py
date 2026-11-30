@@ -97,8 +97,9 @@ def test_top_level_help_fits_on_one_screen_and_starts_with_the_task(monkeypatch)
     monkeypatch.setattr(typer.rich_utils, "MAX_WIDTH", 80)
     text = _help([])
     # 40, then `environments` (docs/design/environments.md), `local`, `web`, `mcp`, and `call` and `tools` (an agent
-    # whose session has not loaded the MCP tools finds its way in from a shell; field run 2026-11-21)
-    assert len(text.splitlines()) <= 46
+    # whose session has not loaded the MCP tools finds its way in from a shell; field run 2026-11-21), and `job`
+    # (`openajar job wait` in an agent's background shell waits for a long build with no model turns, U7-14)
+    assert len(text.splitlines()) <= 47
     start = text.split("─ Start here ")[1].split("╰")[0]
     assert "│ call " in start and "│ tools " in start
     assert "openajar setup" in text.split("Options")[0]

@@ -1,6 +1,6 @@
 [project]
 name = "openajar"
-version = "0.8.1"
+version = "0.9.0"
 description = "Self-hosted cloud dev environments for AI coding agents: a disposable VM with a terminal and a real browser for Claude Code, Codex and any MCP client."
 readme = "README.md"
 license = "Apache-2.0"
@@ -134,8 +134,9 @@ markers = [
   "network: may reach hosts other than this machine (tests/conftest.py blocks that everywhere else)",
   "ci_smoke: a node test the CI's real-browser job runs (tests/node/ci-smoke.txt lists the rest)",
   "mailserver: runs against a real IMAP and SMTP server in Docker (tests/mail_server), skipped without Docker",
+  "live: real public sites with a real browser, with the network marker (scripts/live-rescue.sh, tests/live/README.md)",
 ]
-addopts = "-m 'not node and not soak'"
+addopts = "-m 'not node and not soak and not live'"
 
 [tool.mypy]
 # The type check CI runs (`make typecheck`): a clean, blocking baseline on the modules where a wrong
@@ -164,6 +165,7 @@ files = [
   "src/openajar/runner/flowsync.py",
   "src/openajar/runner/flowtest.py",
   "src/openajar/runner/flowcli.py",
+  "src/openajar/runner/rescue",
   "src/openajar/node/expose",
   "src/openajar/client/expose.py",
   "src/openajar/git",

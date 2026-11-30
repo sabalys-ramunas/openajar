@@ -43,6 +43,7 @@ Connector flows (docs/design/connectors.md 4.5):
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import random
 import re
@@ -55,14 +56,16 @@ from openajar.core.errors import (
     AgentPaused,
     ApprovalPending,
     HumanInControl,
+    InvalidRequest,
     LaneBusy,
     LaneQuarantined,
     PolicyDenied,
 )
 from openajar.core.locator import Locator
-from openajar.core.models import RunStatus, Signal
+from openajar.core.models import Effect, RunStatus, Signal
 from openajar.core.template import TemplateError, render
 from openajar.runner import signed_out
+from openajar.runner.alternates import AlternatesMixin
 from openajar.runner.connector_steps import ConnectorStepsMixin
 from openajar.runner.execution import (
     CONTRACT_CAUSES,
@@ -83,11 +86,27 @@ from openajar.runner.execution import (
     learned_flow,
     match_for,
     public_readback,
+    submits,
 )
+from openajar.runner.extracting import ExtractingMixin
 from openajar.runner.flows import FlowService
+from openajar.runner.inputs import InputsMixin, held_digest
+from openajar.runner.interruptions import INT_PATH, InterruptionsMixin, journal_step
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.proof import ResolvedCheck, run_check
 from openajar.runner.records import Run, StepRecord, StepStatus
+from openajar.runner.rescue import stop as rescue_stop
+from openajar.runner.rescue.form_guard import FormGuardMixin
+from openajar.runner.rescue.goes_on import (
+    RescueGoesOnMixin,
+    added_steps,
+    is_added,
+    proves_nothing,
+    relocated_from,
+)
+from openajar.runner.rescue.own_proof import OwnProofMixin, names_entered
+from openajar.runner.rescue.provenance import marks_of
+from openajar.runner.rescue.window import RescueWindowMixin
 from openajar.runner.steps import (
     AssertIdentityStep,
     BranchStep,
@@ -99,16 +118,19 @@ from openajar.runner.steps import (
     ReadJsonStep,
     is_idempotent,
     iter_steps,
+    locators_of,
     static_path,
     step_at,
     watchers,
 )
+from openajar.runner.trail import TrailMixin
 from openajar.runner.util import Clock, clip, url_problem
 
 log = logging.getLogger("openajar.runner")
 
 
-class FlowExecutor(ConnectorStepsMixin):
+class FlowExecutor(InterruptionsMixin, AlternatesMixin, ExtractingMixin, ConnectorStepsMixin, TrailMixin, InputsMixin,
+                   RescueGoesOnMixin, RescueWindowMixin, OwnProofMixin, FormGuardMixin):
     def __init__(self, flows: FlowService, driver_factory: Callable[[], DriverFactory | None], *,
                  clock: Clock, rng: random.Random | None = None, shots_dir: Path | None = None,
                  ref_base: Path | None = None, poll_s: float = 0.5):
@@ -119,16 +141,25 @@ class FlowExecutor(ConnectorStepsMixin):
         self.shots_dir = shots_dir
         self.ref_base = ref_base or (shots_dir.parent if shots_dir else None)
         self.poll_s = poll_s
+        # set by the runner (openajar.runner.rescue.stop): may this run wait at a broken step for a fix? None: never
+        self.rescue_gate: Callable[[Run], bool] | None = None
 
     # ------------------------------------------------------------ entry
 
     async def execute(self, run: Run, journal: Journal, control: RunControl) -> Outcome:
         fv = self.flows.get(run.flow_id or "", run.flow_version)  # runs pin their version
-        flow = fv.definition
+        try:
+            flow = rescue_stop.patched(fv.definition, run)  # a rescued run's fixes, on every load
+        except InvalidRequest as e:
+            return Outcome("finish", RunStatus.FAILED, error={
+                "code": "invalid", "message": f"this run's rescue patch no longer applies: {e.message}"})
         records = journal.load()
         for rec in records.values():
             if rec.status == StepStatus.STARTED:
-                step = step_at(flow.steps, rec.path)
+                try:
+                    step = journal_step(flow, rec.path)  # an interruption's step too ('7.int0.1')
+                except (KeyError, IndexError, ValueError):
+                    return self.in_flight_outcome(rec.path, rec.type or "step")
                 if is_idempotent(step):
                     journal.reset(rec.path)
                 else:
@@ -138,6 +169,21 @@ class FlowExecutor(ConnectorStepsMixin):
                        scope={**run.params, "vars": {}, "trigger": run.trigger or {}},
                        owner_saved=fv.owner_saved, scrub=self.flows.scrubber(fv, run.params), journal=journal,
                        strict_scope=learned_flow(fv))
+        # what this run's patch added or moved, and what the version holds from a repair the node saved (its marks,
+        # D7.3), is a rescue's: checked on the page before it presses, in the write-proof window when it acts, and a
+        # relocated step's proof is read before it acts (rescue.goes_on, rescue.window)
+        marks = marks_of(flow)
+        state.base_publishes = (fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0)
+        with contextlib.suppress(Exception):  # the commit requests recorded for this flow (rescue.window, R7.1)
+            state.commit_shapes = self.flows.store.commit_shapes(fv.id)
+        if (run.patch or {}).get("ops") or marks:
+            added, ints = added_steps(fv.definition, flow)
+            state.added_before, state.added_ints = added | marks.added, ints | marks.ints
+            state.marked_added = marks.added - added
+            state.relocated = {**marks.relocated, **relocated_from(fv.definition, flow)}
+            state.was = marks.was
+            state.origin = fv.definition
+            state.base_publishes = (fv.effect.rank or 0) >= (Effect.COMMIT.rank or 0)
         factory = self._factory()
         if factory is None:
             return Outcome("finish", RunStatus.FAILED, error={
@@ -147,11 +193,16 @@ class FlowExecutor(ConnectorStepsMixin):
             async with factory(run.lane or "") as driver:
                 state.driver = driver
                 await self._scope_commit(state)
-                outcome = await self._run_all(state, journal, control)
+                try:
+                    outcome = await self._run_all(state, journal, control)
+                finally:  # the run's own window, after a rescue's step (rescue.window, R7.3)
+                    await self._close_run_window(state, outcome)
         except Exception as e:  # noqa: BLE001 - every session failure becomes an outcome
             if outcome is None:
                 outcome = self._session_error(e, state)
             # else: the lane failed to close cleanly after the work was done
+        outcome = self._left_outcome(state, outcome)  # a message the run's window saw leave (rescue.window, R7.3)
+        self._store_shapes(state, outcome.status)  # a verified run's commit request (rescue.window, R7.1)
         return self._shown(outcome, state)
 
     @staticmethod
@@ -211,6 +262,8 @@ class FlowExecutor(ConnectorStepsMixin):
     async def _run_all(self, state: ExecState, journal: Journal, control: RunControl) -> Outcome:
         try:
             await self._reposition(state)
+            self._replay_after_fix(state, journal)  # the rescuer acted: back to the last navigate (rescue.goes_on)
+            await self._inputs_hold(state, journal)  # after any wait: what the flow entered is still there (inputs)
             await self._run_list(state.flow.steps, "", state, journal, control)
         except StopRun as s:
             if s.why == "drain":
@@ -226,7 +279,10 @@ class FlowExecutor(ConnectorStepsMixin):
         return await self._completion_outcome(state)
 
     async def _reposition(self, state: ExecState) -> None:
-        """On resume, put the page back where the last completed step left it."""
+        """On resume, put the page back where the last completed step left it. Not after a rescue: the
+        fix was made on the page as it is, and the failed step runs next on that page."""
+        if rescue_stop.fixed(state.run):
+            return
         done = [r for r in state.records.values()
                 if r.status in (StepStatus.DONE, StepStatus.SKIPPED) and r.result and r.result.get("url")]
         if not done or state.flow.steps[0].type == "navigate" and "0" not in state.records:
@@ -255,17 +311,45 @@ class FlowExecutor(ConnectorStepsMixin):
         for i, step in enumerate(steps):
             path = f"{prefix}{i}"
             rec = state.records.get(path)
+            self._apply_interruptions(path, state)
             if rec and rec.status in (StepStatus.DONE, StepStatus.SKIPPED) and not self._recheck(steps, i, prefix, state):
+                self._apply_inserted(step, path, state)
                 self._apply(step, path, rec.result or {}, state)
             else:
+                if step.before:  # steps a fix inserted run right before it ('7.before.0')
+                    await self._run_list(step.before, f"{path}.before.", state, journal, control)
+                await self._inputs_before(step, path, state, journal, control)  # a step a fix added acted (inputs)
                 rec = await self._run_journaled(steps, i, prefix, state, journal, control)
             await self._descend(step, path, rec, state, journal, control)
+
+    def _apply_interruptions(self, path: str, state: ExecState) -> None:
+        """The interruptions' steps the journal holds as done for this step ('7.int0.0'), counted as they ran
+        (what they acted: a click an interruption made may have published, so on a flow that declares no commit
+        it blocks a rescue after a resume as before it), whether the step itself is done or runs now."""
+        for rec_path, rec in list(state.records.items()):
+            m = INT_PATH.match(rec_path)
+            if m is None or m["step"] != path or rec.status != StepStatus.DONE:
+                continue
+            try:
+                inner = journal_step(state.flow, rec_path)
+            except (KeyError, IndexError, ValueError):
+                continue
+            self._apply(inner, rec_path, rec.result or {}, state)
+
+    def _apply_inserted(self, step: Any, path: str, state: ExecState) -> None:
+        """A step that is done already: the steps a fix inserted before it are not run again (in a for_each,
+        an earlier iteration never met them), and those that ran count as they did (what they acted)."""
+        for j, inserted in enumerate(step.before or []):
+            rec = state.records.get(f"{path}.before.{j}")
+            if rec and rec.status in (StepStatus.DONE, StepStatus.SKIPPED):
+                self._apply(inserted, f"{path}.before.{j}", rec.result or {}, state)
 
     async def _run_journaled(self, steps: list[Any], i: int, prefix: str, state: ExecState, journal: Journal,
                              control: RunControl) -> StepRecord:
         """Run one step, journaled as started before it acts and as done or failed after."""
         step, path = steps[i], f"{prefix}{i}"
         control.check()
+        trail = await self._trail_start(state)  # None unless the run keeps its trail (runner.trail)
         journal.start(path, i, step.type)
         try:
             try:
@@ -276,7 +360,12 @@ class FlowExecutor(ConnectorStepsMixin):
             except Exception as e:
                 raise classify(e, "act") from e
         except StepFailure as f:
+            passed = self._skip_on_replay(state, step, path, f, journal)
+            if passed is not None:
+                await self._trail_end(state, path, trail)
+                return passed
             await self._step_failed(f, step, path, state, journal)
+            await self._trail_end(state, path, trail)
             raise
         check = result.pop("_check", None)
         shown = state.scrub(result)
@@ -288,6 +377,8 @@ class FlowExecutor(ConnectorStepsMixin):
         if state.flow.connector is not None:  # what the site said stays out of what is shown
             shown = {k: v for k, v in shown.items() if k != "vars"}
         journal.done(path, shown, private=private)
+        await self._trail_end(state, path, trail)
+        await self._rescued_page(state, step, path, result)
         result = {**shown, **{k: result[k] for k in ("url", "vars") if k in result}}
         self._apply(step, path, result, state)
         return StepRecord(run_id=state.run.id, path=path, status=StepStatus.DONE, result=result)
@@ -296,13 +387,18 @@ class FlowExecutor(ConnectorStepsMixin):
         """Count what a failed step may have done and journal it: a step that waits for an approval or
         for a person holding the lane did not happen, so it goes back to pending and runs on resume."""
         f.path, f.index, f.step_type = path, int(path.split(".")[0]), step.type
+        paused = f.code == "approval_pending" or (f.code in HOLDS and f.acted is not True)
+        if f.acted is not False and not paused and state.commit_side(step, path):
+            state.committed = True  # it may have published: no rescue from here on (rescue.stop)
         if f.acted and getattr(step, "writes", False):
             state.writes_done += 1
         if f.acted and state.publishes(step):
             state.acted += 1
+            state.acted_submits += 1 if self._submits(step, state) else 0
+        if f.acted:
+            state.note_acted(step, path)
         if f.readback:
             state.readbacks.append(state.unread(state.scrub(f.readback)))
-        paused = f.code == "approval_pending" or (f.code in HOLDS and f.acted is not True)
         if not paused:
             f.screenshot = await self._screenshot(state, path)
         if paused:
@@ -344,6 +440,11 @@ class FlowExecutor(ConnectorStepsMixin):
             return True
         return nxt.status == StepStatus.FAILED and (nxt.result or {}).get("acted") is False
 
+    @staticmethod
+    def _submits(step: Any, state: ExecState, result: dict[str, Any] | None = None) -> bool:
+        """Could this input step, once it acted, have published on its own (execution.submits)?"""
+        return submits(step, state.scope, result)
+
     def _apply(self, step: Any, path: str, result: dict[str, Any], state: ExecState) -> None:
         if result.get("url"):
             state.last_url = result["url"]
@@ -355,10 +456,16 @@ class FlowExecutor(ConnectorStepsMixin):
             state.truncated.add(name)
         if result.get("readback"):
             state.readbacks.append(result["readback"])
+        if result.get("acted") and state.commit_side(step, path):
+            state.committed = True
         if result.get("acted") and getattr(step, "writes", False):
             state.writes_done += 1
         if result.get("acted") and state.publishes(step):
             state.acted += 1
+            state.acted_submits += 1 if self._submits(step, state, result) else 0
+        if result.get("acted"):
+            state.note_acted(step, path)
+            state.inputs_dirty = state.inputs_dirty or is_added(state, path)
 
     @staticmethod
     def _save_vars(step: Any, path: str, saved: dict[str, Any], state: ExecState) -> None:
@@ -412,12 +519,19 @@ class FlowExecutor(ConnectorStepsMixin):
                               expected=f"a URL inside {state.flow.domain or 'the flow domain'}", found=url)
         return url
 
-    async def _run_step(self, step: Any, path: str, state: ExecState, control: RunControl) -> dict[str, Any]:
+    async def _run_step(self, step: Any, path: str, state: ExecState, control: RunControl, *,
+                        plain: bool = False) -> dict[str, Any]:
+        """One step. In a flow with interruptions, a step about to fail because something stands in the
+        way gets past it first (runner.interruptions); `plain` is that one attempt."""
+        if getattr(state.flow, "interruptions", None) and not plain:
+            return await self._interruptible(step, path, state, control)
+        await self._baseline(state, step, path)  # before the first step a rescue added or moved (rescue.own_proof)
         d = state.driver
         t = step.type
         if t == "navigate":
             url = self._url(step.url, state)
-            nav = await guarded(d.navigate(url), "act")
+            async with self._window(self._write_scope(state, step, path), state):  # a replay's (rescue.window)
+                nav = await guarded(d.navigate(url), "act")
             self._check_signal(nav.signal, expected=f"the page at {url}")
             return {"url": nav.url, "status": nav.status, "signal": str(nav.signal)}
         if t == "pause":
@@ -433,17 +547,18 @@ class FlowExecutor(ConnectorStepsMixin):
         if t == "preflight":
             return {"url": await d.current_url(), "preflight": await self._preflight(step, state)}
         if t == "extract":
-            return await self._extract(step, state)
+            return await self._extract(step, state, path)
         if t == "read_json":
             return await self._read_json(step, path, state, control)
         if t == "for_each":
             items = self._loop_items(step, state)
             return {"iterations": len(items)}
         if t == "scroll_to":
-            loc = self._loc(step.locator, state)
-            el = await guarded(d.find(loc, timeout_ms=step.timeout_ms), "find", loc)
-            await guarded(d.scroll_to(el), "act", loc)
-            return {"url": await d.current_url()}
+            locs = self._locs(step, state)
+            el, matched = await self._find(locs, step.timeout_ms, state)
+            async with self._window(self._write_scope(state, step, path, matched), state):  # rescue.window
+                await guarded(d.scroll_to(el), "act", locs[matched])
+            return {"url": await d.current_url(), **self._matched(locs, matched)}
         return await self._action(step, path, state)
 
     async def _pause(self, step: Any, control: RunControl) -> dict[str, Any]:
@@ -459,12 +574,18 @@ class FlowExecutor(ConnectorStepsMixin):
 
     async def _wait_for(self, step: Any, state: ExecState) -> dict[str, Any]:
         d = state.driver
-        loc = self._loc(step.locator, state)
+        locs = self._locs(step, state)
+        matched = 0
         if step.state == "visible":
-            await guarded(d.find(loc, timeout_ms=step.timeout_ms), "find", loc)
+            _, matched = await self._find(locs, step.timeout_ms, state)
+        elif step.state == "gone" and len(locs) > 1:
+            await self._wait_all_gone(locs, step.timeout_ms, state)
         elif step.state == "gone":
-            await self._wait_gone(d, loc, step.timeout_ms)
-        out: dict[str, Any] = {"url": await d.current_url()}
+            await self._wait_gone(d, locs[0], step.timeout_ms)
+        elif len(locs) > 1:  # any: read the one that is there
+            matched = await self._present(locs, state)
+        loc = locs[matched]
+        out: dict[str, Any] = {"url": await d.current_url(), **self._matched(locs, matched, step.state != "gone")}
         if step.save_as:
             st = await guarded(d.read_state(loc), "find", loc)
             out["vars"] = {step.save_as: clip(st.model_dump(), max_str=300)}
@@ -473,12 +594,23 @@ class FlowExecutor(ConnectorStepsMixin):
     async def _readback_step(self, step: Any, path: str, state: ExecState) -> dict[str, Any]:
         """A readback step on its own: it fails when what it reads is not so."""
         d = state.driver
+        locs = self._locs(step, state) if getattr(step, "alternates", None) else []
+        matched = await self._present(locs, state) if locs else 0
+        if matched:  # the readback reads the element that is there
+            step = step.model_copy(update={"locator": locators_of(step)[matched]})
         rb = await self._readback(step, None, path, state)
         if rb["passed"] is False:
-            raise StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
-                              locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
-                              readback=public_readback(rb))
-        out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"]}
+            f = StepFailure("readback_failed", f"readback failed: {rb['check_text']}", acted=False,
+                            locator=rb["_locator"], expected=rb["expected"], found=rb["found"],
+                            readback=public_readback(rb))
+            f.page_missing = rb.get("http_status") is not None  # its page did not load (rescue.own_proof, T13)
+            raise f
+        if static_path(path) in getattr(state, "held_before", ()):  # it held already before a step a rescue moved
+            rb = proves_nothing(rb)
+        out = {"url": await d.current_url(), "readback": public_readback(rb), "_check": rb["_check"],
+               **self._matched(locs, matched)}
+        if rb["passed"] is True and await self._own_after(step, path, state):
+            out["readback"]["own"] = True  # this run's own proof (rescue.own_proof)
         if step.save_as and step.locator is not None:
             st = await guarded(d.read_state(self._loc(step.locator, state)), "find", step.locator)
             out["vars"] = {step.save_as: clip(st.model_dump(), max_str=300)}
@@ -494,24 +626,43 @@ class FlowExecutor(ConnectorStepsMixin):
         acts, and run after: the action ran either way, so a failed readback fails with acted=True."""
         d = state.driver
         t = step.type
-        loc = self._loc(step.locator, state) if step.locator is not None else None
+        locs = self._locs(step, state) if step.locator is not None else []
+        loc = locs[0] if locs else None
         check = self._resolve(step.readback, loc, path, state) if step.readback is not None else None
-        el = await guarded(d.find(loc, timeout_ms=step.timeout_ms), "find", loc) if loc is not None else None
-        if t == "click":
-            await guarded(d.click(el), "act", loc)
-        elif t == "type":
-            await guarded(d.type(el, self._value(step, state, "text")), "act", loc)
-        elif t == "fill":
-            await guarded(d.fill(el, self._value(step, state, "text")), "act", loc)
-        elif t == "select":
-            await guarded(d.select(el, self._value(step, state, "option")), "act", loc)
-        elif t == "upload":
-            await guarded(d.upload(el, self._value(step, state, "param")), "act", loc)
-        elif t == "press":
-            await guarded(d.press(step.key, el), "act", loc)
-        else:  # pragma: no cover - the model validates step types
-            raise StepFailure("invalid", f"unknown step type {t}")
-        out = {"acted": True, "url": await guarded(d.current_url(), "act", loc)}
+        el, matched = await self._find(locs, step.timeout_ms, state) if locs else (None, 0)
+        await self._added_gate(state, step, path)  # a step a fix added: the element checks first (rescue.goes_on)
+        await self._rescued_before_act(state, path)  # a rescued run's recording: the page this acts on (runner.trail)
+        if matched:
+            loc = locs[matched]
+            if check is not None and step.readback.locator is None:  # it reads the element that matched
+                check = self._resolve(step.readback, loc, path, state)
+        held = await self._relocated_gate(state, step, path, matched, loc, check)  # rescue.goes_on
+        state.last_found = loc  # a rescue brief ranks what sits beside it first (rescue.brief)
+        if check is not None and check.url is None and matched >= state.relocated.get(static_path(path), len(locs) + 1):
+            # its own readback, read before it acted: when it reads the element it acts on (no locator), any element
+            # of that kind may meet it (a toggle turns pressed), so it is the run's own proof only when it also names
+            # what the run entered; else it proves nothing (review R5, now held by D7.2: rescue.own_proof)
+            itself = step.readback.locator is None
+            if itself and not names_entered(step.readback, state):
+                held = True
+            elif held is False:
+                state.own_paths.add(static_path(path))  # it did not hold before it acted (rescue.own_proof)
+        held = held or static_path(path) in state.held_before
+        scope = self._write_scope(state, step, path, matched)
+        if scope is not None and scope.why == "commit":
+            await self._commit_sends_once(state, path, loc)  # R7.1: no recorded shape, one control sends the form
+        if scope is not None and scope.why in ("commit", "flow_commit"):
+            await self._form_holds(state, path)  # R7.2: the form as it was before the first rescue step
+        await self._form_before(state, scope.why if scope is not None else None)
+        async with self._window(scope, state):  # rescue.window, D7.1
+            sent = await self._act(step, state, el, loc, path)
+        out = {"acted": True, "url": await guarded(d.current_url(), "act", loc), **self._matched(locs, matched)}
+        if t in ("type", "fill") and sent:
+            out["sent"] = True  # the page acted on what was entered by itself: it may have published (execution.submits)
+        if t in ("type", "fill") and state.last_held is not None:  # what the field held right after (runner.inputs)
+            out["held"] = held_digest(state.last_held)
+            if not state.last_held:
+                out["emptied"] = True
         if check is not None:
             try:
                 rb = await self._run_resolved(check, state)
@@ -522,9 +673,39 @@ class FlowExecutor(ConnectorStepsMixin):
                 raise StepFailure("readback_failed", f"the action ran, but its readback failed: {rb['check_text']}",
                                   acted=True, locator=rb["_locator"], expected=rb["expected"],
                                   found=rb["found"], readback=public_readback(rb))
+            rb = proves_nothing(rb) if held else rb
             out["readback"] = public_readback(rb)
+            if rb["passed"] is True and await self._own_after(step.readback, path, state):
+                out["readback"]["own"] = True  # this run's own proof (rescue.own_proof)
             out["_check"] = rb["_check"]
         return out
+
+    async def _act(self, step: Any, state: ExecState, el: Any, loc: Locator | None, path: str) -> bool:
+        """The input itself. True when a fill or a type was acted on by the page on its own (runner.inputs)."""
+        d, t = state.driver, step.type
+        state.last_held = None
+        if t == "click":
+            await guarded(d.click(el), "act", loc)
+        elif t in ("type", "fill"):
+            before = await guarded(d.current_url(), "find", loc)
+            text = self._value(step, state, "text")
+            typed = t == "type" and path not in state.refill  # a password typed again is cleared first (T17)
+            await guarded(d.type(el, text) if typed else d.fill(el, text), "act", loc)
+            return await self._entered_alone(state, step, loc, before, text)  # runner.inputs
+        elif t == "select":
+            await guarded(d.select(el, self._value(step, state, "option")), "act", loc)
+        elif t == "upload":
+            await guarded(d.upload(el, self._value(step, state, "param")), "act", loc)
+        elif t == "press":
+            await guarded(d.press(step.key, el), "act", loc)
+        else:  # pragma: no cover - the model validates step types
+            raise StepFailure("invalid", f"unknown step type {t}")
+        return False
+
+    @staticmethod
+    def _matched(locs: list[Locator], matched: int, found: bool = True) -> dict[str, int]:
+        """`matched` for the journal: only a step with alternates has it (runner.alternates)."""
+        return {"matched": matched} if len(locs) > 1 and found else {}
 
     def _check_signal(self, signal: Signal, *, expected: str) -> None:
         if signal == Signal.RATE_LIMITED:
@@ -610,8 +791,16 @@ class FlowExecutor(ConnectorStepsMixin):
         return RunStatus.PARTIAL if state.writes_done or state.acted else RunStatus.FAILED
 
     def _proof(self, state: ExecState, screenshot: str | None = None) -> dict[str, Any]:
-        return {"readbacks": state.readbacks, "url": state.scrub(state.last_url), "writes": state.writes_done,
-                "acted": state.acted, "screenshot": screenshot}
+        proof = {"readbacks": state.readbacks, "url": state.scrub(state.last_url), "writes": state.writes_done,
+                 "acted": state.acted, "screenshot": screenshot}
+        if state.baseline_taken:  # a rescue's step acted: is one passed readback this run's own (rescue.own_proof)?
+            proof["own"] = any(rb.get("own") and rb.get("passed") is True for rb in state.readbacks)
+        elif state.lessons:  # only list fixes, no rescue step acted: the list failed its checks in this run and passed
+            proof["own"] = True  # them once the lesson was kept (rescue/lists.py), a check that did not hold, then held (D7.2)
+        if state.window_blocked:  # what a write-proof window held back (rescue.window): method, host and path only
+            proof["window"] = [{"method": b["method"], "url": state.scrub(b["url"].split("?")[0][:200]),
+                                "fails": b["fails"]} for b in state.window_blocked[:10]]
+        return proof
 
     async def _completion_outcome(self, state: ExecState) -> Outcome:
         shot = await self._screenshot(state, "final")
@@ -624,10 +813,20 @@ class FlowExecutor(ConnectorStepsMixin):
                     "code": "output_contract_violation", "problems": state.scrub(problems[:10]),
                     "message": ("the run's result does not match the connector's output contract (the site may "
                                 f"have changed shape): {state.scrub('; '.join(problems[:5]))}")})
+        elif state.flow.outputs:
+            from openajar.runner.flowoutput import plain_output
+
+            output, problems = plain_output(state, self.clock.now().isoformat())
+            if problems:
+                return Outcome("finish", self._final_status(state), proof=proof, lessons=state.lessons or None,
+                               error={"code": "output_contract_violation", "message": problems[0]})
         outcome = self._verdict(state, proof)
-        if output is not None and not state.readbacks and not state.acted and not state.writes_done:
+        outcome.lessons = state.lessons or None
+        plain_proof = output is not None and state.flow.connector is None and bool(output.get("checked"))
+        if output is not None and not state.readbacks and not state.acted and not state.writes_done and (
+                state.flow.connector is not None or plain_proof):
             # a read operation: the typed output, read from the page and checked against the
-            # contract, is the proof
+            # contract (a plain flow: every list it returns passed its checks), is the proof
             outcome.status, outcome.reason = RunStatus.SUCCEEDED_VERIFIED, None
         if state.meta.get("signed_out") and outcome.status == RunStatus.SUCCEEDED_VERIFIED:
             proof["public"] = await self._signed_out(state)
@@ -663,6 +862,15 @@ class FlowExecutor(ConnectorStepsMixin):
         return Outcome("finish", RunStatus.SUCCEEDED_VERIFIED, proof=proof)
 
     async def _failure_outcome(self, f: StepFailure, state: ExecState) -> Outcome:
+        """What a failed step ends in; a failure a rescue can answer (rescue.stop.rescuable) also offers to
+        wait at the step, with what it would have ended in as the fallback."""
+        outcome = await self._settled_outcome(f, state)
+        outcome.lessons = state.lessons or None  # what the run learned before it failed: kept as a repair
+        if self.rescue_gate is None or not rescue_stop.rescuable(f, state, outcome) or not self.rescue_gate(state.run):
+            return outcome
+        return await rescue_stop.offer(f, state, outcome)
+
+    async def _settled_outcome(self, f: StepFailure, state: ExecState) -> Outcome:
         err = state.unread(f.to_dict())
         if f.code in ("preflight_mismatch", "already_current") and state.acted == 0:
             discarded = await self._discard(state)

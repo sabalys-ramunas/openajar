@@ -206,6 +206,8 @@ class RunStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     WAITING_APPROVAL = "waiting_approval"
+    # stopped at a broken step with the page as it is, waiting for a fix (run_rescue): not an end
+    WAITING_RESCUE = "waiting_rescue"
     SUCCEEDED_VERIFIED = "succeeded_verified"
     SUCCEEDED_UNVERIFIED = "succeeded_unverified"
     PARTIAL = "partial"
@@ -512,6 +514,8 @@ class NavigateResult(BaseModel):
     signal: Signal = Signal.UNKNOWN
     signal_detail: str | None = None     # which rule matched: "instagram challenge URL", "DataDome frame"
     account: dict[str, Any] | None = None  # {site, user_id, source, status: match|wrong_account|unpinned}
+    # the address was a file, not a page: what was downloaded (browser_files), and that the page stayed
+    download: str | None = None
 
 
 class SnapshotResult(BaseModel):

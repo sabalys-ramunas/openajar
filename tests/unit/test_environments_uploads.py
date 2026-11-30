@@ -157,6 +157,7 @@ async def test_local_code_goes_onto_an_environment_opened_without_a_repo_and_the
     assert link["dest"] == "/work" and link["pack"] == uploads.PACK
     assert link["url"].startswith(f"http://localhost:{node['rt'].get('config').mcp_port}/view/env/{out['id']}/upload?t=")
     assert link["send"] == f'curl --fail-with-body -T "${{TMPDIR:-/tmp}}/openajar-work.tgz" "{link["url"]}"'
+    assert link["next"].startswith('In the folder with your code, in your own shell: openajar send "<url>"')
 
     body = pack(monorepo(tmp_path / "mono"))
     res = await up["send"](link["url"], body)

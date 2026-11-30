@@ -135,7 +135,10 @@ class FlowDriver(Protocol):
         """Wait up to timeout_ms for the locator to resolve to exactly one element.
         Raises ElementNotFound, AmbiguousLocator, or DriverTimeout."""
 
-    async def click(self, element: Element) -> None: ...
+    async def click(self, element: Element) -> None:
+        """Click, and return once what the click sent has left and settled: a navigation it started (a link,
+        a form's submit and its redirect) answered and its page loaded, and the page's own writes answered,
+        within a bound. Until then a navigation would cancel it, so the next step waits."""
 
     async def type(self, element: Element, text: str) -> None:
         """Type at human rhythm, appending to what is there."""
@@ -146,7 +149,8 @@ class FlowDriver(Protocol):
     async def select(self, element: Element, option: str) -> None:
         """Pick an option by its visible label."""
 
-    async def press(self, key: str, element: Element | None = None) -> None: ...
+    async def press(self, key: str, element: Element | None = None) -> None:
+        """Press a key (on the element, else where the focus is), and settle as click does: Enter submits a form."""
 
     async def scroll_to(self, element: Element) -> None:
         """Wheel-scroll until the element is comfortably in view."""

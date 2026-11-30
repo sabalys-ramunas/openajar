@@ -133,6 +133,12 @@ class SaveFailed(OpenajarError):
         self.reason = reason
 
 
+class MachineLeft(OpenajarError):
+    """A close could not delete its environment's machine: the cloud did not answer or refused. The record stays
+    closing (the reaper tries the delete again), and the message names the machine and how to delete it."""
+    code = "machine_left"
+
+
 class RestoreFailed(OpenajarError):
     """An environment could not be resumed from its save. The save is untouched, so the next
     environment_open with the title tries again."""

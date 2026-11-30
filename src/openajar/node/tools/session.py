@@ -17,7 +17,7 @@ from openajar.core.pauses import paused_words
 from openajar.core.runtime import Runtime
 from openajar.core.tools import ToolContext, gate_kind
 from openajar.node import deadlines, egress
-from openajar.node.claims import ACT, Holder
+from openajar.node.claims import ACT, READ, Holder
 from openajar.node.tools.inputs import url_host
 
 log = logging.getLogger(__name__)
@@ -119,7 +119,38 @@ def lane_session(lanes: Any, on: str, principal_kind: str, *, holder: Holder | N
                  tool: str | None = None) -> AbstractAsyncContextManager[Any]:
     """`lanes.using(on, principal_kind=..., holder=..., mode=..., deadline_s=..., tool=...)`; a
     LaneManager from before the control contract gets `using(on)` (it has no take-over to enforce
-    yet), and one from before shared browsers or deadlines gets no holder, mode or deadline."""
+    yet), and one from before shared browsers or deadlines gets no holder, mode or deadline.
+
+    The one way a tool call takes a browser (ctx_session and driven_session come here). Every session
+    that is not a read tells the page's egress guard someone acted (LaneGuard.page_touched), when it
+    opens and when it closes, so a page a flow reloaded is not taken for clean after any act of any
+    tool, not only the ones that go through node.tools.guarding (review R3)."""
+    return _touching(_using(lanes, on, principal_kind, holder=holder, mode=mode, deadline_s=deadline_s, tool=tool),
+                     mode)
+
+
+@asynccontextmanager
+async def _touching(session: AbstractAsyncContextManager[Any], mode: str) -> AsyncIterator[Any]:
+    async with session as page:
+        if mode == READ:
+            yield page
+            return
+        _touched(page)
+        try:
+            yield page
+        finally:
+            _touched(page)
+
+
+def _touched(page: Any) -> None:
+    guard = egress.guard_for(page)
+    touched = getattr(guard, "page_touched", None)
+    if callable(touched):
+        touched()
+
+
+def _using(lanes: Any, on: str, principal_kind: str, *, holder: Holder | None, mode: str, deadline_s: float | None,
+           tool: str | None) -> AbstractAsyncContextManager[Any]:
     kwargs: dict[str, Any] = {}
     if _takes_principal_kind(lanes.using):
         kwargs["principal_kind"] = principal_kind

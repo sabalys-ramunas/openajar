@@ -1,0 +1,6 @@
+{"on": "acme/acct1", "url": "https://eng.lsm.lv/", "title": "Just a moment...", "status": 403, "signal": "captcha", "signal_detail": "Cloudflare challenge"}
+
+- main:
+  - heading "eng.lsm.lv" [level=1]
+  - text: Verify you are human by completing the action below.
+  - iframe "Widget containing a Cloudflare security challenge" [ref=f1e2]

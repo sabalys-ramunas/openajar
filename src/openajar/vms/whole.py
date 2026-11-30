@@ -14,7 +14,8 @@ What openajar does there, as root:
   key are left as they are: the environment pins the host key `machine add` pinned;
 - when the environment closes: RELEASE. That key's line goes, what the environment left running is ended
   (its jobs and commands by their process groups, what works in /work, the browser and its screen), /work
-  is emptied, openajar's own files of the session go, and SERVER is removed. Nothing else is touched:
+  is emptied, openajar's own files of the session go (the agent's own ssh key line, its forced command and
+  its command log among them), and SERVER is removed. Nothing else is touched:
   packages the agent installed, services and containers it started and files it wrote outside /work stay,
   since openajar cannot tell them from the system's own. A truly clean machine is its system installed again.
 
@@ -59,6 +60,10 @@ from openajar.vms.ssh import PGID_DIR
 STATE_DIR = "/var/lib/openajar-machine"
 SERVER = f"{STATE_DIR}/server.json"
 WORK = "/work"                    # openajar.environments.machine.WORK (the setup makes it)
+# The agent's own ssh in local mode (openajar.environments.sshaccess: KEY_COMMENT, WRAPPER, SESSIONS, LOG_DIR):
+# its key's line, its forced command, its session notes and its command log go at a release too.
+AGENT_KEY_COMMENT = "agentos-agent-ssh"
+AGENT_FILES = ("/usr/local/lib/agentos-env/agent-ssh", "/run/agentos-ssh", "/var/lib/openajar-ssh")
 SYSTEM = ("ubuntu", "24.04")      # what the setup is made for and tried on (openajar.environments.machine.BASE_IMAGE)
 STATE_TIMEOUT_S = 40.0
 RELEASE_TIMEOUT_S = 120.0
@@ -197,9 +202,12 @@ def release_script(server_id: str, key_line: str = "") -> str:
     blob = shlex.quote(key_line.split()[1]) if len(key_line.split()) > 1 else ""
     drop_key = (f'f=/root/.ssh/authorized_keys; if [ -f "$f" ]; then grep -vF {blob} "$f" > "$f.openajar"; rc=$?; '
                 'if [ $rc -le 1 ]; then cat "$f.openajar" > "$f"; fi; rm -f "$f.openajar"; fi') if blob else ":"
+    agent = (f'f=/root/.ssh/authorized_keys; if [ -f "$f" ]; then grep -v {shlex.quote(" " + AGENT_KEY_COMMENT + "$")} '
+             '"$f" > "$f.openajar"; rc=$?; if [ $rc -le 1 ]; then cat "$f.openajar" > "$f"; fi; rm -f "$f.openajar"; fi')
     return f"""set -u
 if [ -f {SERVER} ] && ! grep -qF {marker} {SERVER}; then echo "state=other"; exit 0; fi
 {drop_key}
+{agent}
 left() {{
   for d in /proc/[0-9]*; do
     pid=${{d#/proc/}}
@@ -224,7 +232,7 @@ for sig in TERM KILL; do
   [ $sig = TERM ] && sleep 2
 done
 rm -rf {PGID_DIR} /tmp/agentos-save* /tmp/agentos-restore* /run/agentos-browser /var/lib/agentos-env/recording
-rm -rf /root/.config/agentos /root/.git-credentials
+rm -rf /root/.config/agentos /root/.git-credentials {" ".join(AGENT_FILES)}
 if [ -d {WORK} ]; then find {WORK} -mindepth 1 -maxdepth 1 -exec rm -rf {{}} + 2>/dev/null; fi
 rm -f {SERVER}
 echo "state=released"

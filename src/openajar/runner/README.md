@@ -16,6 +16,25 @@ tool, a schedule, a page watch, a webhook, the panel API, the CLI).
 - Execution: `executor.py` (FlowExecutor: traversal, steps, outcomes), `connector_steps.py`,
   `execution.py` (Outcome, Journal, StepFailure, limits) and `readvalues.py` (typed values, the cap).
 - `fakes.py` is the reference driver that `openajar flows test` runs flows against.
+- Rescue (docs/design/rescue.md): `rescue/patch.py` holds the operations a fix becomes, `apply` (pure),
+  `rebase` and what a fix may change. A step's `alternates`, a step's `before` (steps a fix inserted, so
+  no path moves) and the flow's `interruptions` and `rescue` are in `steps.py` and `flowdoc.py`. At run
+  time `alternates.py` finds a step's element through its alternates (the timeout spent once on the
+  set, `matched` in the step's result) and `interruptions.py` gets past what stands in the way (journaled
+  as `<path>.int<k>.<i>`, the limits, resume, `run_counts`), both mixed into FlowExecutor.
+
+## Rescue
+
+A run whose step no longer finds its element may stop and wait (`waiting_rescue`) instead of failing
+(docs/WORKFLOWS.md, "Rescue"). The executor offers it (`rescue/stop.py`: the facts of a failure it
+may answer, Outcome("rescue") with the plain outcome as the fallback); the runner decides and parks
+it (`rescue/waiting.py`: the switch, the deadline, the hooks packages register on
+`runner.rescue_hooks`); `rescue/brief.py` builds the brief from one outline with node.locate;
+`rescue/fixes.py` turns a fix into patch operations and holds it to the rules; `rescue/tools.py` is
+run_rescue, which asks nobody (docs/design/rescue.md 13, D6): `rescue/element_checks.py` and `fix_checks.py`
+hold the element a fix names, and `rescue/goes_on.py` checks an added click again before it presses and
+replays from the last navigate after the rescuer acted. The run's
+patch (`Run.patch`) is applied to its pinned version on every load (FlowExecutor.execute, recover).
 
 ## Every run carries its grant
 

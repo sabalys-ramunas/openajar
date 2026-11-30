@@ -19,3 +19,6 @@ tests/lanebench/lab/data/
 .agentos-home/
 node_modules/
 
+
+# the agent tasks: the owner's own accounts (tests/env_eval/agent_tasks/README.md)
+tests/env_eval/agent_tasks/owner.toml

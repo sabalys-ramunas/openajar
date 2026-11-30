@@ -62,13 +62,13 @@ class GuardRecords:
         last[2] = 0
 
     def _record(self, url: str, method: str, refusal: Refusal, *, kind: str, prevented: bool,
-                rule: EffectRule | None = None, frame: bool = False) -> Block:
+                rule: EffectRule | None = None, frame: bool = False, flow: bool = False) -> Block:
         self._seq += 1
         host = host_of(url) or "?"
         block = Block(seq=self._seq, host=host, rule=refusal.rule, reason=refusal.reason, kind=kind,
                       method=method.upper(), path=_path(url), prevented=prevented,
                       driver=self.driver.public() if self.driver else None,
-                      effect_rule=rule.id if rule is not None else None, frame=frame)
+                      effect_rule=rule.id if rule is not None else None, frame=frame, flow=flow)
         if kind in DOCUMENT_KINDS and self.on_notice is not None and self._human():
             self._notice(block)
         self._notes.append(block)

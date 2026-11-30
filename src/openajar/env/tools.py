@@ -158,7 +158,15 @@ async def env_remove(ctx: ToolContext, *, on: str) -> dict:
 
 
 # ------------------------------------------------------------------ exec
-EXEC_BYTES = 16000  # what terminal_exec returns of stdout and stderr together by default: an MCP client takes it inline
+# what terminal_exec returns of stdout and stderr together by default, in characters of the JSON text the agent
+# reads (a newline is two): its start and its end, where a build's or a test run's error and summary are. 16,000
+# bytes came back as about 19,000 characters, and an agent that needs the middle asks for it (cut_note)
+EXEC_BYTES = 6000
+EXEC_CUT_RE = re.compile(r"\[openajar: (\d+) bytes truncated here, of \d+ in all")
+# a terminal_exec result's fields that are left out while they hold their default (an absent key is the default)
+EXEC_DEFAULTS = {"signal": None, "stdout_encoding": "utf-8", "stderr_encoding": "utf-8", "truncated": False,
+                 "timed_out": False, "oom_killed": False, "oom": None}
+SHOW_DURATION_S = 10.0  # a quicker command's duration_s is left out: it says nothing the agent acts on
 
 
 def start_in(ctx: ToolContext, lane: Any, on: str, cwd: Any) -> str | None:
@@ -181,14 +189,15 @@ NO_CWD_EXIT = 97
 
 async def lane_exec(ctx: ToolContext, *, on: str, cmd: str, timeout_s: float = 60,
                     stdin: str | None = None, cwd: str | None = None, max_bytes: int = EXEC_BYTES) -> dict:
-    """Run one shell command (bash) on your environment's machine (or a terminal) and wait for it; binary
-    output comes back base64. Processes it starts end with it: use terminal_job_start for a dev server
-    and for anything longer than timeout_s.
+    """Run one shell command (bash) on your environment's machine (or a terminal) and wait for it. Returns
+    stdout, stderr and exit_code; others when they apply. Processes it starts end with it: use
+    terminal_job_start for a dev server and for anything longer than timeout_s. Files: file_read, never cat
+    or head, also after git status.
 
     Args:
         cmd: The command.
         cwd: Default: the repository's (a relative one starts there); on a terminal, its home.
-        max_bytes: stdout and stderr together, at most 131072; past it the middle is cut, marked.
+        max_bytes: Characters of output (6000; at most 131072); past it the middle is cut, marked.
         timeout_s: At most 200; then it is stopped.
         stdin: Text for its standard input.
     """
@@ -212,7 +221,7 @@ async def lane_exec(ctx: ToolContext, *, on: str, cmd: str, timeout_s: float = 6
     tap = mirror(on, cmd, cwd) if mirror is not None else None
     try:
         res = await mgr.exec(on, run, timeout_s=capped, stdin=stdin, grant_id=_grant_id(ctx), max_bytes=budget,
-                             oom_check=True, **({"tap": tap} if tap is not None else {}))
+                             oom_check=True, chars=True, **({"tap": tap} if tap is not None else {}))
     except BaseException as e:
         _tap_end(tap, None, cancelled=isinstance(e, asyncio.CancelledError))
         raise
@@ -221,12 +230,8 @@ async def lane_exec(ctx: ToolContext, *, on: str, cmd: str, timeout_s: float = 6
     if cwd and res.exit_code == NO_CWD_EXIT and (res.stderr or "").strip() == NO_CWD:
         raise NotFound(f"there is no folder {cwd} on {_where(lane)}, so nothing ran. Pass an existing folder as cwd "
                        "(a relative one starts in the repository's folder), or leave cwd out")
-    out = res.model_dump()
-    if res.timed_out:
-        out.update(timed_out_result(res))
-    if out.get("oom") is None:
-        out.pop("oom", None)
-    notes = [exec_note(cmd, res.timed_out, wanted, capped),
+    out = exec_view(res)
+    notes = [cut_note(res, _exec_most(mgr)), exec_note(cmd, res.timed_out, wanted, capped),
              None if res.timed_out else self_kill_note(cmd, res.exit_code, res.signal),
              oom.note(res.oom, running=False, what="command")]
     note = " ".join(n for n in notes if n)
@@ -307,13 +312,43 @@ def exec_note(cmd: str, timed_out: bool, wanted: float, capped: float) -> str | 
     return " ".join(parts) or None
 
 
+def exec_view(res: Any) -> dict:
+    """A terminal_exec result as the agent reads it: stdout, stderr and exit_code, and the other fields
+    only when they are not their default (U1-05: the wrapper was a fifth of every result). The full
+    sizes come only with a cut, duration_s only from SHOW_DURATION_S."""
+    out = res.model_dump()
+    if res.timed_out:
+        out.update(timed_out_result(res))
+    out = {k: v for k, v in out.items() if not (k in EXEC_DEFAULTS and v == EXEC_DEFAULTS[k])}
+    if not res.truncated:
+        out.pop("stdout_bytes", None)
+        out.pop("stderr_bytes", None)
+    if not res.timed_out and (res.duration_s or 0) < SHOW_DURATION_S:
+        out.pop("duration_s", None)
+    return out
+
+
+def cut_note(res: Any, most: int) -> str | None:
+    """How to read what terminal_exec left out of the middle of its output (`most`: the largest max_bytes)."""
+    cut = sum(int(m.group(1)) for text in (res.stdout, res.stderr) for m in EXEC_CUT_RE.finditer(text or ""))
+    if not cut:
+        return None
+    return (f"{cut} bytes of the output's middle were left out (the marker shows where). To read them, run it "
+            f"again with a bigger max_bytes (at most {most}), or send the output to a file (> /tmp/out.log 2>&1) "
+            "and read it with file_read (its offset is a line number) or grep.")
+
+
 def _exec_budget(mgr: Any, max_bytes: Any) -> int:
     try:
         wanted = int(max_bytes)
     except (TypeError, ValueError):
-        raise InvalidRequest("max_bytes is a number of bytes, like 16000") from None
-    cap = 2 * int(getattr(getattr(mgr, "settings", None), "max_output_bytes", 65536))
-    return max(1000, min(wanted, cap))
+        raise InvalidRequest("max_bytes is a number of characters, like 6000") from None
+    return max(1000, min(wanted, _exec_most(mgr)))
+
+
+def _exec_most(mgr: Any) -> int:
+    """The largest max_bytes terminal_exec takes: twice the node's max_output_bytes (131072 by default)."""
+    return 2 * int(getattr(getattr(mgr, "settings", None), "max_output_bytes", 65536))
 
 
 async def lane_install(ctx: ToolContext, *, on: str, packages: list[str], source: str = "apt") -> dict:
@@ -339,6 +374,31 @@ def _job_view(info) -> dict:
     """A job as an agent reads it: `terminal` is where it runs (0.4.0 also said it as `lane`, removed in 0.5.0)."""
     out = info.model_dump(mode="json", exclude={"vm_wid"})
     return {"id": out.pop("id"), "terminal": out.pop("lane"), **out}
+
+
+# a job's fields at their default: terminal_job_start and terminal_job_cancel leave them out (terminal_jobs keeps all)
+JOB_DEFAULTS = {"cwd": None, "exit_code": None, "signal": None, "oom_killed": False, "oom": None, "finished_at": None,
+                "duration_s": None, "stdout_bytes": 0, "stderr_bytes": 0, "stdout_dropped": 0, "stderr_dropped": 0,
+                "sync": None, "source": None, "note": None}
+
+
+def _job_brief(info, *, drop: tuple[str, ...] = ()) -> dict:
+    """A job without its fields at their default (JOB_DEFAULTS) and without `drop`: terminal_job_start's and
+    terminal_job_cancel's result. terminal_jobs keeps every field."""
+    return {k: v for k, v in _job_view(info).items()
+            if k not in drop and not (k in JOB_DEFAULTS and v == JOB_DEFAULTS[k])}
+
+
+def _read_view(info) -> dict:
+    """A job as terminal_job_read gives it: how it runs or ended, without what terminal_job_start returned and
+    never changes (terminal, cmd, cwd, started_at, timeout_s, by, sync, source; terminal_jobs has them),
+    and without fields that hold their default (no signal, no OOM kill, nothing dropped, no note)."""
+    out: dict = {"state": info.state}
+    extra = {"exit_code": info.exit_code, "signal": info.signal, "oom_killed": info.oom_killed or None,
+             "oom": info.oom, "duration_s": info.duration_s, "stdout_bytes": info.stdout_bytes,
+             "stderr_bytes": info.stderr_bytes or None, "stdout_dropped": info.stdout_dropped or None,
+             "stderr_dropped": info.stderr_dropped or None, "note": info.note}
+    return out | {k: v for k, v in extra.items() if v is not None}
 
 
 BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$")
@@ -408,8 +468,8 @@ async def lane_job_start(ctx: ToolContext, *, on: str, cmd: str, cwd: str | None
         cwd: The folder, as terminal_exec's (by default the repository's).
         env: Variables to add.
         timeout_s: Default: the node's maximum.
-        sync: For openajar run, which uploads with terminal_upload (terminals toolset) first: leave it out.
-        source: For openajar run, with sync.
+        sync: openajar run's: leave it out.
+        source: openajar run's, with sync.
     """
     mgr = _mgr(ctx)
     told = _source(source) if sync is not None else None
@@ -439,12 +499,29 @@ async def lane_job_start(ctx: ToolContext, *, on: str, cmd: str, cwd: str | None
     mirror = getattr(mgr, "mirror_tap", None)  # the desktop's terminal window names it
     _tap_job(mirror(on, cmd, cwd) if mirror is not None else None, info.id)
     ctx.trace("terminal_job_start", lane=on, job=info.id, synced=(info.sync or {}).get("files"))
-    return _job_view(info)
+    return _job_brief(info, drop=("cmd", "started_at", "by"))  # the caller just sent cmd; terminal_jobs has all
 
 
-JOB_READ_BYTES = 16000
+JOB_READ_BYTES = 6000  # stdout and stderr together, in characters of the result as terminal_exec counts (EXEC_BYTES)
+JOB_READ_MOST = 1 << 20
 JOB_WAIT_S = 30
-JOB_WAIT_EXIT_S = 120
+# until_exit waits this long in one call for a client that keeps a call alive on progress (Claude Code gives up
+# only after 300 s with none, and the registry sends one every 20 s; openajar's Codex entry sets 600 s), so a
+# 7-minute build costs two reads, not four (U7-14). Any other client keeps JOB_WAIT_UNKNOWN_S.
+JOB_WAIT_EXIT_S = 280
+JOB_WAIT_UNKNOWN_S = 120
+LONG_WAIT_CLIENTS = ("claude", "codex", "openajar")
+# what an until_exit read of a job that still runs at the end of its wait gives of each stream: the end
+JOB_TAIL_BYTES = 2000
+
+
+def _exit_wait_most() -> int:
+    """How long until_exit (and until_port) may wait in one call for the calling client."""
+    from openajar.core.tools import current_elicitor
+
+    e = current_elicitor()
+    client = str(getattr(e, "client", "") or "").lower() if e is not None else ""
+    return JOB_WAIT_EXIT_S if any(name in client for name in LONG_WAIT_CLIENTS) else JOB_WAIT_UNKNOWN_S
 
 
 def _job_on(on: str | None, j: Any) -> None:
@@ -467,8 +544,8 @@ async def lane_job_read(ctx: ToolContext, *, job: str, on: str | None = None, st
         on: Your on.
         stdout_offset: The last next_stdout_offset.
         stderr_offset: The last next_stderr_offset.
-        wait_s: At most 30; 120 with until_exit or until_port.
-        max_bytes: Output cap.
+        wait_s: At most 30; 280 with until_exit or until_port.
+        max_bytes: Characters of output (6000).
         base64_output: Output as base64.
         until_exit: Wait for its end.
         until_port: Wait for this port to listen, like 3000.
@@ -478,9 +555,9 @@ async def lane_job_read(ctx: ToolContext, *, job: str, on: str | None = None, st
     await ctx.authorize(Effect.READ, lane_id=j.info.lane)
     _job_on(on, j)
     port = _port(until_port)
-    most = JOB_WAIT_EXIT_S if until_exit or port else JOB_WAIT_S
+    most = _exit_wait_most() if until_exit or port else JOB_WAIT_S
     wait_s = max(0.0, min(_wait_seconds(wait_s), most))
-    max_bytes = max(1, min(_int(max_bytes, "max_bytes"), 1 << 20))
+    max_bytes = max(1, min(_int(max_bytes, "max_bytes"), JOB_READ_MOST))
     stdout_offset = await _offset(mgr, j, "stdout", _int(stdout_offset, "stdout_offset"), max_bytes)
     stderr_offset = await _offset(mgr, j, "stderr", _int(stderr_offset, "stderr_offset"), max_bytes)
     wait = None
@@ -493,20 +570,38 @@ async def lane_job_read(ctx: ToolContext, *, job: str, on: str | None = None, st
     info, out, err = await mgr.job_read(job, stdout_offset=stdout_offset, stderr_offset=stderr_offset,
                                         wait_s=wait_s, max_bytes=max_bytes, until_exit=bool(until_exit))
     running = info.state == "running"
-    ends = {}
-    # the start and the end of what is past one read: of a job that ended (until_exit), and of one that runs
-    # on while its port does not listen (a crashed child process leaves its runner running: the error is
-    # at the end, field report 2026-11-21)
-    if not base64_output and ((until_exit and not port and not running) or (wait and not wait.listening and running)):
-        ends = {s: e for s, at, data in (("stdout", stdout_offset, out), ("stderr", stderr_offset, err))
-                if (e := await _start_and_end(mgr, j, s, at, data, max_bytes, running=running)) is not None}
+    tails: list[str] = []
+    if until_exit and not port and running and not base64_output:
+        # it still runs at the end of the wait: the end of each stream, not its middle (U7-14)
+        info, out, err, stdout_offset, stderr_offset, tails = await _tail_read(
+            mgr, j, info, out, err, stdout_offset, stderr_offset, max_bytes)
+        running = info.state == "running"
+    ends, cut = {}, []
+    if not base64_output:  # max_bytes counts the characters the agent reads (a newline is two), as terminal_exec's
+        from_end = bool(wait is not None and not wait.listening and not running)  # ended before its port: the end
+        room = dict(zip(("stdout", "stderr"),
+                        execs.rooms(execs.escaped_len(out), execs.escaped_len(err), max_bytes), strict=True))
+        # the start and the end of what is past one read: of a job that ended (until_exit), and of one that runs
+        # on while its port does not listen (a crashed child process leaves its runner running: the error is
+        # at the end, field report 2026-11-21)
+        if (until_exit and not port and not running) or (wait and not wait.listening and running):
+            ends = {s: e for s, at, data in (("stdout", stdout_offset, out), ("stderr", stderr_offset, err))
+                    if (e := await _start_and_end(mgr, j, s, at, data, room[s], running=running)) is not None}
+        out, stdout_offset = _within(out, stdout_offset, room["stdout"], from_end)
+        err, stderr_offset = _within(err, stderr_offset, room["stderr"], from_end)
+        if not running and not from_end:  # what one read left of an ended job, and how to get it
+            cut = [f"{s} has {left} bytes more after next_{s}_offset"
+                   for s, at, data in (("stdout", stdout_offset, out), ("stderr", stderr_offset, err))
+                   if s not in ends and (left := j.kept(s) - at - len(data)) > 0]
     if base64_output:
         so, se, enc = base64.b64encode(out).decode(), base64.b64encode(err).decode(), "base64"
     else:
         out, err = (_whole(out), _whole(err)) if running else (out, err)
         so, se, enc = _text(out), _text(err), "utf-8"
-    res = {**_job_view(info), "stdout": so, "stderr": se, "encoding": enc,
+    res = {**_read_view(info), "stdout": so, "stderr": se,
            "next_stdout_offset": stdout_offset + len(out), "next_stderr_offset": stderr_offset + len(err)}
+    if enc != "utf-8":
+        res["encoding"] = enc
     if wait is not None:
         res["listening"] = wait.listening
     words = [info.note, oom.note(info.oom, running=running),
@@ -514,11 +609,47 @@ async def lane_job_read(ctx: ToolContext, *, job: str, on: str | None = None, st
     for stream, (text, end, said) in ends.items():
         res[stream], res[f"next_{stream}_offset"] = text, end
         words.append(said)
+    words += tails
     if wait is not None and not wait.listening:
         words.append(wait.note(info, new=bool(out or err)))
+    if cut:
+        words.append(" and ".join(cut) + f": read on with the offsets, or pass a bigger max_bytes (at most "
+                     f"{JOB_READ_MOST}).")
     if any(words[1:]):
         res["note"] = " ".join(w for w in words if w)
     return res
+
+
+async def _tail_read(mgr: Any, j: Any, info: Any, out: bytes, err: bytes, stdout_offset: int, stderr_offset: int,
+                     max_bytes: int) -> tuple[Any, bytes, bytes, int, int, list[str]]:
+    """until_exit of a job that still runs when the wait ends: each stream from its last JOB_TAIL_BYTES (at a
+    line's start) when more than that came since the offset, so a wait in a loop reads what the job prints
+    now, and the note names where the skipped part starts."""
+    offsets, words = {"stdout": stdout_offset, "stderr": stderr_offset}, []
+    for stream, at in list(offsets.items()):
+        if j.kept(stream) - at > JOB_TAIL_BYTES:
+            offsets[stream] = max(at, await _offset(mgr, j, stream, -JOB_TAIL_BYTES, max_bytes))
+            if offsets[stream] > at:
+                words.append(f"The job still runs: {stream} is its last lines, {offsets[stream] - at} bytes after "
+                             f"your offset skipped (read them with {stream}_offset={at}).")
+    if not words:
+        return info, out, err, stdout_offset, stderr_offset, []
+    info, out, err = await mgr.job_read(j.info.id, stdout_offset=offsets["stdout"], stderr_offset=offsets["stderr"],
+                                        wait_s=0, max_bytes=max_bytes, until_exit=False)
+    return info, out, err, offsets["stdout"], offsets["stderr"], words
+
+
+def _within(data: bytes, offset: int, room: int, from_end: bool) -> tuple[bytes, int]:
+    """`data` (read at `offset`) cut to `room` characters of the result: its start, or with `from_end`
+    its end (then the offset moves to where that starts), never in the middle of a character."""
+    if from_end:
+        start = execs.suffix_within(data, room)
+        if start:
+            kept = execs._trim_utf8_start(data[start:])
+            return kept, offset + len(data) - len(kept)
+        return data, offset
+    n = execs.prefix_within(data, room)
+    return (execs._trim_utf8_end(data[:n])[0], offset) if n < len(data) else (data, offset)
 
 
 def _text(data: bytes) -> str:
@@ -597,17 +728,19 @@ async def _start_and_end(mgr: Any, j: Any, stream: str, offset: int, data: bytes
     waits for is the end (the error, the summary): one that ended (until_exit), or one that still runs while
     its port does not listen (`running`). The start and the end as terminal_exec keeps them (a quarter
     and three quarters of max_bytes), cut at line ends, with a marker that names the bytes skipped and the
-    offset that reads them. (text, next offset, note), or None when `data` is all there is."""
+    offset that reads them. (text, next offset, note), or None when `data` is all there is and fits.
+    max_bytes counts characters of the result (a newline is two)."""
     kept = j.kept(stream)
-    if offset + len(data) >= kept:
+    if offset + len(data) >= kept and execs.escaped_len(data) <= max_bytes:
         return None
-    head = data[:max(1, max_bytes // 4)]
+    head = data[:max(1, execs.prefix_within(data, max_bytes // 4))]
     cut = head.rfind(b"\n")
     head = head[:cut + 1] if cut >= 0 else execs._trim_utf8_end(head)[0]
-    room = max(1, max_bytes - len(head))
-    raw = await mgr.job_log(j.info.id, stream, kept - room - 1, room + 1)  # one byte more: is it a line start?
-    tail = raw[1:]
-    if raw[:1] != b"\n":
+    room = max(1, max_bytes - execs.escaped_len(head) - 100)  # 100: the marker
+    raw = await mgr.job_log(j.info.id, stream, max(offset + len(head), kept - room - 1), room + 1)
+    start = execs.suffix_within(raw[1:], room) + 1  # the byte before it: is the tail a line start?
+    tail = raw[start:]
+    if raw[start - 1:start] != b"\n":
         line = tail.find(b"\n")
         tail = tail[line + 1:] if 0 <= line < len(tail) - 1 else execs._trim_utf8_start(tail)
     end = kept
@@ -620,7 +753,8 @@ async def _start_and_end(mgr: Any, j: Any, stream: str, offset: int, data: bytes
     ) + _text(tail)
     lead = (f"There was more {stream} since your offset than max_bytes: {stream} is the start and the end of it"
             if running else f"The job ended with more {stream} than max_bytes: {stream} is its start and its end")
-    return text, end, f"{lead}, {skipped} bytes skipped between them (read them with {stream}_offset={skip_from})."
+    return text, end, (f"{lead}, {skipped} bytes skipped between them (read them with {stream}_offset={skip_from}, "
+                       "or pass a bigger max_bytes).")
 
 
 def _wait_seconds(value: Any) -> float:
@@ -661,7 +795,7 @@ async def lane_job_cancel(ctx: ToolContext, *, job: str, on: str | None = None) 
         _job_on(on, j)
     await ctx.authorize(Effect.EXEC, lane_id=j.info.lane, summary=f"Cancel job {job} in lane {j.info.lane}: "
                         + _clip(j.info.cmd), content={"cancel": job}, facts=_facts(mgr.get(j.info.lane)))
-    return _job_view(await mgr.job_cancel(job))
+    return _job_brief(await mgr.job_cancel(job), drop=("cmd", "cwd", "started_at", "timeout_s", "by"))
 
 
 async def lane_jobs_list(ctx: ToolContext, *, on: str | None = None) -> list[dict]:

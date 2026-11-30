@@ -41,7 +41,7 @@ class ScopeMixin:
             return None
         host = globs.normalize_domain(domain)
         if not g.domain_allowed(host):
-            raise Denied("domain", f"this grant does not cover {host}")
+            raise Denied("domain", domain_words(host))
         return host
 
     def _check_effect(self, g: Grant, eff: Effect, lane_id: str | None, facts: dict, *, params: bool = True,
@@ -113,3 +113,17 @@ class ScopeMixin:
         if g.expires_at is not None:
             limits.append(g.expires_at - now)
         return ttl > 0 and all(ttl <= lim for lim in limits)
+
+
+def domain_words(host: str) -> str:
+    """Why a host is outside a grant's domains, with the exact value that would cover it. One rule for every
+    check (a navigation, a login, a fill): a domain covers that host alone, `*.<domain>` its subdomains."""
+    if ":" in host or host.replace(".", "").isdigit():  # an address has no subdomains
+        wider = ""
+    elif host.count(".") >= 2:
+        parent = host.split(".", 1)[1]
+        wider = f", or *.{parent} for every host under {parent}"
+    else:
+        wider = f", or *.{host} for its subdomains"
+    return (f"this grant does not cover {host}. A grant's domains are matched exactly: a grant that lists {host}"
+            f"{wider}, covers it")

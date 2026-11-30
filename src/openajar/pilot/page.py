@@ -234,6 +234,8 @@ class _PageParse:
         self._context(line)
         if line.ref and line.actionable and line.role:
             self._element(line, tail, where)
+        if line.url is not None:  # `link "Next" [ref=e3] -> /next`, as a `- /url:` row after it was
+            self._href(line.url)
 
     def _opens(self, line: OutlineLine, at: int) -> bool:
         """Does this row open an item (a post, a comment, a card)? Then it is open from here on."""

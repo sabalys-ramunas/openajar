@@ -224,9 +224,11 @@ The details are in [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md#the-browsers-prox
 
 - **The location is matched for you.** Before each launch openajar asks where the proxy goes out
   and sets the browser to that place: its timezone and clock, its language and `Accept-Language`,
-  its number and date formats, and the address WebRTC shows. It hands out no position, like a
+  its number and date formats. WebRTC stays inside the proxy and shows no address at all. It hands out no position, like a
   Firefox where nobody has answered the location prompt. A proxy in Lithuania gives a browser in
-  Vilnius time that asks for Lithuanian, then English. There is nothing to configure. To keep one language wherever the proxy is, set `browser_language = "en-US"` in
+  Vilnius time that asks for Lithuanian, then English. The language is the first exit's and stays with the
+  environment if its proxy later moves country, as a person's Firefox does; the timezone follows. There is
+  nothing to configure. To keep one language wherever the proxy is, set `browser_language = "en-US"` in
   `environments.toml`.
 - **The password stays with you.** The machine's browser only gets an address on its own loopback.
   openajar on your side logs in to the proxy, so an agent with a root shell on the machine cannot
@@ -618,16 +620,16 @@ The default list is the loop of an agent on its own computer:
 |:--|:--|
 | `environment_open(title, repo, keep)` | opens a computer (or resumes the one with that title) with the repo in `/work/<name>` and a browser; it saves when idle unless `keep="none"`; returns `on`, which every later call carries |
 | `environment()` | what is open and saved, the cost so far, ports, git, and the pull request link |
-| `environment_close(note)` | the last call when the task is done: saved with a note for the next agent (a single-use one is deleted) |
+| `environment_close(note)` | the last call when the task is done: saved with a note for the next agent (a single-use one is deleted); `keep_open=true` leaves it running for the next chat |
 | `environment_save(note)` | saves the whole machine now |
 | `environment_upload()`, `environment_download(path)` | one-use links to send a local checkout up, or a file down to you |
 | `terminal_exec`, `terminal_job_start`, `terminal_job_read(until_port=3000)`, `terminal_job_cancel` | run a command in its terminal; dev servers and long jobs, waiting until a port listens |
-| `file_read`, `file_write`, `file_edit` | read (several files in one call), write and edit code |
+| `file_read`, `file_write`, `file_edit` | read (several files in one call), write and edit code (several edits in one call) |
 | `ssh openajar-<id>` (local mode) | the agent's own shell on the machine, with `scp` and `rsync` |
 | `browser_navigate`, `browser_snapshot`, `browser_act`, `browser_wait`, `browser_tabs`, `browser_dialog` | its browser, tabs and dialogs: read the page as an outline, act by reference |
 | `browser_wait_handback` | waits while you have taken the browser over |
 | `browser_screenshot(proof=...)`, `browser_record` | a screenshot or a video kept as proof, at desktop or phone width |
-| `environment_pull_request(title)` | opens the pull request for the pushed branch, with its proofs |
+| `environment_pull_request(title)` | opens the pull request for the pushed branch, with its proofs (`commit=` commits and pushes first, `close=true` closes after) |
 | `environment_checkpoint(note)`, `environment_rollback` | an undo point before a risky step, and going back to it |
 | `environment_port(port)` | a link for you to a dev server on the machine |
 | `login`, `approval_wait` | signs in on the page with a login you bound to that computer (the model never sees it); waits for your answer to an approval |
@@ -638,7 +640,8 @@ windows, real clicks, keys and typing, starting an app), `accounts` (driving you
 account browsers on a server node: list, open, claim, live view, uploads), `browser` (a browser's
 downloads, scrolling a feed),
 `terminals` (terminals and services the node keeps, raw VMs, forgetting saves), `studio` (checking
-a page you build), `devtools`, `control`, `vault`, `flows`, `workflows`, `mail`, `memory`,
+a page you build), `devtools`, `control`, `vault`, `flows` (saved playbooks: record one, read lists,
+fix a run that waits), `workflows`, `mail`, `memory`,
 `profiles` and more.
 
 The other tools load in groups when the agent needs them: [docs/TOOLS.md](docs/TOOLS.md). If a
@@ -651,11 +654,13 @@ title replaces it with a fresh one. The skill that teaches an agent the loop:
 ## Status
 
 > [!NOTE]
-> **Alpha, at 0.8.1.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
+> **Alpha, at 0.9.0.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
 > new name. 0.6 gave its browser an address of your own: a static residential proxy or this computer's
 > connection, with the proxy's credentials kept off the machine. 0.7 added your own captcha-solving
-> service, off until you add one. 0.8 adds a machine of your own in place of a rented VM, and
-> DigitalOcean as an experimental provider.
+> service, off until you add one. 0.8 added a machine of your own in place of a rented VM, and
+> DigitalOcean as an experimental provider. 0.9 makes the everyday loop faster and its results shorter,
+> lets a saved flow wait for a fix when a page changes instead of failing, records flows that read lists,
+> runs one flow for several accounts, and makes the browser harder to tell from a person's Firefox.
 > Computers that stay and their logins are new, and the tools may still change between minor versions:
 > see the [changelog](CHANGELOG.md) and the [releases](https://github.com/sabalys-ramunas/openajar/releases).
 > On a laptop there is no `ui_check` yet (it needs a server), and the laptop must be awake while a VM works.

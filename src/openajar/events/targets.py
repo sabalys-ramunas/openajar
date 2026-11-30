@@ -167,8 +167,8 @@ class Targets:
         if run is None:
             return Finish("fail", "missing", "the run is gone from this node")
         s = run.status
-        if s in (RunStatus.QUEUED, RunStatus.RUNNING):
-            return None
+        if s in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_RESCUE):
+            return None  # still going: a run waiting for a fix ends as it would have, and is read then
         if s == RunStatus.FAILED:
             code = (run.error or {}).get("code")
             msg = (run.error or {}).get("message") or "the run failed"

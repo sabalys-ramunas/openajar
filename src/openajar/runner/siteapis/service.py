@@ -108,7 +108,8 @@ def bumped(version: str) -> str:
 def _without_sensitive(steps: list[dict[str, Any]], where: str, dropped: list[str]) -> list[dict[str, Any]]:
     out = []
     for i, step in enumerate(steps):
-        if step.get("type") in ("type", "fill") and _sensitive({"locator": step.get("locator")}):
+        if step.get("type") in ("type", "fill") and any(  # the primary or an alternate
+                _sensitive({"locator": loc}) for loc in [step.get("locator"), *(step.get("alternates") or [])]):
             dropped.append(f"{where}.{i}: typing into a sensitive field; use the vault at login instead")
             continue
         for key in ("then", "else", "steps"):

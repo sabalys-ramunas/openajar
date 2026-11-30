@@ -1,0 +1,180 @@
+- generic [active]:
+  - generic:
+    - main:
+      - generic:
+        - generic:
+          - heading "Business" [level=1]
+          - generic:
+            - article:
+              - generic:
+                - link [ref=e169] -> /en/business/half-price-train-tickets-boost-passenger-numbers-by-26-120340444:
+                  - img "Half-price train tickets boost passenger numbers by 26%"
+                - generic:
+                  - link "Business" [ref=e178] -> /en/business/
+                  - heading [level=5]:
+                    - link "Half-price train tickets boost passenger numbers by 26%" [ref=e181] -> /en/business/half-price-train-tickets-boost-passenger-numbers-by-26-120340444
+            - article:
+              - generic:
+                - link [ref=e186] -> /en/business/former-lithuanian-airports-ceo-bartkus-to-head-unicorns-lithuania-120339869:
+                  - img "Former Lithuanian Airports CEO Bartkus to head Unicorns Lithuania"
+                - generic:
+                  - link "Business" [ref=e195] -> /en/business/
+                  - heading [level=5]:
+                    - link "Former Lithuanian Airports CEO Bartkus to head Unicorns Lithuania" [ref=e198] -> /en/business/former-lithuanian-airports-ceo-bartkus-to-head-unicorns-lithuania-120339869
+            - article:
+              - generic:
+                - link [ref=e203] -> /en/business/rising-fuel-prices-expected-to-drive-significant-increase-in-airfares-next-year-120339868:
+                  - img "Rising fuel prices expected to drive significant increase in airfares next year"
+                - generic:
+                  - link "Business" [ref=e212] -> /en/business/
+                  - heading [level=5]:
+                    - link "Rising fuel prices expected to drive significant increase in airfares next year" [ref=e215] -> /en/business/rising-fuel-prices-expected-to-drive-significant-increase-in-airfares-next-year-120339868
+            - article:
+              - generic:
+                - link [ref=e220] -> /en/business/lithuania-plans-to-renovate-519-000-buildings-by-2050-for-eur-66bn-120338637:
+                  - img "Lithuania plans to renovate 519,000 buildings by 2050 for EUR 66bn"
+                - generic:
+                  - link "Business" [ref=e229] -> /en/business/
+                  - heading [level=5]:
+                    - link "Lithuania plans to renovate 519,000 buildings by 2050 for EUR 66bn" [ref=e232] -> /en/business/lithuania-plans-to-renovate-519-000-buildings-by-2050-for-eur-66bn-120338637
+            - article:
+              - generic:
+                - link [ref=e237] -> /en/business/two-in-10-residents-to-spend-less-than-planned-on-christmas-gifts-120338612:
+                  - img "Two in 10 residents to spend less than planned on Christmas gifts"
+                - generic:
+                  - link "Business" [ref=e246] -> /en/business/
+                  - heading [level=5]:
+                    - link "Two in 10 residents to spend less than planned on Christmas gifts" [ref=e249] -> /en/business/two-in-10-residents-to-spend-less-than-planned-on-christmas-gifts-120338612
+          - generic:
+            - article:
+              - generic:
+                - link [ref=e261] -> /en/business/lithuanian-residents-scammed-out-of-nearly-eur-1mn-in-october-on-fake-websites-police-120338087:
+                  - img "Lithuanian residents scammed out of nearly EUR 1mn in October on fake websites – police"
+                - generic:
+                  - link "Business" [ref=e270] -> /en/business/
+                  - heading [level=5]:
+                    - link "Lithuanian residents scammed out of nearly EUR 1mn in October on fake websites – police" [ref=e273] -> /en/business/lithuanian-residents-scammed-out-of-nearly-eur-1mn-in-october-on-fake-websites-police-120338087
+            - article:
+              - generic:
+                - link [ref=e278] -> /en/business/ltg-link-to-launch-new-route-to-riga-via-daugavpils-in-december-120337093:
+                  - img "LTG Link to launch new route to Riga via Daugavpils in December"
+                - generic:
+                  - link "Business" [ref=e287] -> /en/business/
+                  - heading [level=5]:
+                    - link "LTG Link to launch new route to Riga via Daugavpils in December" [ref=e290] -> /en/business/ltg-link-to-launch-new-route-to-riga-via-daugavpils-in-december-120337093
+            - article:
+              - generic:
+                - link [ref=e295] -> /en/business/fraud-has-become-an-organised-system-central-bank-governor-120336508:
+                  - img "Fraud has become an organised system – central bank governor"
+                - generic:
+                  - link "Business" [ref=e304] -> /en/business/
+                  - heading [level=5]:
+                    - link "Fraud has become an organised system – central bank governor" [ref=e307] -> /en/business/fraud-has-become-an-organised-system-central-bank-governor-120336508
+            - article:
+              - generic:
+                - link [ref=e312] -> /en/business/in-october-lithuania-records-second-highest-annual-inflation-in-eu-eurostat-120335965:
+                  - img "In October, Lithuania records second highest annual inflation in EU – Eurostat"
+                - generic:
+                  - link "Business" [ref=e321] -> /en/business/
+                  - heading [level=5]:
+                    - link "In October, Lithuania records second highest annual inflation in EU – Eurostat" [ref=e324] -> /en/business/in-october-lithuania-records-second-highest-annual-inflation-in-eu-eurostat-120335965
+            - article:
+              - generic:
+                - link [ref=e329] -> /en/business/vilnius-airport-invests-eur-72mn-in-12-electric-buses-to-transport-passengers-120333321:
+                  - img "Vilnius Airport invests EUR 7.2mn in 12 electric buses to transport passengers"
+                - generic:
+                  - link "Business" [ref=e338] -> /en/business/
+                  - heading [level=5]:
+                    - link "Vilnius Airport invests EUR 7.2mn in 12 electric buses to transport passengers" [ref=e341] -> /en/business/vilnius-airport-invests-eur-72mn-in-12-electric-buses-to-transport-passengers-120333321
+          - generic:
+            - article:
+              - generic:
+                - link [ref=e353] -> /en/business/finmin-proposes-progressive-gambling-tax-120332742:
+                  - img "FinMin proposes progressive gambling tax"
+                - generic:
+                  - link "Business" [ref=e362] -> /en/business/
+                  - heading [level=5]:
+                    - link "FinMin proposes progressive gambling tax" [ref=e365] -> /en/business/finmin-proposes-progressive-gambling-tax-120332742
+            - article:
+              - generic:
+                - link [ref=e370] -> /en/business/in-december-flydubai-will-resume-direct-flights-between-vilnius-and-dubai-120332668:
+                  - img "In December, flydubai will resume direct flights between Vilnius and Dubai"
+                - generic:
+                  - link "Business" [ref=e379] -> /en/business/
+                  - heading [level=5]:
+                    - link "In December, flydubai will resume direct flights between Vilnius and Dubai" [ref=e382] -> /en/business/in-december-flydubai-will-resume-direct-flights-between-vilnius-and-dubai-120332668
+            - article:
+              - generic:
+                - link [ref=e387] -> /en/business/annual-inflation-at-67-in-october-120332053:
+                  - img "Annual inflation at 6.7% in October"
+                - generic:
+                  - link "Business" [ref=e396] -> /en/business/
+                  - heading [level=5]:
+                    - link "Annual inflation at 6.7% in October" [ref=e399] -> /en/business/annual-inflation-at-67-in-october-120332053
+            - article:
+              - generic:
+                - link [ref=e404] -> /en/business/lithuania-tightens-checks-on-russian-and-belarusian-grain-every-shipment-to-be-inspected-120332052:
+                  - 'img "Lithuania tightens checks on Russian and Belarusian grain: every shipment to be inspected"'
+                - generic:
+                  - link "Business" [ref=e413] -> /en/business/
+                  - heading [level=5]:
+                    - 'link "Lithuania tightens checks on Russian and Belarusian grain: every shipment to be inspected" [ref=e416] -> /en/business/lithuania-tightens-checks-on-russian-and-belarusian-grain-every-shipment-to-be-inspected-120332052':
+            - article:
+              - generic:
+                - link [ref=e421] -> /en/business/seimas-approves-50-discount-on-intercity-bus-tickets-until-year-end-120332049:
+                  - img "Seimas approves 50% discount on intercity bus tickets until year-end"
+                - generic:
+                  - link "Business" [ref=e430] -> /en/business/
+                  - heading [level=5]:
+                    - link "Seimas approves 50% discount on intercity bus tickets until year-end" [ref=e433] -> /en/business/seimas-approves-50-discount-on-intercity-bus-tickets-until-year-end-120332049
+        - list:
+          - listitem:
+            - button [ref=e1090]
+          - listitem:
+            - button "1"
+          - listitem:
+            - button "2" [ref=e1096]
+          - listitem:
+            - button ".." [ref=e1098]
+          - listitem:
+            - button "99" [ref=e1100]
+          - listitem:
+            - button "100" [ref=e1102]
+          - listitem:
+            - button [ref=e1104]
+    - contentinfo:
+      - generic:
+        - list:
+          - listitem:
+            - link "Advertisement" [ref=e1115] -> https://www.delfi.lt/apie/reklama/
+          - listitem:
+            - link "Contacts" [ref=e1117] -> https://www.delfi.lt/apie/kontaktai/
+          - listitem:
+            - link "Career" [ref=e1119] -> https://www.delfi.lt/apie/karjera/
+          - listitem:
+            - link "Subscription" [ref=e1121] -> https://www.delfi.lt/prenumerata/
+          - listitem:
+            - link "Terms of Use" [ref=e1123] -> https://www.delfi.lt/apie/taisykles-en/
+          - listitem:
+            - link "Privacy Policy" [ref=e1125] -> https://www.delfi.lt/apie/privatumas-en/
+          - listitem:
+            - link "Revoke cookies" [ref=e1127] -> javascript:CookieConsent.deleteConsentCookie();CookieConsent.renew();
+        - list:
+          - listitem:
+            - link "facebook" [ref=e1131] -> https://www.facebook.com/DelfiLietuva
+          - listitem:
+            - link "youtube" [ref=e1136] -> https://www.youtube.com/delfi
+          - listitem:
+            - link "linkedin" [ref=e1141] -> https://www.linkedin.com/company/3078126
+          - listitem:
+            - link "instagram" [ref=e1146] -> https://www.instagram.com/delfilietuva
+          - listitem:
+            - link "tiktok" [ref=e1151] -> https://www.tiktok.com/@delfilietuva
+          - listitem
+      - list:
+        - listitem:
+          - generic: © 2026 UAB DELFI
+        - listitem:
+          - link "info@delfi.lt" [ref=e1163] -> mailto:info@delfi.lt
+    - button "Copy link" [ref=e1165]
+  - iframe:

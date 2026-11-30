@@ -32,7 +32,7 @@ MAX_CHART_ROWS = 50_000  # the action log in one chart; more is refused with the
 # A trace status as a run status: what the app's Activity and History words are built on.
 TRACE_STATUS = {"started": "running", "ok": "succeeded_unverified", "pending": "waiting_approval",
                 "error": "failed", "denied": "cancelled"}
-UNFINISHED = {"queued", "running", "waiting_approval"}
+UNFINISHED = {"queued", "running", "waiting_approval", "waiting_rescue"}
 MAX_PAGES = 20  # of the action log, 500 rows each, for one history page
 PAGE_ROWS = 500
 
@@ -53,7 +53,8 @@ SHOWS = ("everything", "posts", "problems", "spending")
 
 CHECKED, NOT_CHECKED, PARTIAL, FAILED, NOT_RUN, RUNNING = "checked", "not_checked", "partial", "failed", "not_run", "running"
 VERDICT_OF = {"succeeded_verified": CHECKED, "succeeded_unverified": NOT_CHECKED, "partial": PARTIAL, "failed": FAILED,
-              "cancelled": NOT_RUN, "running": RUNNING, "queued": RUNNING, "waiting_approval": RUNNING}
+              "cancelled": NOT_RUN, "running": RUNNING, "queued": RUNNING, "waiting_approval": RUNNING,
+              "waiting_rescue": RUNNING}
 PROBLEMS = {FAILED, PARTIAL}
 # Work in an agent's own environment: there is no account to check it on, so it is done, not "not checked".
 DONE_HERE = "done"

@@ -12,7 +12,16 @@ without `on` are refused with which_environment, even with one machine open.
 A title no longer reaches a live machine: environment_open with the title of one another chat holds is
 environment_in_use. Once that chat has made no call for take_over_minutes (10), environment_open(title,
 take_over=true) moves it to the caller with a fresh handle, and the old one stops working (`give`). A
-machine kept live and let go (binding "kept:<id>") is nobody's: its title gets it back at once.
+machine its chat let go (binding "kept:<id>") is nobody's: its title gets it back at once. A chat lets go
+on evidence that it ended, never on silence alone: environment_close(keep_open=true) (the person said to
+leave it open), its own close whose save failed, the end of its MCP session (`session_ended`), or the stdio
+bridge that carried its handle exiting (openajar.client.bridge). Two chats that are both live are still
+refused. A let-go machine (not keep "live") keeps the old handle working until another chat takes it.
+
+Reading is not holding: environment_open(title, read_only=true) gives any chat of the family a read-only
+handle to a machine another chat holds (`readers`). It reaches environment(), file_read, terminal_jobs and
+terminal_job_read (READ_ONLY_TOOLS) and nothing else, its calls do not count as the holder's, and the
+holder keeps it.
 """
 
 from __future__ import annotations
@@ -51,6 +60,8 @@ HANDLE_SECRET = 16  # letters and digits after the id: about 82 bits
 HANDLE_RE = re.compile(r"^(e[a-z0-9]{3,15})\.([a-z0-9]{" + str(HANDLE_SECRET) + "})$")
 _SECRET_CHARS = string.ascii_lowercase + string.digits
 ON_FIX = "pass the on from your environment_open"
+READERS_KEPT = 8
+READ_ONLY_TOOLS = frozenset({"file_read", "terminal_jobs", "terminal_job_read"})  # and environment()
 
 
 def lane_ref(ref: str) -> tuple[str, str | None]:
@@ -90,7 +101,8 @@ def is_session(binding: str) -> bool:
 
 
 def is_let_go(env: Environment) -> bool:
-    """A keep "live" machine its chat let go (environment_close): nobody holds it."""
+    """A machine its chat let go (keep_open=true, its connection ended, its close's save failed; a keep "live"
+    one's close): nobody holds it."""
     return env.binding.startswith("kept:")
 
 
@@ -113,6 +125,36 @@ def _minutes(td: timedelta) -> int:
 
 class Picking:
     """For EnvironmentManager (its store, clock, settings, check_keep and sizing)."""
+
+    @staticmethod
+    def let_go_of(e: Environment) -> None:
+        """In a store update: its chat lets it go. The handle it has still reaches it until another chat takes
+        it (that chat is told then); its session's calls without `on` no longer go to it."""
+        e.binding = f"kept:{e.id}"
+
+    def let_go(self, env_id: str) -> Environment:
+        """The holding chat is done with it, the machine stays as it is: its title gets it at once in any chat
+        of the family (environment_close(keep_open=true), an ended session or bridge)."""
+        def free(e: Environment) -> bool:
+            if not e.open or e.state == "closing" or is_let_go(e):
+                return False
+            self.let_go_of(e)
+            return True
+
+        got = self.store.update(env_id, free)
+        if is_let_go(got):
+            log.info("environment %s let go by its chat", env_id)
+        return got
+
+    def session_ended(self, session: str) -> list[str]:
+        """An MCP session ended (its client's DELETE): every machine it held is let go. The ids let go."""
+        if not session:
+            return []
+        out = []
+        for env in self.store.open():
+            if env.binding == f"session:{session}" and env.state != "closing" and is_let_go(self.let_go(env.id)):
+                out.append(env.id)
+        return out
 
     def take_over_after(self) -> timedelta:
         """How long the holder must have made no call before another chat may take its machine over."""
@@ -138,7 +180,8 @@ class Picking:
         return is_session(binding) and env.binding == binding
 
     # ---------------------------------------------------------------- reaching one with `on`
-    def reach(self, ref: str | None, binding: str, family: str | None) -> Environment | None:
+    def reach(self, ref: str | None, binding: str, family: str | None, *, read_ok: bool = False
+              ) -> Environment | None:
         """The environment of this family that `ref` names, when this caller holds it. A handle names
         its machine (closed too, for what it cost). An id or a lane env/<id> names an open one only for
         the session that holds it; a title never reaches a live one. Raises no_environment for a handle
@@ -148,7 +191,7 @@ class Picking:
         if not ref:
             return None
         if (eid := handle_env(ref)) is not None:
-            return self._by_handle(eid, ref, family)
+            return self._by_handle(eid, ref, family, read_ok=read_ok)
         mine = self.open_for_family(family)
         eid, lane = lane_ref(ref)
         if ID_RE.match(eid):
@@ -179,7 +222,23 @@ class Picking:
         return (f"If it is not yours, environment_open(title=\"{env.title} 2\") opens your own; "
                 "environment() lists your agent's machines")
 
-    def _by_handle(self, eid: str, handle: str, family: str | None) -> Environment:
+    @staticmethod
+    def reads_only(env: Environment, ref: str | None) -> bool:
+        """Is `ref` a read-only handle of this environment (environment_open(read_only=true))?"""
+        ref = " ".join(str(ref or "").split())
+        return bool(ref) and handle_env(ref) == env.id and lease_of(ref) in env.readers
+
+    def give_reader(self, env: Environment) -> str:
+        """A read-only handle to `env` for a chat that does not hold it: its jobs and files, nothing else."""
+        handle = new_handle(env.id)
+
+        def add(e: Environment) -> None:
+            e.readers = [*e.readers, lease_of(handle)][-READERS_KEPT:]
+
+        self.store.update(env.id, add)
+        return handle
+
+    def _by_handle(self, eid: str, handle: str, family: str | None, *, read_ok: bool = False) -> Environment:
         try:
             env = self.store.get(eid)
         except (NotFound, ValueError):
@@ -191,15 +250,23 @@ class Picking:
         lease = lease_of(handle)
         if env.lease == lease:
             return env
+        if lease in env.readers and env.open:
+            if read_ok:
+                return env
+            raise EnvironmentInUse(
+                f"this on reads environment {env.id} (\"{env.title}\") only: environment(), file_read, terminal_jobs "
+                "and terminal_job_read work with it, and nothing ran. Another chat holds the machine. To work on it: "
+                f"environment_open(title=\"{env.title}\", take_over=true) once that chat is done with it")
         took = [h for h in env.handoffs if h.lease == lease]
         if took and env.open:
+            why = ("after this chat let it go" if took[-1].let_go else
+                   f"after this chat had made no call for {self.settings.take_over_minutes} minutes")
             raise NoEnvironment(
                 f"another chat of your agent took environment {env.id} (\"{env.title}\") over at {_when(took[-1].at)}, "
-                f"after this chat had made no call for {self.settings.take_over_minutes} minutes, so this on no "
-                "longer reaches it. Open your own with environment_open(title=...); your work on it stays there "
-                "for that chat")
+                f"{why}, so this on no longer reaches it. Open your own with environment_open(title=...); your work "
+                "on it stays there for that chat")
         if is_let_go(env) and env.open:
-            raise NoEnvironment(f"environment {env.id} (\"{env.title}\") was let go (keep live), so this on no longer "
+            raise NoEnvironment(f"environment {env.id} (\"{env.title}\") was let go, so this on no longer "
                                 f"reaches it: environment_open(title=\"{env.title}\") takes it back")
         raise gone
 
@@ -258,13 +325,17 @@ class Picking:
         mine = self.open_for_family(family)
         lanes = (" A browser call meant for a signed-in account browser the human made needs `on` "
                  "(on=\"personal/reddit\"; browsers_list lists them).") if kind == "browser" else ""
+        return _with_lanes_hint(self._no_environment(binding, mine, lanes, kind), lanes)
+
+    def _no_environment(self, binding: str, mine: list[Environment], lanes: str, kind: str | None) -> NoEnvironment:
         for env in mine:
             gone = [h for h in env.handoffs if h.binding == binding]
             if gone and env.binding != binding:
+                why = ("after this chat let it go" if gone[-1].let_go else
+                       f"after this chat had made no call for {self.settings.take_over_minutes} minutes")
                 return NoEnvironment(
                     f"another chat of this agent took environment {env.id} (\"{env.title}\") over at "
-                    f"{_when(gone[-1].at)}, after this chat had made no call for {self.settings.take_over_minutes} "
-                    "minutes. Open your own with environment_open(title=...)." + lanes)
+                    f"{_when(gone[-1].at)}, {why}. Open your own with environment_open(title=...)." + lanes)
         if mine:
             listed = ", ".join(f"\"{e.title}\"" + (f" ({e.repo})" if e.repo else "") for e in mine[:OPENS_LISTED])
             return NoEnvironment(f"this chat has no environment. Open your own with environment_open(title=...) and "
@@ -313,6 +384,9 @@ class Picking:
         """Who has a machine, for a list shown to a chat that does not hold it (never its handle).
         `session`: the caller sends a session id, so a machine it does not hold is another chat's;
         without one openajar cannot tell, and the caller's own machines are in the list too."""
+        if env.state == "closing":
+            return (f"being saved and closed: environment_open(title=\"{env.title}\") waits for the save and resumes "
+                    "from it")
         if is_let_go(env):
             who = "resumed by the owner" if env.resumed_by else "let go"
             return f"{who}, held by no chat: environment_open(title=\"{env.title}\") takes it"
@@ -320,39 +394,38 @@ class Picking:
         if quiet >= self.take_over_after():
             return (f"quiet for {_minutes(quiet)} min: environment_open(title=\"{env.title}\", take_over=true) "
                     "takes it over")
+        read = f"; environment_open(title=\"{env.title}\", read_only=true) reads its jobs and files without taking it"
         if session:
-            return f"in use by another chat (last call {_minutes(quiet)} min ago)"
+            return f"in use by another chat (last call {_minutes(quiet)} min ago){read}"
         return (f"held by the chat that opened it (if that is you, pass the on your environment_open gave), last "
-                f"call {_minutes(quiet)} min ago")
+                f"call {_minutes(quiet)} min ago{read}")
 
     def in_use(self, env: Environment, now: datetime, *, session: bool = False,
                take_over: bool = False) -> EnvironmentInUse:
-        """environment_open of a title another chat holds: refused, with how to open one's own, and
-        when take_over=true would work (`take_over`: the call asked for it, too early). `session`: the
+        """environment_open of a title another chat holds: refused. The words say first how to get this
+        machine (take_over=true now, or from when, or at once once that chat lets it go), then how to read
+        it without taking it, and last that another title is a new machine without this work (an error
+        message is at most 500 characters). `take_over`: the call asked for it, too early. `session`: the
         caller sends a session id, so the holder is surely another chat; without one it may be this one."""
         last = env.last_activity()
         quiet, limit = now - last, self.take_over_after()
-        when = f"environment {env.id}, its last call {_when(last)}, {_minutes(quiet)} min ago"
-        if session:
-            words = (f"\"{env.title}\" is in use by another chat of your agent ({when}). Only the chat that holds a "
-                     "machine reaches it, so nothing was opened. ")
-        else:
-            words = (f"\"{env.title}\" is held by the chat that opened it ({when}), and nothing was opened. If that "
-                     "is you, use the on your environment_open gave: environment(on=\"<your on>\") shows it and "
-                     "waits for ready. If not, ")
-        words += f"open your own with another title: environment_open(title=\"{env.title} 2\")."
+        t, mins = env.title, _minutes(limit)
+        holder = "in use by another chat of your agent" if session else "held by the chat that opened it"
+        words = (f"\"{t}\" is {holder} (last call {_when(last).split(' ', 1)[1]}, {_minutes(quiet)} min ago); nothing "
+                 "was opened. ")
         if quiet >= limit:
-            words += (f" It has been quiet for {_minutes(quiet)} min: if that chat is done with it, "
-                      f"environment_open(title=\"{env.title}\", take_over=true) takes it over with its work on it.")
+            words += (f"It has been quiet for {_minutes(quiet)} min: if that chat is done, environment_open(title="
+                      f"\"{t}\", take_over=true) takes it over with its work. ")
         else:
             left = max(1, math.ceil((limit - quiet).total_seconds() / 60))
-            at = _when(last + limit).split(" ", 1)[1]
-            if take_over:
-                words += (f" take_over=true was seen, and it works only once that chat has made no call for "
-                          f"{_minutes(limit)} min: from {at} ({left} min from now).")
-            else:
-                words += (f" If that chat is gone, environment_open(title=\"{env.title}\", take_over=true) takes it "
-                          f"over once it has made no call for {_minutes(limit)} min ({left} min from now).")
+            at = _when(last + limit).split(" ", 1)[1].removesuffix(" UTC")
+            words += ((f"take_over=true was seen, and it works only once that chat has made no call for {mins} min"
+                       if take_over else f"take_over=true takes it over once that chat has made no call for {mins} min")
+                      + f": from {at} ({left} min from now), or at once when that chat lets it go. ")
+        if not session:
+            words += "Yours? Pass its on: environment(on=\"<your on>\"). "
+        words += (f"Read its jobs and files now: environment_open(title=\"{t}\", read_only=true). New machine "
+                  f"without this work: environment_open(title=\"{t} 2\").")
         return EnvironmentInUse(words)
 
     def reattach(self, binding: str, title: str, family: str | None, repo: str | None = None, *,
@@ -402,13 +475,15 @@ class Picking:
         on its next call; the move counts as a call, so that chat cannot take it straight back."""
         handle, now = new_handle(env.id), self._clock()
         was_binding, was_lease = env.binding, env.lease
+        freed = is_let_go(env) and was_lease is not None  # its chat let it go, and its old handle still reached it
 
         def lease(e: Environment) -> bool:
             if e.binding != was_binding or e.lease != was_lease or not e.open:
                 return False  # it moved, or closed, meanwhile
-            if take:
-                e.handoffs.append(Handoff(binding=was_binding, at=now, lease=was_lease))
+            if take or freed:
+                e.handoffs.append(Handoff(binding=was_binding, at=now, lease=was_lease, let_go=freed and not take))
                 del e.handoffs[:-HANDOFFS_KEPT]
+            if take:
                 e.last_call_at = now
             e.binding, e.bound_at, e.lease = binding, now, lease_of(handle)
             return True
@@ -420,3 +495,10 @@ class Picking:
         if take:
             log.info("environment %s taken over by %s from %s", env.id, binding, was_binding)
         return got, handle
+
+
+def _with_lanes_hint(err: NoEnvironment, lanes: str) -> NoEnvironment:
+    """`err` with the sentence about account browsers it carries kept as `lanes_hint`, so routing can put the
+    caller's own browsers in its place (openajar.environments.routing.name_account_browsers)."""
+    err.lanes_hint = lanes  # type: ignore[attr-defined]
+    return err

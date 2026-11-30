@@ -1,0 +1,22 @@
+{"on": "acme/acct2", "url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html", "title": "Euro foreign exchange reference rates", "status": 200, "signal": "ok"}
+
+- main:
+  - heading "Euro foreign exchange reference rates" [level=1]
+  - table:
+    - rowgroup:
+      - row "Currency Spot Chart":
+        - columnheader "Currency"
+        - columnheader "Spot"
+    - rowgroup:
+      - row "USD US dollar 1.0957":
+        - cell "USD"
+        - cell "US dollar"
+        - cell "1.0957"
+      - row "JPY Japanese yen 174.81":
+        - cell "JPY"
+        - cell "Japanese yen"
+        - cell "174.81"
+      - row "PLN Polish zloty 4.4678":
+        - cell "PLN"
+        - cell "Polish zloty"
+        - cell "4.4678"

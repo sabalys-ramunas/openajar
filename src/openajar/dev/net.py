@@ -307,4 +307,5 @@ def attach(page: Any, driver: Any) -> egress.LaneGuard:
     guard.rules = egress.EFFECT_RULES + DEV_RULES
     guard.settle_quiet_s = 0.05
     guard.settle_grace_s = 0.0  # the fake site sends inside the click: no request is told of late
+    guard.window_grace_s = guard.window_quiet_s = 0.0  # and so a rescue's write-proof window closes at once
     return guard

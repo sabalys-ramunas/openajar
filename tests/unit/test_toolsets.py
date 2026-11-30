@@ -82,7 +82,15 @@ CORE_MAX_TOOLS = 30  # the environment loop (28) and the two meta tools: docs/de
 # the open's id once. Measured 7,013 for 30 tools, plus about 2%.
 # 7,175 for environment_port's ports and same_numbers (2026-11-22, about 25 tokens, its description cut to make
 # room): a page whose code calls its API on another localhost port broke silently behind a one-port link
-CORE_MAX_TOKENS = 7175
+# 7,265 for file_edit's edits and environment_pull_request's commit, push and close (2026-11-26, about 90 tokens
+# after cutting their descriptions and terminal_exec's, terminal_job_read's and environment_open's): each saves
+# whole turns of a task (seven file_edit calls for one feature; commit, push, pull request and close as four),
+# and a turn re-reads the whole list, so they pay for themselves at the first use. +20 for 0.9.0's two browser
+# sentences (speed/localhost): browser_act acts at machine speed on your own app, and browser_snapshot shows a
+# link's target after "->", which each fitted the budget alone and went 17 over beside the results' arguments.
+# +10 for environment_open's read_only and environment_close's keep_open (speed/close), after cutting
+# environment_open's own description by 5; the rest of the cut would be the `on` words a live run needed
+CORE_MAX_TOKENS = 7295
 
 CORE_TOOLS = {
     "environment_open", "environment", "environment_save", "environment_close", "environment_upload",
@@ -255,8 +263,10 @@ async def test_tools_more_lists_toolsets_and_loads_one_into_the_session():
         result = await server.call_tool("tools_more", {"toolset": "browser"})
         data = result.structured_content
         assert data["toolset"] == "browser" and "list_changed" in data["next"]
-        put = next(t for t in data["tools"] if t["name"] == "browser_files")
-        assert put["description"] and "on" in put["input_schema"]["properties"]
+        put = next(t for t in data["tools"] if t["name"] == "browser_files")  # a line: name, what, arguments
+        assert set(put) == {"name", "does", "args"} and put["does"] and "on" in put["args"]
+        whole = (await server.call_tool("tools_more", {"toolset": "browser_files"})).structured_content["tools"]
+        assert whole[0]["description"] and "on" in whole[0]["input_schema"]["properties"]  # on request: in full
         names = {t.name for t in await server.list_tools()}
         assert {"browser_files", "browser_scroll"} <= names and "brain_run" not in names
 
@@ -276,7 +286,7 @@ async def test_tools_more_lists_toolsets_and_loads_one_into_the_session():
 async def test_without_a_session_tools_more_says_to_use_tools_call():
     server = node_server(["core"])
     data = (await server.call_tool("tools_more", {"toolset": "files"})).structured_content
-    assert data["next"] == "Call them with tools_call(name, arguments)."
+    assert data["next"].startswith("Call them with tools_call(name, arguments). tools_more(\"<a tool's name>\")")
     assert "browser_files" not in {t.name for t in await server.list_tools()}
 
 

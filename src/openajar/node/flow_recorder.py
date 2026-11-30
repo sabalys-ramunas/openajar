@@ -36,7 +36,9 @@ from openajar.node.flow_scripts import (
     ROLE_JS,
     STATE_JS,
 )
+from openajar.node.flow_settle import Sent
 from openajar.node.human import quietly
+from openajar.node.interaction.urls import ref_matches
 
 log = logging.getLogger("openajar.flow_driver")
 Page = Any     # playwright.async_api.Page
@@ -45,6 +47,15 @@ Handle = Any   # playwright.async_api.ElementHandle
 
 
 # ---------------------------------------------------------------- the recorder's locator
+
+
+def _by_position(anchor: Locator | None) -> bool:
+    """Does this anchor, or one it sits in, find its element by its place (nth)?"""
+    while anchor is not None:
+        if anchor.nth is not None:
+            return True
+        anchor = anchor.within
+    return False
 
 
 class _Builder:
@@ -91,11 +102,14 @@ class _Builder:
         """A verified locator for the element at `path`. The target is tried within its nearest
         named anchor first (a post's Like, never a comment's), then unnamed ones (a landmark, a
         list item); an anchor itself is tried on the whole page first and nested in its own
-        anchors only when it repeats. nth only as a last resort."""
+        anchors only when it repeats. nth only as a last resort: an anchor that needs a position of its
+        own (`within listitem #24`) loses to the target alone on the whole page when that is unique, so a
+        unique link does not break the day a list item is added above it."""
         chains = [ancestors[i:] for i in range(len(ancestors))] if depth < MAX_ANCHOR_DEPTH else []
         chains.sort(key=lambda c: not c[0]["name"])  # named anchors first, each group nearest first
         scopes = [[], *chains] if depth > 0 else [*chains, []]
         fallback: Locator | None = None
+        positional: Locator | None = None
         for chain in scopes:
             anchor: Locator | None = None
             if chain:
@@ -104,11 +118,14 @@ class _Builder:
                 if anchor is None:
                     continue
             loc, unique = await self.best_in(anchor, path, role, name)
+            if loc is not None and unique and _by_position(anchor):
+                positional = positional or loc  # unique, but only by an anchor's place: the page may do better
+                continue
             if loc is not None and unique:
                 return loc
             if loc is not None and fallback is None:
                 fallback = loc
-        return fallback
+        return positional or fallback
 
     async def css_fallback(self, target: PwLocator, path: str) -> Locator | None:
         """For an element without a usable role: a stable test id, id or form field name."""
@@ -134,7 +151,7 @@ async def structural_locator_for(page: Page, ref: str, *, snapshot: str | None =
     from) is optional: it saves a read of the element's own role and name."""
     value = (ref or "").strip().strip("[]").strip().removeprefix("ref=")
     target = page.locator(f"aria-ref={value}")
-    if await target.count() != 1:
+    if await ref_matches(target) != 1:
         raise RefNotFound(f"ref {ref} is not on the page (stale after a navigation or a newer snapshot). "
                           "Take a new snapshot.")
     path = await target.evaluate(PATH_JS, timeout=EVAL_TIMEOUT_MS)
@@ -144,7 +161,7 @@ async def structural_locator_for(page: Page, ref: str, *, snapshot: str | None =
         # unchanged elements, so this is the one way to read Playwright's role and name without
         # breaking the caller's ref (an element's own aria_snapshot() would).
         role, name = ref_role_and_name(await page.aria_snapshot(mode="ai", timeout=SNAPSHOT_TIMEOUT_MS), value)
-        if await target.count() != 1 or await target.evaluate(PATH_JS, timeout=EVAL_TIMEOUT_MS) != path:
+        if await ref_matches(target) != 1 or await target.evaluate(PATH_JS, timeout=EVAL_TIMEOUT_MS) != path:
             raise RefNotFound(f"ref {ref} changed while its locator was being built. Take a new snapshot.")
     guessed = str(await target.evaluate(ROLE_JS, timeout=EVAL_TIMEOUT_MS) or "")
     ancestors = await target.evaluate(_ANCESTORS_JS, list(ANCHOR_ROLES), timeout=EVAL_TIMEOUT_MS)
@@ -164,6 +181,10 @@ async def structural_locator_for(page: Page, ref: str, *, snapshot: str | None =
 
 _RECORDED = {"click": "click", "type": "type", "fill": "fill", "select": "select", "press": "press",
              "scroll": "scroll"}
+# A choice from a menu, read after it was made: the field's name and the option's value (not its label), which a
+# form sent with GET puts in its address as name=value (runner.recorder folds such a choice into the visit).
+_CHOICE_JS = """(el) => ({name: el.getAttribute('name') || null,
+                          value: el.localName === 'select' ? String(el.value) : null})"""
 
 
 def _recorder(runtime: Any) -> Any:
@@ -190,6 +211,10 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
     kind = str(getattr(action, "value", action))
     if recorder is None or kind not in _RECORDED or not recorder.active(lane_id):
         return await perform()
+    interaction = runtime.get("interaction") if hasattr(runtime, "get") else None
+    facts = getattr(interaction, "recording_facts", None)
+    if callable(facts):  # a tab with no Playwright (the dev node's): the interaction says what the act was
+        return await _record_fake(recorder, lane_id, page, ref, kind, text, perform, facts)
     locator: Locator | None = None
     handle = None
     before = None
@@ -199,14 +224,51 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         before = await _handle_state(handle)
     except Exception as e:  # noqa: BLE001 - the act still runs; the recorder drops the step
         log.info("recorder: no structural locator for %s: %s", ref, first_line(e, 300))
-    result = await perform()
-    after = await _handle_state(handle)
+    url_before = getattr(page, "url", None)
+    with Sent(page) as sent:  # only listens: what the act sent, so the recorder knows a reload after it undoes it
+        result = await perform()
+        after = await _handle_state(handle)
     event: dict[str, Any] = {
         "action": _RECORDED[kind], "url": getattr(result, "url", page.url), "ok": bool(getattr(result, "ok", True)),
+        "from": url_before, "sent": bool(sent.seen), "wrote": bool(sent.writes),
+        # the page sent a navigation that loaded no document: a download (or a 204), the page stayed where it was
+        "no_document": bool(sent.navigations and not sent.committed),
         "locator": locator.model_dump(exclude_none=True, exclude_defaults=True) if locator else None,
         "sensitive": bool((before or {}).get("sensitive")),
         "state_before": before, "state_after": after,
     }
+    if kind in ("type", "fill"):
+        event["text"] = text or ""
+    elif kind == "select":
+        event["option"] = text or ""
+        if handle is not None:  # the form field and the option's own value: what a GET form puts in its address
+            event["choice"] = await quietly(handle.evaluate(_CHOICE_JS))
+    elif kind == "press":
+        event["key"] = text or ""
+    try:
+        recorder.observe(lane_id, event)
+    except Exception:
+        log.exception("recorder: could not store the event")
+    if handle is not None:
+        await quietly(handle.dispose())
+    return result
+
+
+async def _record_fake(recorder: Any, lane_id: str, page: Page, ref: str, kind: str, text: str | None,
+                       perform: Callable[[], Awaitable[Any]], facts: Callable[..., Any]) -> Any:
+    """record_act on a fake tab: its interaction gives the act's locator and whether it sent a write."""
+    try:
+        before = facts(page, ref)
+    except Exception as e:  # noqa: BLE001 - the act still runs; the recorder drops the step
+        log.info("recorder: no locator for %s on a fake tab: %s", ref, first_line(e, 300))
+        before = {}
+    url_before = getattr(page, "url", None)
+    result = await perform()
+    event: dict[str, Any] = {"action": _RECORDED[kind], "url": getattr(result, "url", page.url),
+                             "ok": bool(getattr(result, "ok", True)), "from": url_before,
+                             "sent": getattr(page, "url", None) != url_before, "wrote": bool(before.get("wrote")),
+                             "locator": before.get("locator"), "sensitive": False,
+                             "state_before": None, "state_after": None}
     if kind in ("type", "fill"):
         event["text"] = text or ""
     elif kind == "select":
@@ -217,8 +279,6 @@ async def record_act(runtime: Any, lane_id: str, page: Page, ref: str, action: s
         recorder.observe(lane_id, event)
     except Exception:
         log.exception("recorder: could not store the event")
-    if handle is not None:
-        await quietly(handle.dispose())
     return result
 
 

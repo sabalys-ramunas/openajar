@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from openajar.node.snapshot import parse_line
 from openajar.pilot.page import Box, Element, Page
 
 HANDLE_RE = re.compile(r"(?<![\w@])@(\w[\w.-]{0,63})")
@@ -408,7 +409,8 @@ def _on_page(anchor: Anchor, page: Page) -> bool:
 def _page_box(page: Page) -> Box:
     """The whole page read as one item, for a control that sits in none."""
     # no row on it is known to say who wrote it, and only the page's own address is its permalink
-    hrefs = re.findall(r"^\s*- /url:\s*(\S+)", page.outline, re.MULTILINE) + [page.url]
+    hrefs = [line.url for raw in page.outline.splitlines() if (line := parse_line(raw)).url is not None]
+    hrefs += re.findall(r"^\s*- /url:\s*(\S+)", page.outline, re.MULTILINE) + [page.url]
     return Box("page", 0, texts=[page.outline], lines=list(page.lines), hrefs=hrefs,
                links=[("", page.url, False, False)], said=[line for b in page.boxes for line in b.said])
 

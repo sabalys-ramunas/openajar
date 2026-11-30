@@ -138,12 +138,63 @@ def load(svc: Any, env_id: str, lane_id: str) -> Pin | None:
 
 class Prepared:
     """What `prepare` decided for one launch: the pin it uses (None: the first launch draws one), what
-    the control script gets, and the screen and window the launch asked for."""
+    the control script gets, the screen and window the launch asked for, and its languages (LANGUAGES)."""
 
     def __init__(self, env_id: str, lane_id: str, pin: Pin | None, request: dict[str, Any],
-                 screen: list[int], window: list[int]):
+                 screen: list[int], window: list[int], languages: dict[str, Any] | None = None):
         self.env_id, self.lane_id, self.pin = env_id, lane_id, pin
         self.request, self.screen, self.window = request, screen, window
+        self.languages = languages
+
+
+# The languages a device keeps (in its pin's meta): the browser's own language and the list a page reads, from
+# the environment's first launch. A person who travels keeps the Firefox they installed: the zone follows them,
+# the language does not. An environment whose exit moved from Warsaw to Vilnius came back as a Lithuanian
+# Firefox with the same device (the red team's F40), which a site with an account sees. With browser_language
+# set to fixed tags the setting is what counts, as it says, and nothing is kept.
+LANGUAGES = "languages"
+
+
+def launch_languages(options: dict[str, Any]) -> dict[str, Any]:
+    """This launch's languages: the one locale Camoufox's launcher takes, and the locale:* config keys."""
+    config = options.get("config") or {}
+    return {"locale": options.get("locale"),
+            "config": {k: v for k, v in config.items() if k.startswith("locale:")}}
+
+
+def _follows_exit(svc: Any) -> bool:
+    from openajar.core.exitplace import EXIT_LANGUAGE
+
+    asked = getattr(svc, "browser_language", None)
+    try:
+        return (str(asked()) if callable(asked) else EXIT_LANGUAGE) == EXIT_LANGUAGE
+    except Exception:  # noqa: BLE001 - a setting that does not read: the exit's, as the default
+        return True
+
+
+def keep_languages(svc: Any, env_id: str, lane_id: str, pin: Pin, options: dict[str, Any]) -> Pin:
+    """The pinned device's languages in place of this launch's (the exit's), when the owner lets the language
+    follow the exit. A pin from before they were kept takes this launch's, once, and keeps them from now on."""
+    if not _follows_exit(svc):
+        return pin
+    held = pin.meta.get(LANGUAGES)
+    if not (isinstance(held, dict) and held.get("locale") and isinstance(held.get("config"), dict)):
+        held = launch_languages(options)
+        if not held["locale"]:
+            return pin
+        pin = Pin(pin.config, {**pin.meta, LANGUAGES: held})
+        home = _home(svc)
+        if home is not None:
+            try:
+                write_private_json(pin_path(home, env_id), pin.to_json())
+                log.info("%s: the device keeps the languages of this launch (%s) from now on", lane_id, held["locale"])
+            except OSError as e:
+                log.warning("%s: could not keep the languages in the pin (%s); this launch has them anyway", lane_id, e)
+        return pin
+    config = {k: v for k, v in (options.get("config") or {}).items() if not k.startswith("locale:")}
+    config.update(held["config"])
+    options["config"], options["locale"] = config, held["locale"]
+    return pin
 
 
 def prepare(svc: Any, env: Any, lane_id: str, options: dict[str, Any], *, build: str | None) -> Prepared:
@@ -160,14 +211,18 @@ def prepare(svc: Any, env: Any, lane_id: str, options: dict[str, Any], *, build:
     if pin is None:
         vmharden.first_draw(options)
         vmharden.work_area(options, str((options.get("os") or ["linux"])[0]))
-        return Prepared(env.id, lane_id, None, request, screen, window)
+        return Prepared(env.id, lane_id, None, request, screen, window,
+                        languages=launch_languages(options) if _follows_exit(svc) else None)
     moved = bump(svc, env.id, lane_id, pin, build)
     if moved is not None:
         pin = moved
     pin = harden_once(svc, env.id, lane_id, pin)
+    pin = keep_languages(svc, env.id, lane_id, pin, options)
     resized = pin.meta.get("screen") != screen or pin.meta.get("window") != window
     config = {k: v for k, v in pin.config.items() if not per_launch(k) and not (resized and geometry_key(k))}
     config.update(options.get("config") or {})  # the exit's location, this launch's
+    if len(screen) == 2:  # the screen it runs on: a pin whose first draw claimed a wider one is put right
+        config["screen.width"], config["screen.height"] = screen
     prefs = held_prefs(pin.meta)
     options["config"] = config
     options["os"] = [os_of(pin.config)]
@@ -259,6 +314,8 @@ def _pin_first(home: Path, plan: Prepared, config: dict[str, Any], running: dict
     meta = {"version": PIN_VERSION, "pinned_at": clock.iso(z=True, timespec="seconds"), "camoufox": camoufox,
             "browser": running.get("build"), "prefs": kept, "canvas_noise": canvas_covered(prefs),
             "screen": plan.screen, "window": plan.window, "where": "machine", "hardening": HARDENING}
+    if plan.languages and plan.languages.get("locale"):
+        meta[LANGUAGES] = plan.languages
     path = pin_path(home, plan.env_id)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -27,7 +27,7 @@ def test_the_intro_starts_with_the_environment_and_puts_lanes_after():
     assert first.startswith("openajar can give you your own cloud computer")
     for phrase in (*ENV_TOOLS, "without `on`", "localhost", "push", "links", "work in openajar",
                    "builds, tests, dev servers", "task done, not asked to keep it: environment_close()",
-                   "file_read/file_edit (not cat)", "Keep the `on` it returns",
+                   "file_read/file_edit for files", "Keep the `on` it returns",
                    "pass it on every call", "only your chat reaches the machine", "environment_in_use"):
         assert phrase in first, phrase
     assert "browsers_list" not in first  # account lanes are a separate thing, after
@@ -87,7 +87,8 @@ def test_the_environment_skill_is_installed_like_the_others_and_names_the_loop()
     # evals 2026-11-21 (Sonnet 5.5): it left a finished machine open with the default keep, read files with cat,
     # and invented a second title when its machine died. The skill says each default in so many words.
     for words in ("Done, and not asked to keep it open: `environment_close()` is your last call, whatever the `keep`",
-                  "never `cat`, `head` or `sed` in a command", "`machine_gone`", "same title gives a new one"):
+                  "a whole file to read or change is `file_read` and `file_edit`", "`machine_gone`",
+                  "same title gives a new one"):
         assert words in text, words
 
 
@@ -99,7 +100,7 @@ def test_the_intro_and_the_skill_say_where_the_terminal_tools_are_and_promise_no
     assert "links.browser" in first and "terminal_job_start" in first and "ui_check" in first
     assert "`on` for an account browser" in INSTRUCTIONS
     text = skills.source("openajar-environment")
-    for words in ('tools_more("terminals")', 'tools_more("studio")', "terminal_job_read", "in your tool list",
+    for words in ('tools_more("terminals")', 'tools_more("ui_check")', "terminal_job_read", "in your tool list",
                   "environment_not_ready", "stashes"):
         assert words in text, words
     assert "links.environment" not in text and "a `link` for each port" not in text

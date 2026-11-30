@@ -19,10 +19,19 @@ from openajar.core.errors import NotFound, OpenajarError, PolicyDenied
 from openajar.core.models import Effect
 from openajar.core.progress import StillWorking
 from openajar.core.tools import ToolContext, ToolSpec, current_elicitor, frozen_off, refuse_frozen
-from openajar.environments import adopt, caller
+from openajar.environments import adopt, caller, closing
 from openajar.environments.errors import EnvironmentFull, NoEnvironment, RepoNotConnected
 from openajar.environments.manager import EnvironmentManager, check_ref, check_title, is_session
-from openajar.environments.models import ID_RE, SIZES, WORKSPACE, Environment
+from openajar.environments.models import ID_RE, WORKSPACE, Environment
+from openajar.environments.openview import (  # noqa: F401 - link_note and told are reached through here too
+    _differs,
+    _links,
+    _open_result,
+    drop_empty,
+    link_note,
+    told,
+    trim_detail,
+)
 from openajar.environments.picking import handle_env, lease_of, new_handle
 from openajar.environments.routing import env_ref
 
@@ -66,7 +75,7 @@ def _mine(ctx: ToolContext, env: Environment) -> bool:
     return EnvironmentManager.reaches(env, caller.grant_of(ctx), mcp=True)
 
 
-def _find(ctx: ToolContext, on: str | None, *, need: bool = True) -> Environment | None:
+def _find(ctx: ToolContext, on: str | None, *, need: bool = True, read_ok: bool = False) -> Environment | None:
     """The environment `on` names when this caller holds it (its handle; a session's own by id or
     env/<id>; a closed one of the family by its id, for what it cost), else the session's own. A
     client with no session and no `on`: which_environment while the agent has a machine open (`need`),
@@ -74,7 +83,7 @@ def _find(ctx: ToolContext, on: str | None, *, need: bool = True) -> Environment
     mgr = _mgr(ctx)
     if on:
         ref = " ".join(str(on).split())
-        env = mgr.reach(ref, caller.binding(ctx), caller.family(ctx))
+        env = mgr.reach(ref, caller.binding(ctx), caller.family(ctx), read_ok=read_ok)
         eid = ref.split("/", 1)[1].removesuffix("-browser") if ref.startswith(WORKSPACE + "/") else ref
         if env is None and ID_RE.match(eid):  # a closed one by its id: what it cost, what it pushed
             with contextlib.suppress(NotFound, ValueError):
@@ -86,8 +95,9 @@ def _find(ctx: ToolContext, on: str | None, *, need: bool = True) -> Environment
                            "gave; environment() lists your agent's machines")
     elif need:
         env = mgr.pick_or_none(caller.binding(ctx), caller.family(ctx))
-    else:
-        env = mgr.live_bound(caller.binding(ctx), caller.family(ctx)) if is_session(caller.binding(ctx)) else None
+    else:  # a session's own, closing too (environment() shows its close's save)
+        env = mgr.bound(caller.binding(ctx), caller.family(ctx)) if is_session(caller.binding(ctx)) else None
+        env = env if env is not None and env.open and env.state != "failed" else None
     if env is not None:
         refuse_frozen(ctx, lanes=env.lanes.values())  # a freeze of its lanes or of `env` holds it as is
     return env
@@ -103,65 +113,6 @@ def _price(plan: dict, provider: str = "") -> str:
     worst = max([price, *[q or 0 for _n, q in plan.get("fallbacks") or []]])
     dearer = f"; at most EUR {worst * hours:.2f} if only a dearer type has room" if worst > price else ""
     return f", EUR {price:.4f} an hour (EUR {price * hours:.2f} for {plan['ttl_minutes']} min{dearer})"
-
-
-LINK_REUSE_S = 120.0  # an environment's live-view link is handed out again while it has this long left
-
-
-def _view_link(ctx: ToolContext, env: Environment) -> Any:
-    """The environment's live-view link (a ViewLink): the one handed out before while it is still valid
-    for at least LINK_REUSE_S, else a new one, kept for the next call. So environment() gives the same
-    link call after call, and the tab the human opened is the one the agent keeps naming."""
-    from openajar.node.viewer_tokens import TokenError, ViewMode, ViewTokens
-
-    config = ctx.runtime.require("config")
-    tokens = ctx.runtime.get("viewer_links") or ViewTokens.for_config(config)
-    held = _mgr(ctx).view_links.get(env.browser_lane)
-    if held is not None:
-        try:
-            tokens.verify(held.token, env.browser_lane)  # signed with today's key, and not expired
-            if min(held.expires_at, held.hard_until) - tokens.clock() >= LINK_REUSE_S:
-                return held
-        except TokenError:
-            pass
-    link = tokens.issue(env.browser_lane, ViewMode.CONTROL)
-    _mgr(ctx).view_links[env.browser_lane] = link
-    return link
-
-
-def link_note(link: Any) -> str:
-    """How long links.browser works, in the words the agent passes on (docs/ENVIRONMENTS.md)."""
-    from openajar.node.viewer_tokens import iso
-
-    return (f"links.browser stays the same on every call until shortly before it expires ({link.expires_iso}); a "
-            "link given earlier keeps working until its own expiry. A page the human has open renews itself "
-            f"until {iso(link.hard_until)}, 30 minutes after its link was made; after that give them the new "
-            "links.browser")
-
-
-def _links(ctx: ToolContext, env: Environment) -> dict:
-    """`browser`: a signed live-view link the human can open (in a browser or T3 Code's preview
-    pane). The node's own viewer, so it works without the web app; before the browser's first page
-    it says the browser is not running yet and shows it once it is. None until the browser lane
-    exists (environment() gives it then). The same link comes back while it is valid (_view_link),
-    with `browser_expires_at` and `browser_note`: how long it and the ones before it work."""
-    links = _mgr(ctx).links(env)
-    lanes = getattr(ctx.runtime, "lanes", None)
-    if lanes is None or not callable(getattr(lanes, "take_control", None)):
-        return links
-    try:
-        lanes.get(env.browser_lane)  # LaneNotFound: no browser lane yet
-        from openajar.node.control_tools import take_over_link
-
-        view = _view_link(ctx, env)
-        link = take_over_link(ctx.runtime, env.browser_lane, control=True, link=view)
-    except Exception:  # noqa: BLE001 - a link is a convenience; the environment works without one
-        return links
-    if link.get("url"):
-        links["browser"] = link["url"]
-        links["browser_expires_at"] = view.expires_iso
-        links["browser_note"] = link_note(view)
-    return links
 
 
 def compare_link(env: Environment, branch: str) -> str | None:
@@ -193,156 +144,17 @@ def _proofs(mgr: EnvironmentManager, env: Environment) -> list[dict]:
         return []
 
 
-def _keep_next(env: Environment) -> str:
-    if env.keep == "save":
-        return (". keep is save: environment_close() when the task is done saves it (disk and files) and deletes the "
-                "machine, as idle would later; environment_open with this title resumes it")
-    if env.keep == "live":
-        return ". keep is live: environment_close() only lets it go (the machine stays); final=true deletes it"
-    return ""
-
-
-def _differs(mgr: EnvironmentManager, env: Environment, *, ref: str | None, size: str | None,
-             hours: float | None, keep: str | None) -> tuple[dict, list[str]]:
-    """What an environment_open asked for that the environment it got does not have, in words, and
-    what it has instead ({} and [] when all of it holds). An attach keeps how it was opened; a
-    resume keeps the saved machine and branch."""
-    from datetime import timedelta
-
-    applied: dict = {}
-    words: list[str] = []
-    if keep is not None and keep != env.keep:
-        applied["keep"] = env.keep
-        words.append(f'keep: you asked for "{keep}", and it stays "{env.keep}" as it was opened')
-    if hours is not None:
-        wanted = mgr._clock() + timedelta(hours=float(hours))
-        if abs((env.expires_at - wanted).total_seconds()) > 600:
-            applied["expires_at"] = mgr.summary(env)["expires_at"]
-            words.append(f"hours: you asked for {float(hours):g}, and it lives until {applied['expires_at']} as it was "
-                         "opened (it closes sooner when idle)")
-    if size:
-        name = str(size).strip().lower()
-        have = env.machine.size if name in SIZES else env.machine.server_type
-        if have != name:
-            applied["size"] = env.machine.size or env.machine.server_type
-            words.append(f"size: you asked for {name}, and it has {env.machine.cpu} CPU and "
-                         f"{env.machine.memory_gb:g} GB ({applied['size']})" if env.machine.memory_gb is not None
-                         else f"size: you asked for {name}, and it is {applied['size']}")
-    if ref is not None and ref not in (env.ref, env.branch):
-        applied["ref"] = env.ref or env.branch
-        words.append(f"ref: you asked for {ref}, and it was opened at {env.ref or 'the default branch'}; "
-                     f"switch with git checkout in {env.workdir}")
-    return applied, words
-
-
-def _on_words(ctx: ToolContext, handle: str) -> str:
-    """How the agent's calls reach this computer: with its handle. A client with no session id (MCP
-    2026-07-28, stdio) looks like every other chat of the agent, so only the handle reaches it."""
-    if is_session(caller.binding(ctx)):
-        return (f"calls without `on` go here (this chat's session holds it); on=\"{handle}\" works too.")
-    return (f"keep on=\"{handle}\" and pass it on every call: only calls that carry it reach this machine, and "
-            "a call without `on` is refused.")
-
-
-def _with_ssh(mgr: EnvironmentManager, env: Environment, out: dict) -> None:
-    """Local mode: the holder's own shell reaches the machine (openajar.environments.sshaccess). Only in
-    results for the environment's holder; a server node gives none."""
-    ssh = mgr.ssh_of(env)
-    if ssh is None:
-        return
-    out["ssh"] = ssh
-    if "next" in out:
-        out["next"] += (f". You may also use your own shell: {ssh['command']}, and scp, rsync and git over it "
-                        "(ssh.examples); what you run there is not in openajar's call log")
-
-
-def _open_result(ctx: ToolContext, mgr: EnvironmentManager, env: Environment, handle: str,
-                 bigger: list[dict] | None = None, *, opened: str = "new", applied: dict | None = None,
-                 differs: list[str] | None = None) -> dict:
-    s = mgr.summary(env)
-    machine = {**env.machine.model_dump(), "price_hourly_eur": env.price_hourly_eur, "bigger": bigger or [],
-               **mgr.machine_notes(env)}  # fell_back: another type had room, and what it costs
-    if bigger:
-        machine["next"] = (f"environment_open(title=<a new title>, size=\"{bigger[0]['size']}\") opens a bigger "
-                           "machine")
-    out = {"id": env.id, "title": env.title, "opened": opened, "state": "ready" if env.state == "ready" else env.state,
-           "on": handle,
-           "workdir": env.workdir, "repo": env.repo, "branch": env.branch, "machine": machine,
-           "expires_at": s["expires_at"], "links": _links(ctx, env), "keep": env.keep}  # no lane names: `on` is the way in
-    if differs:
-        out["applied"], out["differs"] = applied or {}, differs
-    if env.resumed:
-        out["resumed"] = env.resumed
-    out.update(mgr.prepared_view(env))  # prepared and app (openajar.environments.preparing)
-    app = env.app or {}
-    if env.state == "ready":
-        out["next"] = ("Give the human links.browser, the live view of this environment's browser; if your client "
-                       "can open a page beside the chat (T3 Code: preview_open), open it there. "
-                       "file_read, file_edit and file_write work on files, not cat or sed (a relative path starts in "
-                       f'{env.workdir}); terminal_exec(cmd="git status") runs a command, in {env.workdir} too '
-                       "(cwd=\"sub/folder\" starts under it), and terminal_job_start(cmd=<the dev server's or the "
-                       "long build's command>) runs one in the background past any call's 200 s (terminal_job_read "
-                       "reads its output). They are in your list; " + _on_words(ctx, handle) + " The other "
-                       "terminal tools: tools_more(\"terminals\"). "
-                       "http://localhost:<port> in browser_navigate and in ui_check (tools_more(\"studio\")) is the "
-                       "machine's own port; browser_screenshot(proof=\"...\") keeps a shot with a link for the human. "
-                       "Push a branch, environment_pull_request(title) opens its pull request (give the human the url), then "
-                       "environment_close() as your last call unless the human asked to keep the machine open. "
-                       "environment_port(3000) gives the human a link to a dev server. "
-                       "Nothing here waits for a person, a push to any branch included; a delete or a force "
-                       "push of a branch this environment did not create is refused, so push your work to a new "
-                       "branch")
-        # code from the agent's own checkout, uncommitted work included (openajar.environments.uploads)
-        out["next"] += ('. Code in your own checkout: environment_upload() gives a link and the '
-                        "commands that pack and send it")
-        if env.resumed:
-            out["next"] = ("Resumed: read resumed.note (git, files, services) and resumed.missing first. " + out["next"])
-        out["next"] += _keep_next(env)
-        if app.get("listening"):
-            out["next"] = (f"The app runs already: `{app.get('command')}` is job {app.get('job_id')}, listening on port "
-                           f"{app.get('port')}" + (f"; give the human app.link ({app['link']})" if app.get("link") else "")
-                           + ". " + out["next"])
-        elif app:
-            out["next"] = f"The app did not come up: read app.why and app.log_tail and fix it. {out['next']}"
-        _with_ssh(mgr, env, out)
-    if opened in ("attached", "taken_over"):
-        if opened == "taken_over":
-            words = (f"Taken over: another chat of your agent held it and made no call for at least "
-                     f"{mgr.settings.take_over_minutes} min. Its work is on it as that chat left it: read environment"
-                     f"(on=\"{handle}\") and git status before you change anything. That chat's on no longer works. ")
-        else:
-            words = "Attached: this machine was already open with this title, and it is this chat's now, as it was. "
-        if differs:
-            words += ("Not as you asked: " + "; ".join(differs) + ". For a computer with what you asked, call "
-                      "environment_open with another title. ")
-        out["next"] = words + out.get("next", "")
-    elif differs:
-        out["next"] = "Resumed as it was saved. Not as you asked: " + "; ".join(differs) + ". " + out.get("next", "")
-    if env.state == "starting" and env.restore_from:
-        how = "the paused machine wakes" if (env.resumed or {}).get("from") == "paused" else \
-            "a new machine, then the saved work"
-        out["next"] = out.get("next", "") + (f"resuming from save {env.restore_from} ({how}): "
-                                             f"environment(on=\"{handle}\") waits up to a minute for ready and "
-                                             "then shows resumed.note")
-    elif env.state == "starting":
-        out["next"] = out.get("next", "") + ("still starting (the machine boots and installs its tools): "
-                                             f"environment(on=\"{handle}\") waits up to a minute for ready, then gives "
-                                             "links.browser for the human. Keep this on and pass it on every call")
-    return out
-
-
 async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: str | None = None,
                            ref: str | None = None, size: str | None = None, hours: float | None = None,
                            wait_s: float = 240, keep: str | None = None, signins: bool | None = None,
-                           take_over: bool = False, network: str | None = None) -> dict:
+                           take_over: bool = False, network: str | None = None, read_only: bool = False) -> dict:
     """Your own cloud computer: a VM with a terminal, a browser and the repo, to build and test on
-    instead of the user's laptop. It returns `on`, this machine's whole handle: keep it and pass
-    on="<it>" on every call (not its id), since only calls that carry it reach the machine. A new
-    title opens one; a saved one's title resumes it (`resumed`). localhost there is the VM. Nothing
-    in it waits for a person. State starting: environment(on=...) waits for ready.
-    links.browser is its live view, for the human; machine.bigger lists sizes and prices; `differs`
-    says what is not as you asked. A private repo the node cannot read: approval_pending with a
-    review_url for the human.
+    instead of the user's laptop. It returns `on`, the machine's handle: pass on="<it>" on every call
+    (not its id); only calls with it reach the machine. A new title opens one; a saved one's title
+    resumes it (`resumed`). localhost there is the VM; nothing in it waits for a person. Starting:
+    environment(on=...) waits for ready. links.browser is its live view, for the human; machine.facts:
+    arch, cores, toolchains; `differs`: what is not as you asked. A private repo the node cannot read:
+    approval_pending with a review_url for the human.
 
     Args:
         title: A few words people see, like "Black Friday page"; it names the computer. Without it,
@@ -356,9 +168,9 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
         keep: save (default: saved when idle or closed, its title resumes it), none (deleted when done),
             live (kept running if allowed).
         signins: false: saves keep no sign-ins.
-        take_over: Take a machine another chat of yours holds but has not used for 10 minutes, once
-            that chat is done with it.
+        take_over: Take a machine another chat of yours holds and left unused 10 minutes, once it is done.
         network: limited or none (only narrows the node's).
+        read_only: Only read a held machine's jobs and files.
     """
     mgr = _mgr(ctx)
     title = check_title(title if title else title_for_repo(ctx, mgr, repo))
@@ -372,9 +184,13 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
         repo = parse_remote(repo).slug
     # the call's own argument errors first: a size past the limit is never hidden by an attach
     await mgr.check_open_args(size=size, hours=hours, keep=keep)
+    if read_only:
+        return await closing.read_only_open(ctx, mgr, family, title, repo)
     level = mgr.network_for_open(network, repo)  # narrowed only, never widened (openajar.environments.network)
     loop = asyncio.get_running_loop()
     began, last = loop.time(), False
+    # its last chat's close still saves it: wait for that save, then resume from it (never from an older one)
+    await mgr.wait_closing(family, title, min(wait, closing.OPEN_WAITS_FOR_SAVE_S))
     gone: dict = {}  # a machine of this title that stopped, ended by this open
     while True:
         try:
@@ -550,7 +366,9 @@ def _family_lists(ctx: ToolContext, mgr: EnvironmentManager, here: Environment |
     open_, now, binding = [], mgr._clock(), caller.binding(ctx)
     for e in mine:
         row = {"title": e.title, "repo": e.repo, "state": e.shown_state(now), "last_call_at": mgr.summary(e)["last_call_at"]}
-        if (here is not None and e.id == here.id) or (is_session(binding) and e.binding == binding):
+        if here is not None and e.id == here.id:  # environment() shows it in full above: its row only marks it
+            row = {"id": e.id, "title": e.title, "this_chat": True}
+        elif is_session(binding) and e.binding == binding:
             row = {"id": e.id, **row, "this_chat": True}
         else:
             row["use"] = mgr.use_words(e, now, session=is_session(binding))
@@ -581,18 +399,33 @@ async def _wait_ready(mgr: EnvironmentManager, env: Environment) -> Environment:
     return env
 
 
+# environment() on a grant that opens none (the task suite's l08: Haiku asked environment() first, then for the report
+# to be pasted): the owner's sites are its account browsers' job
+ACCOUNTS_NEXT = ("your grant opens no environment. A job on a site or an account the owner uses goes in an account "
+                 "browser: browsers_list (tools_more(\"accounts\")) names them with their sites; pass one as `on`.")
+
+
+def _opens(ctx: Any) -> bool:
+    """Whether the caller's grant may open an environment (the owner with no policy may)."""
+    grant = getattr(ctx, "grant", None)
+    try:
+        return grant is None or bool(grant.effect_allowed(Effect.VM))
+    except Exception:  # noqa: BLE001 - a grant that cannot say: the usual words
+        return True
+
+
 async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     """Your environment now: state, minutes_left, cost_eur, ports listening on the VM, git (branch,
-    ahead, dirty, pushed, pull_requests), proofs (fresh links), replay, unsaved work, your note and
-    the last 10 calls. Cheap: call it to see if it is ready or what is left to push. It always lists
-    your agent's open and saved ones (`open`, `saved`).
+    ahead, dirty, pushed, pull_requests), proofs (fresh links), unsaved work, your note and the last
+    10 calls; what is empty is left out. Cheap: call it to see if it is ready or what to push.
+    It always lists your agent's open ones (`open`) and saved ones.
 
     Args:
         on: The on environment_open gave. Without it, a client with a session id sees its own.
     """
     await ctx.authorize(Effect.READ, summary="read the state of an environment")
     mgr = _mgr(ctx)
-    env = _find(ctx, on, need=False)
+    env = _find(ctx, on, need=False, read_ok=True)
     if env is None:
         lists = _family_lists(ctx, mgr)
         out = {"environment": None, **lists}
@@ -602,6 +435,8 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
         out["next"] = ("environment_open(title=...) with a new title opens your own" if lists["open"] else
                        "environment_open(title=...)" + (" with one of these titles resumes it; a new title opens "
                                                         "your own" if lists["saved"] else ""))
+        if not _opens(ctx) and not lists["open"] and not lists["saved"]:
+            out["next"] = ACCOUNTS_NEXT
         return out
     if env.state == "starting":  # a machine coming up: wait here for ready (about a minute), never a poll loop
         env = await _wait_ready(mgr, env)
@@ -609,8 +444,7 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
         progress.step("waiting for the link to the machine")
         await mgr.wait_link(env.id, mgr.ready_wait_s)
     out = await mgr.detail(env, calls=CALLS_SHOWN)
-    out.pop("viewer", None)
-    out.pop("commands", None)
+    given = trim_detail(mgr, env, out)
     out["links"] = _links(ctx, env)
     git = out.get("git") or {}
     git["pushed"], compare = _with_compare(env, git.get("pushed") or [])
@@ -619,17 +453,31 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
     out["proofs"] = _proofs(mgr, env)
     if (recording := mgr.recording_view(env)) is not None:
         out["recording"] = recording  # openajar.environments.recording: one runs now
-    out["replay"] = mgr.replay_summary(env)  # {frames, since, bytes}: the owner watches it, not the agent
+    replay = mgr.replay_summary(env)  # {frames, since, bytes}: the owner watches it, not the agent
+    if replay and replay.get("frames"):
+        out["replay"] = replay
     if env.pull_requests:
         git["pull_requests"] = env.pull_requests
     if env.resumed:
         out["resumed"] = env.resumed
     out["note"] = env.note
+    if mgr.reads_only(env, on):  # a read-only handle: what the holder sees of itself stays with the holder
+        out.pop("links", None)
+        out["read_only"] = True
+        out["on"] = " ".join(str(on).split())
+        out["next"] = ("read only: terminal_jobs, terminal_job_read and file_read work with this on; another chat "
+                       f"holds it. To work on it: environment_open(title=\"{env.title}\", take_over=true) once that "
+                       "chat is done with it")
+        return out
     out.update(_family_lists(ctx, mgr, env))
-    if (ssh := mgr.ssh_of(env)) is not None:
+    if "ssh" not in given and (ssh := mgr.ssh_of(env)) is not None:
         out["ssh"] = ssh
+    drop_empty(out)
     if handle_env(on) == env.id:  # it came with its handle: the caller holds it, so it may see it again
         out["on"] = " ".join(str(on).split())
+    closing.closing_view(mgr, env, out)  # a close that runs in the background, ended, or failed
+    if "next" in out:
+        return out
     if out.get("machine_gone"):
         out["next"] = out["machine_gone"]["next"]
     elif (out.get("link") or {}).get("state") == "down":
@@ -652,19 +500,20 @@ async def environment(ctx: ToolContext, *, on: str | None = None) -> dict:
 
 
 async def environment_close(ctx: ToolContext, *, on: str | None = None, discard: bool = False,
-                            final: bool = False, note: str | None = None, forget: bool = False) -> dict:
-    """Stop or finish your environment, as the `keep` it was opened with says. Saved: it is saved
-    (`pause` says what it costs and how fast it resumes), then the VM is deleted; its title resumes
-    it. Live: only let go (final=true deletes it). Single use: the VM is deleted, refused with
-    unsaved_work while work is not pushed (push, or discard=true if the user agreed). A long save goes
-    on in the background (state closing).
+                            final: bool = False, note: str | None = None, forget: bool = False,
+                            keep_open: bool = False) -> dict:
+    """Your last call: finish your environment as its `keep` says, in seconds. Saved: state closing
+    while the node saves it, then deletes the VM; its title resumes it. Live: only let go (final=true
+    deletes it). Single use: deleted, refused with unsaved_work while work is not pushed (push, or
+    discard=true if the user agreed).
 
     Args:
         on: The on environment_open gave.
-        discard: Delete it even with work that is not pushed (no save).
+        discard: Delete it even with unpushed work (no save).
         final: A live one: delete it too.
-        note: A saved one: what you did and what is next, for the next chat (resumed.note).
+        note: For the next chat (resumed.note).
         forget: Done for good: the VM and every save of its title go.
+        keep_open: Leave it running; the next chat takes it at once.
     """
     mgr = _mgr(ctx)
     env = _find(ctx, on)  # a client with no session id names it with its handle (which_environment without)
@@ -678,18 +527,28 @@ async def environment_close(ctx: ToolContext, *, on: str | None = None, discard:
         from openajar.environments.saves import NOTE_MAX
 
         env = mgr.store.update(env.id, lambda e: setattr(e, "note", note[:NOTE_MAX] or None))
+    if keep_open:
+        if discard or final or forget:
+            from openajar.core.errors import InvalidRequest
+
+            raise InvalidRequest("keep_open=true leaves the machine as it is, so it goes with no discard, final or "
+                                 "forget: environment_close(keep_open=true)")
+        mgr.record_call(env.terminal_lane, "environment_close", ok=True, summary="keep_open")
+        ctx.trace("environment_close", lane=env.terminal_lane, environment=env.id, keep_open=True)
+        return closing.keep_open_result(mgr, env)
     if forget and not discard and env.state == "ready":
-        await _refuse_unsaved(mgr, env, "forget=true deletes every save too")
-    try:
+        await closing.refuse_unsaved(mgr, env, "forget=true deletes every save too")
+    saving = env.keep == "save" and not (discard or forget) and env.state == "ready"
+    try:  # a save answers in seconds and goes on in the background; any other close answers when it is done
         env = await mgr.close_bounded(env.id, discard=discard or forget, final=final or forget,
+                                      wait_s=mgr.close_wait_s if saving else None,
+                                      summary="forget" if forget else "discard" if discard else "",
                                       reason="closed by the agent" + (" (forgotten)" if forget else
                                                                       " (discarded)" if discard else ""))
-    except StillWorking as still:  # a save with a snapshot goes on in the background
-        return still.result
-    except OpenajarError as e:  # a refusal is one of its last calls too (environment() lists it)
-        mgr.record_call(env.terminal_lane, "environment_close", ok=False, error=e.code,
-                        summary="forget" if forget else "discard" if discard else "")
-        raise
+    except StillWorking as still:  # the save (its disk snapshot) and the delete go on in the background
+        ctx.trace("environment_close", lane=env.terminal_lane, environment=env.id, background=True)
+        pushed, _ = _with_compare(env, mgr.push_lists(env)["pushed"])
+        return {**still.result, "pushed": pushed, "proofs": _proofs(mgr, env)}  # as a finished close lists them
     ctx.trace("environment_close", lane=env.terminal_lane, environment=env.id, discard=discard, forget=forget)
     if env.state == "failed" and env.dismissed_at is None:  # the agent is done with a failed open: off its list
         env = mgr.store.update(env.id, lambda e: setattr(e, "dismissed_at", mgr._clock()))
@@ -720,7 +579,7 @@ async def environment_close(ctx: ToolContext, *, on: str | None = None, discard:
         except NotFound:
             gone = {"forgot": [], "snapshots_deleted": 0}
         out["saves"] = {"made": None, **gone}
-        out["next"] = (f"done for good: {_machine_words(mgr, env)} and no save of \"{env.title}\" is left. "
+        out["next"] = (f"done for good: {closing.machine_words(mgr, env)} and no save of \"{env.title}\" is left. "
                        f"environment_open(title=\"{env.title}\") would open a new one")
         return out
     if env.gone_at is not None:  # its machine had stopped: this close saved nothing (openajar.environments.liveness)
@@ -732,10 +591,10 @@ async def environment_close(ctx: ToolContext, *, on: str | None = None, discard:
         return out
     if env.keep == "save" and not discard and env.last_save_id:
         out["keep"] = "save"
-        out["saved"] = _saved_result(mgr, env.last_save_id)
-        out["pause"] = _pause(mgr, out["saved"])
+        out["saved"] = closing.saved_result(mgr, env.last_save_id)
+        out["pause"] = closing.pause_words(mgr, out["saved"])
         out["saves"] = {"made": env.last_save_id}
-        out["next"] = (f"saved as {env.last_save_id}, and {_machine_words(mgr, env)}. {out['pause']}. "
+        out["next"] = (f"saved as {env.last_save_id}, and {closing.machine_words(mgr, env)}. {out['pause']}. "
                        f"Tell the human: say \"continue {env.title} in openajar\"; environment_open(title=\"{env.title}\") "
                        "resumes it in any chat of your agent")
         return out
@@ -748,58 +607,6 @@ async def environment_close(ctx: ToolContext, *, on: str | None = None, discard:
                        f"save{'s' if len(left) != 1 else ''} of \"{env.title}\" stay, and environment_open with this "
                        f"title resumes the newest; environment_forget(title=\"{env.title}\") removes "
                        f"{'them' if len(left) != 1 else 'it'}")
-    return out
-
-
-async def _refuse_unsaved(mgr: EnvironmentManager, env: Environment, why: str) -> None:
-    """forget=true without discard: the work that is not pushed would be lost, so it is refused as a close is."""
-    from openajar.environments.errors import UnsavedWork
-
-    repos = await mgr.git_repos(env)
-    unsaved = mgr.unsaved_of(repos) if repos is not None else None
-    if unsaved is not None:
-        raise UnsavedWork(f"environment {env.id} has work that is not pushed: {mgr.unsaved_words(unsaved)}. "
-                          f"{why}: push it first, or pass discard=true as well if the user agreed to lose it",
-                          unsaved)
-
-
-def _machine_words(mgr: EnvironmentManager, env: Any) -> str:
-    """What became of a closed environment's machine: "the machine is deleted", or, for a machine of the
-    owner's handed over whole (openajar.vms.whole), that it is free again (nothing of theirs is deleted)."""
-    state = env.vm_state or "unknown"
-    whole = getattr(mgr.vms().provider(), "whole", None)
-    if state == "deleted" and callable(whole) and whole(env.machine.location):
-        return f"your machine {env.machine.location} is free again (its /work is emptied)"
-    return f"the machine is {state}"
-
-
-def _pause(mgr: EnvironmentManager, saved: dict) -> str:
-    from openajar.environments import comeback
-
-    if saved.get("paused"):  # the machine itself, asleep (openajar.environments.pausing)
-        from openajar.environments.pausing import paused_words
-
-        return paused_words(mgr.saves().find(saved["save_id"])[0])
-    snap = saved.get("snapshot") or None
-    gb = (snap or {}).get("gb")
-    provider = getattr(mgr.vms().provider(), "name", "")
-    provider = provider if snap or provider == "own" else ""  # a save of files there goes back onto that machine
-    from openajar.vms.providers import FREE
-
-    cost = round(gb * mgr.settings.snapshot_eur_per_gb_month, 4) if gb and provider not in FREE else 0.0
-    return comeback.pause_words(cost, snapshot=snap is not None, provider=provider)
-
-
-def _saved_result(mgr: EnvironmentManager, save_id: str) -> dict:
-    """What environment_save returns, and environment_close's `saved`."""
-    from openajar.core import clock
-
-    m, _ = mgr.saves().find(save_id)
-    snap = {"id": m.snapshot.id, "gb": m.snapshot.gb} if m.snapshot is not None else None
-    out = {"save_id": m.id, "saved_at": clock.iso_or_none(m.saved_at, z=True), "snapshot": snap, "files": m.files,
-           "bytes": m.bytes, "commits": m.commits, "verified": True}
-    if m.paused is not None:  # the machine paused with its memory, in place of a snapshot
-        out["paused"] = {"machine": m.paused.vm_id, "cost_eur_month": m.paused.eur_month, "estimate": True}
     return out
 
 
@@ -822,15 +629,12 @@ async def environment_save(ctx: ToolContext, *, note: str | None = None, on: str
     try:
         m = await mgr.save_bounded(env, kind="save", reason="saved by the agent", note=note)
     except StillWorking as still:
-        return still.result
-    except OpenajarError as e:
-        mgr.record_call(env.terminal_lane, "environment_save", ok=False, error=e.code)
-        raise
+        return still.result  # a refusal or a failure is one of its last calls (Closing._tracked)
     mgr.record_call(env.terminal_lane, "environment_save", ok=True, summary=m.id)
     ctx.trace("environment_save", lane=env.terminal_lane, environment=env.id, save=m.id)
-    out = {**_saved_result(mgr, m.id), "environment": env_ref(env)}
+    out = {**closing.saved_result(mgr, m.id), "environment": env_ref(env)}
     if out.get("snapshot"):
-        out["pause"] = _pause(mgr, out)
+        out["pause"] = closing.pause_words(mgr, out)
     out["next"] = (f"saved. Work on; environment_open(title=\"{env.title}\") resumes the newest save in a new chat"
                    + (" once this one is closed" if env.keep != "save" else ""))
     return out
@@ -917,22 +721,25 @@ async def environment_app_restart(ctx: ToolContext, *, on: str | None = None) ->
 async def environment_pull_request(ctx: ToolContext, *, title: str, body: str | None = None,
                                    base: str | None = None, draft: bool = False,
                                    branch: str | None = None, proofs: bool | list[str] | None = None,
-                                   on: str | None = None) -> dict:
-    """Open a pull request on GitHub for a branch your environment pushed, with the node's GitHub
-    token (the VM has no gh and no credential). Only a branch this environment created; it never
-    merges. Your proofs (screenshots, recordings) go in its Proof section, stored on the repository's
-    agentos-proofs branch, never in the diff. One already open for the branch comes back with its
-    Proof section brought up to date. Give the human its url. pull_request_failed: no token on the
-    node, or GitHub refused.
+                                   on: str | None = None, commit: str | None = None, push: bool = False,
+                                   close: bool = False) -> dict:
+    """Open a pull request on GitHub for a branch your environment pushed, with the node's token (the VM
+    has no gh). Only a branch this environment created; it never merges. commit="<message>" first
+    commits every change git does not ignore and pushes; close=true then closes the environment. Your
+    proofs go in its Proof section. Give the human its url. pull_request_failed: no token on the node,
+    or GitHub or git refused.
 
     Args:
-        title: The pull request's title.
-        body: Its description (Markdown): what changed, how it was tested.
-        base: The branch to merge into (default: the repository's default branch).
-        draft: Open it as a draft.
-        branch: Which pushed branch (default: the newest one this environment pushed).
-        proofs: false leaves the proofs out; a list of proof ids or titles shows only those.
+        title: Its title.
+        body: Markdown: what changed, how it was tested.
+        base: The branch to merge into (default: the repository's).
+        draft: As a draft.
+        branch: Which branch (default: the newest pushed; with commit, the current one or a new one).
+        proofs: false: none; a list of proof ids or titles: only those.
         on: The on environment_open gave.
+        commit: A commit message: commit all and push first.
+        push: Push the current branch first.
+        close: Close the environment after.
     """
     from openajar.environments import pulls
 
@@ -940,9 +747,20 @@ async def environment_pull_request(ctx: ToolContext, *, title: str, body: str | 
     env = _find(ctx, on)
     if env is None:
         raise NoEnvironment("this chat has no environment; environment_open first, push a branch, then call this")
+    shipping = commit is not None or bool(push)
     await ctx.authorize(Effect.READ, lane_id=None,
-                        summary=f"open a pull request for environment {env.id}'s branch on {env.repo}")
+                        summary=(("commit and push, then " if commit is not None else "push, then " if push else "")
+                                 + f"open a pull request for environment {env.id}'s branch on {env.repo}"
+                                 + (", then close it" if close else "")))
+    shipped = None
     try:
+        if shipping:
+            pulls.github_repo(env)  # not on GitHub: refused before anything is committed
+            progress.step("committing and pushing" if commit is not None else "pushing")
+            shipped = await pulls.commit_and_push(mgr, env, message=commit, branch=branch, title=title,
+                                                  grant_id=getattr(caller.grant_of(ctx), "id", None))
+            env = mgr.get(env.id)  # the git gateway recorded the push: the branch is the environment's own now
+            branch = shipped.get("branch") or branch
         out = await pulls.open_pull_request(mgr, env, title=title, body=body, base=base, draft=draft, branch=branch,
                                             proofs=proofs)
     except OpenajarError as e:
@@ -956,8 +774,20 @@ async def environment_pull_request(ctx: ToolContext, *, title: str, body: str | 
     mgr.store.update(env.id, add)
     mgr.record_call(env.terminal_lane, "environment_pull_request", ok=True, summary=str(out["url"]))
     ctx.trace("environment_pull_request", lane=env.terminal_lane, environment=env.id, url=out["url"])
+    if shipped is not None:
+        out["committed"] = {k: shipped[k] for k in ("commit", "files") if shipped.get(k)}
     out["next"] = (("opened. " if out["created"] else "it was open already. ") +
                    f"Give the human {out['url']}; do not delete the branch {out['branch']} while it is open")
+    if close:
+        try:
+            closed = await environment_close(ctx, on=on)
+        except OpenajarError as e:  # the pull request stands; the machine is still open, and why
+            out["closed"] = {"state": env.state, "why": f"{e.code}: {e.message}"}
+            out["next"] += ". The environment is still open: " + e.message
+        else:
+            out["closed"] = {k: closed[k] for k in ("state", "machine", "cost_eur", "still_working", "saves")
+                             if k in closed}
+            out["next"] += ". The environment is " + ("closing" if closed.get("state") == "closing" else "closed")
     return out
 
 

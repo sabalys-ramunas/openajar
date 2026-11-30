@@ -29,6 +29,7 @@ import shlex
 from typing import Literal
 
 from openajar.core.errors import OpenajarError
+from openajar.node.camoufox.prefs import PROXIED_QUIET_PREFS  # the quiet prefs live beside the account lanes'
 
 NetworkLevel = Literal["full", "limited", "none"]
 LEVELS: tuple[str, ...] = ("full", "limited", "none")   # widest first
@@ -295,23 +296,14 @@ def vm_browser_prefs(level: str, *, proxied: bool = False) -> dict[str, object]:
     return prefs
 
 
-# A proxied browser makes no request of its own, beside the pages': each of these would either leave without
-# the proxy or show the exit as a browser whose background traffic no person's browsing makes. Camoufox's build
-# sets most of them as its defaults (camoufox.cfg); as prefs of the launch they hold whatever a build ships.
-# Not in its defaults, and Firefox's own are the risky way: failover_direct (true) and the DoH mode.
-PROXIED_QUIET_PREFS: dict[str, object] = {
-    # a proxy that fails is never skipped for a direct connection from the machine's datacenter address
-    "network.proxy.failover_direct": False,
-    # the connectivity and captive portal checks (detectportal.firefox.com on a timer): a failed one marks
-    # the browser offline or behind a portal, and they run whatever the page does
-    "network.connectivity-service.enabled": False, "network.captive-portal-service.enabled": False,
-    # DNS over HTTPS off by choice (5): names are the proxy's to look up, never a resolver of the browser's
-    "network.trr.mode": 5,
-    # telemetry, health reports, studies (Normandy) and the region lookup: uploads and polls to Mozilla
-    "toolkit.telemetry.enabled": False, "datareporting.healthreport.uploadEnabled": False,
-    "datareporting.policy.dataSubmissionEnabled": False, "app.normandy.enabled": False,
-    "app.shield.optoutstudies.enabled": False, "browser.region.update.enabled": False,
-    "browser.region.network.url": "",
-    # Safe Browsing: its lists are polled from Google every half hour while it is on
-    "browser.safebrowsing.malware.enabled": False, "browser.safebrowsing.phishing.enabled": False,
-}
+def own_ports_prefs(ports: tuple[int, ...] | list[int]) -> dict[str, object]:
+    """Firefox's setting that keeps a page off openajar's own listeners on the machine's 127.0.0.1 (the git
+    gateway's 3129, a closed network's proxy and swap, the browser's own proxy 3132: tunnels.Tunnel.machine_ports).
+    On the machine localhost is the machine, so a page could ask any port there, and those answering told it
+    whose machine this is. A banned port fails for a page as a closed one does, with the same errors (measured on
+    Firefox 158: fetch, WebSocket and an image against a closed port, 6000 and a port banned here), and the
+    browser's own use of its proxy on such a port is not a page's request, so it goes on (measured too). Only the
+    ports this environment really holds: any other stays open to the owner's own app."""
+    held = sorted({int(p) for p in ports if 0 < int(p) < 65536})
+    return {"network.security.ports.banned": ",".join(map(str, held))} if held else {}
+

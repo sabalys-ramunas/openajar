@@ -29,7 +29,10 @@ purged after 7 days while the row and its facts stay for 30.
  "taint": ["untrusted"], "cause": {"depth": 0}, "priority": "normal"}
 ```
 
-Taint by origin: cron, approvals, runs and lane signals carry none; the owner's words carry
+`flow.repaired` (source `flow`) is a repair a rescued run left, new or in a new state (accepted, merged,
+rejected): docs/WORKFLOWS.md, Repairs. Its facts name the repair, the flow, both versions and the step.
+
+Taint by origin: cron, approvals, runs, repairs and lane signals carry none; the owner's words carry
 `owner`; watch and webhook content carry `untrusted`; mail adds `private`; `turn.finished`
 text is model output and carries `untrusted`. A source cannot label outside content `owner`.
 

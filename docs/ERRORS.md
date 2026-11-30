@@ -26,6 +26,7 @@ carries one of these codes:
 | [`bad_evidence`](#bad_evidence) | A memory write cites a trace that does not exist, is in another workspace, or is not yours to cite. | no |
 | [`bad_export`](#bad_export) | The workspace export file cannot be used: wrong passphrase or key, damaged, altered, or not an export. | no |
 | [`brain_unconfined`](#brain_unconfined) | No brain was started: the check run as the brain's own user found it could reach the node's secrets, or could not show that it cannot (AUD-08). | no |
+| [`browser_restarted`](#browser_restarted) | The browser's process exited on its own (it crashed or was killed) and was started again, so the page it had and every ref from an earlier snapshot are gone. Nothing was done on the page. | yes, once the cause is fixed |
 | [`bundle_invalid`](#bundle_invalid) | The audit export bundle cannot be read at all: not a zip, or no manifest. A bundle that reads but does not verify gets a verify report instead. | no |
 | [`bundle_rejected`](#bundle_rejected) | A connector bundle's signature or format did not check out, so nothing in it was installed. | no |
 | [`busy`](#busy) | The browser stayed taken for longer than the call could wait: another caller claims it or calls ahead in its queue, or every warm browser slot is in use. | yes, after 30 s |
@@ -60,11 +61,13 @@ carries one of these codes:
 | [`environment_full`](#environment_full) | The node already runs as many machines as it allows at once (environments.toml max_live, 3 by default; one still being deleted counts). vms.toml max_live is never below it: one count. Nothing was opened. | yes, after 60 s |
 | [`environment_in_use`](#environment_in_use) | The chat that opened the live machine with this title holds it (with no session id, it may be this chat). Nothing was opened. take_over=true moves it once that chat made no call for take_over_minutes (10). | no |
 | [`environment_limit`](#environment_limit) | Opening or extending it would pass a node limit (it never asks a person): the longest life (8 hours), the biggest size, or the month's budget (EUR 50). The message says which. Machines at once is environment_full. | no |
-| [`environment_not_ready`](#environment_not_ready) | This chat has an environment, but the call cannot reach it right now: it is starting or closing, or its link is down (a restart, a dropped connection, a new address) and the node is bringing it back. Nothing ran. | yes, after 30 s |
+| [`environment_not_ready`](#environment_not_ready) | This chat has an environment, but the call cannot reach it right now: it is starting or closing (from environment_open: its save still runs), or its link is down and the node is bringing it back. Nothing ran. | yes, after 30 s |
 | [`error`](#error) | Something failed that has no more specific code. | no |
 | [`export_failed`](#export_failed) | A workspace export could not be written. | yes, once the cause is fixed |
 | [`export_refused`](#export_refused) | The workspace export or import cannot go ahead as asked. Nothing was changed. | no |
+| [`extract_check_failed`](#extract_check_failed) | The records a flow read from a list do not pass the step's checks (too few, an empty field that must be there, a wrong kind of value): the page probably changed. | no |
 | [`file_not_found`](#file_not_found) | The file a flow step wants to upload is not in the browser's inbox. | no |
+| [`fix_check_failed`](#fix_check_failed) | A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have. | no |
 | [`form_changed`](#form_changed) | The form this click or Enter would submit changed after it was read for the approval, or the page could not be read to see what it would send, so nothing was clicked: the owner did not see what it would send now. | yes, once the cause is fixed |
 | [`frozen`](#frozen) | This browser, its workspace, the node or the whole mesh is frozen: no agent acts there, whatever its grant, until the owner unfreezes it. Grants that reached only that were revoked (every agent grant, for a node or mesh freeze). | no |
 | [`grant_expired`](#grant_expired) | The grant this run was started under has expired, so the run never touched the browser. | no |
@@ -77,6 +80,7 @@ carries one of these codes:
 | [`identity_unknown`](#identity_unknown) | The run could not read which account or Page the browser acts as, so it did nothing. | no |
 | [`import_failed`](#import_failed) | A workspace import could not be completed. Nothing partial was kept. | no |
 | [`in_flight_unknown`](#in_flight_unknown) | A step was running when the node stopped. It may or may not have happened, and it is not safe to repeat by itself. | no |
+| [`inputs_changed`](#inputs_changed) | After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted. | no |
 | [`internal`](#internal) | The node hit an unexpected error while answering the request. | yes, after 5 s |
 | [`invalid`](#invalid) | The request is malformed or a value is out of range. | no |
 | [`invalid_pattern`](#invalid_pattern) | A flow step's pattern is not a valid regular expression once the params are filled in. | no |
@@ -97,6 +101,7 @@ carries one of these codes:
 | [`login_closed`](#login_closed) | No assisted login is running on this browser: it finished, was cancelled, sat untouched too long, or never started. | no |
 | [`login_step_changed`](#login_step_changed) | The sign-in page moved on (or changed) since the login form was shown, so nothing was typed or pressed. | yes, once the cause is fixed |
 | [`machine_gone`](#machine_gone) | The environment's machine stopped for good (its provider says its container or server is off or gone), so nothing ran. Unsaved, unpushed work on it is lost. | no |
+| [`machine_left`](#machine_left) | A close could not delete the environment's machine (the cloud did not answer, or refused), so it still runs and may bill. The environment stays closing, and the node tries the delete again on its next pass. | no |
 | [`mail_confirm_hosts`](#mail_confirm_hosts) | These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet. | no |
 | [`mail_connect_failed`](#mail_connect_failed) | A sign-in to the mailbox failed, so nothing was saved. The message says which of the two, and why. | no |
 | [`mail_daily_limit`](#mail_daily_limit) | The mailbox's daily limit is used up, across every way of sending. | no |
@@ -158,9 +163,12 @@ carries one of these codes:
 | [`repo_connect_failed`](#repo_connect_failed) | A token or deploy key given on a repository card did not work, so nothing was kept: the host refused it, it cannot see or read the repository, it waits for SSO or an approval, or the key is not added. | no |
 | [`repo_not_connected`](#repo_not_connected) | environment_open named a repository the node cannot clone: not connected (declared for env, with a key or token in the vault) and not public, or its key or token was refused. Nothing was rented. | no |
 | [`repo_not_found`](#repo_not_found) | environment_open named a repository that the host answered not found for, with a login or token that should see it: it does not exist, or that login cannot see it. Nothing was rented. | no |
+| [`rescue_replay_unsafe`](#rescue_replay_unsafe) | After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have. | no |
+| [`rescue_would_write`](#rescue_would_write) | A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have. | no |
 | [`resources_low`](#resources_low) | The node is short of memory or disk, so the browser was not started. | yes, after 60 s |
 | [`restore_failed`](#restore_failed) | The environment could not be resumed from its save. The save is untouched, and its new machine was deleted. | no |
 | [`rollback_refused`](#rollback_refused) | A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, so the rollback changed nothing. | no |
+| [`same_content`](#same_content) | A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated. | no |
 | [`sandbox_error`](#sandbox_error) | A terminal's or service's sandbox could not be set up or failed. | no |
 | [`save_failed`](#save_failed) | Saving the environment did not finish: its machine did not answer, its disk was full, or the snapshot failed. Nothing was deleted: the machine is kept and still bills, and the owner was told. | no |
 | [`save_limit`](#save_limit) | The save would pass this node's limit for saves (max_saves_gb, 5 GB of file parts by default), even after the oldest saves of the title were removed. | no |
@@ -367,6 +375,15 @@ No brain was started: the check run as the brain's own user found it could reach
 - **You:** Run `openajar brains confinement` to see why. Brains need their own user (run_as), existing and in no privileged group; a non-root agentosd needs agentos-runas running for that user. OPENAJAR_HOME must stay 0700.
 - **Retry:** no
 - **Raised by:** `openajar.brains.confine.BrainUnconfined`
+
+## browser_restarted
+
+The browser's process exited on its own (it crashed or was killed) and was started again, so the page it had and every ref from an earlier snapshot are gone. Nothing was done on the page.
+
+- **Agent:** Go to the page again with browser_navigate, take a new snapshot, then check whether your last step had already taken effect before doing it again. If the browser keeps restarting, tell the user.
+- **You:** If it happens again and again, check `openajar logs --level warn --since 10m` for why the browser exits (memory, a crash) and `openajar doctor`.
+- **Retry:** yes, once the cause is fixed
+- **Raised by:** `openajar.core.errors.BrowserRestarted`
 
 ## bundle_invalid
 
@@ -685,7 +702,7 @@ The node already runs as many machines as it allows at once (environments.toml m
 
 The chat that opened the live machine with this title holds it (with no session id, it may be this chat). Nothing was opened. take_over=true moves it once that chat made no call for take_over_minutes (10).
 
-- **Agent:** Do not retry the same call. If you opened it, use its on: environment(on=...) waits for ready. Else open your own with another title. take_over=true only when the message says it is quiet and that chat is done.
+- **Agent:** Do not retry the same call. take_over=true once the message says it works. read_only=true reads its jobs and files without taking it. If you opened it, use its on. Use another title only for a separate machine: it lacks this work.
 - **You:** Nothing to fix: `openajar environments list` shows who has which. take_over_minutes in environments.toml sets the quiet time.
 - **Retry:** no
 - **Raised by:** `openajar.environments.errors.EnvironmentInUse`
@@ -701,9 +718,9 @@ Opening or extending it would pass a node limit (it never asks a person): the lo
 
 ## environment_not_ready
 
-This chat has an environment, but the call cannot reach it right now: it is starting or closing, or its link is down (a restart, a dropped connection, a new address) and the node is bringing it back. Nothing ran.
+This chat has an environment, but the call cannot reach it right now: it is starting or closing (from environment_open: its save still runs), or its link is down and the node is bringing it back. Nothing ran.
 
-- **Agent:** Call environment(on="<your on>") with the on your environment_open gave: it waits up to a minute for ready (the node starts a tunnel again within a minute), then call again. Do not open another environment for this.
+- **Agent:** Call environment(on="<your on>"): it waits up to a minute for ready, then call again (from environment_open: call it again in a minute, and it resumes that save). Do not open another environment for this.
 - **You:** If it does not come back, `openajar environments show ID` shows its state, and `openajar logs --level warn --since 10m` why the tunnel does not start.
 - **Retry:** yes, after 30 s
 - **Raised by:** `openajar.environments.errors.EnvironmentNotReady`
@@ -735,6 +752,15 @@ The workspace export or import cannot go ahead as asked. Nothing was changed.
 - **Retry:** no
 - **Raised by:** `openajar.workspaces.transfer.format.ExportRefused`
 
+## extract_check_failed
+
+The records a flow read from a list do not pass the step's checks (too few, an empty field that must be there, a wrong kind of value): the page probably changed.
+
+- **Agent:** Do not retry the same run. Read the error's found lines, check the page with flow_probe (flows toolset), then record the list again with flow_record_list or fix the extract with flow_save.
+- **You:** Check the page in the browser's live view; if the list moved, record the flow again or fix its extract step's items and fields.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.extracting`
+
 ## file_not_found
 
 The file a flow step wants to upload is not in the browser's inbox.
@@ -743,6 +769,15 @@ The file a flow step wants to upload is not in the browser's inbox.
 - **You:** Upload the file to the browser's inbox, then run the flow again.
 - **Retry:** no
 - **Raised by:** `openajar.node.flow_driver.FileNotInInbox`
+
+## fix_check_failed
+
+A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have.
+
+- **Agent:** Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user.
+- **You:** Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.form_guard`, `openajar.runner.rescue.goes_on`
 
 ## form_changed
 
@@ -852,6 +887,15 @@ A step was running when the node stopped. It may or may not have happened, and i
 - **Retry:** no
 - **Runs fail with it in:** `openajar.runner.executor`
 
+## inputs_changed
+
+After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted.
+
+- **Agent:** Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited.
+- **You:** Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.inputs`, `openajar.runner.rescue.form_guard`
+
 ## internal
 
 The node hit an unexpected error while answering the request.
@@ -860,7 +904,7 @@ The node hit an unexpected error while answering the request.
 - **You:** Check `openajar logs --level error --since 10m`; report it if it keeps happening.
 - **Retry:** yes, after 5 s
 - **Raised by:** `openajar.api.errors.ApiError`
-- **Runs fail with it in:** `openajar.runner.dispatch`
+- **Runs fail with it in:** `openajar.runner.dispatch`, `openajar.runner.rescue.waiting`
 
 ## invalid
 
@@ -1035,6 +1079,15 @@ The environment's machine stopped for good (its provider says its container or s
 - **Retry:** no
 - **Raised by:** `openajar.core.errors.MachineGone`
 
+## machine_left
+
+A close could not delete the environment's machine (the cloud did not answer, or refused), so it still runs and may bill. The environment stays closing, and the node tries the delete again on its next pass.
+
+- **Agent:** Do not open another machine for this. Tell the user the close could not delete the machine and give them the command the message names.
+- **You:** Delete it now with `openajar vm destroy <vm id>` (the message names it), then `openajar environments close ID --discard` closes the record; check the provider's console if that fails too.
+- **Retry:** no
+- **Raised by:** `openajar.environments.errors.MachineLeft`
+
 ## mail_confirm_hosts
 
 These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet.
@@ -1177,7 +1230,7 @@ A flow step needs a param that was not given.
 - **Agent:** Run the flow again with every param it needs (flows_list in the flows toolset shows them).
 - **You:** Pass the missing param; the message names it.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.execution`, `openajar.runner.executor`
+- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.execution`, `openajar.runner.executor`, `openajar.runner.extracting`
 
 ## network_not_allowed
 
@@ -1204,6 +1257,7 @@ A terminal or browser call found no machine this chat holds: none is open, the `
 - **Agent:** Open your own with environment_open(title=...) and pass the on it returns on every call, or name the account browser you mean with `on`: one the human made always needs `on` (browsers_list in the accounts toolset lists them).
 - **You:** Nothing to fix on the node: the agent opens an environment first. `openajar environments list` shows the open ones.
 - **Retry:** no
+- **Agent, when the reason is `account_browser`:** Call the same tool again with the `on` the message names: that account browser is the one for this page (when it names several, the one whose sites fit the job). Do not open an environment for it.
 - **Raised by:** `openajar.environments.errors.NoEnvironment`
 
 ## no_sandbox
@@ -1249,7 +1303,7 @@ The values a connector read from the page do not match its declared output types
 - **Agent:** Do not retry. Tell the user the connector's output no longer matches the site.
 - **You:** Update the connector's extract steps or its output types for the site's new layout.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.executor`, `openajar.runner.readvalues`
+- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.executor`, `openajar.runner.extracting`, `openajar.runner.readvalues`
 
 ## owner_only
 
@@ -1585,6 +1639,24 @@ environment_open named a repository that the host answered not found for, with a
 - **Retry:** no
 - **Raised by:** `openajar.environments.errors.RepoNotFound`
 
+## rescue_replay_unsafe
+
+After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have.
+
+- **Agent:** Do not run the flow again blindly: read the page first to see whether that step's effect is there already, then run it again or tell the user.
+- **You:** Look at the page in its live view. Mark the flow's commit with writes: true, or the steps that publish nothing with publishes: false, so a replay knows what it may do again.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.goes_on`
+
+## rescue_would_write
+
+A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have.
+
+- **Agent:** Do not retry the same fix: the element does something on the site. Rescue the run again with another element, or tell the user.
+- **You:** Look at the page in its live view: the element the fix named posts, saves or changes something. Answer the next rescue with another element, or fix the flow.
+- **Retry:** no
+- **Runs fail with it in:** `openajar.runner.rescue.window`
+
 ## resources_low
 
 The node is short of memory or disk, so the browser was not started.
@@ -1611,6 +1683,15 @@ A repository is in the middle of a merge, a rebase, a cherry-pick or a revert, s
 - **You:** Nothing to fix on the node: the agent finishes or aborts what git is in the middle of.
 - **Retry:** no
 - **Raised by:** `openajar.environments.errors.RollbackRefused`
+
+## same_content
+
+A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated.
+
+- **Agent:** Do not post it again, under any account or in any other way. Give each account its own words and its own pictures (per_account), or post from one account only.
+- **You:** Write each account's post in its own words, with its own pictures, then run it again.
+- **Retry:** no
+- **Raised by:** `openajar.runner.same_content.SameContent`
 
 ## sandbox_error
 
@@ -1867,7 +1948,7 @@ A flow step waited too long for the page.
 - **You:** Check the browser's network and proxy, or give the step a longer wait.
 - **Retry:** yes, after 5 s
 - **Raised by:** `openajar.core.driver.DriverTimeout`
-- **Runs fail with it in:** `openajar.runner.execution`, `openajar.runner.executor`
+- **Runs fail with it in:** `openajar.runner.alternates`, `openajar.runner.execution`, `openajar.runner.executor`
 
 ## too_large
 
@@ -1935,7 +2016,7 @@ This node's flow driver cannot do what the step asks (read the account identity,
 - **Agent:** Tell the user this node cannot run this flow.
 - **You:** Update openajar on the node, or run the flow on a node that supports it.
 - **Retry:** no
-- **Runs fail with it in:** `openajar.runner.connector_steps`
+- **Runs fail with it in:** `openajar.runner.connector_steps`, `openajar.runner.extracting`
 
 ## url_outside_domain
 

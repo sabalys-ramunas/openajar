@@ -28,6 +28,8 @@ def show_settings(
     typer.echo(f"Settings: {settings_path(home)}")
     typer.echo(f"Limits: {settings.max_steps} steps, {settings.wall_s:.0f} s, {settings.no_progress} steps without "
                f"progress, ${settings.max_usd:.2f}, {settings.max_escalations} escalations")
+    typer.echo(f"A rescue of a scheduled flow: ${settings.repair_usd:.2f}, {settings.repair_turns} turns, "
+               f"{settings.repair_wall_s:.0f} s at most")
     typer.echo("Whether a publish asks a person is set per lane: openajar flows ask-first --account <lane> on|off")
     typer.echo("The worker on one lane: openajar plugins lane <lane> on|off")
     typer.echo("Which brain does each job: openajar plugins show browser-worker")

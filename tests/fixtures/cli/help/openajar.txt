@@ -27,6 +27,7 @@
 │ run           Run a command on the node against this working tree.           │
 │ expose        Your laptop's dev server, opened in one browser lane.          │
 │ environments  Your agents' cloud computers: list, show, close, setup, repo.  │
+│ job           Wait for an environment's job from a shell.                    │
 │ studio        Check the pages you build: layout, contrast, brand, changes.   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Lanes and work ─────────────────────────────────────────────────────────────╮

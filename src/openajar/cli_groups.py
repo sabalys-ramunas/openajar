@@ -51,6 +51,9 @@ HOME: dict[str, str] = {
     "flow": "routines", "agenda": "routines", "vm": "lane", "text-review": "dev",
     "version": "help",
     "envs": "environments",
+    # an environment's upload and download links as one command each, which an allow rule names (U7-13):
+    # `openajar send <url>` stays short for agents, and `environments --help` lists them
+    "send": "environments", "fetch": "environments",
 }
 
 # (name, panel, one-line help in the top-level list). Commands come before groups in Typer's
@@ -69,6 +72,7 @@ VISIBLE: tuple[tuple[str, str, str], ...] = (
     ("local", START, "openajar on this computer: start, stop, status, logs."),
     ("web", START, "The web app in your browser: install, update, remove."),
     ("environments", BUILD, "Your agents' cloud computers: list, show, close, setup, repo."),
+    ("job", BUILD, "Wait for an environment's job from a shell."),
     ("studio", BUILD, "Check the pages you build: layout, contrast, brand, changes."),
     ("lane", WORK, "Browser lanes (one account each), devices and proxies."),
     ("workspace", WORK, "Workspaces: one per business or person, with memory, members."),
@@ -387,7 +391,9 @@ def _built_groups(m: _Mounted) -> dict[str, typer.Typer]:
                                commands=[*m.as_cmd("logs"), *m.as_cmd("migrate-service-user")],
                                groups=[*m.as_group("config"), *m.as_group("doctor"), *m.as_group("health"),
                                        *m.as_group("backup"), *m.as_group("migrate"), *m.as_group("upgrade")])
-    for name in ("controller", "panel", "studio", "environments", "local", "web"):
+    if "environments" in m.groups:
+        built["environments"] = _clone(m.group_typer("environments"), commands=[*m.as_cmd("send"), *m.as_cmd("fetch")])
+    for name in ("controller", "panel", "studio", "local", "web", "job"):
         if name in m.groups:
             built[name] = m.group_typer(name)
     if "dev" in m.groups:

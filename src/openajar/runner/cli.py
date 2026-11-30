@@ -24,13 +24,14 @@ from openajar.core.models import Principal, RunStatus
 from openajar.core.runtime import Runtime
 from openajar.runner import flowcli as _flowcli
 from openajar.runner.flows import lint
+from openajar.runner.rescue import repair_cli as _repair_cli
 from openajar.runner.runner import RunnerService
 from openajar.runner.service import build
 
 app = typer.Typer(no_args_is_help=True, help="Runs, flows, schedules and page watches on this node.")
 runs_app = typer.Typer(no_args_is_help=True, help="Runs: list, show, cancel, decide.")
 flows_app = typer.Typer(no_args_is_help=True, help="Saved flows: list, show, save, run, remove; and flows as files "
-                        "in git: pull, diff, push, validate, test.")
+                        "in git: pull, diff, push, validate, test; repairs rescued runs left, and the numbers.")
 schedules_app = typer.Typer(no_args_is_help=True, help="Cron schedules and webhook triggers.")
 watches_app = typer.Typer(no_args_is_help=True, help="Page watches that start a flow when a page changes.")
 app.add_typer(runs_app, name="runs")
@@ -358,16 +359,33 @@ def schedules_add(flow: str, cron: str = typer.Option(None, help="cron expressio
                   webhook: bool = typer.Option(False, help="a webhook trigger instead of cron"),
                   accept_params: bool = typer.Option(False, help="webhook body may carry params"),
                   param: ParamOpt = None, params_file: ParamsFileOpt = None, on: str = typer.Option(None),
-                  deadman: int = typer.Option(None, help="alert if no successful run for N minutes")) -> None:
-    """Add a cron schedule or a webhook trigger for a flow."""
+                  deadman: int = typer.Option(None, help="alert if no successful run for N minutes"),
+                  accounts: str = typer.Option(None, help="several browsers, comma separated, or a pattern like "
+                                               "'*/linkedin': one schedule each"),
+                  per_account_file: Annotated[Path | None, typer.Option(
+                      help="a JSON file of each account's own params: {\"biz-b/linkedin\": {...}}")] = None) -> None:
+    """Add a cron schedule or a webhook trigger for a flow (with --accounts, one per account)."""
     svc = _service()
+    kw = {"cron": cron, "timezone": tz, "missed": missed, "jitter_s": jitter,
+          "webhook": {"accept_params": accept_params} if webhook else None, "deadman_minutes": deadman,
+          "principal": OWNER}
     try:
-        s, extras = svc.scheduler.add(
-            flow=flow, params=_params(param, params_file), on=on, cron=cron, timezone=tz, missed=missed,
-            jitter_s=jitter, webhook={"accept_params": accept_params} if webhook else None,
-            deadman_minutes=deadman, principal=OWNER)
+        if accounts:
+            from openajar.runner.schedule_accounts import add_for_accounts
+
+            names = accounts if any(c in accounts for c in "*?[") else [a.strip() for a in accounts.split(",")]
+            per = json.loads(per_account_file.read_text()) if per_account_file else None
+            made = add_for_accounts(svc.scheduler, flow=flow, accounts=names, params=_params(param, params_file),
+                                    per_account=per, on=on, **kw)
+        else:
+            made = [svc.scheduler.add(flow=flow, params=_params(param, params_file), on=on, **kw)]
     except OpenajarError as e:
         _fail(e)
+    for s, extras in made:
+        _echo_schedule(svc, s, extras)
+
+
+def _echo_schedule(svc: Any, s: Any, extras: dict[str, Any]) -> None:
     typer.echo(_schedule_line(svc.scheduler.describe(s)))
     if extras:
         typer.echo(f"  url path: {extras['url_path']}")
@@ -460,3 +478,4 @@ def watches_remove(watch_id: str) -> None:
 # ---------------------------------------------------------------- flows as files (openajar.runner.flowcli)
 
 _flowcli.register(flows_app)
+_repair_cli.register(flows_app)  # flows repairs, flows repair apply, flows stats (openajar.runner.rescue.repair_cli)

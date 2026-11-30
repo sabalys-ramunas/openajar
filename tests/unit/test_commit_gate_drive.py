@@ -227,3 +227,27 @@ async def test_a_flows_non_get_is_still_held_to_the_lanes_site_list(tmp_path):
         [block] = guard.blocks_since(0)
         assert (block.rule, block.host, block.method) == ("non_get", "collector.example", "POST")
         assert "this browser allows" in block.reason
+
+
+async def test_a_page_a_flow_reloaded_is_not_reloaded_again_until_the_agent_acts(tmp_path):
+    """Live finding L1 (docs/design/rescue.md 13): a rescue's brief, its check and the run going on after a fix
+    are each a flow taking the lane. Reloading the page for each lost what was typed and every ref the brief
+    named. A page a flow reloaded since the agent's last act stays as it is; a read (route off) does not
+    count as an act; a press does, and the next flow reloads again."""
+    guard, _, _, _ = make_guard(tmp_path, sites=(), driver=COMMITTER)
+    page = FakePage()
+    async with guard.acting(gate=Gate()):
+        pass  # the agent opened the page: its drive is on
+    async with guard.flow(page):
+        pass
+    assert page.reloads == 1
+    async with guard.acting(route=False):
+        pass  # a snapshot, browser_find, browser_inspect or a wait
+    async with guard.flow(page):
+        assert guard._flow_owns(FakeRequest(CONFIGURE, "POST", frame=page.main_frame))
+    assert page.reloads == 1
+    async with guard.acting(gate=Gate()):
+        pass  # a press may arm a timer
+    async with guard.flow(page):
+        pass
+    assert page.reloads == 2

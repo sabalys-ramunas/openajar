@@ -10,7 +10,9 @@ Being a good stdio citizen (MCP spec, Transports > stdio and Lifecycle > Shutdow
 - stdout carries only MCP messages, one JSON object per line. Everything else goes to stderr,
   which the spec lets a client capture, show or ignore (Codex keeps it in its log);
 - when the client closes stdin, the bridge ends the HTTP session and exits 0. SIGTERM and
-  SIGINT do the same, quietly;
+  SIGINT do the same, quietly. Its chat has ended then, so first it lets go of every machine whose
+  handle environment_open gave this chat (environment_close(on=..., keep_open=true)): the next chat's
+  environment_open of the title takes it at once, and nothing on it changes;
 - a request the node does not answer in time gets a JSON-RPC error that says so, a little
   before Codex's own tool timeout fires, and an HTTP error carries the node's own error text
   (`code: message (fix: ...)`), never just a status;
@@ -26,6 +28,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -47,6 +50,8 @@ UNAUTHORIZED = -32002
 TIMEOUT = -32003
 NODE_ERROR = -32004
 PARSE_ERROR = -32700
+HANDLE_IN_RESULT = re.compile(r'"on":\s*"(e[a-z0-9]{3,15}\.[a-z0-9]{16})"')  # openajar.environments.picking's handle
+LET_GO_TIMEOUT = 3.0
 
 
 def bridge_command(name: str) -> tuple[str, list[str]]:
@@ -95,6 +100,8 @@ class Bridge:
         self._replaying = False
         self._replay_lock = threading.Lock()
         self._closed = False
+        self._opening: set[Any] = set()  # ids of this chat's environment_open calls still unanswered
+        self._handles: set[str] = set()  # the machines' handles environment_open gave this chat
 
     # ---- output ----
 
@@ -260,12 +267,63 @@ class Bridge:
         for item in payload if isinstance(payload, list) else [payload]:
             if not isinstance(item, dict):
                 continue
+            self._note_handle(item)
             result = item.get("result")
             if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str) and "serverInfo" in result:
                 self._protocol = result["protocolVersion"]
                 if self._replaying:
                     continue  # our own replayed initialize: the client already has its answer
             self.emit(item)
+
+    # ---- the machines this chat holds ----
+
+    def _watch_open(self, message: dict) -> None:
+        """A tools/call of environment_open (or tools_call naming it): its answer carries this chat's handle."""
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        name = params.get("name")
+        inner = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        if message.get("method") == "tools/call" and "id" in message and (
+                name == "environment_open" or (name == "tools_call" and inner.get("name") == "environment_open")):
+            with self._lock:
+                self._opening.add(message["id"])
+
+    def _note_handle(self, item: dict) -> None:
+        with self._lock:
+            if item.get("id") not in self._opening:
+                return
+            self._opening.discard(item.get("id"))
+        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        if result.get("isError"):
+            return
+        for part in result.get("content") or []:
+            text = part.get("text") if isinstance(part, dict) else None
+            if not isinstance(text, str) or '"read_only": true' in text:
+                continue  # a read-only handle holds nothing
+            for handle in HANDLE_IN_RESULT.findall(text):
+                with self._lock:
+                    self._handles.add(handle)
+
+    def let_go(self) -> int:
+        """The chat ended: environment_close(on=<handle>, keep_open=true) for each machine it held, so the next
+        chat's environment_open of its title takes it at once (one another chat took, or that is closed, is
+        left as it is: the node refuses those). Briefly; returns how many the node let go."""
+        with self._lock:
+            handles, self._handles = sorted(self._handles), set()
+        done = 0
+        for i, handle in enumerate(handles):
+            body = json.dumps({"jsonrpc": "2.0", "id": f"openajar-bridge-let-go-{i}", "method": "tools/call",
+                               "params": {"name": "environment_close",
+                                          "arguments": {"on": handle, "keep_open": True}}}).encode()
+            try:
+                conn, resp = self._post(body, LET_GO_TIMEOUT)
+                try:
+                    raw = resp.read()
+                finally:
+                    conn.close()
+                done += resp.status < 300 and b"kept_open" in raw
+            except Exception:  # noqa: BLE001, S112  (best effort: take_over still works after the quiet time)
+                continue
+        return done
 
     def replay_initialize(self) -> None:
         if self._initialize is None:
@@ -278,7 +336,8 @@ class Bridge:
             self._replaying = False
 
     def close(self) -> None:
-        """End the HTTP session, briefly (the client is already gone)."""
+        """Let go of this chat's machines, then end the HTTP session, briefly (the client is already gone)."""
+        self.let_go()
         if not self._session:
             return
         conn = http.client.HTTPConnection(self.host, self.port, timeout=2)
@@ -307,6 +366,7 @@ class Bridge:
         if message.get("method") == "initialize":
             self._initialize = message
             self._session = None
+        self._watch_open(message)
         self.forward(message)
 
     def serve(self, stdin: IO[bytes] | None = None) -> int:

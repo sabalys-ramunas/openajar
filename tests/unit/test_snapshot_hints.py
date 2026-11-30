@@ -143,7 +143,7 @@ def test_other_inputs_are_hinted_normally():
 
 def test_the_hint_goes_after_the_attributes_and_before_any_value():
     line = parse_line('- button [ref=f6e268] [cursor=pointer] [box=1,2,3,4]')
-    assert render_line(line, "upvote") == "- button [ref=f6e268] [cursor=pointer] (hint: upvote)"
+    assert render_line(line, "upvote") == "- button [ref=f6e268] (hint: upvote)"
     text = parse_line('- button [ref=e1]: Hide post')
     assert render_line(text, "hide post") == "- button [ref=e1] (hint: hide post): Hide post"
 
@@ -169,10 +169,10 @@ def test_the_vote_buttons_are_told_apart_and_named_controls_are_left_alone():
     text, refs, truncated = build_outline(REDDIT, facts=facts)
     assert text.splitlines() == [
         '- group "Actions available for this post":',
-        '  - button [ref=e9] [cursor=pointer] (hint: upvote)',
+        '  - button [ref=e9] (hint: upvote)',
         '  - text: 6.2K',
-        '  - button [ref=e10] [cursor=pointer] (hint: downvote)',
-        '  - button "Share" [ref=e11] [cursor=pointer]',
+        '  - button [ref=e10] (hint: downvote)',
+        '  - button "Share" [ref=e11]',
     ]
     assert refs == 3 and not truncated
 
@@ -262,7 +262,7 @@ async def test_a_snapshot_reads_each_unnamed_control_once_and_stops_at_the_cap()
     assert len(page.read_refs) == HINT_LIMIT
     assert len(set(page.read_refs)) == HINT_LIMIT
     assert snap.text.count("(hint: item ") == HINT_LIMIT
-    assert "- button [ref=e100] [cursor=pointer] (hint: item 0)" in snap.text.splitlines()
+    assert "- button [ref=e100] (hint: item 0)" in snap.text.splitlines()
 
 
 async def test_a_snapshot_reads_nothing_when_nothing_needs_a_hint():
@@ -289,8 +289,8 @@ async def test_a_failed_read_costs_only_its_hint():
 
     snap = await take_snapshot(page)
 
-    assert snap.text.splitlines() == ["- button [ref=e1] [cursor=pointer]",
-                                      "- button [ref=e2] [cursor=pointer] (hint: upvote)"]
+    assert snap.text.splitlines() == ["- button [ref=e1]",
+                                      "- button [ref=e2] (hint: upvote)"]
 
 
 async def test_reads_past_the_budget_are_cancelled_not_awaited():

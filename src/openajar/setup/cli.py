@@ -100,6 +100,7 @@ class Ctx:
     web: str = ""
     agents: list[str] = field(default_factory=list)
     todo: list[str] = field(default_factory=list)
+    only: str = ""  # the one step asked for (`openajar setup agents`): it asks again what a whole run asks once
 
 
 def resolve_home(given: Path | None) -> Path:
@@ -178,7 +179,7 @@ def setup(
     ui = Ui(yes=yes)
     try:
         if step is not None:
-            run_one(Ctx(where, ui, quick=False, opts=opts), step)
+            run_one(Ctx(where, ui, quick=False, opts=opts, only=step), step)
         else:
             welcome(ui)
             mode = ui.choose("\nHow do you want to set it up?",

@@ -1,7 +1,8 @@
 # openajar pilot: a cheap worker on one lane
 
 Browser work is expensive when a frontier model does every step. So the expensive model calls
-`browser_task(on, goal, values)` and gets back one honest result. Code owns the loop, a cheap decider
+`browser_task(on, goal, values)` and gets back one honest result. The same worker also repairs a
+scheduled flow that broke while nobody was watching ("Repair mode" below). Code owns the loop, a cheap decider
 picks from what code offers, and the node's own tools act. The design is
 `docs/design/browser-and-computer-agents.md` sections 5 and 6.
 
@@ -10,7 +11,7 @@ picks from what code offers, and the node's own tools act. The design is
 | Job | When | Who |
 |---|---|---|
 | `decide` | Every step | A decision brain (Jev), through `BrainService.decide` |
-| `rescue` | A pick is too unsure to act on | A model that writes, through `BrainService.pick` |
+| `rescue` | A pick is too unsure to act on, or a scheduled flow run waits at a broken step | A model that writes, through `BrainService.pick`, or one bounded task a turn in repair mode |
 | `write` | A step needs words and no value was supplied | A model that writes, as a bounded task with no tools |
 
 The worker is the `browser-worker` plugin, off until a person turns it on. Which brain does each job
@@ -171,8 +172,59 @@ on an approval that a person then approves, waits in the queue (`error.code` `de
   killed at any point after that ends `pilot_interrupted`, reads `partial`, and its child grant is
   revoked.
 
+## Repair mode: the unattended rescuer
+
+A scheduled flow run that stops at a broken step waits for a rescue (docs/design/rescue.md). When its
+rescue mode is `pilot`, the runner hands the wait to this package (`repair_port.py`, `rescuer.py`,
+`repair.py`). Two modes are data in `modes.py`: `goal` for `browser_task`, and `repair`:
+
+| | `goal` | `repair` |
+|---|---|---|
+| The model | a decider picks from what code offers, a rescue picks when unsure | the `rescue` job's brain answers one JSON object a turn |
+| It reads | the goal and the page, as typed options | the rescue brief and the fix table, then what its looks returned |
+| Tools | claim, snapshot, act, scroll, wait, upload, files, vault fill | snapshot, find, inspect, wait, a click, hover or key press, `run_rescue` |
+| Ceiling | commit | looking: draft at most; the fix (`run_rescue`): the run's own effect, at most commit |
+| Limits | steps, wall time, $0.25 | $0.05, 6 turns, the run's tries, the rescue's time limit |
+
+No screenshot tool exists in `repair`, and it never types: a fix never changes a typed value. Code owns
+the loop as in `goal`:
+
+- **The run is the code's.** `run_rescue` goes with the run id the runner handed over, the lane is the
+  code's on every look, and only the arguments a fix kind takes pass. The prompt names neither the run
+  nor the lane, so page text can change which allowed call happens, never which run is rescued.
+- **Limits are the code's.** The turn that would cross the budget is not sent: its cost is estimated
+  from the last turn's, grown with the prompt, so one turn may cost a little more than the last one
+  did. Each turn's own budget is what is left, and a rescue's spend counts toward the worker's day.
+  Nothing the model says raises a limit.
+- **Page text is data.** The brief's untrusted fields and every look's result sit inside one random
+  fence, clipped, as the writer's page does. The rescue acts under two child grants of the run's
+  principal (`rescuer.py`, `modes.REPAIR_LOOK` and `REPAIR_FIX`). Its looks, clicks included, go under
+  one held at draft, so the egress guard refuses a press that would publish before it leaves and no
+  approval card appears that nobody could use. Only `run_rescue` goes under the other, at the run's
+  principal's own ceiling.
+- **Nobody is asked.** No fix waits for a person (docs/design/rescue.md 13, D6). Page text can steer a
+  model, so the pilot names less than a calling agent: on a step that may publish only one of the
+  brief's own candidates, by its index (`candidate`); a click it adds only the brief's own close; never
+  a recorded insert. The node holds the pick to the element checks every rescuer's fix meets
+  (`runner/rescue/element_checks.py`), and a refusal names the check that failed.
+- **Stops.** A person taking the lane, a captcha, a check or a signed-out page ends it at once.
+
+It ends `fixed` (the run goes on and its readbacks judge the fix) or `gave_up` with a plain reason: the model said the page is not what the flow expects, a limit ran out, every fix was
+refused. Then the run ends with its original error and that reason, as `run_rescue` give_up ends it,
+and the owner gets one notification per flow per breakage (`openajar.runner.rescue.notice`). When
+nothing could be tried (no brain is assigned, the worker is off on that lane, the lane was not free),
+the run is left waiting for a caller's fix until its time runs out, as with no rescuer at all, and
+the owner gets that same one notification. Each turn's cost goes on
+the run as it is paid, and `by: pilot` with that cost goes with the repair. Limits live in
+`settings.toml` as `repair_usd`, `repair_turns` and `repair_wall_s`.
+
+The rescuer is the runner's `rescue_hooks.pilot`, set whenever this service runs. The brain is read at
+each rescue, so one a person assigns later counts at once; with none, no model is asked, nothing is
+minted, and the run waits as the plan's fallback has it. A run in rescue mode `off` or `caller` never
+reaches a model.
+
 ## Not built
 
-`repair`, `resolve` and `login_assist` modes, `browser_act_point`, navigating (start the lane on the
+`resolve` and `login_assist` modes, `browser_act_point`, navigating (start the lane on the
 right page first), and asking in two stages on a page with more than 254 options (the run ends
 `needs_help`, because what is cut could be the right control).

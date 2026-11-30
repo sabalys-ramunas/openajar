@@ -206,6 +206,8 @@ class GuardPrevention:
             self._gate = previous_gate
             if route and not effects_route:  # a visit leaves the drive's report where the agent's act left it
                 self._acted_seq = self._seq
+            if route and agent and not effects_route:
+                self._clean_pages.clear()  # every page may carry what this act armed: a flow reloads it (flow())
             await self._end_act_routes(installed, effects)
 
     async def _act_routes(self, *, route: bool, agent: bool, meter: CommitMeter | None, gate: PublishGate | None,
@@ -305,6 +307,14 @@ class GuardPrevention:
         if self.dispatcher is not None:
             self._drive_removal = self._spawn(self.dispatcher.remove_guard(self._route_handler, pattern))
 
+    def page_touched(self) -> None:
+        """Someone other than a flow took the browser to act (any tool call that is not a read: an upload, a
+        dialog's answer, a vault fill, a tab switch, an act; node.tools.session.lane_session calls this for
+        every one of them): no page is known clean any more, so the next flow taking the lane reloads the
+        page it drives during a drive (flow()). Whatever the act left on the page (an attached file, a
+        prompt's answer, typed text) never reaches a flow's ungated window."""
+        self._clean_pages.clear()
+
     def driving(self) -> bool:
         """Is an agent's drive on (the gate's route bound)?"""
         return self._drive_route is not None
@@ -378,4 +388,5 @@ class GuardPrevention:
             await asyncio.sleep(0.05)
 
     def blocks_since(self, mark: int) -> list[Block]:
-        return [b for b in self._notes if b.seq > mark]
+        """The blocks after `mark` an agent's act reports: never a flow run's own (a rescue's window held it)."""
+        return [b for b in self._notes if b.seq > mark and not b.flow]

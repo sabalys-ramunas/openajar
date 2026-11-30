@@ -172,8 +172,8 @@ CMD = "printf 'out\\n'; printf 'err\\n' >&2; exit 3"
 
 
 def _result(out):
-    return {k: out[k] for k in ("exit_code", "stdout", "stderr", "stdout_bytes", "stderr_bytes", "truncated",
-                                "timed_out", "signal")}
+    """The whole result but its timing: a field is there only when it applies, so the two must have the same ones."""
+    return {k: v for k, v in out.items() if k != "duration_s"}
 
 
 async def test_a_mirrored_command_returns_exactly_what_it_does_without_the_mirror(rt):

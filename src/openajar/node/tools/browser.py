@@ -4,14 +4,16 @@ browser_scroll and browser_screenshot.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
-from openajar.core.errors import EgressRefused, InvalidRequest
+from openajar.core.errors import BrowserRestarted, EgressRefused, InvalidRequest, OpenajarError, PolicyDenied
 from openajar.core.models import ActionKind, Effect
 from openajar.core.tools import ToolContext, ToolImage
-from openajar.node import commitgate, deadlines, egress, human
+from openajar.node import commitgate, deadlines, egress, human, rescue_looks
 from openajar.node.claims import READ
 from openajar.node.tools.form_check import check_form_unchanged, form_before_submit
 from openajar.node.tools.guarding import guarded, main_frame_block, with_blocks
@@ -23,6 +25,7 @@ from openajar.node.tools.inputs import (
     normalize_url,
     url_host,
 )
+from openajar.node.tools.lanes import page_before_restart
 from openajar.node.tools.outline import (
     SnapshotMode,
     active_page,
@@ -50,6 +53,44 @@ log = logging.getLogger(__name__)
 # per lane, for the replay).
 AFTER_COMMIT = "after_commit"
 SUMMARY_TEXT_CHARS = 80
+
+
+# what a page-level failure is when the browser exited on its own during the call (a crash, a kill): not a
+# changed form or a stale ref, but a new browser with none of the page (the task suite's l20, 2026-11-28)
+PAGE_CODES = frozenset({"ref_not_found", "form_changed", "engine_error", "dialog_pending", "deadline_exceeded",
+                        "not_found", "error"})
+RESTARTED_NOTE = ("the browser of {on} had exited on its own (a crash or a kill) and was started again for this "
+                  "call: this is a new tab, and the page it was on is gone. browser_navigate to it again")
+
+
+def restarts(ctx: ToolContext, on: str) -> int:
+    """How many times this browser exited on its own and was started again (0 when not known)."""
+    count = getattr(ctx.runtime.lanes, "restarts", None)
+    if not callable(count):
+        return 0
+    try:
+        return int(count(on) or 0)
+    except Exception:  # noqa: BLE001 - an unknown browser: the tool says so itself
+        return 0
+
+
+def was_on(ctx: ToolContext, on: str) -> str | None:
+    """The address the browser's tab was on when it last exited on its own (None when not known)."""
+    return page_before_restart(ctx.runtime.lanes, on)
+
+
+def go_back(on: str, url: str | None) -> str:
+    """The way back to the page a restarted browser was on, in words (the task suite's l20: a blank tab and no
+    word of where it had been)."""
+    if url is None:
+        return "browser_navigate to the page again"
+    return f"it was on {url}: browser_navigate(on=\"{on}\", url=\"{url}\") goes back"
+
+
+def restarted_error(on: str, url: str | None = None) -> BrowserRestarted:
+    return BrowserRestarted(f"the browser of {on} exited on its own (a crash or a kill) and was started again, so "
+                            "the page and the refs of your last snapshot are gone; nothing was done on the page: "
+                            f"{go_back(on, url)}, then take a new snapshot")
 
 
 def act_summary(on: str, ref: str, action: ActionKind, text: str | None) -> str:
@@ -110,8 +151,8 @@ async def browser_navigate(ctx: ToolContext, *, on: str, url: str,
 
 async def browser_snapshot(ctx: ToolContext, *, on: str, main_only: bool = False) -> str:
     """Read the browser's active tab as an accessibility outline: roles, names and text, with a ref
-    like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), and a
-    (hint: ...) on unnamed icon buttons. About as many tokens as the page has text, at most about
+    like [ref=e12] on everything you can act on (pass it to browser_act; images too, for hover), a link's
+    target after "->", and a (hint: ...) on unnamed icon buttons. About as many tokens as the page has text, at most about
     10,000; a screenshot costs far more and has no refs. To see what an action changed, pass
     snapshot="delta" to browser_act instead. A dialog that freezes the page shows instead.
 
@@ -122,10 +163,15 @@ async def browser_snapshot(ctx: ToolContext, *, on: str, main_only: bool = False
     on = lane_id(on)
     await ctx.authorize(Effect.READ, lane_id=on, summary=f"read the page outline in {on}")
     interaction = ctx.runtime.interaction
+    before = restarts(ctx, on)
     async with driven_session(ctx, on, mode=READ) as page:
         snap = await interaction.snapshot(page)
         label_page_text(ctx, "browser_snapshot", getattr(snap, "url", None) or getattr(page, "url", None))
-        return render_snapshot(ctx, on, page, snap, "full", labeled=False, main_only=main_only)
+        out = render_snapshot(ctx, on, page, snap, "full", labeled=False, main_only=main_only)
+    if restarts(ctx, on) > before:  # a blank tab is not the page the agent left: say why, and where it was
+        note = RESTARTED_NOTE.format(on=on).replace("browser_navigate to it again", go_back(on, was_on(ctx, on)))
+        return f"({note}.)\n{out}"
+    return out
 
 
 async def browser_act(
@@ -139,7 +185,8 @@ async def browser_act(
 ) -> dict[str, Any] | str:
     """Act on an element by its ref from your latest snapshot, with human input. Actions: click,
     hover, scroll (wheel it into view), type, fill (clear, then type), select (an option by its label),
-    press (a key such as Enter); type, fill, select and press need `text`. Send acts one at a time:
+    press (a key such as Enter); type, fill, select and press need `text`. On your own app (localhost)
+    it acts at machine speed. Send acts one at a time:
     calls sent together run in no set order. `changed` (when it can be read back) says whether the
     target's own state changed; a label changing nearby is not proof. With snapshot set, the result is
     this as one JSON line, then the outline. A click that publishes can return approval_pending: wait
@@ -153,13 +200,31 @@ async def browser_act(
         snapshot: "delta" (only the outline lines that changed since your last snapshot of this tab:
             the cheapest way to see what it did, also after a click opens another page) or "full".
     """
+    on = lane_id(on)
+    before = restarts(ctx, on)
+    try:
+        return await _act(ctx, on=on, ref=ref, action=action, text=text, snapshot=snapshot)
+    except OpenajarError as e:
+        if e.code in PAGE_CODES and restarts(ctx, on) > before:
+            raise restarted_error(on, was_on(ctx, on)) from None
+        raise
+    except Exception:
+        if restarts(ctx, on) > before:  # the old page's driver calls fail every way once its browser is gone
+            raise restarted_error(on, was_on(ctx, on)) from None
+        raise
+
+
+async def _act(ctx: ToolContext, *, on: str, ref: str, action: ActionKind, text: str | None,
+               snapshot: SnapshotMode) -> dict[str, Any] | str:
     target = normalize_ref(ref)
     if action in NEEDS_TEXT and not text:
         raise InvalidRequest(f"action {action.value} needs `text`")
+    look = rescue_looks.is_look(ctx)  # a rescue's look: no click, and nothing it does writes (node.rescue_looks)
+    if look and (why := rescue_looks.look_problem(action.value, text)):
+        raise PolicyDenied(why)
     if text is not None and len(text) > MAX_TEXT_CHARS:
         raise InvalidRequest(f"text is {len(text)} characters; the limit is {MAX_TEXT_CHARS} (typing is "
                              "human-paced, so longer text would hold the browser for too long)")
-    on = lane_id(on)
     mode = snapshot_mode(snapshot)
     # DRAFT: what a click does is not known before it. A request it sets off that matches a
     # commit rule is held by the commit gate (openajar.node.commitgate) until a person approved
@@ -181,7 +246,7 @@ async def browser_act(
     gate = commitgate.ActGate(ctx, on, call={"ref": target, "action": action.value, "text": text},
                               submit_like=egress._press_mode(action.value, text) is not None)
     async with driven_session(ctx, on, extra_s=deadlines.typing_s(text) if action in NEEDS_TEXT else 0.0) as page:
-        async with guarded(ctx, on, page, gate=gate) as report:
+        async with guarded(ctx, on, page, gate=gate) as report, _look_window(page, look):
             guard = egress.guard_for(page)
             if guard is not None:  # the link or form this would follow, read before acting
                 await guard.check_action(page, target, action, text)
@@ -211,6 +276,22 @@ async def browser_act(
     trace_read_back(ctx, on, result)
     out = with_blocks(page_result(on, result), report)
     return with_outline(out, outline) if outline is not None else out
+
+
+@contextlib.asynccontextmanager
+async def _look_window(page: Any, look: bool) -> AsyncIterator[None]:
+    """A rescue's look acts inside the lane's write-proof window (node.rescue_looks): a lane with no guard refuses it."""
+    if not look:
+        yield
+        return
+    guard = egress.guard_for(page)
+    if guard is None:
+        raise PolicyDenied("a rescue's look needs the browser's egress guard to hold what it sends, and this one has none")
+    from openajar.node.egress.write_window import WriteScope
+
+    site = egress.host_of(getattr(page, "url", "") or "") or ""
+    async with guard.write_window(WriteScope(why="look", site=site)):
+        yield
 
 
 def trace_read_back(ctx: ToolContext, on: str, result: Any) -> None:

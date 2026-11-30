@@ -237,38 +237,6 @@ class Saving:
 
         return self.store.update(env.id, longer)
 
-    # ================================================================ an agent's close or save, bounded
-    def background(self) -> progress.Background:
-        """An agent's close and save: a call waits progress.LONG_CALL_S at most, then the work goes on."""
-        return self.__dict__.setdefault("_background", progress.Background())
-
-    def in_background(self, env_id: str) -> str | None:
-        """"closing" or "saving" while an agent's close or save of this environment goes on in the background."""
-        bg = self.background()
-        if bg.running(f"close:{env_id}"):
-            return "closing"
-        if bg.running(f"save:{env_id}"):
-            return "saving"
-        return None
-
-    async def close_bounded(self, env_id: str, **kw: Any) -> Environment:
-        """close() for an agent's call: StillWorking past LONG_CALL_S (a save with a snapshot can take
-        longer), and the close goes on. A second call while it runs waits on the same close."""
-        return await self.background().run(f"close:{env_id}", lambda: self.close(env_id, **kw),
-                                           still=lambda: self._still(env_id, "closing"))
-
-    async def save_bounded(self, env: Environment, **kw: Any) -> SaveManifest:
-        return await self.background().run(f"save:{env.id}", lambda: self.save_env(env, **kw),
-                                           still=lambda: self._still(env.id, "saving"))
-
-    def _still(self, env_id: str, what: str) -> dict:
-        env = self.store.get(env_id)
-        step = (progress.current().step if progress.current() is not None else "") or "saving"
-        return {"id": env_id, "state": what, "keep": env.keep, "still_working": step,
-                "next": (f"openajar is still {what} it ({step}); it goes on in the background, and nothing is lost. "
-                         "Call environment() in a minute or two: it shows `background` until it is done, then the "
-                         "save or the error. Do not call it again with discard=true.")}
-
     # ================================================================ save
     async def save_env(self, env: Environment, *, kind: str = "save", reason: str = "", note: str | None = None,
                        snapshot: bool | None = None, then_delete: bool = False) -> SaveManifest:
@@ -295,6 +263,7 @@ class Saving:
                 tmp = await asyncio.to_thread(saves.tmp)  # a full disk here is a failed save the owner hears of (S1-16)
                 progress.step("saving the changed files")
                 found = await self._file_part(env, sid, tmp)
+                self._with_stopped(env, found)  # what an earlier save stopped and a node restart lost track of
                 if found["unheld"] and not snapshot:  # S1-02: a files-only save that misses changed files is not whole
                     self.store.update(env.id, lambda e: setattr(e, "save_unheld", found["unheld"][:50]))
                     raise SaveFailed(savecheck.unheld_words(found["unheld"]))
@@ -303,6 +272,7 @@ class Saving:
                 found["signins"] = await signins.capture(self, env)  # the browser's sign-ins, before a snapshot
                 if snapshot:
                     progress.step("taking the disk snapshot (a few minutes)")
+                    self._keep_stopped(env.id, found)
                     snap = await self._snapshot(env, sid, found, resume_after=not then_delete)
                 progress.step("sealing the save")
                 manifest = await self._commit_save(env, sid, tmp, found, kind, reason, snap)
@@ -315,7 +285,8 @@ class Saving:
                     await self._clean_save_images(sid)
                 self._in_flight().discard(sid)
                 msg = str(getattr(e, "message", e)) or type(e).__name__
-                self._save_failed(env.id, msg)
+                if not isinstance(e, asyncio.CancelledError):  # the node stops: its next start tries at once
+                    self._save_failed(env.id, msg)
                 if isinstance(e, SaveFailed | SaveLimit | asyncio.CancelledError):
                     raise
                 if isinstance(e, Exception):
@@ -326,13 +297,37 @@ class Saving:
 
         def saved(e: Environment) -> None:
             e.last_save_id, e.last_save_at, e.save_error, e.save_noticed = manifest.id, manifest.saved_at, None, False
-            e.save_tried_at, e.save_unheld = manifest.saved_at, None
+            e.save_tried_at, e.save_unheld, e.save_stopped = manifest.saved_at, None, None
 
         self.store.update(env.id, saved)
         await self._prune_title(manifest.family, manifest.title)
         log.info("environment %s saved as %s (%s, %d files, %d bytes, snapshot %s)", env.id, manifest.id, kind,
                  manifest.files, manifest.bytes, snap.id if snap else "none")
         return manifest
+
+    def _keep_stopped(self, env_id: str, found: dict) -> None:
+        """Before the snapshot stops them: the services and containers this save holds, on the record."""
+        stopped = {"services": [s.model_dump() for s in found.get("kept_services", found["services"])],
+                   "containers": list(found["containers"])}
+
+        def keep(e: Environment) -> None:
+            e.save_stopped = stopped
+
+        with contextlib.suppress(Exception):
+            self.store.update(env_id, keep)
+
+    @staticmethod
+    def _with_stopped(env: Environment, found: dict) -> None:
+        """An earlier save stopped these for its snapshot and never finished (the node was killed meanwhile):
+        the save holds them as well, so a resume starts them again."""
+        was = env.save_stopped or {}
+        if not was:
+            return
+        kept = list(found.get("kept_services", found["services"]))
+        have = {s.cmd for s in kept}
+        kept += [Service(**s) for s in was.get("services") or [] if s.get("cmd") and s["cmd"] not in have]
+        found["kept_services"] = kept
+        found["containers"] = list(dict.fromkeys([*found["containers"], *(was.get("containers") or [])]))
 
     def _save_failed(self, env_id: str, why: str) -> None:
         def failed(e: Environment) -> None:
@@ -375,6 +370,9 @@ class Saving:
                             "Leave build output and large files out (gitignore them), or forget older saves")
         if res.exit_code != 0 or not found["ok"]:
             why = found["error"] or (res.stderr or res.stdout or "").strip()[-300:] or f"exit {res.exit_code}"
+            if res.exit_code == 6:  # tar refused a file it lists: the first line of tar's that names it
+                why += (" (make that file readable, or move it out of /work and the kept folders, then save "
+                        "again)")
             raise SaveFailed(f"saving environment {env.id} failed on its machine: {why}. Its machine is kept")
         archive = tmp / ".payload.tar"
         await get_archive(envs, env.terminal_lane, posixpath.join(root, stage), archive, gzip=False,

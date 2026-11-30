@@ -41,8 +41,8 @@ async def test_a_size_is_made_from_another_family_and_the_result_says_what_it_co
     assert m["fell_back"] == ("No room for cx43 or cx53 now, so this is cpx42, with at least as much, at EUR 0.1350 "
                               "an hour (4.4 times the EUR 0.0304 planned for cx43)")
     # bigger: xlarge's cheapest, cx53, just had no room, so it offers the next type, never cx53
-    assert [(b["size"], b["server_type"], b["price_hourly_eur"]) for b in m["bigger"]] == [("xlarge", "cpx62", 0.25)]
-    assert not m["bigger"][0].get("cheaper")
+    assert m["bigger"].startswith("xlarge (cpx62, 16 CPU, ") and "EUR 0.25/h)" in m["bigger"]
+    assert "cx53" not in m["bigger"] and "costs less" not in m["bigger"]
 
 
 async def test_a_bigger_size_that_costs_less_an_hour_says_so(node):  # noqa: F811
@@ -51,10 +51,8 @@ async def test_a_bigger_size_that_costs_less_an_hour_says_so(node):  # noqa: F81
     out = await opened(node, size="cpx42")
     m = out["machine"]
     assert (m["server_type"], m["size"], m.get("fell_back")) == ("cpx42", "large", None)
-    big = m["bigger"][0]
-    assert (big["size"], big["server_type"], big["price_hourly_eur"], big["cheaper"]) == ("xlarge", "cx53", 0.057, True)
-    assert big["note"] == ("costs less an hour than this machine (EUR 0.1350), which is a dearer type; cx53 may have "
-                           "no room either")
+    assert m["bigger"].startswith("xlarge (cx53, ") and "EUR 0.057/h; costs less an hour than this machine (EUR " \
+        "0.1350), which is a dearer type; cx53 may have no room either)" in m["bigger"]
 
 
 async def test_a_type_by_name_the_location_does_not_sell_says_what_is_sold_and_rents_nothing(node):  # noqa: F811

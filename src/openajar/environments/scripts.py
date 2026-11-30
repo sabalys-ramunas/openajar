@@ -120,13 +120,34 @@ for k in $KEEP; do
 done
 if [ -s "$LIST" ] && sort -zu "$LIST" > "$LIST.u" 2>/dev/null; then mv -f "$LIST.u" "$LIST"; else rm -f "$LIST.u"; fi
 echo "files=$(tr -cd '\000' < "$LIST" | wc -c | tr -d ' ')"
-if [ -s "$LIST" ]; then
-  tar -czf "$S/files.tgz" --null -T "$LIST" 2>"$S/tar.err"
-else
-  tar -czf "$S/files.tgz" -T /dev/null 2>"$S/tar.err"
-fi
+pack() {
+  if [ -s "$LIST" ]; then tar -czf "$S/files.tgz" --null -T "$LIST" 2>"$S/tar.err"
+  else tar -czf "$S/files.tgz" -T /dev/null 2>"$S/tar.err"; fi
+}
+pack
 rc=$?
-if [ "$rc" -gt 1 ] || [ ! -s "$S/files.tgz" ]; then echo "error=could not pack the files: $(tail -n 1 "$S/tar.err")"; exit 6; fi
+if [ "$rc" -gt 1 ]; then
+  # a file that went between the list and the pack (a job's log, a test's temp file) makes GNU tar fail (2):
+  # it is gone, so nothing of it is lost. Once more with only what is still on the disk.
+  while IFS= read -r -d '' p; do [ -e "$p" ] || [ -L "$p" ] && printf '%s\0' "$p"; done < "$LIST" > "$LIST.now"
+  mv -f "$LIST.now" "$LIST"
+  i=0  # and what git status listed on the disk then is listed as gone now, so the node's check asks no more of it
+  while IFS= read -r gitdir; do
+    D=${gitdir%/.git}; i=$((i+1)); f="$S/r$i.status"
+    [ -f "$f" ] || continue
+    while IFS= read -r -d '' e; do
+      if [ "${e:0:1}" = c ] && [ ! -e "$D/${e:1}" ] && [ ! -L "$D/${e:1}" ]; then printf 'd%s\0' "${e:1}"
+      else printf '%s\0' "$e"; fi
+    done < "$f" > "$f.now" && mv -f "$f.now" "$f"
+  done < "$S/repos.txt"
+  pack
+  rc=$?
+fi
+if [ "$rc" -gt 1 ] || [ ! -s "$S/files.tgz" ]; then
+  # the first line that says what failed (the last is only tar's "Exiting with failure status")
+  why=$(grep -v -e 'Exiting with failure status' -e 'Removing leading' "$S/tar.err" | head -n 1)
+  echo "error=could not pack the files: ${why:-$(tail -n 1 "$S/tar.err")}"; exit 6
+fi
 rm -f "$LIST" "$S/repos.txt" "$S/tar.err"
 size=$(wc -c < "$S/files.tgz" | tr -d ' ')
 echo "bytes=$size"

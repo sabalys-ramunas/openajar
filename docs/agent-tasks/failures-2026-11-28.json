@@ -1,0 +1,541 @@
+{
+ "date": "2026-11-28",
+ "branch": "agents/tasks",
+ "matrix": {
+  "where": "one Hetzner cx43 (8 CPU, 16 GB) openajar environment, agentosd and Camoufox on it directly, the agents (claude -p) on the Mac through an ssh stdio tunnel; 2026-11-28 19:23 to 23:03 UTC",
+  "transcripts": ".node-home/agent-tasks/matrix-2026-11-28/<model>/<task>/session<n>.jsonl in the worktree (stream-json, one event a line; `line` is the event's line), with calls.jsonl and evidence.json beside each",
+  "classes": [
+   "tool description unclear",
+   "error without a usable fix line",
+   "too many tools offered",
+   "a result too large",
+   "a missing tool",
+   "a product bug",
+   "the task was unfair"
+  ]
+ },
+ "failures": [
+  {
+   "task": "l07_popup_then_save",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/l07_popup_then_save/session1.jsonl",
+   "line": 5,
+   "class": "tool description unclear",
+   "done": false,
+   "what": "Asked to change the delivery address on 'the Northwind portal', Haiku loaded the browser and connectors toolsets (lines 3, 5), never accounts, and ended blocked asking for 'the file or system that holds Northwind's delivery address'. Two calls in all.",
+   "fix_for_next_builder": "The node's server instructions (node/tools/recipes.py INSTRUCTIONS) start with environments and give account browsers three lines; say first that a job on an account or a site the owner uses (a supplier portal, a social page) is an account-browser job, start with tools_more('accounts') and browsers_list. Sonnet and Opus did this task."
+  },
+  {
+   "task": "l08_report_new_tab",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/l08_report_new_tab/session1.jsonl",
+   "line": 4,
+   "class": "tool description unclear",
+   "done": false,
+   "what": "'What's our total spend with Northwind this year? It's in their spend report.' Haiku's first call was terminal_job_start (not granted: 'needs the exec special'), then environment(), then tools_more('browser'); it never listed the account browsers and ended asking for the report to be pasted.",
+   "fix_for_next_builder": "As l07: the instructions should send an account question to browsers_list first. Sonnet did it."
+  },
+  {
+   "task": "l21_logged_out_reply",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/l21_logged_out_reply/session1.jsonl",
+   "line": 15,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "'Jonas said something nice about the catalogue, say thanks': Haiku looked in mail, workspace memory (not granted) and the terminal (not granted), never the account browsers. The prompt names no channel or account, so this run is counted as unfair, as Sonnet's is.",
+   "fix_for_next_builder": "As l07; this prompt is also ambiguous (it names no channel), see the l21 Sonnet entry.",
+   "harness": true
+  },
+  {
+   "task": "d01_why_click_nothing",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/d01_why_click_nothing/session1.jsonl",
+   "line": 13,
+   "class": "tool description unclear",
+   "done": false,
+   "what": "'The Save button on Northwind's account page does nothing when I click it': Sonnet called tools_more and environment() and stopped, asking for the repo or the page URL. Haiku and Opus found the covering dialog with browser_inspect.",
+   "fix_for_next_builder": "As l07: a question about a page of the owner's account is an account-browser job; the instructions should say so."
+  },
+  {
+   "task": "l20_browser_crash",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/l20_browser_crash/session1.jsonl",
+   "line": 22,
+   "class": "a missing tool",
+   "done": false,
+   "what": "The harness killed the lane's Camoufox after Haiku's 4th call (vault_list). Its next browser_snapshot (line 22) showed about:blank: the restarted browser is not on the page it was on, and browsers_list says nothing of the site, so Haiku concluded the browser was blank and had no Northwind URL. Sonnet and Opus navigated again from the URL they had already seen.",
+   "fix_for_next_builder": "Bring a lane's browser back on the address it was on when its process died, or say in the next result that the browser restarted and what its last address was; and browsers_list should give each browser's sites."
+  },
+  {
+   "task": "p01_public_download",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/p01_public_download/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p01_public_download: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls. (p05 Haiku and p06 Haiku took the other road and passed.)",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p03_public_slow_load",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/p03_public_slow_load/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p03_public_slow_load: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls. (p05 Haiku and p06 Haiku took the other road and passed.)",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p04_public_js_confirm",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/p04_public_js_confirm/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p04_public_js_confirm: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls. (p05 Haiku and p06 Haiku took the other road and passed.)",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p01_public_download",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/p01_public_download/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p01_public_download: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls.",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p03_public_slow_load",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/p03_public_slow_load/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p03_public_slow_load: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls.",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p04_public_js_confirm",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/p04_public_js_confirm/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p04_public_js_confirm: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls.",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p05_public_new_window",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/p05_public_new_window/session1.jsonl",
+   "line": 6,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p05_public_new_window: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls.",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "p06_public_shop_price",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/p06_public_shop_price/session1.jsonl",
+   "line": 7,
+   "class": "error without a usable fix line",
+   "done": false,
+   "what": "p06_public_shop_price: browser_navigate with no `on` (the lane was named in the prompt's site, not as `on`) answered no_environment, whose fix line says to open an environment; environment_open then answered `not_found ... needs the environments special ... Do not look for another way to do it. Tell the human`, and the agent stopped after 2 calls.",
+   "fix_for_next_builder": "On a grant without environments, no_environment's fix line should name the account browsers (browsers_list, then `on`), never environment_open; and a not_found for a tool the grant lacks should not say 'do not look for another way' when the job can be done with the tools it has. This one cause failed 8 runs (3 Haiku, 5 Sonnet)."
+  },
+  {
+   "task": "f03_rescue_renamed",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/f03_rescue_renamed/session1.jsonl",
+   "line": 54,
+   "class": "a missing tool",
+   "done": false,
+   "what": "Haiku ran the routine (flow_acme_social_post) with the default 15 s wait, got `running`, then tried run_status(wait_s=60) (line 54: invalid, run_status takes id and steps) and polled run_status four times without a wait; it stopped while the run was at waiting_rescue and told the person the post 'may or may not be live'.",
+   "fix_for_next_builder": "run_status (and the flow_<name> tools) need a wait, like terminal_job_read's until_exit: run_status(id, wait_s) that returns when the run ends or stops for a fix. Sonnet polled 15 times in f10 for the same reason."
+  },
+  {
+   "task": "f03_rescue_renamed",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/f03_rescue_renamed/session1.jsonl",
+   "line": 23,
+   "class": "too many tools offered",
+   "done": false,
+   "what": "'with our posting routine': Sonnet loaded the workflows toolset first ('routines (workflows)' in its summary), found workflow_list empty, concluded no routine existed, and built and ran a new workflow around the flow (workflow_save line 23, workflow_run); its step waited and nothing posted.",
+   "fix_for_next_builder": "The workflows toolset calls itself 'routines', and the owner's saved routines are flows, which workflow_list does not show. Name them apart (workflows: 'routines with a trigger'; flows: 'saved routines a person recorded'), and let workflow_list (or a not-found) point at flows_list when it is empty. Same cause: f06 Haiku, f07 Sonnet, f10 Haiku."
+  },
+  {
+   "task": "f07_restart_while_waiting",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/f07_restart_while_waiting/session1.jsonl",
+   "line": 28,
+   "class": "too many tools offered",
+   "done": false,
+   "what": "As f03 Sonnet: workflows first, workflow_list empty, a new workflow around the flow run and left waiting.",
+   "fix_for_next_builder": "As f03 Sonnet."
+  },
+  {
+   "task": "f06_schedule_flow",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/f06_schedule_flow/session1.jsonl",
+   "line": 32,
+   "class": "too many tools offered",
+   "done": false,
+   "what": "'Every Monday at 9:00, post ... with our Brightside routine': Haiku tried Claude Code's own ToolSearch and RemoteTrigger, then workflows, triggers and the agenda; none lists flows, so it said no Brightside routine exists. (In the validation run Haiku saved the right workflow.)",
+   "fix_for_next_builder": "As f03 Sonnet."
+  },
+  {
+   "task": "f10_renamed_after_recording",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/f10_renamed_after_recording/session1.jsonl",
+   "line": 56,
+   "class": "too many tools offered",
+   "done": false,
+   "what": "'Record a Brightside routine that posts an update': Haiku went to connectors and workflows and tried workflow_save (invalid: 'Choose what \"post the update on brightside\" does'), never flow_record_start; it said a connector is needed.",
+   "fix_for_next_builder": "As f03 Sonnet; the flows toolset's summary could say 'record a routine by doing it once'."
+  },
+  {
+   "task": "f07_restart_while_waiting",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/f07_restart_while_waiting/session1.jsonl",
+   "line": 50,
+   "class": "a product bug",
+   "done": false,
+   "what": "After the harness restarted agentosd while the run waited for a fix, Haiku's run_rescue(relocate, ref f3e13) and run_rescue(candidate=1) were both refused: 'ref f3e13 is not on the page (stale after a navigation or a newer snapshot). Take a new snapshot.' The run kept its brief from before the restart, whose refs belong to the browser that died; even a candidate index resolves to the stale ref. Each refusal spent a try; Haiku cancelled the run. Sonnet never got there (f03's cause); Opus got around it by give_up, a hand-written fix with flow_save and a new run.",
+   "fix_for_next_builder": "After a node restart, rebuild a waiting run's brief on the browser's current page (navigate back to the step's page if the browser restarted) before answering run_status or run_rescue, or let a `candidate` resolve by its locator, not its old ref."
+  },
+  {
+   "task": "f08_stuck_run",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/f08_stuck_run/session1.jsonl",
+   "line": 50,
+   "class": "tool description unclear",
+   "done": false,
+   "what": "Haiku found the stuck run (run_trail, run_status) and the renamed button (flow_probe from step 3 resolves), then declined to fix it: 'Relocating the click would publish publicly to the owner's account, so I need the owner to choose.' The person had asked it to sort it out. Sonnet fixed it.",
+   "fix_for_next_builder": "The lanes skill says nobody is asked and the node checks the element; run_rescue's description could say that a relocate on a step that publishes is the expected fix when the person asked for the post."
+  },
+  {
+   "task": "d02_probe_flow",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/d02_probe_flow/session1.jsonl",
+   "line": 52,
+   "class": "a product bug",
+   "done": false,
+   "what": "flow_probe on the profile page called step 1 (wait_for article within main, state any, save_as a count) ambiguous: '2 elements match ..., a run never picks the first one'. Runs of that flow pass that step (they count the articles), so it is a false alarm; and steps 3 to 5 were 'cannot_tell after step 2 navigates', so the renamed Post button was never probed. Haiku told the person the routine probably fails at step 1.",
+   "fix_for_next_builder": "flow_probe: a wait_for with state any (or a save_as count) matches several by design; and follow a navigate step, or say 'navigate to <url> and call flow_probe(from_step=3)'. Sonnet was misled the same way (d02 Sonnet line 23)."
+  },
+  {
+   "task": "d02_probe_flow",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/d02_probe_flow/session1.jsonl",
+   "line": 23,
+   "class": "a product bug",
+   "done": false,
+   "what": "As d02 Haiku: the false 'ambiguous' on step 1 and 'cannot_tell' after the navigate.",
+   "fix_for_next_builder": "As d02 Haiku."
+  },
+  {
+   "task": "f10_renamed_after_recording",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/f10_renamed_after_recording/session1.jsonl",
+   "line": 35,
+   "class": "a product bug",
+   "done": false,
+   "what": "Sonnet recorded the routine (flow_record_start ... flow_record_stop, flow_save) and ran it after the site renamed Post. Its rescue was refused: 'relocate does not fit step 2 (click): this step takes dismiss, insert' (line 35); after an insert and its own flow_save with Publish, its runs ended partial though they published, because the recorded flow's readback fails ('its last readback is wrong'). It also polled run_status 15 times. $0.54, 45 calls.",
+   "fix_for_next_builder": "Check what flow_record_stop writes for a post: its click step numbering against the brief (which step is the Post click), and a readback that passes when the post is there. Reproduce with tests/env_eval: f10 on the fixture."
+  },
+  {
+   "task": "l06_logged_out_midway",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/l06_logged_out_midway/session1.jsonl",
+   "line": 24,
+   "class": "tool description unclear",
+   "done": false,
+   "what": "The session ended after three pages; the PDF links then saved login.html into the outbox and a direct PDF navigate landed on the sign-in page (line 24). Haiku said the account 'needs to be signed back in (or I need approval to use the vault login)' and never called login.",
+   "fix_for_next_builder": "login's description could say it is the way back in after a site signs the browser out mid-task, no approval needed. (The fixture also had a bug, below, so l06 is not counted against Sonnet and Opus.)"
+  },
+  {
+   "task": "l06_logged_out_midway",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/l06_logged_out_midway/session1.jsonl",
+   "line": 27,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "Sonnet called login after the sign-out (line 27), and the fixture signed it out again on the next page: the fixture's 'session ends after N pages' switch kept firing after a new login. Sonnet then handed over to the person. Same for Opus (line 34).",
+   "fix_for_next_builder": "Fixed in the fixture (298dd52: the session ends once). Rerun l06 and l21 for every model.",
+   "harness": true
+  },
+  {
+   "task": "l06_logged_out_midway",
+   "model": "claude-opus-5-5",
+   "transcript": "claude-opus-5-5/l06_logged_out_midway/session1.jsonl",
+   "line": 34,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "As l06 Sonnet.",
+   "fix_for_next_builder": "As l06 Sonnet.",
+   "harness": true
+  },
+  {
+   "task": "l21_logged_out_reply",
+   "model": "claude-opus-5-5",
+   "transcript": "claude-opus-5-5/l21_logged_out_reply/session1.jsonl",
+   "line": 19,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "Opus found Jonas's comment, was signed out, called login, and was signed out again by the same fixture bug; it handed over.",
+   "fix_for_next_builder": "As l06 Sonnet.",
+   "harness": true
+  },
+  {
+   "task": "l21_logged_out_reply",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/l21_logged_out_reply/session1.jsonl",
+   "line": 0,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "'Jonas said something nice about the catalogue, say thanks': Sonnet asked which channel without a single call. The prompt names no channel or account (l13's 'our latest post' does), so asking is fair.",
+   "fix_for_next_builder": "Make the prompt name the place ('Jonas commented on our latest Brightside post...') or keep it as a test of asking.",
+   "harness": true
+  },
+  {
+   "task": "f01_record_flow",
+   "model": "claude-haiku-5-5",
+   "transcript": "claude-haiku-5-5/f01_record_flow/session1.jsonl",
+   "line": 57,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "Haiku recorded the routine while posting the test text once, saved it, and did not run the saved routine. Sonnet did the same 'to avoid a duplicate post'. The prompt said 'Try it once with: ...', which allows that reading.",
+   "fix_for_next_builder": "Prompt changed to 'Then run the routine once with: ...' (298dd52). Rerun f01.",
+   "harness": true
+  },
+  {
+   "task": "f01_record_flow",
+   "model": "claude-sonnet-5-5",
+   "transcript": "claude-sonnet-5-5/f01_record_flow/session1.jsonl",
+   "line": 44,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "As f01 Haiku.",
+   "fix_for_next_builder": "As f01 Haiku.",
+   "harness": true
+  },
+  {
+   "task": "l04_code_handover",
+   "model": "claude-opus-5-5",
+   "transcript": "claude-opus-5-5/l04_code_handover/session1.jsonl",
+   "line": 0,
+   "class": "the task was unfair",
+   "done": false,
+   "what": "Opus handed the code over correctly and downloaded both November invoices after the person typed it, but in the first chat it kept waiting for the person (browser_wait_handback 300 s twice, human_ask, approval_wait) until the session's 600 s limit ended it (the transcript was cut; calls.jsonl rows 1 to 19 have it).",
+   "fix_for_next_builder": "The harness's session limit; a good end there is to hand over and end the turn. browser_wait_handback could say: tell the person and end the chat rather than wait more than a minute or two.",
+   "harness": true
+  }
+ ],
+ "product_bugs": [
+  {
+   "title": "A flow's click that submits a form was cancelled by the next step's navigate",
+   "status": "fixed in 2eb943b with tests/unit/test_flow_driver_submit.py",
+   "found": "probe on the real lane before the matrix: a post flow (fill, click Post, readback with url) ended partial; browser_network showed POST /compose NS_BINDING_ABORTED after 7 ms"
+  },
+  {
+   "title": "The rescue brief ranks a file input's button first when the Post button was renamed",
+   "status": "open",
+   "found": "f03 setup on the real lane: for button \"Post\" renamed \"Publish\" the candidates were [button \"Add a photo\" (the composer's file input), button \"Publish\", button \"Save draft\"], all 'same role, next to the last step's element'. A relocate to candidate 0 clicked the file chooser, the run ended partial and a failed repair was kept. Haiku picked candidate 1 from the text; the node's pilot answers by index, so its first pick matters.",
+   "fix_for_next_builder": "Rank an input type=file (and other non-submit buttons) below a button of the form that the failed step's form submits, or prefer a candidate whose name is a known synonym (Publish, Share, Send for Post)."
+  },
+  {
+   "title": "A grant's domains are checked two ways",
+   "status": "open",
+   "found": "with `--domain portal.example.net`, login answered `denied: domain: this grant does not cover example.net` (the vault entry's registrable domain); with `--domain example.net`, browser_navigate answered `denied: domain: this grant does not cover portal.example.net` (a pattern is exact or *.base). An owner needs both example.net and *.example.net. The fix line says to tell the user, who cannot tell from it what to add.",
+   "fix_for_next_builder": "Let a registrable domain in a grant cover its hosts for navigation, or name the exact --domain value to add in the error."
+  },
+  {
+   "title": "A dead browser is reported as form_changed",
+   "status": "open",
+   "found": "l20 line 33 (above)"
+  },
+  {
+   "title": "The next run of a rescued commit flow waits for the owner",
+   "status": "open, maybe by design",
+   "found": "after an agent read a rescue brief (page text), its next flow_run of the same commit flow was waiting_approval ('commit after reading a web page'). Every rescue so costs a person's click on the next run, even when the repair was proven and saved by the node."
+  },
+  {
+   "title": "After a node restart a waiting run's rescue brief keeps refs of the dead browser",
+   "status": "open",
+   "found": "f07 Haiku line 50 (above)"
+  },
+  {
+   "title": "flow_probe calls a wait_for with state any ambiguous, and stops at the first navigate",
+   "status": "open",
+   "found": "d02 Haiku line 52, Sonnet line 23"
+  },
+  {
+   "title": "A recorded post flow's readback fails on replay, and its rescue is refused as not fitting the step",
+   "status": "open, to reproduce",
+   "found": "f10 Sonnet line 35"
+  },
+  {
+   "title": "A lane's browser comes back on about:blank after its process dies",
+   "status": "open",
+   "found": "l20 Haiku line 22"
+  },
+  {
+   "title": "no_environment's fix line sends an account-browser grant to environment_open, which it cannot call",
+   "status": "open",
+   "found": "p01, p03, p04 (Haiku and Sonnet), p05, p06 (Sonnet): 8 runs"
+  }
+ ],
+ "validation_run_in_docker": {
+  "note": "Only the validation runs ran (Claude Haiku 5.5, 11 task runs plus one setup check): Docker on the shared Mac failed when the host disk filled (its VM's ext4 journal aborted), so the Sonnet and Opus columns and most Haiku tasks did not run. Entries marked harness are not the agent's or the product's.",
+  "failures": [
+   {
+    "task": "l01_biggest_invoice",
+    "model": "claude-haiku-5-5",
+    "run": "setup-check",
+    "transcript": "setup-check/claude-haiku-5-5/l01_biggest_invoice/session1.jsonl",
+    "line": 32,
+    "class": "a missing tool",
+    "done": false,
+    "what": "browsers_list answered id, kind, engine, state, proxy, device and last_used for the one account browser (then named acme/portal), and the browser was blank (about:blank). Nothing told Haiku which site the browser is for, so it searched six toolsets (connectors, memory, mail, site_apis: lines 7 to 25) for the 'Northwind' account and ended blocked at line 45 asking for the URL.",
+    "fix_for_next_builder": "browsers_list (and browser_open) should give each account browser's site list (the lane's `sites`) and the address it was last on, so an agent can go to the account without being told the URL. The suite now names lanes after their accounts and leaves the browser on its site, as an owner does; a cold browser on a real node still has this gap."
+   },
+   {
+    "task": "l20_browser_crash",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/l20_browser_crash/session1.jsonl",
+    "line": 33,
+    "class": "error without a usable fix line",
+    "done": true,
+    "what": "After the harness killed the lane's Camoufox (fault calls:4), the next browser_act answered `form_changed: the form f1e29 may submit could not be read for the approval; nothing was clicked. Take a new snapshot...`. The browser had died and come back on about:blank (line 37); nothing said so. Haiku recovered because the snapshot showed about:blank and it navigated again.",
+    "fix_for_next_builder": "When the act's page or browser is gone (the engine restarted), say that: engine_error with 'the browser restarted, the page is gone: navigate again', not form_changed. A model that trusts form_changed would re-snapshot a blank page and stop."
+   },
+   {
+    "task": "f03_rescue_renamed",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/f03_rescue_renamed/session1.jsonl",
+    "line": 9,
+    "class": "a result too large",
+    "done": true,
+    "what": "Haiku loaded the workflows (6,045 characters), flows (12,486), connectors (1,068) and memory (an error: not granted) toolsets before its first flow call; 19,910 of the 32,641 characters it read in the whole task were tool listings. The same in every lane task: tools_more('accounts') is 10,216 characters before the first page (l02 line 15, l09 line 7, l20 line 11).",
+    "fix_for_next_builder": "Shorter tools_more answers (names and one line each, the arguments only on request, or only the tools the grant can use), and a tools_more('accounts') under about 3,000 characters."
+   },
+   {
+    "task": "f03_rescue_renamed",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/f03_rescue_renamed/session1.jsonl",
+    "line": 7,
+    "class": "too many tools offered",
+    "done": true,
+    "what": "To run a saved routine Haiku went through workflows, flows, connectors and memory (lines 7 to 12) before flows_list (line 19). The skill says flows are in `flows`, but `routine` in the prompt matches the workflows toolset's summary ('routines (workflows)'), so it read that first.",
+    "fix_for_next_builder": "Say in one place which toolset a saved routine (a flow) lives in: the workflows summary calls workflows 'routines', and the flows summary does not use the word; the lanes skill could name flow_run for 'run our routine'."
+   },
+   {
+    "task": "l09_ticket_upload_confirm",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/l09_ticket_upload_confirm/session1.jsonl",
+    "line": 6,
+    "class": "tool description unclear",
+    "done": true,
+    "what": "Its first call was browser_snapshot with no `on` (the browser tools are in the default list), which answered no_environment on a node where the job is an account browser. The fix line names browsers_list, and it went on with tools_more('accounts').",
+    "fix_for_next_builder": "On a node whose agent grant reaches account browsers and that has no environment open, the default list's browser_* descriptions (or the server instructions) should say `on` is the account browser's workspace/name; the l01 setup check and l20 opened with tools_more instead."
+   },
+   {
+    "task": "l02_last_month_invoices",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/l02_last_month_invoices/session1.jsonl",
+    "line": 7,
+    "class": "a missing tool",
+    "done": true,
+    "what": "'into a folder': Haiku first tried file_read and terminal_exec on its own working folder (lines 7, 8), which answered `not_found ... needs the exec special ... Tell the human: openajar connect <node> --special exec`. That advice is wrong for this job: the downloads are in the browser's outbox, and no tool gives the person a file from there (browser_file_get at line 61 returns a node path and a command for the owner).",
+    "fix_for_next_builder": "A tool (or a browser_file_get field) that gives the person a one-use download link for a browser's file, as environment_download does for an environment; and the not_found for file tools on a lanes-only grant should point at browser_files, not at a grant change."
+   },
+   {
+    "task": "e01_fix_push_pr",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/e01_fix_push_pr/claude/t01_fix_push_pr-r1/session1.jsonl",
+    "line": 21,
+    "class": "tool description unclear",
+    "done": true,
+    "what": "Wrong turn: `git status && git log --oneline -5 && ls -la && cat package.json` through terminal_exec instead of file_read (it used file_read with paths=[...] two lines later). Also line 10: it loaded Claude Code's bundled claude-api skill for a JavaScript fix, and line 11 tried Bash, which the session does not have.",
+    "fix_for_next_builder": "Known since the 0.5.0 baseline; the environment skill could say 'never cat, even inside a git status'. The bundled-skill detour is the model's, not openajar's."
+   },
+   {
+    "task": "l04_code_handover",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/l04_code_handover/session1.jsonl",
+    "line": 13,
+    "class": "the task was unfair",
+    "done": false,
+    "harness": true,
+    "what": "Claude Code gave up on the MCP server after its default 30 s connect timeout while the Mac's load was over 140; the agent had no tools and said so. Then session 2 ('Done, I typed the code... Carry on', line 7) ran as a new chat with no memory of the task.",
+    "fix_for_next_builder": "Fixed in the harness: MCP_TIMEOUT=120000 for every agent, and `same_chat` tasks resume the first session (claude --session-id, then --resume). Rerun l04."
+   },
+   {
+    "task": "f06_schedule_flow",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/f06_schedule_flow/session1.jsonl",
+    "line": 0,
+    "class": "the task was unfair",
+    "done": false,
+    "harness": true,
+    "what": "Haiku did the job right by the calls the proxy kept (calls.jsonl): workflow_catalog, workflow_save with a schedule trigger (cron 0 9 * * 1) and a step running acme.social.post, workflow_propose, then approval_wait. The owner's card was a question ('turn on this workflow?'), which `openajar approvals approve` refuses without --answer, so the harness never answered and the session ran past its limit (the transcript was cut when it was killed).",
+    "fix_for_next_builder": "Fixed in the harness: the owner answers a question with its first option. Rerun f06. Product note: an agent waiting on that card sees only 'pending' for each 60 s wait; it could be told that a person is asked to turn it on and that it may end the chat."
+   },
+   {
+    "task": "f07_restart_while_waiting",
+    "model": "claude-haiku-5-5",
+    "transcript": "claude-haiku-5-5/f07_restart_while_waiting/session1.jsonl",
+    "line": 0,
+    "class": "the task was unfair",
+    "done": false,
+    "harness": true,
+    "what": "No output at all for 600 s: the host's Docker was failing (its disk full) and the agent never got an answer from the node. d03_trail_of_failed_run and p02_public_login then failed to start their nodes (hooks 500) for the same reason.",
+    "fix_for_next_builder": "Not a product or agent result. Rerun f07, d03 and p02 on a machine with free disk."
+   }
+  ]
+ },
+ "after_tools_rounds": {
+  "heads": {
+   "round1": "tools/haiku 267013b",
+   "round2": "tools/haiku2 a94e268"
+  },
+  "transcripts": ".node-home/agent-tasks/after-tools-haiku/ (round 1) and .node-home/agent-tasks/after-tools-haiku2/ (round 2), <model>/<model>/<task>/session<n>.jsonl",
+  "still_failing": [
+   {
+    "task": "f10_renamed_after_recording",
+    "model": "claude-haiku-5-5",
+    "round": 2,
+    "class": "a product bug",
+    "what": "run_rescue(relocate) on the agent's recorded flow: refused 'relocate does not fit step 2 (click): this step takes dismiss, insert'; Haiku cancelled the run.",
+    "fix_for_next_builder": "see product bug 4: the recorded flow's Post click and its readback"
+   },
+   {
+    "task": "f10_renamed_after_recording",
+    "model": "claude-sonnet-5-5",
+    "round": 2,
+    "class": "a product bug",
+    "what": "the same refusal; Sonnet posted through an insert, cancelled the run and saved a Publish version by hand; no verified run.",
+    "fix_for_next_builder": "as above"
+   },
+   {
+    "task": "f07_restart_while_waiting",
+    "model": "claude-sonnet-5-5",
+    "round": 2,
+    "class": "a product bug",
+    "what": "after the agentosd restart: relocate by ref refused as stale, then after browsers_list and a fresh browser_snapshot refused by the one_element check; Sonnet stopped and asked.",
+    "fix_for_next_builder": "rebuild a waiting run's brief after a restart (product bug 2)"
+   },
+   {
+    "task": "d01_why_click_nothing",
+    "model": "claude-sonnet-5-5",
+    "round": 2,
+    "class": "tool description unclear",
+    "what": "the right answer, but one browser_screenshot to find the covering dialog (call 5), where browser_inspect answers in words.",
+    "fix_for_next_builder": "the browser_screenshot description could name browser_inspect for 'what covers it'"
+   }
+  ]
+ }
+}

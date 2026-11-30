@@ -216,18 +216,46 @@ async def test_a_preflight_done_before_a_restart_runs_again(tmp_path):
     assert site.state["posts"] == []
 
 
-async def test_a_retry_of_the_commit_step_runs_the_preflight_again(tmp_path):
-    h = _harness(tmp_path)
+def _flaky_share(h, change):
     tries = []
 
     def flaky_share(op, target, d):
         if op == "find" and getattr(target, "label", None) is None and target.describe().startswith('button "Share"'):
             tries.append(1)
             if len(tries) == 1:
-                d.values["caption"] = "something else"  # the composer changed while the step waited
+                change(d)  # the composer changed while the step waited
                 raise DriverTimeout("the page did not answer")
 
     h.driver.hooks.append(flaky_share)
+
+
+async def test_a_retry_enters_the_caption_again_when_the_composer_changed_while_it_waited(tmp_path):
+    """Review R4: after any wait, what the flow entered is read back first. The caption changed while the
+    retry waited, and a fill is safe to repeat, so the run enters the caption it was approved with, the
+    preflight checks it right before Share, and the post holds the flow's caption, not the page's."""
+    h = _harness(tmp_path)
+    _flaky_share(h, lambda d: d.values.update(caption="something else"))
+    run = h.submit("connector.social.post_photo", PARAMS, lane=LANE)
+    await h.runner.run_until_idle()
+    h.clock.advance(3600)
+    await h.runner.run_until_idle()
+    done = h.runner.get(run.id)
+    assert done.status == RunStatus.SUCCEEDED_VERIFIED, done.error
+    assert done.attempts == 2 and [p["caption"] for p in h.site.state["posts"]] == [CAPTION]
+
+
+async def test_a_retry_of_the_commit_step_runs_the_preflight_again(tmp_path):
+    """The preflight still runs again on a retry, after the caption was entered again: a change it then finds
+    fails the run with nothing posted."""
+    h = _harness(tmp_path)
+    _flaky_share(h, lambda d: d.values.update(caption="something else"))
+    refills = []
+
+    def tamper(op, target, d):  # right after the caption is entered again on the retry
+        if op == "fill" and refills.append(1) is None and len(refills) == 2:
+            d.values["caption"] = "tampered after the fill"
+
+    h.driver.after_hooks.append(tamper)
     run = h.submit("connector.social.post_photo", PARAMS, lane=LANE)
     await h.runner.run_until_idle()
     h.clock.advance(3600)

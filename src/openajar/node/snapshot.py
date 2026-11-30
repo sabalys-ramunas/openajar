@@ -15,13 +15,20 @@ one read of that node, and the reads stop at HINT_LIMIT nodes or HINT_BUDGET_MS,
 comes first. A text box shows its value only when that value is known not to be a password.
 
 Line shapes (indented two spaces per level):
-    - button "Like 12" [pressed] [ref=e12] [cursor=pointer] [box=277,271,74,35]
-    - button [ref=e13] [cursor=pointer] (hint: upvote)
+    - button "Like 12" [pressed] [ref=e12]
+    - button [ref=e13] (hint: upvote)
+    - link "Home" [ref=e14] -> /index.html
+    - generic [ref=e15] [cursor=pointer]: Show more
     - heading "Feed" [level=1]
     - paragraph: some text
     - text: loose text
-    - /url: /index.html
 A key that YAML would misread is wrapped in single quotes, with ' doubled inside.
+
+What the outline spends its characters on is what an agent reads (S3-06): a link's target sits on the
+link's own line (Playwright gives it a `- /url:` line of its own), `[cursor=pointer]` shows only on a
+role that is not actionable anyway (it is what makes a generic one actionable), and a nameless generic
+wrapper with one child is left out, its child taking its place (`compact`). Old outlines with `- /url:`
+lines still parse: `link_urls` reads both forms.
 """
 
 from __future__ import annotations
@@ -105,7 +112,8 @@ class OutlineLine:
     role: str | None = None              # None for text, property and unparsed lines
     name: str | None = None
     attrs: tuple[str, ...] = ()          # e.g. ("pressed", "ref=e12", "cursor=pointer")
-    attrs_span: tuple[int, int] | None = None  # where " [a] [b]" sits in raw
+    attrs_span: tuple[int, int] | None = None  # where " [a] [b]" (and " -> url" after them) sits in raw
+    url: str | None = None               # a link's target, from " -> /path" after the attributes
 
     def attr(self, key: str) -> str | None:
         prefix = key + "="
@@ -166,8 +174,27 @@ def parse_line(raw: str) -> OutlineLine:
             break
         attrs.append(raw[pos + 2:close])
         pos = close + 1
+    url = None
+    if raw.startswith(ARROW, pos) and (m := _URL_RE.match(raw, pos + len(ARROW))):
+        url, pos = _unquote_url(m.group(1)), m.end(1)
     return OutlineLine(raw=raw, depth=depth, role=role, name=name, attrs=tuple(attrs),
-                       attrs_span=(start, pos))
+                       attrs_span=(start, pos), url=url)
+
+
+ARROW = " -> "
+# A link target after the attributes: quoted (as YAML quotes one with special characters) or up to the end, a
+# trailing ":" (children follow), ": text" or a hint.
+_URL_RE = re.compile(r'("(?:[^"\\]|\\.)*"|\S+?)(?=:?$|: | \(hint: )')
+
+
+def _unquote_url(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        try:
+            out = json.loads(value)
+            return out if isinstance(out, str) else value
+        except ValueError:
+            return value[1:-1]
+    return value
 
 
 def render_line(line: OutlineLine, hint: str | None = None, *, value: bool = True, ref: bool | None = None) -> str:
@@ -177,12 +204,59 @@ def render_line(line: OutlineLine, hint: str | None = None, *, value: bool = Tru
     if line.attrs_span is None:
         return line.raw
     show_ref = line.actionable if ref is None else ref
+    pointer_says_nothing = line.role in ACTIONABLE_ROLES
     keep = [a for a in line.attrs
-            if not a.startswith("box=") and (show_ref or not a.startswith("ref="))]
+            if not a.startswith("box=") and (show_ref or not a.startswith("ref="))
+            and not (pointer_says_nothing and a == "cursor=pointer")]
     start, end = line.attrs_span
+    attrs_end = start + sum(len(a) + 3 for a in line.attrs)  # each " [a]" as parse_line read it
     suffix = f" (hint: {hint})" if hint else ""
     tail = line.raw[end:] if value else ""
-    return line.raw[:start] + "".join(f" [{a}]" for a in keep) + suffix + tail
+    return line.raw[:start] + "".join(f" [{a}]" for a in keep) + line.raw[attrs_end:end] + suffix + tail
+
+
+def _url_line(line: OutlineLine) -> str | None:
+    """The target of a Playwright `- /url: X` property line, else None."""
+    body = line.raw.strip()
+    if line.role is not None or not body.startswith("- /url:"):
+        return None
+    return body[len("- /url:"):].strip()
+
+
+def compact(lines: list[OutlineLine]) -> list[OutlineLine]:
+    """The outline's lines with each `/url:` line put on its element's line (` -> /path`) and each
+    nameless, non-actionable generic wrapper of a single child left out, its subtree one level up."""
+    merged: list[OutlineLine] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        nxt = lines[i + 1] if i + 1 < len(lines) else None
+        url = _url_line(nxt) if nxt is not None and nxt.depth == line.depth + 1 else None
+        if url is None or line.attrs_span is None or line.url is not None:
+            merged.append(line)
+            i += 1
+            continue
+        more = i + 2 < len(lines) and lines[i + 2].depth > line.depth  # other children after the /url line
+        _, end = line.attrs_span
+        tail = line.raw[end:]
+        if not more and tail.strip() == ":":
+            tail = ""
+        merged.append(parse_line(line.raw[:end] + ARROW + url + tail))
+        i += 2
+    parents = _parents(merged)
+    children = Counter(p for p in parents if p is not None)
+    gone = [line.role == "generic" and not line.name and not line.actionable and children[i] == 1
+            and line.attrs_span is not None and line.raw[line.attrs_span[1]:].strip() == ":"
+            for i, line in enumerate(merged)]
+    out: list[OutlineLine] = []
+    lift = [0] * len(merged)
+    for i, line in enumerate(merged):
+        p = parents[i]
+        lift[i] = (lift[p] + (1 if gone[p] else 0)) if p is not None else 0
+        if gone[i]:
+            continue
+        out.append(parse_line(line.raw[2 * lift[i]:]) if lift[i] else line)
+    return out
 
 
 def find_refs(text: str, role: str | None = None, name: str | None = None,
@@ -310,7 +384,7 @@ def _render_for(line: OutlineLine, facts: Mapping[str, Mapping[str, Any]] | None
 def _outline(raw: str, *, viewport_height: float | None, max_chars: int,
              facts: Mapping[str, Mapping[str, Any]] | None) -> tuple[str, int, bool, list[OutlineLine]]:
     """The outline, its ref count, whether it was truncated, and the lines it shows."""
-    lines = [parse_line(r) for r in raw.splitlines() if r.strip()]
+    lines = compact([parse_line(r) for r in raw.splitlines() if r.strip()])
     with_ref = _hover_refs(lines)
     rendered = [_render_for(line, facts, ref) for line, ref in zip(lines, with_ref, strict=True)]
     costs = [len(r) + 1 for r in rendered]

@@ -20,6 +20,21 @@ from openajar.runner.records import Run
 from openajar.runner.run_rules import COMMIT_EFFECT_NAMES, bind_workflow, is_person, workflow_of
 
 
+def run_effect(fv: Any, run: Run) -> Effect:
+    """What a run does: its flow version's effective effect, or its rescue patch's when the patch raised it (an
+    interruption's click on a flow that only read). The pace, the grant's ceiling and "Ask me first" read it."""
+    ops = (run.patch or {}).get("ops")
+    if not ops or run.kind != RunKind.FLOW:
+        return fv.effect
+    from openajar.runner.rescue.stop import patched
+
+    try:
+        now = patched(fv.definition, run).effective_effect(owner_saved=fv.owner_saved)[0]
+    except Exception:  # noqa: BLE001 - a patch that no longer applies fails the run in the executor
+        return fv.effect
+    return now if (now.rank or 0) > (fv.effect.rank or 0) else fv.effect
+
+
 class GateMixin:
     """_gate() and the pace checks of RunnerService (openajar.runner.runner)."""
 
@@ -51,8 +66,8 @@ class GateMixin:
                 return paced
             if run.authorized:
                 pre = getattr(ctx, "precheck", None)
-                if callable(pre):
-                    pre(fv.effect, lane_id=run.target)
+                if callable(pre):  # a rescued run's patch may raise its effect: its grant must allow it (D6)
+                    pre(run_effect(fv, run), lane_id=run.target)
                 if not self._asks_first_now(fv, run):
                     return self._pace_claim(fv, run)
                 run.authorized = run.auto = False
@@ -63,7 +78,7 @@ class GateMixin:
             else:
                 summary, content = (self.flows.run_summary(fv, lane, run.params),
                                     self.flows.approval_content(fv, lane, run.params))
-            d = await ctx.authorize(fv.effect, lane_id=run.target, domain=fv.definition.domain, summary=summary,
+            d = await ctx.authorize(run_effect(fv, run), lane_id=run.target, domain=fv.definition.domain, summary=summary,
                                     content=content)
         except PolicyDenied as e:
             if getattr(e, "code", None) == "lane_paced":  # the pace closed between the gate and the debit
@@ -88,7 +103,7 @@ class GateMixin:
         else:
             summary, content = (self.flows.run_summary(fv, lane, run.params),
                                 self.flows.approval_content(fv, lane, run.params))
-        return ActionBinding(effect=str(fv.effect), tool=run.flow_id or fv.id, lane=run.target, params=run.params, content=content,
+        return ActionBinding(effect=str(run_effect(fv, run)), tool=run.flow_id or fv.id, lane=run.target, params=run.params, content=content,
                              key=run.idempotency_key, summary=summary)
 
     async def _approval_mismatch(self, run: Run) -> Outcome | None:
@@ -120,7 +135,7 @@ class GateMixin:
                        "approved, so nothing was done"})
 
     def _pace_policy(self, fv: Any, run: Run) -> Any | None:
-        if fv.effect.value not in COMMIT_EFFECT_NAMES or not run.lane:
+        if run_effect(fv, run).value not in COMMIT_EFFECT_NAMES or not run.lane:
             return None
         policy = self._service("policy")
         return policy if policy is not None and hasattr(policy, "pace_verdict") else None
@@ -184,8 +199,9 @@ class GateMixin:
     def _asks_first_now(self, fv: Any, run: Run) -> bool:
         """A commit let through on its own, whose "Ask me first" was turned on while it queued: it asks
         like a new run. A run a person approved or started, or a standing approval covered (it spent
-        a use), stays authorized."""
-        if not run.auto or fv.effect != Effect.COMMIT:
+        a use), stays authorized. So does a run whose rescue raised it to a commit, unless the owner's
+        switch is on for it: then it asks as any commit does (the switch's own ask, never the rescue's: D6)."""
+        if not run.auto or run_effect(fv, run) != Effect.COMMIT:
             return False
         store = self._service("ask_first")
         if store is None:

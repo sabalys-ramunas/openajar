@@ -8,6 +8,7 @@ manager is made, so a test patches them there.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import weakref
@@ -40,6 +41,7 @@ from openajar.node.lanes.base import (
 from openajar.node.lanes.control import ControlMixin, _is_hold, default_hold_policy
 from openajar.node.lanes.frames import FramesMixin
 from openajar.node.lanes.launch import LaunchMixin
+from openajar.node.lanes.own_exit import OwnExitMixin
 from openajar.node.lanes.quarantine import SELF_CHECK_URL, QuarantineMixin, direct_exit_ip_probe
 from openajar.node.lanes.resources import (
     DEFAULT_DISK_FLOOR_BYTES,
@@ -59,7 +61,7 @@ _DEFAULT: Any = object()
 
 
 class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, ResourcesMixin, SpecsMixin,
-                      DevicesMixin, FramesMixin):
+                      DevicesMixin, FramesMixin, OwnExitMixin):
     # probe_exit_ip() judges the exit itself (IP-literal proxies, pinned gateway exits, never the
     # node's IP) and quarantines on a mismatch, so health checks take its verdict.
     judges_exit_ip = True
@@ -203,6 +205,10 @@ class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, R
         release_all = getattr(self.displays, "release_all", None)
         if release_all:
             await release_all()
+        sound = getattr(self.engine, "sound", None)
+        if sound is not None:  # the browsers' sound device ends with them
+            with contextlib.suppress(Exception):
+                await sound.stop()
 
     async def _shutdown_lane(self, lane_id: str, lane: _Lane) -> None:
         if lane.state == LaneState.COLD and lane.session is None and lane.viewer is None:
@@ -335,6 +341,29 @@ class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, R
     def view(self, lane_id: str) -> ViewerInfo | None:
         return self.get(lane_id).viewer
 
+    def restarts(self, lane_id: str) -> int:
+        """Times this lane's browser exited on its own and an open started it again, since the node started
+        (browser_act compares it before and after, to say browser_restarted rather than a stale ref)."""
+        lane = self._lanes.get(lane_id)
+        return lane.restarts if lane is not None else 0
+
+    def page_before_restart(self, lane_id: str) -> str | None:
+        """The address the lane's tab was on when its browser last exited on its own (None: it never did, or
+        nobody had opened a page): browser_restarted and browsers_list name it so an agent can go back."""
+        lane = self._lanes.get(lane_id)
+        return lane.was_on if lane is not None else None
+
+    def page_url(self, lane_id: str) -> str | None:
+        """The address the lane's active tab is on, for browsers_list (no page read, no wait); None while
+        it has no browser or tab."""
+        lane = self._lanes.get(lane_id)
+        if lane is None or lane.session is None or lane.state not in (LaneState.WARM, LaneState.ACTIVE):
+            return None
+        page = getattr(getattr(lane.session, "tracker", None), "active", None)
+        if page is None or page.is_closed():
+            return None
+        return str(page.url or "") or None
+
     async def read_signed_out(self, lane_id: str, url: str, text: str, *, timeout_ms: int = 20_000) -> dict[str, Any]:
         """Whether `text` shows at `url` for a signed-out visitor with this lane's fingerprint and
         proxy (AUD-22; openajar.node.signed_out). The lane must be warm: its browser lends the
@@ -460,7 +489,10 @@ def build_lane_manager(config: NodeConfig, **kwargs: Any) -> LaneManagerImpl:
 
     kwargs.setdefault("node_ip_probe", direct_exit_ip_probe(kwargs.get("self_check_url", SELF_CHECK_URL)))
     store = LaneStore(config.db_path)
+    from openajar.node.sound import NodeSound
+
     engine = CamoufoxEngine(identity=IdentityProvider(config, events=store.add_event),
-                            identity_os=list(getattr(config, "lane_os", None) or []) or None)
+                            identity_os=list(getattr(config, "lane_os", None) or []) or None,
+                            sound=NodeSound(config.home))
     displays = kwargs.pop("displays", None) or DisplayManagerImpl(config)
     return LaneManagerImpl(config, store, engine, displays, **kwargs)

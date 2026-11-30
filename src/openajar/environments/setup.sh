@@ -1,6 +1,6 @@
 #!/bin/sh
 # What an environment's machine has before an agent works on it: git, curl, build tools, Node 22
-# with npm and pnpm (through corepack), Python with uv, and the /work folder. The one copy of this list: cloud-init runs it on a fresh
+# with npm and pnpm (through corepack), Python with pip and uv, and the /work folder. The one copy of this list: cloud-init runs it on a fresh
 # Ubuntu VM (openajar.environments.machine), and the docker provider's image runs it at build time
 # (deploy/environments/Dockerfile). A machine that has run it has /var/lib/agentos-env/ready, so a
 # second run (a `dev` snapshot made from such a machine) does nothing.
@@ -18,7 +18,7 @@ export DEBIAN_FRONTEND=noninteractive
 # agent works on the machine, and a `dev` snapshot gets them when it is built.
 mkdir -p /etc/apt/apt.conf.d
 echo 'DPkg::Lock::Timeout "600";' > /etc/apt/apt.conf.d/90agentos-lock-timeout
-PKGS="ca-certificates curl git build-essential pkg-config python3 python3-venv iproute2 procps jq unzip rsync less"
+PKGS="ca-certificates curl git build-essential pkg-config python3 python3-venv python3-pip iproute2 procps jq unzip rsync less"
 # apt only when a package is missing: a snapshot that has them all (the `dev` one) skips the package
 # lists (it has none, and on a fresh VM apt waits for the dpkg lock), which took most of a boot.
 MISSING=""
@@ -46,6 +46,10 @@ fi
 if ! command -v uv >/dev/null 2>&1; then
   curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
 fi
+# pip installs as on any dev box: the machine is the agent's own and thrown away, so Ubuntu's "externally
+# managed" refusal (PEP 668) only cost turns (U7-12: every data run's first pip failed). A project's venv
+# is still the agent's choice.
+[ -f /etc/pip.conf ] || printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
 # The security updates, once, while nobody works on the machine yet (a fresh VM, or the build of the `dev`
 # snapshot). needrestart only lists what it would restart. A failure (another apt run held the lock past
 # its wait, no network) does not stop the setup: the machine works, unpatched as its image was.

@@ -405,8 +405,9 @@ async def environment_upload(ctx: ToolContext, *, on: str, dest: str | None = No
                         content={"upload_into": target}, facts=_facts(lane))
     out = mgr.upload_link(env, target, grant_id=_grant_id(ctx))
     ctx.trace("environment_upload", lane=on, environment=env.id, dest=target)
-    out["next"] = (f"In the folder with your code, in your own shell: {PACK} && curl --fail-with-body -T {ARCHIVE} "
-                   "\"<url>\". In a git checkout it packs tracked and new files and leaves out what git ignores; in a "
+    out["next"] = ("In the folder with your code, in your own shell: openajar send \"<url>\" (only some paths: add "
+                   f"them after the link). Without openajar on your PATH: {PACK} && curl --fail-with-body -T "
+                   f"{ARCHIVE} \"<url>\". In a git checkout it packs tracked and new files and leaves out what git ignores; in a "
                    "plain folder all of it but node_modules, .env, .git and .venv. An archive with no files is "
                    "refused. The link works once")
     return out

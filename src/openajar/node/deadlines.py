@@ -24,6 +24,8 @@ The table, in seconds (what each tool legitimately needs, with room to spare):
   browser_dialog           60
   browser_console          60
   browser_network          60
+  browser_find             60   the tree (15) + a few read_state counts
+  browser_inspect          60   the tree (15) + one element's facts + its locator
   browser_upload          600   large files go through the file chooser
   vault_fill              120   + TYPE_S_PER_CHAR for the secret it types
   login                  1080   a code card waits up to 900 s for the owner's code (vault relay limit)
@@ -59,6 +61,8 @@ TOOL_DEADLINES_S: dict[str, float] = {
     "browser_dialog": 60.0,
     "browser_console": 60.0,
     "browser_network": 60.0,
+    "browser_find": 60.0,
+    "browser_inspect": 60.0,
     "browser_upload": 600.0,
     "vault_fill": 120.0,
     "login": 1080.0,

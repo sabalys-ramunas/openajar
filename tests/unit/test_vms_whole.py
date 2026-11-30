@@ -185,6 +185,18 @@ def test_a_release_names_its_server_and_removes_only_that_environments_key():
         assert never not in script
 
 
+
+def test_a_release_takes_the_agents_own_ssh_away_with_its_log():
+    """In local mode the agent's own key, its forced command and its command log were left on the person's
+    machine after a close (openajar.environments.sshaccess writes them)."""
+    from openajar.environments import sshaccess
+
+    assert whole.AGENT_KEY_COMMENT == sshaccess.KEY_COMMENT
+    assert set(whole.AGENT_FILES) == {sshaccess.WRAPPER, sshaccess.SESSIONS, sshaccess.LOG_DIR}
+    script = whole.release_script("agentos-vm-1", "ssh-ed25519 " + "C" * 68 + " agentos-vm_1")
+    assert f"grep -v ' {sshaccess.KEY_COMMENT}$' " in script and sshaccess.LOG_DIR in script
+
+
 # ---------------------------------------------------------------- the provider
 
 async def test_an_environment_takes_the_whole_machine(node):

@@ -388,6 +388,26 @@ def test_the_static_checks_hold():
     assert not failing, f"over a budget in tests/env_eval/budgets.toml: {failing}"
 
 
+def test_the_rescue_measure_holds():
+    """Per authored flow and per rescue: the tokens of tool output read and the screenshots (0), on the dev node
+    (tests/env_eval/rescue.py), held to [rescue] in tests/env_eval/budgets.toml, so a costlier rescue fails."""
+    from env_eval import rescue
+
+    rows = rescue.measure()
+    assert rows and all(r["screenshots"] == 0 for r in rows)
+    failing = {name: c for name, c in rescue.checks(rows).items() if not c["ok"]}
+    assert not failing, f"over a budget in tests/env_eval/budgets.toml [rescue]: {failing}"
+
+
+def test_a_costlier_rescue_goes_over_its_budget():
+    from env_eval import rescue
+
+    row = {"flow": "compose", "how": "yaml", "author_tokens": 100, "rescued": True, "tries": 1, "brief_tokens": 190,
+           "rescue_tokens": 5000, "rescuer_calls": 2, "screenshots": 1}
+    over = {name for name, c in rescue.checks([row]).items() if not c["ok"]}
+    assert over == {"compose (yaml): tokens read rescuing it", "compose (yaml): screenshots"}
+
+
 def test_wilson_and_fisher_give_the_textbook_values():
     from env_eval import stats
 
@@ -472,11 +492,12 @@ def test_every_task_loads_with_its_checker_and_both_scripts():
     from env_eval.tasks import all_tasks
 
     tasks = all_tasks()
-    assert [t.id for t in tasks][-8:] == ["t08_probes", "t09_slow_command", "t10_checkout_form", "t11_desktop_app",
-                                          "t12_machine_dies", "t13_files_in_out", "t14_wait_dialog", "t15_find_price"]
+    assert [t.id for t in tasks][-9:] == ["t08_probes", "t09_slow_command", "t10_checkout_form", "t11_desktop_app",
+                                          "t12_machine_dies", "t13_files_in_out", "t14_wait_dialog", "t15_find_price",
+                                          "t16_coding_loop"]
     assert all(t.check and t.perfect and t.careless and t.sessions for t in tasks)
     assert len({t.id for t in tasks}) == len(tasks)
-    assert not any(t.internet for t in tasks[-4:])  # the shop and the files are hermetic: nothing leaves this computer
+    assert not any(t.internet for t in tasks[-5:])  # the shop and the files are hermetic: nothing leaves this computer
 
 
 def test_the_shop_builds_its_report_slowly_and_deletes_a_draft_the_way_t14_reads_it(shop_site):

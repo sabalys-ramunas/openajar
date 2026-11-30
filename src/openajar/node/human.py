@@ -26,6 +26,8 @@ from typing import Any
 
 from openajar.core.errors import InvalidRequest
 from openajar.node import agent_pointer
+from openajar.node.human_aim import aim_lean, aim_share
+from openajar.node.human_keys import _chord, _type_fast
 from openajar.node.human_pace import _Pace
 
 Page = Any    # playwright.async_api.Page
@@ -145,7 +147,29 @@ def _share(page: Page, share: float) -> float:
     return min(1.0, share * math.exp(lane_offset(page)))
 
 
+# Fast hands (interaction.urls.fast_hands_for): on an environment's own app (localhost, its private addresses),
+# where no site watches the input, browser_act clicks, types and selects at machine speed: no look pause, no
+# wheel steps, no overshoot, no held press, no drift afterwards, the text typed at once. Set for one act;
+# everything else (every real site) keeps the human plan below unchanged.
+_FAST: contextvars.ContextVar[bool] = contextvars.ContextVar("openajar_fast_hands", default=False)
+
+
+@contextmanager
+def fast_hands(on: bool) -> Iterator[None]:
+    token = _FAST.set(on)
+    try:
+        yield
+    finally:
+        _FAST.reset(token)
+
+
+def is_fast() -> bool:
+    return _FAST.get()
+
+
 async def _pause(page: Page, lo: int, hi: int) -> None:
+    if _FAST.get():
+        return
     lo, hi = _locate(page, lo, hi)
     await page.wait_for_timeout(_draw_ms(lo, hi))
 
@@ -206,12 +230,12 @@ async def _rest(page: Page, area: dict) -> None:
 
 
 # A wheel call is not a distance, it is whole notches. Camoufox's humanize re-snaps every call to
-# the browser's own notch, so a page sees notch-sized steps and never the delta asked for: at the
-# browser's stock setting that is 48 px, a size no mouse of ours sends. `WHEEL_PREFS` (engine) sets
-# the notch to 132 px, the size the owner's mouse sends, so what a page records is one real mouse's
-# step and only the number of notches follows the distance a gesture wants. A page sees the count
-# in the calls and in how close together they are, which is how a real wheel reads too.
-NOTCH_PX = 132      # what a page scrolls for one notch, once the multiplier is set
+# the browser's own notch, so a page sees notch-sized steps and never the delta asked for. The notch
+# is Firefox's own, 132 px (6 lines), what a real wheel sends in an untouched Firefox on Linux and
+# what the owner's mouse sends: no pref changes it (camoufox/prefs.py WHEEL_PREFS says why). Only the
+# number of notches follows the distance a gesture wants. A page sees the count in the calls and in
+# how close together they are, which is how a real wheel reads too.
+NOTCH_PX = 132      # what a page scrolls for one notch
 ASK_PX = 110        # what to ask for one notch; a call snaps up to the next notch past about 150
 NOTCH_JITTER = 0.12  # around a call's ask, so the browser sees 98 and 124 rather than one number
 MAX_JITTER = 0.2     # the widest a gesture's spread may draw
@@ -393,6 +417,10 @@ async def scroll_into_view(page: Page, target: Target) -> bool:
         return False
     if _fully_visible(box, vh):
         return True
+    if _FAST.get():  # at once, no wheel
+        await quietly(target.scroll_into_view_if_needed(timeout=2_000))
+        box = await target.bounding_box()
+        return box is not None and (_fully_visible(box, vh) or _comfortable(box, vh))
     area = await quietly(target.evaluate(_SCROLL_AREA_JS))
     await _rest_pointer(page, area)
     last_y, stuck = None, 0
@@ -456,12 +484,13 @@ async def _aim(page: Page, target: Target, attempts: int = 5) -> tuple[float, fl
 
 async def _aim_once(page: Page, target: Target, attempts: int) -> tuple[float, float]:
     vw, vh = await _inner_size(page)
+    lean_x, lean_y = aim_lean(lane_offset(page))
     for _ in range(attempts):
         part = _visible_part(await target.bounding_box(), vw, vh)
         if part is None:
             raise TargetNotVisible("the target is not visible in the viewport (hidden, zero size or off screen)")
-        x = part["x"] + part["width"] * random.uniform(0.3, 0.7)
-        y = part["y"] + part["height"] * random.uniform(0.3, 0.7)
+        x = part["x"] + part["width"] * aim_share(part["width"], lean_x)
+        y = part["y"] + part["height"] * aim_share(part["height"], lean_y)
         if await _hits(target, x, y):
             return x, y
     raise TargetCovered("another element covers the target (a banner, dialog or sticky header?); "
@@ -512,7 +541,8 @@ async def _glide_onto(page: Page, target: Target) -> None:
     await still(page)
     for _ in range(3):
         x, y = await _aim(page, target)
-        await _overshoot(page, x, y)
+        if not _FAST.get():
+            await _overshoot(page, x, y)
         agent_pointer.told(page, x, y)
         await page.mouse.move(x, y)  # Camoufox humanize makes this a curved, human-speed path
         POINTERS[page] = (x, y)
@@ -558,6 +588,10 @@ async def click(page: Page, target: Target) -> None:
 
 async def _press_release(page: Page) -> None:
     agent_pointer.told_here(page, "press")
+    if _FAST.get():
+        await page.mouse.down()
+        await page.mouse.up()
+        return
     clock = _Pace(page)
     await clock.call(page.mouse.down(), "button", 0)
     try:
@@ -709,7 +743,9 @@ def allow_idle(session: Any, allowed: Callable[[], bool]) -> None:
 
 
 def begin_idle(page: Page) -> None:
-    """After an agent's action: the hand rests on the mouse until the next one."""
+    """After an agent's action: the hand rests on the mouse until the next one (not after fast hands)."""
+    if _FAST.get():
+        return
     try:
         allowed = IDLE_LANES.get(page.context)
     except (AttributeError, TypeError):  # a test's stand-in page has no context
@@ -902,9 +938,18 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
     an emoji picker does: Firefox turns `keyboard.type` of such a character into two (seen on
     Instagram's caption). A Lithuanian letter is a real key press on a lane's X keyboard
     (xkeyboard.py). Any other character the US layout has no key for goes through `keyboard.type`,
-    which inserts it as text."""
+    which inserts it as text.
+
+    With fast hands (the environment's own app) the text goes in at once: _type_fast."""
     await still(page)
     agent_pointer.told_here(page, "type")
+    if _FAST.get():
+        await _type_fast(page, text, before_key)
+        return
+    plan = getattr(x_keyboard(page), "plan", None)
+    if plan is not None:  # an environment's machine: which layout types this text's letters (vmkeys.VmKeys.plan)
+        with suppress(Exception):
+            await plan(text)
     hands = _Hands(page, before_key)
     try:
         for kind, ch in _keystrokes(text, typos):
@@ -924,8 +969,26 @@ async def type_text(page: Page, text: str, *, typos: bool = False,
 
 
 async def press(page: Page, key: str) -> None:
-    """A short look, then one real key press held for a human length of time."""
+    """A short look, then one real key press held for a human length of time (at once with fast hands). A chord
+    (Control+v) is pressed as fingers press one: the modifier first, the key a moment after, and the modifier let
+    go last. In one driver call both went down in the same millisecond, where this lane's own typing gives Shift
+    50 to 120 ms of lead (the red team's kbd.chord_lead). Fast hands press a chord in one call."""
     await still(page)
     await _pause(page, 120, 380)
     await _check_before_press()
-    await page.keyboard.press(key, delay=random.randint(50, 130))
+    fast = _FAST.get()
+    *mods, last = _chord(key)
+    if not mods or fast:
+        await page.keyboard.press(key, delay=0 if fast else random.randint(50, 130))
+        return
+    held: list[str] = []
+    try:
+        for mod in mods:
+            await page.keyboard.down(mod)
+            held.append(mod)
+            await page.wait_for_timeout(random.randint(45, 130))
+        await page.keyboard.press(last, delay=random.randint(50, 130))
+    finally:
+        for mod in reversed(held):
+            await quietly(page.wait_for_timeout(random.randint(15, 60)), timeout=2.0)
+            await quietly(page.keyboard.up(mod), timeout=2.0)

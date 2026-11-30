@@ -6,6 +6,412 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+This version makes an agent's everyday loop on its computer faster and lighter, lets a saved flow wait for a fix
+when a page changes instead of failing, makes a flow that reads a list (a news section, then each story's page) as
+easy to record as a click, runs one flow for several accounts, each through its own proxy, and makes an
+environment's browser harder to tell from a person's Firefox. It also carries everything prepared as 0.8.2, which
+was never published on its own.
+
+Faster and lighter. Tool results are one line of JSON with only the fields that apply, a terminal's output comes
+back within 6,000 characters, a read can wait up to 280 s in one call, and the commands of one machine share one
+ssh connection. A close of a kept environment answers in seconds while the save goes on, and the next chat takes a
+machine its chat let go at once. An environment's browser clicks and types at machine speed on your own app (a fill
+of 200 characters went from about 53 s to under a second), while every other site keeps the human hands.
+
+Flows that are fixed, not failed. A run whose step no longer finds its element (a renamed button, a cookie popup over
+the page) stops at that step and waits for a fix: an agent answers with one of five fixes, the node checks the
+element it names with no model, and a fix the flow's own readbacks prove is kept as a repair and used on the next
+run. A flow that reads lists fixes its lists itself. A flow with no alternates, no interruptions and `rescue: off`
+runs, hashes and journals exactly as before.
+
+Harder to tell from a person's Firefox. A red team built its own detectors and judged the browser against Mozilla's
+Firefox 158.0.1 on the same machine, first with a pretended proxy and then through real residential proxies in Poland
+and Lithuania. What it found is under Fixed. Through a real exit the browser passed 33 of 35 public bot panels and
+protected sites outright on both paths (an environment's machine and a server node's lane), and the other two let it
+in after a challenge; nothing blocked it. What is still open is in [docs/design/redteam.md](docs/design/redteam.md).
+
+What may need a change from you (before 1.0, a minor version may change tools and settings):
+
+- A flow run whose step fails now waits for a fix, up to 15 minutes, instead of failing at once: runs an agent or a
+  person starts wait for `run_rescue` (`rescue_default = "caller"`), and runs nobody watches are fixed by the
+  browser worker within its budget (`rescue_scheduled = "pilot"`). `rescue_default = "off"` and
+  `rescue_scheduled = "off"` in node.toml keep the old behaviour. The new run status is `waiting_rescue`.
+- A grant's domains are matched on the host a login is typed on, as a navigation always was: a grant that lists
+  only `example.net` no longer covers a login on `www.example.net`. Add `www.example.net` or `*.example.net`.
+- Tool results are compact, and `terminal_exec`, `terminal_job_read`, `environment_open` and `environment()` leave
+  out what is empty or at its default. Code that reads a result should take a missing field as its default.
+- A new flow version whose Post click reads back the text the flow typed on the button itself is refused at save,
+  with what to write instead. Versions saved before still run.
+- An environment's browser keeps the language of its first launch, and only its timezone follows the exit; with
+  `browser_language = "exit"` the languages are now Firefox's own list for the exit's country (`lt, en-US, en, ru, pl`
+  in Lithuania), so sites see a new list from the next launch.
+- Cron schedules now use croniter 7: a field that starts at its own maximum with a step (`59/15`, `23/6`, `SAT/2`)
+  means that one value, as cron does, not the whole field. Write `*/15` for "every 15 minutes".
+
+### Added
+
+- `environment_open` gives the machine's facts in `machine.facts`: its architecture, whether you are root,
+  cores, memory and free disk (as a container sees them), and each toolchain with its version (python, pip,
+  uv, node, npm, pnpm, go, rust, cargo, docker, make, gcc), with `missing` for the ones it lacks. They are
+  read while the machine comes up, beside its other steps, so the open waits no longer.
+- `environment_pull_request(commit="<message>", close=true)` commits every change git does not ignore,
+  pushes (on a new `openajar/<title>` branch when you are on the branch it opened on), opens the pull
+  request with its proofs and closes the environment, in one call; `committed.files` lists what it
+  committed. `push=true` pushes without a commit. Every check of a push and a pull request holds as
+  before.
+- `environment_close(keep_open=true)`: leave the machine as it is (jobs and servers run on) and let it
+  go, so the next chat's `environment_open(title)` takes it at once. It closes later by its keep.
+- `environment_open(title, read_only=true)`: any chat of the agent reads a held machine's jobs and files
+  (`terminal_jobs`, `terminal_job_read`, `file_read`, `environment()`) without taking it. Nothing else
+  runs with that `on`, and its calls do not count as the holder's.
+- What an agent runs over its own `ssh openajar-<id>` is in the environment's call log: each command's text,
+  start, exit status and the chat that held the environment show as `ssh` calls in `environment()` and the web
+  app, redacted like every call, and in the live view's terminal as `(ssh) <command>`. openajar reads them from
+  the machine every 5 seconds and once more before a close. Login shells, scp, sftp, rsync and exit codes work
+  as before; a frozen environment, or one whose agent's grant was revoked, refuses every ssh session with the
+  reason. Output is not logged, and any program running as you can use the key, so the one-chat rule does not
+  hold over ssh (docs/TOOLS.md and docs/ENVIRONMENTS.md say when to use ssh and when terminal_exec).
+- `openajar job wait <job id>` waits for an environment's job from a shell and prints the end of its
+  output and its exit code: an agent runs it in its own background shell and waits with no model turns,
+  while the job stays an openajar job.
+- `openajar send <url> [paths...]` and `openajar fetch <url>`: an environment's upload and download links in
+  one plain command each. send packs what the shell line packs (or only the paths given) to a temp file of its
+  own, sends it and removes it; fetch takes a download, unpacks it here (or `--to`) and removes it. Both take
+  only an openajar link of this computer. environment_upload and environment_download name them first and keep
+  the shell lines for a computer without openajar on its PATH.
+- `openajar setup agents` offers, once and only on a yes, Claude Code allow rules for `ssh openajar-*`,
+  `openajar send` and `openajar fetch` in every Claude Code profile, so an agent with nobody to click allow is
+  not stopped on them. rsync and scp keep asking: both can run a command on your computer.
+- Machines have `pip`: the image installs python3-pip, and a machine from an older image gets pip through
+  uv as it comes up. pip installs as on any dev box (`/etc/pip.conf` allows it outside a venv).
+- A flow run whose step no longer finds its element can stop at that step and wait for a fix instead of
+  failing (docs/WORKFLOWS.md, "Rescue and repairs"). It takes status `waiting_rescue` and carries a small brief
+  under `rescue`: the one step, why it failed, the dialog in the way and a few elements that could be the
+  answer, each with a ref, in under about 600 tokens and with no screenshot. `run_rescue` answers with one of
+  five fixes (relocate, dismiss, insert, remove, give_up), and the run goes on from that step under the patched
+  flow. A fix never changes a param, a typed value, a URL, the effect or a readback, and a run nobody fixes ends
+  with exactly the error it would have had. No fix asks a person: the node checks the element a fix names
+  itself, with no model (it must show, be enabled, sit outside any other site's frame, keep the step's role and
+  stay inside its area, carry no word like delete, discard, log out or pay, and never be the flow's own commit
+  pressed early), and a fix that fails a check is refused, naming it. The brief's `checks` says which apply. No
+  fix acts on a page that asks whether a person is there. A flow that declares it pays is not rescued unless
+  `rescue_pay` is on. Inputs before the flow's commit (typing the text) do not stop a rescue; the commit itself,
+  or anything after it, does. While a rescue's own step acts, nothing it sets off is sent: a socket message to
+  the flow's site fails the step with `rescue_would_write`. After a rescuer acted on the page during a stop, the
+  run goes back to its last navigate and does the steps since then itself, so the commit posts the flow's own
+  text.
+- With `rescue_intent` (on by default), the brief also carries the flow's purpose and the failing step's label
+  in the words of whoever saved it, labelled untrusted, so a rescuer can tell which candidate does what the step
+  did. A recording agent gives them to `flow_record_stop` as `purpose` and `steps`. On a renamed page a small
+  model rescued a flow 6 times in 6 with them and once in 6 without.
+- A step may carry `alternates` (up to 4 more locators, tried only when its locator finds nothing) and a
+  flow `interruptions` (a cookie banner, a tour: what to press when it stands in the way). Both run with
+  no model, and the run's steps say which locator matched and which interruptions were handled.
+- A rescued run's fix is kept as a repair, proven when the flow's own readbacks pass. The next run of
+  the same version reuses a proven repair with no wait, and the node saves it as a new version on its own
+  (`rescue_accept`, `proven` by default) as the rescuer's version. A repair whose reuse stops proving
+  itself is withdrawn, its version rolled back, and the owner gets one notice; so does a proven repair whose
+  save is refused (it shows as `not_saved`). `flow_repairs`, `flow_repair_get`, `flow_repair_accept` and
+  `flow_repair_reject` over MCP, `openajar flows repairs`, `openajar flows repair accept <id>` and
+  `repair reject <id> --reason ...` (Accept and Reject in the panel), `openajar flows repair apply` (it writes the
+  change into the flow file in git, with a recording and a test case), `openajar connector repair export`, and
+  a `flow.repaired` event carry it back to where the flow came from. `flow_stats` and `openajar flows stats`
+  count runs, runs with no model, alternates matched, interruptions handled, rescues and what they cost.
+- For a scheduled run nobody watches, the browser worker's `rescue` job can answer the wait itself,
+  within a budget per rescue (`repair_usd`, `repair_turns`, `repair_wall_s` in the pilot's settings) that
+  also counts toward the worker's day. It looks under a grant held at draft, so a click it makes while
+  it looks can never publish. On a step that may publish it picks only one of the brief's own candidates,
+  by its index, and a click it adds is only the brief's close. When it cannot fix the run, the owner gets
+  one notification per breakage.
+- `browser_find`, `browser_inspect`, `flow_probe` and `run_trail` answer "is it there", "why does my
+  click do nothing", "which steps still match" and "what did that run do" in a few lines of text, with
+  no screenshot. A locator whose `within` matches several elements is called ambiguous, with a locator that
+  finds the one. `flow_probe(follow=true)` opens each navigation's address and probes the steps after it.
+  `flow_run(trail=true)` keeps what each step changed on the page for `run_trail`.
+- Flows that read lists (docs/WORKFLOWS.md, "Lists: playbooks that read"). An `extract` step holds its records
+  to checks (`min_items`, a field's `required`, `pattern`, `format` and `capture`), reads again for a list a
+  script renders late (`timeout_ms`), reads further pages (`more`: a next link, or a scroll) and other shapes of
+  the same list (`alternates`), and fails `extract_check_failed` when its records do not pass, naming records
+  and fields, never a value. A plain flow returns what it read in its `output` (`outputs` names the lists),
+  labelled untrusted, and ends `succeeded_verified` when every list passed its checks. A `for_each` visits each
+  item's page, and `count` takes fewer items in a run.
+- Recording a list: `flow_record_list(on, ref)` with any element inside one item finds the repeating items,
+  proposes the fields and shows the first item's values; `fields=` renames or drops, `field=` adds one, and
+  `each=true` on an item's own page makes the steps that opened it a loop over every item.
+  `flow_record_stop(on, purpose, steps, params={...})` turns literals into params (a number becomes the
+  count, and with no params the result lists `suggested_params`), and a flow that only reads lists runs once
+  before it is saved, and is saved only when its data passes its checks. The recorder writes what it saw as
+  checks, a link or a search sent with GET as a visit to its address (a read, so the flow never asks before it
+  runs), a menu choice the next address carries as part of that visit, a list with a next link with its further
+  pages, and clicks on items' download links as a loop of visits.
+- A read flow's list that stopped passing its checks is fixed by the node with no model: it waits longer for
+  a slow page, finds the list's new shape, narrows rows of another kind to the element every story holds, tries
+  the page's own next link, or scrolls for a list that now loads as you scroll. A field found by its place
+  checks what came before it, so text the page moved fails instead of reading its neighbour. Each lesson is a
+  shape or a wait, never a check, at most 3 a run, and becomes a repair proven by the list's own checks.
+- One flow for several accounts on one machine (docs/design/many-accounts.md). `flow_run` and the typed tool
+  of a pattern flow take `accounts` (a list of browsers, or a pattern like `*/linkedin`), `per_account` (each
+  company's own params) and `parallel`; a connector tool takes `accounts` as surfaces; the schedules API and
+  `openajar flows schedules add --accounts` make one schedule per account. A fan-out is one id (`fan_...`)
+  for run_status and run_cancel, with a run per account: its own approval, pace, holds and signals, so a
+  captcha on one account stops that account only. At most 10 accounts.
+- The same post from several accounts of one site is refused (`same_content`): in one fan-out, or when
+  another account posted it there within a day, whoever queues it. Text is compared folded and
+  near-identical, media by its bytes and, for images, a difference hash. Reads, drafts and downloads fan
+  out freely.
+- `own_proxy_per_account` in node.toml (off by default): an account lane with no proxy of its own, or on another
+  account's exit, does not start. Every warm-up now also compares the new browser's timezone and language with
+  its pin and records a `switched_in` event (proxy, exit IP, timezone, language, pin, seconds).
+- deploy/templates/hetzner/sleep.sh and wake.sh: a node sleeps whole (a clean shutdown, a disk snapshot,
+  the delete) and wakes from its newest snapshot with every account as it was.
+- The dev node's site can be broken on demand (a cookie popup, renamed buttons) at
+  `https://social.example/dev/switches`, with a flow to try rescue on.
+- `openajar lane redteam --vm` runs the red-team bench on a machine against an environment's browser as it is
+  really launched (`browser = "vm"`): the production launch, the control script, the pinned device, the
+  keyboard and the hand, on a screen of the bench's own. `--exit-country LT` pretends a proxy there, and
+  `--proxy-file F` uses a real one: each launch asks where it exits and goes out through it, as an
+  environment with the owner's proxy does. With `--gauntlet` that browser visits the public panels and
+  protected sites, which only a server node's lane could do before.
+- The browser has a sound device. A page on a machine with no sound server read an audio output of 0 channels
+  at 44100 Hz. Now it reads a stereo output at 48 kHz, on an environment's machine (PulseAudio with an output
+  that plays to nowhere, which `browser.sh` installs and an older machine gets as it comes up) and on a server
+  node (`deploy/install-node.sh` installs it).
+- A letter the screen's keyboard layout has no key for (Lithuanian text at a German or an English exit) is a
+  real key press now, on a second layout that has it, as a person with two layouts types. It was inserted as
+  text with no key at all, which the red team's keyboard check caught on every visit.
+
+### Changed
+
+- `environment_open`'s result keeps what the agent needs next: `next` is about half as long, `machine` is
+  its size and facts with the bigger sizes in one line, `ssh` is the command and an `rsync` line, and
+  `links` has no note (environment() keeps it). `environment()` leaves out what is empty, what the open
+  already gave the chat (facts, ssh, lanes, when it was created and ready, the prepared machine) and the
+  bring-up's steps once the machine is ready.
+- Tool results are one line of JSON instead of indented by two: the same keys and values in about a fifth
+  fewer characters. A terminal, file or browser result names its environment (`environment: {id, title}`)
+  once per handle (or session) and machine, on the first call, not on every call.
+- `terminal_exec` returns stdout, stderr and exit_code, and any other field only when it applies (duration_s
+  from 10 s, the full sizes and a `note` on reading the middle when the output was cut, timed_out, signal,
+  oom, a base64 encoding). Its output is at most 6,000 characters of the result by default (a newline counts
+  two), its start and its end; `max_bytes` still asks for more. `echo ok` came back as 339 characters for 3
+  of output.
+- `terminal_job_read` gives the job's state and output, not again what `terminal_job_start` returned
+  (`terminal_jobs` still lists every field), within 6,000 characters by default. `terminal_job_start` and
+  `terminal_job_cancel` leave out fields at their default and the command they were just given.
+- `terminal_job_read(until_exit=true)` and `until_port` wait up to 280 s in one call on Claude Code and Codex
+  (they keep a call alive while it sends progress; 120 s on any other client), so a 7-minute build is two
+  reads instead of four. A job still running when the wait ends comes back as the last lines of its output,
+  with where the skipped part starts.
+- `run_status(id, wait_s)` waits, at most 120 s, and answers as soon as the run ends or stops for a fix or a
+  person, so an agent no longer polls a run.
+- `file_edit` takes several changes to one file in one call: `edits=[{"old": ..., "new": ...}, ...]`, applied in
+  order, all or none (an edit that does not apply leaves the file as it was, and says which one). `old` and
+  `new` work as before.
+- The environment skill and the server instructions no longer forbid a read inside a command: `grep -n`,
+  `sed -n` or `| tail` in a command that runs something is the fast way; a whole file still goes through
+  `file_read` and `file_edit`. They name `edits`, the one-call pull request, the longer waits and
+  `openajar job wait`, and `tools_more("ui_check")` for page checks (it returns only ui_check's arguments).
+- An environment's browser works its own app at machine speed. On localhost, a private address or the
+  machine's own address, `browser_act` clicks with no look, no overshoot and no held button, types the text in
+  at once (a newline or a tab still a real Enter or Tab), takes a select's option at once and scrolls with a
+  jump: a fill of 200 characters went from about 53 s to under a second, a click from about 4.5 s to about 1 s
+  (measured on localhost, docs/ENVIRONMENTS.md "Fast hands on your own app"). Whether a page is the app is
+  decided from its address and the address of the frame the element is in, so a public site named like
+  localhost or a payment frame inside the app keeps the human hands, as does every other site.
+  `fast_hands = false` in environments.toml keeps the human hands on your app too.
+- An act's read-back no longer always waits 2.5 s when the element itself does not change (a Save or Add
+  button that stays as it was): it ends once the page has had no request in flight and no change for 300 ms,
+  on every site. A click like that on a real site went from about 4.5 s to about 2 s; a page that keeps
+  loading or changing still waits the 2.5 s, and an element that changes is read back as before.
+- `browser_snapshot` outlines are shorter, so more of a long page fits in one: a link's target is on the
+  link's own line (`link "Next" [ref=e3] -> /next`) instead of a `- /url:` line under it, `[cursor=pointer]`
+  shows only where it is what makes an element actionable, and a nameless wrapper of a single element is left
+  out. Pages that fitted before take 8 to 13% fewer tokens with the same refs; the saved Hacker News front
+  page now fits whole (227 refs, was 178), Wikipedia's article shows 238 refs (was 170). Flow tests, site API
+  discovery, the pilot and keep-alive visits read both the new form and the old one.
+- The agent's ssh entry shares one connection among its commands (`ControlMaster auto`, the socket in
+  `~/.openajar/ssh/<id>/`, `ControlPersist 300`), through a hop too: after the first, a command takes about
+  15 ms instead of a new login (114 ms). The connection ends before the entry and its key go.
+- terminal_exec, file reads and writes, a job's status and the node's own checks on an environment share one
+  ssh connection per machine instead of a new login each: a master that hangs or refuses is noticed and left
+  alone, and ssh's words about it never reach a result; a timeout still holds and ends what the command
+  started; a cancelled call ends its processes on the machine; the connection ends with the machine's lane and
+  when the node stops. `OPENAJAR_SSH_MUX=0` turns it off. A job's reader ends as soon as it has sent a finished
+  job's end, and `environment()` asks the machine for git and ports at once.
+- `environment_close` of a kept environment (keep "save", the default) answers in seconds with
+  `state: "closing"`, instead of holding the call while the whole disk is snapshotted (31 to 200 s on
+  Hetzner). The snapshot and the delete go on in the background on the node, so the title can always be
+  resumed, and nothing is lost on the way: the machine is deleted only once the save reads back whole; a
+  node that is killed or restarted during the save finds the close on its record and saves it again on
+  start (the services the snapshot had stopped come back on a resume); a save that fails keeps the
+  machine, gives it back as ready and tells you. `environment()` shows the save's step and its end.
+- `environment_open` of a title whose last chat's close is still saving waits for that save and resumes
+  from it, never a second machine from an older save. With `wait_s=0`, or past 150 s, it says
+  `environment_not_ready` and opens nothing: call it again in a minute.
+- The next chat continues on the same machine as soon as the chat that held it has really ended, instead
+  of being refused for 10 minutes after the old chat's last call. The evidence: the agent said
+  `environment_close(keep_open=true)` (the person asked to leave it open, or a build runs on for a later
+  chat), the chat's MCP session ended, or the stdio bridge that carried its handle exited (`openajar mcp`
+  lets go of the machines its chat opened). Two chats that are both live are still refused.
+- `environment_in_use` says first how to get that machine (take over now, from when, or at once when
+  its chat lets it go), then how to read it, and last that another title starts a new machine without
+  the work.
+- A grant's domains are matched one way: a `login` or `vault_fill` is now judged by the host the login is typed
+  on, as a navigation is, not by the vault entry's registrable domain. `portal.example.net` covers that host
+  alone and `*.example.net` the hosts under it, so an owner no longer needs both `example.net` and
+  `*.example.net` for one site; a grant that listed only `example.net` no longer covers a login on
+  `www.example.net` (a navigation there was already refused). `denied: domain` names the value that covers it.
+- `tools_more(toolset)` answers a line a tool (its name, what it does, its arguments, `?` for an optional one);
+  `tools_more("<a tool's name>")` gives one tool whole. `tools_more("accounts")` went from about 10,000
+  characters to under 3,000.
+- The toolset summaries say what each holds in a person's words: a saved routine or playbook is a flow, a
+  workflow is an automation on a schedule or a trigger. `tools_more("routines")` (or "playbook", "downloads",
+  "passwords") answers which toolset to ask for, and the workflows listing points to `flow_run`. Each caller
+  hears which toolsets it can load, and a grant of account browsers alone reads about them first.
+- `browsers_list` gives each account browser's `for` (its sites and account, in one line) and the `page` a warm
+  one is on. A browser call with no `on` and no environment names the account browsers to pass, with their sites.
+- An account lane's first launch behind its own proxy pins the languages of the country the proxy exits in
+  (lv-LV, lv, en-US, en for Riga), beside the exit's timezone, as docs/PROXIES.md always said and as an
+  environment's browser already does. Before, every lane was pinned en-US wherever it exited, and
+  `openajar lane check` warned about it. A pinned lane keeps its pin (and Camoufox is asked for the pin's own
+  languages), a locale set on the lane stays, and a lane without a proxy is as before.
+- A proxied account lane launches with DNS prefetch, the predictor, link prefetch and HTTP/3 off, and
+  with the quiet prefs environments' browsers already had (no failover to direct, no connectivity checks,
+  no DoH, no telemetry or Safe Browsing polls), so nothing it sends leaves another way than its proxy.
+- Cron schedules use croniter 7.0. A field that starts at its maximum with a step (`59/15 * * * *`) now fires
+  at that one value, as cron does; before it fired across the whole field. Write `*/15` for "every 15".
+- An environment's browser keeps the language of its first launch. With `browser_language = "exit"` the
+  language came from the exit's country on every launch, so an environment whose proxy moved from Warsaw to
+  Vilnius came back as a Lithuanian Firefox with the same device: a sign on any site with an account. Now the
+  first launch's language is kept with the device (in its pin, so a save carries it) and only the timezone
+  follows the exit, as for a person who travels. An environment pinned before this release keeps the language
+  of its next launch. Fixed tags in `browser_language` still count on every launch.
+- With `browser_language = "exit"` the browser's languages are those of the Firefox a person at the exit
+  installs: `lt, en-US, en, ru, pl` in Lithuania, `de, en-US, en` in Germany, `es-ES, es, en-US, en` in Spain,
+  with Intl's locale the build's own name (`lt`, not `lt-LT`). The lists are Firefox's own and were checked
+  against Mozilla's Firefox 158.0.1. Sites will see the new list from the next launch.
+
+### Fixed
+
+- A close always ends with the machine deleted and the record closed, or says what is left. An environment closed
+  with forget and discard lost its ssh entry and its browser lane, then its close stopped before the machine's
+  delete and never ended: no error was logged, the record stayed `closing`, the reaper skipped it while that
+  close counted as running, and the machine stayed ready and billed. Each step of a close before the delete now
+  has a time limit and its own error (logged, and left behind), a background close's failure is logged and
+  listed in its calls, and a delete that does not end is the new error `machine_left`, which names the machine
+  and `openajar vm destroy <vm id>`, keeps the record `closing` and is tried again on the reaper's next pass.
+- `openajar environments close` asks the running node (agentosd, or `openajar local`'s service) to close it at
+  once (`POST /api/environments/{id}/close`, the owner in person) and says what became of the machine. With no
+  node running it deletes the machine itself, as `openajar vm destroy` does, instead of promising a pass that
+  would not come; a keep "save" one without `--discard` says only the node saves it.
+- A machine that failed before the provider made a server bills nothing, so failed starts no longer fill the
+  monthly budget.
+- A save of a repository with a relative link inside it (the openajar repository's own
+  tests/fixtures/site/fingerprint.html) saves the link as it is, and the resume brings it back as one. A link is
+  judged by where it ends once the archive's own links on its way are followed; one that ends outside /work and
+  the kept folders refuses the save naming the link, its target and the fix. A file that goes between the list
+  and the pack (a job's log, a test's temp file) no longer fails the save, and a file tar cannot read is named
+  with what to do, instead of tar's "Exiting with failure status due to previous errors" on every try.
+- A flow's click or Enter that submits a form waits for the page it posts to. Before, the next step's navigate
+  could cancel the post in flight, so a post flow (fill, click Post, read the list back) ended partial and the
+  site never saw the post.
+- `login` on a page whose login fields have no form (a `<div>` of inputs whose Submit button runs a script, as
+  practicetestautomation.com's practice login) clicks that button instead of pressing Enter, which sent nothing
+  there, so the login ended `needs: "human"`. The button is the one usable submit button after the fields in the
+  smallest box around them, with no form of its own and no "continue with" hints, chosen by structure and checked
+  again before the click; with none or several, Enter as before. A page with a form is sent as before.
+- A click after the browser's process died answered `form_changed` or `ref_not_found`; it now answers
+  `browser_restarted`, which names the page the browser was on and the `browser_navigate` that goes back, and the
+  first snapshot after a restart says the tab is new. `browsers_list` shows it as `was_on`.
+- `file_read` and the other machine tools, on a grant without exec, told the agent to ask for the exec special.
+  They now say that a browser's download is in `browser_files`, and `browser_file_get` gives every file with
+  `fetch`, the command the person runs to copy it to their computer.
+- `browser_navigate` to an address that is a file (an XML feed, a release asset) said nothing of it and answered
+  with the page the tab stayed on, as if it were the address asked for. It now says the file was downloaded
+  (`download`: its name, size and id in `browser_files`) and that the tab stayed where it was.
+- An http address whose https host has another name's certificate (the browser tries https first) loads.
+- A proxy that carries nothing on a lane's first launch (refused, 407, silent) holds that account with the
+  proxy named and `openajar proxy test <label>` to run, as a later launch's self-check does, so its runs
+  wait and an agent gets `quarantined`. Before, it failed as `engine_error` with "check the logs" and each
+  run tried the launch three times. Nothing starts without the proxy.
+- A page that fails because the account's proxy stopped carrying requests (NS_ERROR_PROXY_*, a time out) is
+  checked against the proxy from the node; when it does not answer either, the lane is closed and held with
+  the proxy named (`quarantined`) instead of a run timing out three times as `engine_error`. Measured with a
+  real proxy cut mid-run: the run waits as deferred after one attempt instead of failing after 221 s. A lane
+  held only because its proxy did not answer is tried again by the next call or run once a minute has passed,
+  so its runs resume on the same exit by themselves when the proxy is back; a quarantine a person clears is
+  never retried.
+- A page an account's proxy refuses while it carries other sites (NS_ERROR_PROXY_FORBIDDEN: many providers do
+  not carry government sites) names the proxy and the site and says not to try another account, instead of a
+  bare `engine_error`; the lane stays open for its other sites.
+- The browser's own clock zone no longer shows beside the claimed one. Camoufox's timezone reaches scripts
+  only: `document.lastModified`, a page dated by its server and XSLT's date-time were written in the machine's
+  zone (UTC), one hour behind the page's own scripts at a Warsaw exit and two at a Vilnius one. No real Firefox
+  has two zones. The browser's process now starts in the claimed zone (`TZ`), on an environment's machine and
+  on a server node's lane, and all of them agree.
+- WebRTC no longer lists candidates that no server gave. The browser was handed the exit's address for WebRTC,
+  and Camoufox wrote candidates from it: a public address from a STUN server that does not exist, candidates
+  under the relay-only policy, all beside a connection that had failed in 5 ms behind a proxy. No Firefox
+  setting gives that mix. The browser gets no such address now. Behind a proxy it lists no candidates and
+  sends nothing, as a Firefox does whose WebRTC is kept to its proxy; with no proxy it gathers as stock Firefox
+  does. A pinned lane on a server node keeps the address in its pin, as the record of its exit.
+- On a plain-http site the browser's forwarder no longer answers a page in openajar's name. A page on an
+  `http://` origin could read `openajar egress: ...` and an `X-Agentos-Egress` header as the answer to a
+  request of its own (one with a 70 KB header, or any request while the proxy refused). On an open network the
+  forwarder now closes such a connection with no answer, which is what a browser with no proxy has when a
+  connection fails, and it carries a request head of up to 2 MB (it stopped at 64 KiB).
+- A proxy that refuses a connection for a moment no longer costs the page a resource or the agent a
+  navigation. Some providers answer a request now and then with 403 or 429 (a connection allowance used up);
+  the browser got a 502 for it. The forwarder now asks such an upstream again on a new connection, twice at
+  most, after waits that differ each time. A refusal of the credentials (407), and a 502 or 503 (how a proxy
+  says that a name does not exist), are final at once.
+- The browser's forwarder keeps Firefox's patience. It gave up on a connection after 15 s (Firefox waits 90)
+  and cut a connection nobody spoke on at 300 s, so a silent WebSocket or a long poll ended there; both were
+  constants a page could time.
+- The `Accept-Language` header of a proxied browser had the q values of a Firefox before 2026
+  (`lt-LT,lt;q=0.8,en-US;q=0.5,en;q=0.3`). Firefox 158 sends steps of 0.1, and the browser now makes the header
+  itself from its languages, in pages and workers alike.
+- A restore of sign-ins no longer leaves a key named after openajar in a site's own local storage, where any
+  page of that site could read it. Which sites are restored is kept on the node, a saved state never carries
+  the old key, and a browser on the node takes it out of each site it visits.
+- The browser server on a machine listened on a known port of 127.0.0.1 (47613), which a page in that browser
+  could find. It now listens on an address and port of the machine's loopback drawn for each environment.
+- A page can no longer open openajar's own ports on the machine's 127.0.0.1 (the git gateway's 3129, the
+  network's proxies): the browser refuses them as it refuses its own banned ports, with the errors of a closed
+  port. Every other port of the machine stays open to your own app.
+- About one first launch in sixty claimed a 2048 pixel wide screen on the machine's 1920 one, and kept it as
+  the environment's device. The screen a page reads is now always the one the browser runs on.
+- A browser in a docker machine on this computer, with no proxy, said UTC while it went out from this
+  computer's own address. It now claims this computer's timezone and address, looked up as `this-computer`
+  looks them up.
+- A plain `http://` request through the browser's proxy reached the site with `Connection: close` at the end
+  of its headers, and every request on a connection of its own, which no Firefox does. Requests now arrive line
+  for line as the browser wrote them, on connections that are kept as the browser keeps them.
+- One wheel notch read as 8.25 lines (181.5 px) on every lane and environment: a multiplier set for an older
+  build. Nothing is set now, and a notch reads as a real wheel's in Firefox on Linux: 6 lines, 132 px (measured
+  on Mozilla's Firefox 158.0.1 with an X wheel click).
+- Every press landed in the middle 40% of its target, drawn flat with hard edges. Presses now fall around a
+  point near the middle with a hand's spread and tails, a little differently on each lane.
+- Letters typed at a dropdown to pick an option were down for 0 to 2 ms. They are held as every other key.
+- A dialog nobody answered was dismissed at exactly 60 s. Each one now waits its own time, about a minute.
+- A restart of an environment's browser brought back a site's cookies and local storage but not its IndexedDB.
+  Its databases are now kept with the sign-ins, across a restart and a save (up to 3 MB; the sign-ins go first).
+- A page's request to an address no site can be at (a private one) was answered in milliseconds by the
+  browser's proxy. On an open network it now waits, as in a browser with no proxy.
+- Shift and AltGr pressed for a letter on the machine's keyboard went down in the same instant as the letter.
+  They go down before it and come up after it now.
+- A chord (Control+v) went down as one: both keys in the same millisecond. The modifier goes down first now.
+  The same for a capital with a diacritic on a server node's lane.
+- A server node's Linux lanes read every canvas and WebGL picture back as random data, new on each read (a
+  flat fill was not flat), since their GPU got a name. They read what the node draws now, for new lanes and
+  pinned ones alike; the old pin is kept beside the new one.
+- A file was in an upload field with no press on it, or 30 ms after one. The field is pressed now and the
+  file picked after the time a person takes.
+- A dropdown in an environment's browser sent the page an arrow key and a change for every step. It is opened
+  with a real press and its open list moved with real keys now, so the page sees one change, as from a person.
+
 ## [0.8.1] - 2026-11-27
 
 This version stops openajar from losing your work, and makes downloads work in an environment's browser.

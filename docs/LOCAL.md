@@ -122,7 +122,8 @@ that computer's work needs. All of it is in [ENVIRONMENTS.md](ENVIRONMENTS.md#si
 ## Your own shell: ssh openajar-<id>
 
 In local mode an agent can also use its own shell on the VM: `ssh openajar-<id>`, `scp`, `rsync` and
-git over ssh, the way it works on the laptop. `environment_open` and `environment()` give the commands in `ssh` (`host`, `command`, `examples`).
+git over ssh, the way it works on the laptop. `environment_open` gives the commands in `ssh` (`command`, and `rsync` to send a
+checkout or many files at once; `environment()` gives them again after a node restart).
 
 - When an environment is ready, openajar makes a key for it and writes a host entry to
   `~/.openajar/ssh/config`: `Host openajar-<id>`, the VM's address, user root, that key with
@@ -146,11 +147,22 @@ git over ssh, the way it works on the laptop. `environment_open` and `environmen
 - A machine is idle when nothing used it for `idle_minutes`. An ssh session running a command, an
   interactive one typed in lately, or one that ended within that time counts as use, so an agent
   working only over ssh keeps its machine.
-- **Not in the call log.** openajar logs every call made through its tools. What runs over the
-  agent's own ssh is not in that log: openajar sees that a session ran, not what it ran. This does
-  not widen what the agent can reach. The VM holds no key or token of yours: its one credential is
-  the git gateway token for its own repository, which works only through that VM's own tunnel and
-  ends when the environment closes. The agent could already read it with `terminal_exec`.
+- **In the call log.** The key's forced command writes each command's start, end and exit status on
+  the machine (`/var/lib/openajar-ssh`, root only), and openajar reads them every 5 seconds over its
+  own connection, and once more before a close. They show in `environment()`'s calls and the web
+  app as `ssh` calls, redacted like every other call, with the chat that held the environment
+  (`chat`), and in the live view's terminal as `(ssh) <command>` with its exit code. A login shell
+  shows as `(a login shell)` and scp or sftp as `(sftp: scp or sftp)`: what is typed inside them,
+  and what any command prints, is not logged. While the environment is frozen or the grant of the
+  agent that opened it is revoked, every ssh session is refused with the reason, as `terminal_exec`
+  would be. What ssh cannot do: tell one chat on this computer from another (any program running as
+  you can use the key; only the chat that holds the environment is given the `ssh` block), wait
+  for a person, or keep a command running after the chat (use `terminal_job_start`). The VM holds
+  no key or token of yours: its one credential is the git gateway token for its own repository,
+  which works only through that VM's own tunnel and ends when the environment closes.
+- **Fast.** The entry shares one connection among the agent's commands (`ControlMaster auto`, its
+  socket in `~/.openajar/ssh/<id>/`, `ControlPersist 300`): after the first, a command takes about
+  15 ms instead of a new login, and the connection ends when the entry goes.
 
 A server node (`openajar connect`) gives no `ssh`: its agent runs on another computer and works
 through the tools only.

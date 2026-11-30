@@ -260,20 +260,21 @@ async def test_the_machines_browser_exits_through_the_owners_proxy_and_never_wit
 
 
 # Pretend exits in other countries and scripts (the fake proxy's ipinfo.test answers what each one says), and
-# what a page reads there: everything that depends on where the browser is must be where the exit is.
+# what a page reads there: everything that depends on where the browser is must be where the exit is. The
+# languages and Intl's locale are those of the Firefox build a person there installs (exitplace).
 EXITS = {
     "LT": ({"ip": "203.0.113.21", "country": "LT", "region": "Vilnius", "city": "Vilnius",
             "timezone": "Europe/Vilnius", "loc": "54.6892,25.2798"},
-           ["lt-LT", "lt", "en-US", "en"], "1 234 567,891", "2026 m. sausio 15 d."),
+           ["lt", "en-US", "en", "ru", "pl"], "lt", "1 234 567,891", "2026 m. sausio 15 d."),
     "JP": ({"ip": "203.0.113.22", "country": "JP", "region": "Tokyo", "city": "Tokyo", "timezone": "Asia/Tokyo",
             "loc": "35.6895,139.6917"},
-           ["ja-JP", "ja", "en-US", "en"], "1,234,567.891", "2026年1月15日"),
+           ["ja", "en-US", "en"], "ja", "1,234,567.891", "2026年1月15日"),
     "BR": ({"ip": "203.0.113.23", "country": "BR", "region": "Sao Paulo", "city": "São Paulo",
             "timezone": "America/Sao_Paulo", "loc": "-23.5475,-46.6361"},
-           ["pt-BR", "pt", "en-US", "en"], "1.234.567,891", "15 de janeiro de 2026"),
+           ["pt-BR", "pt", "en-US", "en"], "pt-BR", "1.234.567,891", "15 de janeiro de 2026"),
     "CH": ({"ip": "203.0.113.24", "country": "CH", "region": "Geneva", "city": "Geneva",
             "timezone": "Europe/Zurich", "loc": "46.2022,6.1457"},
-           ["fr-CH", "fr", "en-US", "en"], "1'234'567,891", "15 janvier 2026"),
+           ["fr", "fr-FR", "en-US", "en"], "fr", "1 234 567,891", "15 janvier 2026"),
 }
 
 ECHO = ("import http.server as h\n"
@@ -348,7 +349,7 @@ async def test_the_browser_claims_the_exits_place_and_language_in_each_country(p
     await node["envs"].job_start(env.terminal_lane, f"cat > /tmp/echo.py <<'EOF'\n{ECHO}EOF\nexec python3 /tmp/echo.py")
     await asyncio.sleep(1.0)
     results, devices = {}, set()
-    for cc, (exit_info, langs, number, date) in EXITS.items():
+    for cc, (exit_info, langs, intl, number, date) in EXITS.items():
         fake.answers["ipinfo.test"] = json.dumps(exit_info)
         await lanes.open(env.browser_lane)
         try:
@@ -360,9 +361,10 @@ async def test_the_browser_claims_the_exits_place_and_language_in_each_country(p
         devices.add(pinned)  # the pin is written once, at the first launch, and never again
         print(cc, json.dumps(seen, ensure_ascii=False))
         assert exit_mismatches(seen, exit_info) == [], (cc, seen)
-        assert seen["languages"] == langs and seen["intl_locale"] == langs[0], (cc, seen)
+        assert seen["languages"] == langs and seen["intl_locale"] == intl, (cc, seen)
+        assert seen["language"] == langs[0], (cc, seen)
         assert seen["accept_language_via_proxy"] == seen["accept_language"], (cc, seen)
-        assert seen["worker"] == [langs, exit_info["timezone"], langs[0]], (cc, seen)
+        assert seen["worker"] == [langs, exit_info["timezone"], intl], (cc, seen)
         assert seen["iframe"] == [langs, exit_info["timezone"]], (cc, seen)
         assert (_spaces(seen["number"]), _spaces(seen["date"])) == (number, date), (cc, seen)
         # no position: the permission is "prompt" and a page's ask waits, as in an untouched Firefox (vmharden)

@@ -62,6 +62,17 @@ class EngineError(OpenajarError):
     code = "engine_error"
 
 
+class ProxyUnreachable(EngineError):
+    """A browser's own proxy carried nothing on its first launch (the exit lookup through it failed), so
+    the browser did not start: it never goes out without its proxy. The lane manager holds the lane with
+    the reason, as the self-check does for the proxy of a lane that has launched before
+    (openajar.node.lanes.launch), so an agent sees `quarantined` with the proxy named, never this."""
+
+    def __init__(self, message: str, *, why: str):
+        super().__init__(message)
+        self.why = why
+
+
 class PolicyDenied(OpenajarError):
     """The caller's grant does not allow this call (scope, effect, budget, expiry, revoked)."""
     code = "denied"
@@ -141,6 +152,13 @@ class FormChanged(OpenajarError):
     page changed a field, where the form goes, or the form itself between the read and the click,
     or the page could not be read at all for the approval. Nothing was clicked."""
     code = "form_changed"
+
+
+class BrowserRestarted(OpenajarError):
+    """The browser's process exited on its own (it crashed or was killed) and the node started it again
+    for this call: its tabs and pages are gone, so the refs of every earlier snapshot are too. Nothing was
+    done on the page."""
+    code = "browser_restarted"
 
 
 class PublishChanged(OpenajarError):

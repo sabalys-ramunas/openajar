@@ -84,7 +84,8 @@ async def test_full_login(home):
     assert t.pressed == [("pass", "Enter")]
     assert len(ctx.authorized) == 1
     auth = ctx.authorized[0]
-    assert auth["effect"] is Effect.SECRET and auth["lane_id"] == LANE and auth["domain"] == "instagram.com"
+    # the host the login is typed on, matched by the grant's domains as a navigation there is (one rule)
+    assert auth["effect"] is Effect.SECRET and auth["lane_id"] == LANE and auth["domain"] == "www.instagram.com"
     assert auth["summary"] == f"Log in to www.instagram.com on lane {LANE} with vault entry 'ig'"
     assert "—" not in auth["summary"]
     assert ctx.kinds() == ["vault.use", "vault.use"]

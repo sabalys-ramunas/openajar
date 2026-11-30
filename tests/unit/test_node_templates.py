@@ -385,3 +385,74 @@ def test_bootstrap_refuses_before_changing_anything(env_text, uid, message, tmp_
     assert r.returncode == 1, r.stdout + r.stderr
     assert message in r.stderr
     assert not changes.exists(), f"a root tool ran before the refusal: {changes.read_text()}"
+
+
+# ---- hetzner: sleep and wake, the long-lived node that holds the accounts ----
+
+SLEEP = HETZNER / "sleep.sh"
+WAKE = HETZNER / "wake.sh"
+
+
+@pytest.fixture
+def fake_hcloud_states(tmp_path):
+    """An hcloud that appends every call to a log and answers the status and id questions."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.txt"
+    script = bin_dir / "hcloud"
+    script.write_text(
+        '#!/bin/sh\necho "$*" >> "$FAKE_HCLOUD_LOG"\n'
+        'case "$1 $2" in\n'
+        '  "server describe") echo "${FAKE_STATUS:-off}" ;;\n'
+        '  "server create-image") echo "${FAKE_IMAGE:-4242}" ;;\n'
+        '  "image describe") echo "${FAKE_IMAGE_STATUS:-available}" ;;\n'
+        '  "image list") [ "${FAKE_IMAGES:-}" = none ] || printf "%s\\n" ${FAKE_IMAGES:-4242 17} ;;\n'
+        'esac\nexit 0\n')
+    script.chmod(0o755)
+    return bin_dir, log
+
+
+def run_script(script: Path, args: list[str], fake_bin: Path, log: Path, **env_extra: str):
+    env = {k: v for k, v in os.environ.items() if k != "HCLOUD_TOKEN"}
+    env.update(PATH=f"{fake_bin}{os.pathsep}{env['PATH']}", FAKE_HCLOUD_LOG=str(log), SLEEP_POLL_S="0", **env_extra)
+    return subprocess.run(["bash", str(script), *args], check=False, env=env, capture_output=True, text=True)
+
+
+def test_sleep_shuts_down_snapshots_then_deletes(fake_hcloud_states):
+    bin_dir, log = fake_hcloud_states
+    r = run_script(SLEEP, ["--name", "node-1"], bin_dir, log)
+    assert r.returncode == 0, r.stderr
+    calls = log.read_text().splitlines()
+    assert calls[0] == "server shutdown node-1"
+    assert calls[1].startswith("server describe node-1")
+    assert calls[2].startswith("server create-image node-1 --type snapshot") and "openajar-node=node-1" in calls[2]
+    assert calls[3].startswith("image describe 4242") and calls[-1] == "server delete node-1"
+    assert "snapshot 4242" in r.stdout and "—" not in r.stdout
+
+
+@pytest.mark.parametrize("env,why", [({"FAKE_STATUS": "running"}, "did not power off"),
+                                     ({"FAKE_IMAGE": "oops"}, "did not say which snapshot"),
+                                     ({"FAKE_IMAGE_STATUS": "creating"}, "not available yet")])
+def test_sleep_never_deletes_a_server_it_could_not_save(env, why, fake_hcloud_states, monkeypatch):
+    bin_dir, log = fake_hcloud_states
+    sleeps = bin_dir / "sleep"  # the 120 polls of a wait, at once
+    sleeps.write_text("#!/bin/sh\nexit 0\n")
+    sleeps.chmod(0o755)
+    r = run_script(SLEEP, ["--name", "node-1"], bin_dir, log, **env)
+    assert r.returncode == 1 and why in r.stderr
+    assert "server delete" not in log.read_text()
+
+
+def test_wake_makes_the_server_from_its_newest_snapshot_with_no_user_data(fake_hcloud_states):
+    bin_dir, log = fake_hcloud_states
+    r = run_script(WAKE, ["--name", "node-1", "--type", "cx32", "--location", "nbg1", "--ssh-key", "laptop"],
+                   bin_dir, log)
+    assert r.returncode == 0, r.stderr
+    calls = log.read_text().splitlines()
+    assert "--selector openajar-node=node-1" in calls[0] and "--sort created:desc" in calls[0]
+    assert calls[1] == "server create --name node-1 --type cx32 --location nbg1 --image 4242 --ssh-key laptop"
+    assert "user-data" not in calls[1]
+    none = run_script(WAKE, ["--name", "node-1", "--type", "cx32", "--location", "nbg1", "--ssh-key", "k"],
+                      bin_dir, log, FAKE_IMAGES="none")
+    assert none.returncode == 1 and "no snapshot of node-1" in none.stderr
+    assert run_script(WAKE, ["--name", "node-1"], bin_dir, log).returncode == 2

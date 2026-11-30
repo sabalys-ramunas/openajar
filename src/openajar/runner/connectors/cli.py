@@ -394,3 +394,12 @@ def health_cmd(operation: Annotated[str | None, typer.Argument(help="site.op; al
     for r in rows:
         detail = f"  {r.get('code')} at step {r.get('step')} since {r.get('since')}" if r["state"] == "broken" else ""
         typer.echo(f"{r['operation']:<32} {r['surface']:<28} {r['state']}{detail}")
+
+
+def _register_repairs() -> None:
+    from openajar.runner.rescue.repair_cli import register_connector
+
+    register_connector(app)  # openajar connector repair export (docs/WORKFLOWS.md, Repairs)
+
+
+_register_repairs()

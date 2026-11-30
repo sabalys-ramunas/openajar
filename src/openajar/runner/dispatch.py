@@ -20,6 +20,7 @@ from openajar.core.errors import (
 from openajar.core.models import LaneState, RunKind, RunStatus, Signal
 from openajar.core.pauses import pause_why
 from openajar.runner.execution import Journal, Outcome, RunControl
+from openajar.runner.fanout import fanout_turn
 from openajar.runner.owner import TRY_SOURCE
 from openajar.runner.records import TERMINAL, Run
 from openajar.runner.run_rules import HOLD_BACKOFF_MAX_S, HOLD_MESSAGES
@@ -57,6 +58,9 @@ class DispatchMixin:
         except Exception:  # noqa: BLE001 - let the driver report it
             return True
         if getattr(info, "state", None) == LaneState.QUARANTINED:
+            due = getattr(lanes, "retry_due", None)
+            if callable(due) and due(run.lane) is True:
+                return True  # held because its proxy did not answer a while ago: the run opens it again
             reason = getattr(info, "quarantine_reason", None) or "failed its self-check"
             self._defer(run, f"lane {run.lane} is quarantined: {reason}", expect=RunStatus.QUEUED)
             return False
@@ -164,6 +168,8 @@ class DispatchMixin:
                 await self.cancel(pick.id)
                 continue
             if self._retired(pick, now):
+                continue
+            if not fanout_turn(self, pick):  # its fan-out already runs `parallel` accounts at once
                 continue
             if not self._lane_ready(pick):
                 continue
@@ -286,7 +292,14 @@ class DispatchMixin:
         run.cost = {**run.cost, "ms": int(run.cost.get("ms", 0) + (self.clock.monotonic() - t0) * 1000)}
         run.updated_at = now
         a = outcome.action
-        if outcome.proof is not None:
+        if a not in ("defer", "requeue"):  # what the run learned of a list: its patch, then a repair (rescue.lists)
+            from openajar.runner.rescue.lists import merge_lessons
+
+            merge_lessons(run, outcome.lessons or (outcome.fallback.lessons if outcome.fallback is not None else None))
+        if a == "rescue":  # it waits at the step for a fix, or gets the outcome it had before rescue existed
+            outcome = self.rescue_outcome(run, outcome, now)
+            a = outcome.action
+        if outcome.proof is not None and a != "rescue":
             run.proof = outcome.proof
         if a == "finish":
             run.output = outcome.output
@@ -344,6 +357,8 @@ class DispatchMixin:
             run.recheck_at = None
         if self.store.save_run(run, expect={RunStatus.RUNNING}):
             self._emit(run)
+            if run.status == RunStatus.WAITING_RESCUE:
+                self.rescue_waiting(run)
 
     def _notify(self, title: str, body: str, *, level: str = "warning", data: dict | None = None) -> None:
         notifier = self._service("notifier")

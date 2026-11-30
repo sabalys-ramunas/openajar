@@ -120,10 +120,15 @@ def test_the_tunnel_forwards_the_live_view_the_browser_and_the_desktop_only_for_
     assert plain.desk_path is None
     vm = Tunnel(REMOTE, gateway_port=4000, vm_browser=True, browser_port=45001)
     vm.dir = "/tmp/agentos-env-x"
+    host, port = vm.vm_browser_at  # the server's place on the machine: this tunnel's own draw, never one known port
+    assert host.startswith("127.") and host != "127.0.0.1" and 20000 <= port <= 29999
+    assert Tunnel(REMOTE, gateway_port=None, vm_browser=True).vm_browser_at != vm.vm_browser_at
+    assert Tunnel(REMOTE, gateway_port=None, vm_browser=True, vm_browser_at=(host, port)).vm_browser_at == (host, port)
+    assert vm.machine_ports() == (tunnels.GATEWAY_PORT_ON_VM,)
     forwards = vm._forwards()
     argv = tunnel_argv(REMOTE, socks_path="/tmp/agentos-env-x/socks", gateway_port=4000, forwards=forwards)
     assert "/tmp/agentos-env-x/vnc:/run/agentos-browser/vnc.sock" in argv
-    assert f"/tmp/agentos-env-x/browser:127.0.0.1:{tunnels.VM_BROWSER_PORT}" in argv
+    assert f"/tmp/agentos-env-x/browser:{host}:{port}" in argv
     assert "/tmp/agentos-env-x/desk:/run/agentos-browser/desk.sock" in argv  # the desktop's helper
     assert argv.count("-L") == 3 and "StreamLocalBindMask=0177" in argv
     assert vm.vnc_path == "/tmp/agentos-env-x/vnc" and vm.browser_port == 45001
@@ -138,6 +143,7 @@ def test_the_browser_starts_as_a_desktop_window_with_the_nodes_prefs_and_no_prox
     assert opts["screen"] == [1920, 1080] and opts["window"] == [1920, 1080] and opts["headless"] is False
     assert "proxy" not in opts and opts["os"] == ["linux"] and opts["geoip"] is False
     assert all(opts["firefox_user_prefs"][k] == v for k, v in {**CACHE_PREFS, **WHEEL_PREFS}.items())
+    assert not any(k.startswith("mousewheel.") for k in opts["firefox_user_prefs"])  # a wheel notch is Firefox's own
     assert "network.proxy.autoconfig_url" not in opts["firefox_user_prefs"]
     json.dumps(opts)  # it travels to the machine as JSON
 
@@ -153,7 +159,8 @@ class FakeMachine:
         self.asked: list[dict] = []
         self.ran: list[str] = []
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         self.ran.append(cmd)
         if cmd == vmbrowser.READY_CHECK:
             return ExecResult(exit_code=0 if self.installed else 1, stdout="", stderr="", duration_s=0.01)
@@ -234,6 +241,7 @@ class FakePlaywright:
 class FakeTunnel:
     def __init__(self, folder: str):
         self.alive, self.vm_browser, self.browser_port = True, True, 45999
+        self.vm_browser_at = ("127.44.5.6", 21001)
         self.vnc_path = os.path.join(folder, "vnc")
         Path(self.vnc_path).write_text("")  # ssh's -L socket, as a file the health check sees
 
@@ -295,7 +303,8 @@ async def test_a_vm_environments_browser_lane_opens_on_its_machine(routed):
         assert [a["action"] for a in machine.asked] == ["display", "browser"]
         display, browser = machine.asked
         assert (display["width"], display["height"]) == (1920, 1080)
-        assert browser["port"] == tunnels.VM_BROWSER_PORT and browser["ws_path"].startswith("/")
+        assert (browser["host"], browser["port"]) == routed.svc.tunnel.vm_browser_at
+        assert browser["ws_path"].startswith("/")
         assert "proxy" not in browser["options"]
         assert routed.pw.connected_to == [f"ws://127.0.0.1:45999{browser['ws_path']}"]
         assert info.viewer.vnc_socket == routed.svc.tunnel.vnc_path  # the live view: the forwarded socket
@@ -487,8 +496,10 @@ class VmTunnel:
     made: ClassVar[list[dict]] = []
     stopped: ClassVar[list[str]] = []
 
-    def __init__(self, remote, *, gateway_port, socks_port=None, vm_browser=False, browser_port=None):
+    def __init__(self, remote, *, gateway_port, socks_port=None, vm_browser=False, browser_port=None,
+                 vm_browser_at=None):
         VmTunnel.made.append({"vm_browser": vm_browser, "browser_port": browser_port})
+        self.vm_browser_at = (vm_browser_at or ("127.44.5.6", 21001)) if vm_browser else None
         self.socks_port, self.vm_browser = socks_port or 41080, vm_browser
         self.browser_port = (browser_port or 45999) if vm_browser else None
         self.vnc_path = "/tmp/agentos-env-fake/vnc" if vm_browser else None

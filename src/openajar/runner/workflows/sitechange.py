@@ -414,6 +414,8 @@ class SiteChanges:
         pending = self.runner.store.get_run(st["last_run_id"]) if st.get("last_run_id") else None
         if pending is not None and pending.status == RunStatus.WAITING_APPROVAL:
             return "waiting", "Waiting: this read asks a person first."
+        if pending is not None and pending.status == RunStatus.WAITING_RESCUE:
+            return "waiting", "Waiting: a step no longer matches the site, so the read waits for a fix."
         if pending is not None and not pending.terminal and (pending.error or {}).get("control"):
             return "waiting", "Waiting: the read is held, and goes on when the lane or the API is free again."
         failure = doc.get("failure") or {}

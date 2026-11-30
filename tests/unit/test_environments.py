@@ -67,7 +67,8 @@ class Machine:
         self.ran: list[tuple[str, str | None]] = []
         self.ran_in: list[tuple[str, str | None, str | None]] = []  # with what went to the command's stdin
 
-    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False):
+    async def exec(self, lane_id, cmd, *, timeout_s=None, stdin=None, grant_id=None, max_bytes=None, oom_check=False,
+                   **_):
         self.ran.append((cmd, grant_id))
         self.ran_in.append((cmd, grant_id, stdin))
         out = ""
@@ -111,6 +112,7 @@ async def node(tmp_path, monkeypatch):
     mgr = EnvironmentManager(home, runtime=rt, settings=EnvSettings(default_keep="none"))
     mgr.repo_probe = readable_repo
     mgr.slot_poll_s, mgr.slot_wait_s, mgr.ready_wait_s = 0.01, 0.05, 0.05  # a full node, a starting machine: short waits
+    mgr.close_wait_s = 60.0  # a close's whole result; test_environments_closing pins the answer in seconds
     rt.register("environments", mgr)
     grant, token = policy.issue(subject={"id": "agent-1"}, workspaces=["*"], ceiling=Effect.COMMIT,
                                 specials={"vm": {}, "exec": {}})
@@ -200,16 +202,16 @@ async def test_open_never_asks_then_rents_clones_and_is_ready(node):
     assert end.effect == "vm" and end.status == "ok"
     assert out["workdir"] == "/work/shop" and out["branch"] == "main" and out["repo"] == "example.test/me/shop"
     assert "lanes" not in out  # `on` reaches it: a lane's name in the result was taken for one (round 4)
-    assert out["machine"]["provider"] == "fake"
+    assert "provider" not in out["machine"] and out["machine"]["server_type"]  # environment() has the provider
     # the node's own live view, never a page of the web app (the public repository has none)
     assert set(out["links"]) == {"browser"} and "/environments/" not in str(out["links"]["browser"])
     # the agent finds its terminal without guessing: the tools it needs are named, and where the rest are
     # a Python repository's agent is not told to run npm (the id is random and may spell it)
     assert "npm" not in out["next"].replace(out["id"], "")
-    for words in ("calls without `on` go here", 'terminal_exec(cmd="git status") runs a command, in /work/shop too',
-                  "file_read", "file_edit", "proof=", "environment_pull_request(title)",
-                  "terminal_job_start(", "terminal_job_read", "in your list", 'tools_more("terminals")',
-                  'tools_more("studio")', "links.browser"):
+    for words in ("calls without `on` go here", 'terminal_exec(cmd="git status") runs a command in /work/shop',
+                  "file_read", "file_edit", "proof=", "environment_pull_request(title)", 'commit="<message>"',
+                  "close=true", "terminal_job_start(", "terminal_job_read", "In your list", 'tools_more("terminals")',
+                  'tools_more("ui_check")', "links.browser", "environment_upload()", "environment_download(path)"):
         assert words in out["next"], words
     # the VM is the environment's, its browser lane was made by the node, with the tunnel as its proxy
     rec = node["vms"].store.get(node["mgr"].get(out["id"]).vm_id)
@@ -567,8 +569,28 @@ async def test_environment_reads_ports_git_and_calls(node):
     assert st["id"] == out["id"] and st["state"] == "working"
     assert st["ports"] == [{"port": 3000, "process": "node", "link": None}]
     assert st["git"] == {"branch": "main", "ahead": 0, "dirty": 0, "pushed": [], "deleted": []}
-    assert st["calls"][0]["tool"] == "terminal_exec" and st["unsaved"] is None
+    assert st["calls"][0]["tool"] == "terminal_exec" and st.get("unsaved") is None
     assert st["calls"][0]["ok"] is True and st["calls"][0]["exit_code"] == 0
+
+
+async def test_environment_asks_the_machine_for_git_and_ports_at_once(node, monkeypatch):
+    """Two commands on the machine, one after the other, were two round trips to it: now one."""
+    await opened(node, repo="example.test/me/shop")
+    fake, inflight, most = node["machine"], [0], [0]
+    plain = fake.exec
+
+    async def slow(lane_id, cmd, **kw):
+        inflight[0] += 1
+        most[0] = max(most[0], inflight[0])
+        try:
+            await asyncio.sleep(0.05)
+            return await plain(lane_id, cmd, **kw)
+        finally:
+            inflight[0] -= 1
+
+    monkeypatch.setattr(node["envs"], "exec", slow)
+    st = await node["call"]("environment")
+    assert most[0] == 2 and st["ports"][0]["port"] == 3000 and st["git"]["branch"] == "main"
 
 
 async def test_every_machine_gets_swap_and_says_so_in_its_notes(node):

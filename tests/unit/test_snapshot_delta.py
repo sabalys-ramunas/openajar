@@ -187,8 +187,8 @@ def test_names_and_texts_are_matched_case_and_spacing_folded():
     assert find_text(texts, "uploading") == "paragraph: Uploading 45%"
     assert find_text(texts, "YOUR POST WAS SHARED") == "text: Your post   was  shared"
     assert find_text(texts, "create") == 'heading "Create post" [level=2]'
-    assert find_text(texts, "help") == 'link "Help" [ref=e6] [cursor=pointer]'  # no trailing colon
-    assert find_text(texts, "Post", exact=True) == 'button "Post" [ref=e7] [cursor=pointer]'
+    assert find_text(texts, "help") == 'link "Help" [ref=e6]'  # no trailing colon
+    assert find_text(texts, "Post", exact=True) == 'button "Post" [ref=e7]'
     assert find_text(texts, "Posts", exact=True) is None
 
 

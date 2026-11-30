@@ -109,6 +109,9 @@ web-asset:
 	python3 scripts/web_asset.py --dist web/dist --out dist-release
 
 # The smoke checks (docs/EVALS.md): the error catalog, the skill and the everyday tool list against
-# tests/env_eval/budgets.toml, with no node, no Docker and no model. CI runs them with the unit tests.
+# tests/env_eval/budgets.toml, with no node, no Docker and no model, then the rescue measure and Haiku's
+# paths on the dev node in this process. CI runs them with the unit tests.
 eval-smoke:
 	uv run python tests/env_eval/run.py smoke
+	uv run python tests/env_eval/run.py rescue
+	uv run python tests/env_eval/run.py paths --no-history

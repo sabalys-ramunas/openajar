@@ -42,6 +42,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "cancelled": 409,
     "source_retired": 409,  # a run from the removed engagement engine: cancelled, nothing sent
     "form_changed": 409,
+    "browser_restarted": 409,
     "publish_changed": 409,
     "too_large": 413,
     "clipboard_too_large": 413,  # what the lane copied is over the live view's limit
@@ -67,7 +68,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "mail_daily_limit": 403, "mail_suppressed": 403, "memory_refused": 403, "method_unavailable": 403,
     "not_a_read": 403, "out_of_scope": 403, "owner_only": 403, "owner_trust_required": 403,
     "passkey_invalid": 403, "pilot_lane_uncovered": 403, "pilot_refused": 403,
-    "plugin_person_only": 403, "privacy": 403, "proof_too_weak": 403, "publish_unbound": 403,
+    "plugin_person_only": 403, "privacy": 403, "proof_too_weak": 403, "publish_unbound": 403, "same_content": 403,
     "trust_too_low": 403, "type_not_allowed": 403, "url_outside_domain": 403,
     "use_a_list": 403, "vault_code_refused": 403, "vault_denied": 403, "vault_wrong_passphrase": 403,
     # 404: it is not there (any more)
@@ -77,8 +78,9 @@ STATUS_BY_CODE: dict[str, int] = {
     # 409: the state of the lane, the page or the run stands in the way; a person or a wait moves it
     "agenda_state": 409, "already_current": 409, "ambiguous_locator": 409, "clipboard_unreadable": 409, "approval_expired": 409, "approval_loop": 409,
     "approval_used": 409, "check_unknown": 409, "connector_contract_broken": 409, "deferred": 409,
-    "dialog_pending": 409, "element_not_found": 409, "export_refused": 409, "identity_unknown": 409,
-    "in_flight_unknown": 409, "mail_in_doubt": 409, "pilot_gave_up": 409, "pilot_held": 409,
+    "dialog_pending": 409, "element_not_found": 409, "export_refused": 409, "extract_check_failed": 409, "fix_check_failed": 409, "rescue_would_write": 409, "rescue_replay_unsafe": 409,
+    "identity_unknown": 409,
+    "in_flight_unknown": 409, "inputs_changed": 409, "mail_in_doubt": 409, "pilot_gave_up": 409, "pilot_held": 409,
     "pilot_interrupted": 409, "pilot_lane_off": 409, "pilot_needs_help": 409, "paused": 409, "plugin_requirements_unmet": 409,
     "preflight_mismatch": 409, "see_whole_card": 409, "readback_failed": 409, "refused": 409, "signal_blocked": 409,
     "signal_captcha": 409, "signal_checkpoint": 409, "signal_logged_out": 409, "stopped_by_answer": 409,
@@ -98,7 +100,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "connection": 502, "driver_error": 502, "json_empty": 502, "json_invalid": 502, "json_status": 502,
     "json_too_large": 502, "json_unreadable": 502, "mail_not_sent": 502, "output_contract_violation": 502,
     "readback_error": 502, "storage_error": 502, "studio_http_error": 502, "studio_page_not_loaded": 502,
-    "vm_error": 502, "environment_failed": 502, "save_failed": 502, "restore_failed": 502, "pull_request_failed": 502, "recording_failed": 502,
+    "vm_error": 502, "environment_failed": 502, "machine_left": 502, "save_failed": 502, "restore_failed": 502, "pull_request_failed": 502, "recording_failed": 502,
     "web_app_missing": 502, "web_app_refused": 502,
     # 503: not set up, not ready, or short of something on this node; a person sets it right
     "audit_unwritable": 503, "brain_unconfined": 503, "xclip_missing": 503, "decision_unavailable": 503, "identity_error": 503,

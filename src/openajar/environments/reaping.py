@@ -215,14 +215,19 @@ class Reaping:
         await self.rescue_and_close(env, now, out, reason="time limit")
 
     async def _closing(self, env: Environment, now: datetime, out: dict) -> None:
-        """One the CLI marked closing: a keep "save" one is saved first (unless it was discarded); if that
+        """One the CLI marked closing, or whose agent's close was saving it when the node stopped: a keep "save"
+        one is saved first (unless it was discarded), its link brought back first after a restart; if that
         fails it goes back to ready, and the owner is told."""
         reason = env.closed_reason or "closed"
         if env.keep == "save" and "(discarded)" not in reason and env.vm_id:
+            tunnel = self._tunnels.get(env.id)
+            if env.gone_at is None and (tunnel is None or not tunnel.alive):
+                await self.relink_once(env, cause="it was being saved when the node stopped")
             def ready(e: Environment) -> bool:
                 if e.state != "closing":
                     return False  # closed (or opened again) since it was read: never undo that
                 e.state, e.closed_reason = "ready", None
+                self.let_go_of(e)  # whoever closed it is done with it: if the save fails, its title gets it at once
                 return True
 
             env = self.store.update(env.id, ready)

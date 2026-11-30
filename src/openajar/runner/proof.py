@@ -44,6 +44,9 @@ class ReadbackResult(BaseModel):
     found: Any = None
     note: str | None = None
     checked_at: datetime = Field(default_factory=utcnow)
+    # the page a url readback loaded answered with an error (an HTTP status of 400 or more): it did not load, so a
+    # failure says nothing of the step it reads (a rescue's repair is not withdrawn for it: rescue.own_proof)
+    http_status: int | None = None
 
 
 def _norm(value: Any) -> str:
@@ -161,9 +164,11 @@ async def run_check(driver: FlowDriver, check: ResolvedCheck, clock: Clock, *,
                     poll_s: float = 0.5) -> ReadbackResult:
     """Read the target until the condition holds or the timeout passes."""
 
+    status: int | None = None
+
     def result(passed: bool | None, expected: str, found: Any = None, note: str | None = None):
         return ReadbackResult(path=check.path, check=check, passed=passed, expected=expected,
-                              found=found, note=note, checked_at=clock.now())
+                              found=found, note=note, checked_at=clock.now(), http_status=status)
 
     expected = _expected(check.condition)
     if check.url:
@@ -173,6 +178,7 @@ async def run_check(driver: FlowDriver, check: ResolvedCheck, clock: Clock, *,
             return result(None, expected, note=f"could not load {check.url}: {type(e).__name__}")
         if nav.signal in BAD_SIGNALS:
             return result(None, expected, note=f"the page shows {nav.signal}, so the state cannot be read")
+        status = nav.status if isinstance(nav.status, int) and nav.status >= 400 else None
     deadline = clock.monotonic() + check.timeout_ms / 1000
     while True:
         try:

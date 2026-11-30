@@ -1,0 +1,7 @@
+{"on": "acme/acct3", "url": "https://www.mozilla.org/lt/", "title": "Internetas žmonėms, o ne pelnui. — Mozilla", "status": 200, "signal": "ok"}
+
+- main:
+  - heading "Help us improve your Mozilla experience" [level=2]
+  - heading "Sparti ir tauri." [level=2]
+  - heading "Mes internetą darome saugesniu, sveikesniu ir spartesniu" [level=2]
+  - heading "Mūsų indėlis" [level=2]

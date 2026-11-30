@@ -14,6 +14,10 @@ the compiled flow (assert_identity is filled in from acting_as):
                      navigate before it loaded (openajar.runner.models.ReadJsonStep, as written here)
     for_each         run read-only steps for each item of a saved list (the item is ${vars.<as>})
 
+A step may carry `alternates` (docs/design/rescue.md 3.1): each is a connector locator, checked and
+linted as the step's own (step_locators names them 'alternate <n>'). A connector step has no
+`before`: a repair exported to a connector writes inserted steps into the operation's own list.
+
 The compiler adds one more, `preflight`, right before the commit step. Which of these the
 runner supports is detected from its models (`runner_capabilities`), so a node whose runner
 lacks one (an older release) compiles the operation with PENDING_MARKER and refuses to install it.
@@ -201,11 +205,15 @@ def walk(steps: list[Any], prefix: str = "") -> Iterator[tuple[str, dict[str, An
 
 
 def step_locators(step: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """Every locator a step addresses: ('locator' | 'readback' | 'if' | 'items' | 'field x' |
-    'check n', locator)."""
+    """Every locator a step addresses: ('locator' | 'alternate n' | 'readback' | 'if' | 'items' |
+    'field x' | 'check n', locator)."""
     out: list[tuple[str, dict[str, Any]]] = []
     if isinstance(step.get("locator"), dict):
         out.append(("locator", step["locator"]))
+    alternates = step.get("alternates")
+    for n, alt in enumerate(alternates if isinstance(alternates, list) else []):
+        if isinstance(alt, dict):
+            out.append((f"alternate {n}", alt))
     rb = step.get("readback")
     if isinstance(rb, dict) and isinstance(rb.get("locator"), dict):
         out.append(("readback", rb["locator"]))
@@ -242,6 +250,8 @@ def validate_step(step: Any) -> None:
     the runner's Step (through the shadow, so extension locators inside are allowed)."""
     if not isinstance(step, dict) or not isinstance(step.get("type"), str):
         raise ValueError("a step is an object with a type")  # noqa: TRY004
+    if "before" in step:
+        raise ValueError("a connector step has no `before`: write the steps in the operation's own list")
     t = step["type"]
     if t == "preflight":
         raise ValueError("preflight is added by the compiler from the commit block; do not write it as a step")
@@ -298,6 +308,8 @@ def _shadow_step(step: dict[str, Any]) -> dict[str, Any]:
     s = {k: v for k, v in step.items() if k != PENDING_MARKER}
     if isinstance(s.get("locator"), dict):
         s["locator"] = shadow_locator(s["locator"])
+    if isinstance(s.get("alternates"), list):
+        s["alternates"] = [shadow_locator(a) if isinstance(a, dict) else a for a in s["alternates"]]
     if isinstance(s.get("readback"), dict) and isinstance(s["readback"].get("locator"), dict):
         s["readback"] = {**s["readback"], "locator": shadow_locator(s["readback"]["locator"])}
     if t == "branch":
@@ -327,6 +339,8 @@ def step_needs(step: dict[str, Any]) -> set[str]:
     """Capabilities this one step needs (not its children)."""
     t = step.get("type")
     needs = {f"step:{t}"} if t in EXTENSION_STEPS else set()
+    if step.get("alternates"):
+        needs.add("action:alternates")
     for _, loc in step_locators(step):
         needs |= locator_uses(loc)
     return needs

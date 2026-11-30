@@ -89,6 +89,14 @@ from openajar.core.tools import (
 )
 from openajar.environments import routing as env_routing
 from openajar.mcp import toolsets as ts
+from openajar.mcp.caller_text import (
+    ACCOUNT_BROWSERS_FIX,
+    MACHINE_FILES_FIX,
+    MACHINE_FILES_HINT,
+    Tailor,
+    is_environment_tool,
+    is_machine_tool,
+)
 from openajar.mcp.callprogress import start_heartbeat, with_notices
 from openajar.node import interrupts
 from openajar.policy.redactor import Redactor
@@ -186,7 +194,7 @@ def grant_hint(spec: ToolSpec, has_special: bool = False) -> str:
         what = "reads workspace memory" if special == "memory_read" else "writes workspace memory"
         return (f"{spec.name} {what}, which your grant does not include. Tell the human: "
                 f"`openajar connect <node> --special {special} --new-grant` on their computer gives one that does")
-    if spec.name.startswith("environment"):  # the vm special on env/* lanes, as `connect` gives by default
+    if is_environment_tool(spec):  # the vm special on env/* lanes, as `connect` gives by default
         return (f"{spec.name} needs the environments special, which your grant does not include. Tell the "
                 "human: `openajar connect <node> --special environments --new-grant` on their computer gives one "
                 "that does (keep the other --special flags it has)")
@@ -210,13 +218,15 @@ def allow_all_wrap(spec: ToolSpec, runtime: Runtime) -> Call:
         with env_routing.studio_proxy(runtime, spec.name, arguments, session=None, grant_id=None):
             since = env_routing.now(runtime) if spec.name in env_routing.NETWORK_TOOLS else None
             if freeze is None:
-                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since)
+                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since,
+                                          arguments)
             lane_id = arguments.get(spec.lane_arg) if spec.lane_arg else None
             ws = arguments.get("workspace")
             extra = {"workspace": ws} if isinstance(ws, str) and ws else {}
             with freeze.guard(tool=spec.name, lane_id=lane_id if isinstance(lane_id, str) else None, chain=(),
                               **extra):
-                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since)
+                return env_routing.finish(runtime, spec.name, await spec.handler(ctx, **arguments), picked, since,
+                                          arguments)
 
     return call
 
@@ -414,7 +424,9 @@ def _image(image: ToolImage) -> ImageContent:
 
 
 def _json(value: Any) -> str:
-    return pydantic_core.to_json(value, fallback=str, indent=2).decode()
+    # compact, one line: an agent reads it as well as an indented one, and the indent cost about a
+    # fifth of every result's tokens (openajar.mcp.callprogress writes a notice the same way)
+    return pydantic_core.to_json(value, fallback=str).decode()
 
 
 def _jsonable(value: Any, redactor: Redactor) -> Any:
@@ -575,7 +587,21 @@ class ToolServer(MCPServer):
         # Connections on the handshake protocol (before 2026-07-28) that listed tools: they hear
         # list_changed on their own stream. Newer clients listen through subscriptions/listen.
         self._listers: weakref.WeakSet[Any] = weakref.WeakSet()
+        self.tailor: Tailor | None = None  # the instructions as one caller's grant sees them (tailor_instructions)
         advertise_tools_changed(self)
+
+    def tailor_instructions(self, tailor: Tailor) -> None:
+        """Serve each client the instructions `tailor` makes of them for its grant (openajar.mcp.caller_text)."""
+        from openajar.mcp.caller_text import serve_tailored
+
+        self.tailor = tailor
+        serve_tailored(self)
+
+    def instructions_for_caller(self) -> str | None:
+        """The instructions for the current request's grant (all of them when no filter or no tailor)."""
+        from openajar.mcp.caller_text import tailored
+
+        return tailored(self)
 
     async def _handle_list_tools(self, ctx: Any, params: Any) -> Any:
         if getattr(ctx, "protocol_version", None) not in MODERN_PROTOCOL_VERSIONS:
@@ -620,6 +646,17 @@ class ToolServer(MCPServer):
         return any("memory" in getattr(other, "tags", ()) and (other.effect != Effect.READ) == writes
                    for n in names if n != spec.name and (other := self.specs.get(n)) is not None)
 
+    def _may_call(self, name: str) -> bool:
+        """May the current request's token call this tool? The visible filter on its spec alone: it
+        judges each spec on its own, and running it on every tool the node serves cost 4 ms a call."""
+        if self.visible is None:
+            return True
+        try:
+            return any(s.name == name for s in self.visible(current_request_token(), [self.specs[name]]))
+        except Exception:
+            log.exception("tool visibility filter failed; showing no tools")
+            return False
+
     def visible_names(self) -> set[str] | None:
         """Names the current request's token may use; None when no filter is configured."""
         specs = self.visible_specs()
@@ -661,7 +698,7 @@ class ToolServer(MCPServer):
         if shown is None:
             return [tool for tool, _ in tools]
         out = [tool for tool, spec in tools if spec is None or ts.toolset_of(spec) in shown]
-        return out + ts.meta_tools()
+        return out + ts.meta_tools({ts.toolset_of(spec) for _, spec in tools if spec is not None})
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if name == ts.TOOLS_MORE:  # register() keeps both names free of feature tools
@@ -672,18 +709,22 @@ class ToolServer(MCPServer):
         return await self._call(name, arguments, context)
 
     async def _call(self, name: str, arguments: dict[str, Any], context: Any) -> Any:
-        names = self.visible_names()
-        if name not in self.specs or (names is not None and name not in names):
+        if name not in self.specs or not self._may_call(name):
+            names = self.visible_names()
             hint = self.missing_hint(name) if self.missing_hint is not None and name not in self.specs else None
             if hint:  # a worker's tool while the worker is off: say what it needs, not just not_found
                 return error_result(f"unavailable: {hint}")
             shown = name if len(name) <= 64 else name[:61] + "..."
             if name in self.specs:  # served here, but not to this grant: say what it needs
                 spec = self.specs[name]
+                if is_machine_tool(spec):  # the browser's files are where an account job's files are
+                    return error_result(f"not_found: no tool named {shown!r} for your grant. "
+                                        f"{MACHINE_FILES_HINT.format(name=spec.name)}.\n{MACHINE_FILES_FIX}")
+                fix = (ACCOUNT_BROWSERS_FIX if is_environment_tool(spec) and names is not None and "browsers_list" in names
+                       else "fix: Do not look for another way to do it. Tell the human what the message says, and carry "
+                            "on without it.")
                 return error_result(f"not_found: no tool named {shown!r} for your grant. "
-                                    f"{grant_hint(spec, self._has_same_special(spec, names))}\n"
-                                    "fix: Do not look for another way to do it. Tell the human what the "
-                                    "message says, and carry on without it.")
+                                    f"{grant_hint(spec, self._has_same_special(spec, names))}\n{fix}")
             return error_result(unknown_tool(name, self.specs if names is None else names))
         unknown = unknown_arguments(self.specs[name], self.arg_names.get(name), arguments)
         if unknown is not None:
@@ -733,7 +774,8 @@ class ToolServer(MCPServer):
             return error_result(with_catalog_lines(error))
         if changed:
             await tools_changed(context)
-        return to_result(result, self.redactor)
+        data = _jsonable(result, self.redactor)  # one line a tool (ts.render), the same structured content
+        return CallToolResult(content=[TextContent(type="text", text=ts.render(data))], structured_content=data)
 
 
 def advertise_tools_changed(server: MCPServer) -> None:
@@ -932,12 +974,15 @@ def build_mcp(
     instructions: str | None = None,
     name: str = "openajar",
     toolsets: str | Iterable[str] | None = None,
+    tailor: Tailor | None = None,
 ) -> ToolServer:
     """The MCP server with every provider's tools, each call through `wrap`, and their prompts.
     `toolsets` is what tools/list shows a connection that does not ask (openajar.mcp.toolsets);
-    None lists every tool, with no meta tools."""
+    None lists every tool, with no meta tools. `tailor`: the instructions as each caller's grant sees them."""
     server = ToolServer(name, version=__version__, instructions=instructions, log_level="WARNING",
                         visible=visible, toolsets=toolsets)
+    if tailor is not None:
+        server.tailor_instructions(tailor)
     server.providers, server.wrap = list(providers), wrap
     tools, prompts = collect(runtime, server.providers)
     register(server, runtime, tools, wrap)

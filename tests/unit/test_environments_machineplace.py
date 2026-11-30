@@ -56,7 +56,8 @@ async def test_no_proxy_claims_the_machines_timezone_and_address_and_keeps_its_l
     session = await _launch(bare, env, tmp_path)
     await session.close()
     opts = _browser_options(bare)
-    assert opts["config"]["timezone"] == "Europe/Berlin" and opts["config"]["webrtc:ipv4"] == host == asked[0]
+    assert opts["config"]["timezone"] == "Europe/Berlin" and host == asked[0]
+    assert not any(k.startswith("webrtc:") for k in opts["config"])  # WebRTC gathers as stock Firefox does
     assert opts["locale"] == "en-US" and not any(k.startswith(("locale:", "geolocation:", "headers.Accept-Language"))
                                             for k in opts["config"])
     assert "network.proxy.type" not in opts["firefox_user_prefs"]  # still no proxy
@@ -95,12 +96,30 @@ async def test_a_place_nobody_knows_starts_the_browser_as_before_and_says_so(bar
     assert "could not be learned" in caplog.text and "its browser claims no timezone" in caplog.text
 
 
-async def test_a_machine_on_this_computers_loopback_has_no_place_to_claim(bare):
+async def test_a_machine_on_this_computer_claims_this_computers_place(bare, monkeypatch):
+    """A docker machine goes out from this computer's own address: its browser said UTC at a home address."""
     out = await opened(bare)
     env = bare["mgr"].get(out["id"])
     store = bare["mgr"].vms().store
     rec = store.get(env.vm_id)
     rec.host = "127.0.0.1"
+    store.put(rec)
+    home = {"ip": "203.0.113.50", "country": "LT", "city": "Vilnius", "timezone": "Europe/Vilnius",
+            "loc": "54.6892,25.2798"}
+    asked = []
+    monkeypatch.setattr(machineplace, "own_place", lambda timeout=0: asked.append(1) or dict(home))
+    machineplace._OWN.clear()
+    got = await machineplace.place_options(bare["mgr"], env)
+    assert got == {"config": {"timezone": "Europe/Vilnius"}}  # no position, no locale, no WebRTC address
+    assert await machineplace.place_options(bare["mgr"], env) == got and len(asked) == 1  # kept a while
+
+    def down(timeout=0):
+        raise OSError("no route")
+
+    machineplace._OWN.clear()
+    monkeypatch.setattr(machineplace, "own_place", down)
+    assert await machineplace.place_options(bare["mgr"], env) == {}  # nothing learned: as before, never a failure
+    rec.host = "192.168.1.50"  # a machine on a network of the owner's: nobody can say where it goes out
     store.put(rec)
     assert await machineplace.place_options(bare["mgr"], env) == {}
 

@@ -3,6 +3,7 @@ saved yet, the summary, the detail and the links. A mixin of EnvironmentManager.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from datetime import UTC, datetime
 from typing import Any
@@ -26,6 +27,10 @@ def only_modes(unsaved: dict) -> bool:
     files, modes = unsaved.get("dirty_files") or [], set(unsaved.get("mode_only") or [])
     return (bool(files) and len(files) < UNSAVED_LIST_MAX and all(f in modes for f in files)
             and not any(unsaved.get(k) for k in ("unpushed", "stashes", "unreadable", "loose_files")))
+
+
+async def _none(value: list | None = None) -> list | None:
+    return value
 
 
 class Views:
@@ -183,7 +188,7 @@ class Views:
         jobs = {self._scrub(r["cmd"]) for r in out}  # as record_call writes a summary
         for i, c in enumerate(env.calls):
             summary = self._scrub(c.summary)
-            if c.tool == "terminal_exec":
+            if c.tool in ("terminal_exec", "ssh"):  # the agent's own ssh too (openajar.environments.sshaccess)
                 out.append({"id": f"exec-{i}", "cmd": summary, "state": "exited" if c.ok else "failed",
                             "started_at": clock.iso_or_none(c.at, z=True), "exit_code": c.exit_code})
             elif c.tool == "terminal_job_start" and c.ok and summary not in jobs:
@@ -207,16 +212,19 @@ class Views:
     async def detail(self, env: Environment, *, calls: int = 50) -> dict:
         """EnvDetail of the contract, and what environment() returns to an agent. A machine that stopped for good
         (openajar.environments.liveness) shows as state gone, with `machine_gone`, and nothing is asked of it."""
-        repos = None
-        if env.gone_at is None and env.open and env.state != "starting" and env.vm_id and not self.link_down(env.id):  # type: ignore[attr-defined]
-            repos = await self.git_repos(env)
+        repos, ports = None, None
+        # nothing is asked of a machine that is starting or being saved and closed (a snapshot may pause its disk)
+        if env.gone_at is None and env.state == "ready" and env.vm_id and not self.link_down(env.id):  # type: ignore[attr-defined]
+            repos, ports = await asyncio.gather(self.git_repos(env), self.ports(env))  # two commands on the machine, at once
             if repos is None and env.state == "ready" and await self.machine_gone(env, cause="environment()"):  # type: ignore[attr-defined]
                 env = self.store.get(env.id)  # type: ignore[attr-defined]
         if env.gone_at is not None:
             return self._gone_detail(env, calls=calls)
         out = self.summary(env)
+        if ports is None:
+            ports = await self.ports(env) if env.state == "ready" else []
+        out["ports"] = ports
         main = main_repo(repos, env.workdir)
-        out["ports"] = await self.ports(env) if env.state in ("ready",) else []
         out["git"] = {"branch": (main or {}).get("branch") or env.branch, "ahead": (main or {}).get("ahead", 0),
                       "dirty": (main or {}).get("dirty", 0), **self.push_lists(env)}
         out["branch"] = out["git"]["branch"]  # the branch checked out now, not the one it was cloned on
@@ -236,9 +244,9 @@ class Views:
         out["bringup"] = timings.view(self, env)  # each step of its bring-up and its seconds
         if (link := self.link_view(env)) is not None:  # type: ignore[attr-defined]  (Relink: it dropped, or came back)
             out["link"] = link
-        busy = self.in_background(env.id)  # type: ignore[attr-defined]  (Saving, on the same manager)
+        busy = self.background_view(env.id)  # type: ignore[attr-defined]  (Closing, on the same manager)
         if busy:
-            out["background"] = f"{busy}: an agent's environment_{'close' if busy == 'closing' else 'save'} goes on"
+            out["background"] = busy  # {doing: closing or saving, step, since, seconds}
         return out
 
     def _gone_detail(self, env: Environment, *, calls: int) -> dict:
@@ -265,6 +273,8 @@ class Views:
             out["error"] = c.error
         if c.client:
             out["client"] = c.client  # which MCP client made it: chats of one agent share a computer by its title
+        if c.chat:
+            out["chat"] = c.chat  # an ssh command: the chat that held the environment when it ran
         return out
 
     def links(self, env: Environment) -> dict:

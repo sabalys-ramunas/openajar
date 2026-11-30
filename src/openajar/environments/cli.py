@@ -4,8 +4,8 @@ Agents open environments with environment_open (agentosd keeps them, and closes 
 done, idle or out of time). Opening one never asks a person; the node's limits bound it. These
 commands list them, show one, copy a file or a folder off one, write one's browser replay to a folder,
 close one by hand, set those limits, and check what the node needs.
-They work while agentosd runs: a close marks the environment, and agentosd's reaper deletes its
-machine, browser and tunnels within a minute.
+A close asks the running node (agentosd, or `openajar local`'s service) to close it at once and says what
+became of its machine; with no node running it deletes the machine from here.
 """
 
 from __future__ import annotations
@@ -202,52 +202,6 @@ def _outcome(c: dict) -> str:
     if not c["ok"]:
         return c.get("error") or "failed"
     return f"exit {c['exit_code']}" if c.get("exit_code") not in (None, 0) else "ok"
-
-
-@app.command()
-def close(env_id: Annotated[str, typer.Argument(metavar="ID", help="An environment id, like e7k2.")],
-          discard: Annotated[bool, typer.Option("--discard", help="Close it even with work that is not pushed.")]
-          = False) -> None:
-    """Close an environment; refused while its work is not pushed, unless --discard.
-
-    agentosd deletes its machine, browser and tunnels within a minute."""
-    mgr, vms = _managers()
-    try:
-        env = mgr.get(env_id)
-    except (NotFound, ValueError):
-        raise _fail(NotFound(f"no environment {env_id}")) from None
-    if not env.open:
-        typer.echo(f"Environment {env.id} is already {env.state}.")
-        return
-    if env.keep == "save" and not discard:
-        pass  # agentosd saves it (disk snapshot and files) before it deletes the machine
-    elif not discard and env.state == "ready":
-        repos = _git_state(vms, env)
-        unsaved = mgr.unsaved_of(repos) if repos is not None else {"dirty_files": [], "unpushed": []}
-        if repos is None or unsaved:
-            from openajar.environments.errors import UnsavedWork
-
-            why = ("its machine does not answer, so its work cannot be checked" if repos is None else
-                   f"it has {_unsaved_words(unsaved)}")
-            raise _fail(UnsavedWork(f"environment {env.id}: {why}; run again with --discard to delete it anyway"))
-    reason = "closed by the owner (openajar environments close)" + (" (discarded)" if discard else "")
-
-    def closing(e: Any) -> bool:
-        if not e.open:
-            return False
-        e.state, e.closed_reason = "closing", reason
-        return True
-
-    # one write transaction: agentosd records calls on the same row meanwhile, and neither loses the other's
-    env = mgr.store.update(env.id, closing)
-    if env.state != "closing":
-        typer.echo(f"Environment {env.id} is already {env.state}.")
-        return
-    if env.keep == "save" and not discard:
-        typer.echo(f"Closing {env.id} ({env.title}). agentosd saves it first, then deletes its machine, on its next "
-                   "pass (within a minute). `openajar environments saves` lists the save.")
-        return
-    typer.echo(f"Closing {env.id} ({env.title}). agentosd deletes its machine on its next pass (within a minute).")
 
 
 DOWNLOAD_TIMEOUT_S = 900.0

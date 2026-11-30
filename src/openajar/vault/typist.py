@@ -24,6 +24,11 @@ What the adapter must guarantee:
   that domain, so the submit that follows is a login and not a possible publish; `close_login`
   takes that back when the typing failed. Only the vault calls them, with the domain of the stored
   entry, after the entry passed its checks: nothing a page or a model says reaches them.
+- `press_continue(fields, choose)` is optional too: for a step whose fields have no form owner,
+  where Enter submits nothing, it hands the buttons after `fields` (the one typed last at the end) in
+  the smallest box around them to `choose`, the vault's rule (structure only, as
+  `openajar.vault.steps.Action`), and clicks the one it picks with human input once the page and the
+  button are checked again. False when it picks none; TypistAborted when anything changed.
 """
 
 from __future__ import annotations
@@ -82,7 +87,8 @@ class Typist(Protocol):
 
     async def signal(self) -> Signal: ...
 
-    # optional (see the module docs): `open_login(self, domain: str)`, `close_login(self, domain: str)`
+    # optional (see the module docs): `open_login(self, domain: str)`, `close_login(self, domain: str)`,
+    # `press_continue(self, fields, choose) -> bool`
 
 
 TypistFactory = Callable[[Any], Typist]

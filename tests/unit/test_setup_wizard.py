@@ -203,7 +203,7 @@ def _no_secrets(out: str) -> None:
 def test_quick_start_with_hetzner_and_gh(world):
     home = world.home
     # quick start; Hetzner; the token; gh's login; yes to any repository; yes to the test VM
-    r = run(input="1\n1\n" + HZ_TOKEN + "\n1\n\n\n\ny\n")  # the keep and ssh questions take their defaults
+    r = run(input="1\n1\n" + HZ_TOKEN + "\n1\n\n\n\n\ny\n")  # the keep, allow-rule and ssh questions: defaults
     out = r.output
     assert r.exit_code == 0, out
     _no_secrets(out)
@@ -246,6 +246,42 @@ def test_quick_start_with_hetzner_and_gh(world):
     assert "All set. Nothing bills until an agent opens a VM." in out
     assert "Next: start a new Claude Code session and ask:" in out
     assert "work in openajar on github.com/octo/<repo>" in out
+    # U7-13: an agent with nobody to click allow is not stopped on its own ssh, send and fetch
+    allow = json.loads((Path(os.environ["HOME"]) / ".claude" / "settings.json").read_text())["permissions"]["allow"]
+    assert allow == ["Bash(ssh openajar-*)", f"Bash(ssh -F {home}/ssh/config openajar-*)", "Bash(openajar send *)",
+                     "Bash(openajar fetch *)"]
+    assert (home / "claude-allow-rules").read_text() == "yes\n"
+
+
+def test_the_allow_rules_are_offered_once_and_keep_the_rest_of_the_settings(world):
+    settings = Path(os.environ["HOME"]) / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"model": "opus", "permissions": {"allow": ["Bash(ls *)"], "deny": ["Read(.env)"]}}))
+    r = run("agents", input="\n\n\nn\n")  # Claude Code, Codex and the skills: yes; the rules: no
+    assert r.exit_code == 0, r.output
+    assert "Let your agents run them without asking?" in r.output and "Not added" in r.output
+    assert json.loads(settings.read_text())["permissions"]["allow"] == ["Bash(ls *)"]
+    r = run(input="1\n1\n" + HZ_TOKEN + "\n1\n\n\n\ny\n")  # a whole run after a no: not asked again
+    assert r.exit_code == 0, r.output
+    assert "Let your agents run them without asking?" not in r.output
+    r = run("agents", input="\n\n\ny\n")  # the step on its own asks again
+    data = json.loads(settings.read_text())
+    assert data["model"] == "opus" and data["permissions"]["deny"] == ["Read(.env)"]
+    assert data["permissions"]["allow"][0] == "Bash(ls *)" and "Bash(openajar send *)" in data["permissions"]["allow"]
+    r = run("agents", input="\n\n\n")  # all there: nothing asked
+    assert r.exit_code == 0 and "Let your agents run them without asking?" not in r.output
+    other = Path(os.environ["HOME"]) / ".claude_work"  # a second profile (CLAUDE_CONFIG_DIR) gets them too
+    other.mkdir()
+    (other / ".claude.json").write_text("{}")
+    r = run("agents", input="\n\n\ny\n")
+    assert "Bash(openajar fetch *)" in json.loads((other / "settings.json").read_text())["permissions"]["allow"]
+
+
+def test_yes_mode_writes_no_allow_rule(world):
+    r = run("agents", "--yes", input="")
+    assert r.exit_code == 0, r.output
+    assert "--yes asks nothing" in r.output
+    assert not (Path(os.environ["HOME"]) / ".claude" / "settings.json").exists()
 
 
 def test_the_vault_holds_the_gh_token_for_the_gateway(world):
@@ -267,9 +303,9 @@ def test_step_by_step_asks_each_setting(world):
     home = world.home
     world.docker = (False, False, False)
     # step by step; Hetzner; token; Helsinki; medium; no gh: paste a token, no to any repository;
-    # limits 25, 6, 3; single use; Claude Code yes, Codex no, skills yes; no test VM
+    # limits 25, 6, 3; single use; Claude Code yes, Codex no, skills yes; no allow rules; no test VM
     world.gh_installed = False
-    r = run(input="2\n1\n" + HZ_TOKEN + "\n3\n2\n1\n" + PASTED + "\nn\n25\n6\n3\n2\ny\nn\ny\nn\nn\n")
+    r = run(input="2\n1\n" + HZ_TOKEN + "\n3\n2\n1\n" + PASTED + "\nn\n25\n6\n3\n2\ny\nn\ny\nn\nn\nn\n")
     out = r.output
     assert r.exit_code == 0, out
     _no_secrets(out)

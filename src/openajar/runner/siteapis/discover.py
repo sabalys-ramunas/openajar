@@ -192,6 +192,8 @@ def parse_outline(text: str) -> tuple[Node, bool]:
         level = line.attr("level")
         node = Node(line.role, name=line.name or "", text=value, parent=parent,
                     level=int(level) if level and level.isdigit() else None)
+        if line.url is not None:  # `link "Next" [ref=e3] -> /next`
+            node.url = line.url
         parent.children.append(node)
         stack.append(node)
     return root, cut
@@ -328,7 +330,8 @@ def _own_nodes(item: Node) -> list[Node]:
 
     def visit(n: Node) -> None:
         for c in n.children:
-            if len(out) >= MAX_NODES_READ or c.role == item.role or c.role in ACTIONS or c.role in INPUTS:
+            if len(out) >= MAX_NODES_READ or (c.role == item.role and c.role not in WRAPPERS) or c.role in ACTIONS \
+                    or c.role in INPUTS:  # a nested repeat is not its own; a plain box inside a plain box is
                 continue
             if c.role in ("region", "list", "group", "feed") and c.name:
                 continue
@@ -401,8 +404,10 @@ def _key_columns(columns: _Columns, role: str, locator: dict[str, Any], rows: li
         words = [r.name if r else "" for r in rows]
         if any(words):
             columns.add("image", _text_field(locator, words), list(words))
-    elif role == "text":  # loose text has no element of its own: read it out of the item
-        words = [r.text if r else "" for r in rows]
+    elif role == "text" or role in WRAPPERS:  # loose text, or a plain box's own (a card's "28 Nov 2026 Mira
+        words = [r.text if r else "" for r in rows]  # Kalne"): no element a role names, so read out of the item
+        if role != "text" and not any(words):
+            return None
         if _value_name(words) != "price":
             return words
         found = [re.search(_MONEY_IN_RE, w) for w in words]
@@ -416,15 +421,25 @@ def _key_columns(columns: _Columns, role: str, locator: dict[str, Any], rows: li
     return None
 
 
+def _link_words(node: Node) -> str:
+    """A link's words as a read of its text finds them: its name, else the text inside it. An image's name is no
+    text (a picture link to the story reads as empty), so a link that holds only an image has no words here."""
+    if node.name:
+        return node.name
+    parts = [n.label for n in node.walk() if n.label and not n.children and n.role != "img"]
+    return " ".join(parts[:20])
+
+
 def _link_columns(columns: _Columns, locator: dict[str, Any], rows: list[Node | None], page: str,
                   domain: str) -> None:
     """A link in each item: its words (the title, unless a column already holds them) and its address."""
     hrefs = [_href(r, page, domain) if r else None for r in rows]
-    words = [_text_of(r) if r else "" for r in rows]
+    words = [_link_words(r) if r else "" for r in rows]
     found = columns.found
     headed = any(c.name.startswith("title") and c.values == words for c in found)
     if any(words) and not headed and not any(c.values == words for c in found):
-        base = "title" if not any(c.name.startswith("title") for c in found) else "link"
+        varied = len({w for w in words if w}) > 1  # the same words in every item are a label ("Business"), no title
+        base = "title" if varied and not any(c.name.startswith("title") for c in found) else "link"
         columns.add(base, _text_field(locator, [w for w in words if w]), list(words))
     if any(hrefs):
         columns.add("url", _link_field(locator, domain), list(hrefs))
@@ -538,7 +553,9 @@ def _repeat(parent: Node, role: str, kids: list[Node], root: Node, page: str, do
             pick = "outermost"
             found = _outermost(found)
         if len(found) > len(members) * 1.5:
-            return None  # the locator would read far more than this shape
+            if not _one_list_in_groups(found, members, parent):
+                return None  # the locator would read far more than this shape
+            members = found  # one list the page splits into groups nothing names (a news section's blocks)
         kind, base = ("list", 0.85) if role == "listitem" else ("items", 0.85)
     confidence = base * (len(members) / max(len(kids), 1)) ** 0.5
     if len(columns) < 2:
@@ -551,6 +568,17 @@ def _repeat(parent: Node, role: str, kids: list[Node], root: Node, page: str, do
     plural = PLURALS.get(role, "items")
     name = field_name(label, f"{plural}_{n + 1}" if n else plural)
     return _candidate(name, kind, items, columns, len(members), confidence, pick), members
+
+
+def _one_list_in_groups(found: list[Node], members: list[Node], parent: Node) -> bool:
+    """Does what the locator finds beyond these members belong to the same list: every match of the members' shape,
+    each in a plain box beside this one (siblings under one element, as a page splits fifty stories into blocks of
+    five), so the locator reads that list and nothing else?"""
+    if parent.role not in WRAPPERS or parent.parent is None:
+        return False
+    groups = [g for g in parent.parent.children if g.role in WRAPPERS]
+    seed = _roles(members[0])
+    return all(f.parent in groups and _similar(seed, _roles(f)) >= MIN_SIMILAR for f in found)
 
 
 def _scope(parent: Node, root: Node) -> Node:
@@ -584,7 +612,7 @@ def _scan(root: Node, page: str, domain: str) -> list[dict[str, Any]]:
             if len(kids) < MIN_ITEMS:
                 continue
             got = _repeat(node, role, kids, root, page, domain, groups)
-            if got:
+            if got and not any(c["items"] == got[0]["items"] and c.get("pick") == got[0].get("pick") for c in found):
                 groups += 1
                 found.append(got[0])
                 taken |= set(map(id, got[1]))

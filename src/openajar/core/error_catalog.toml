@@ -84,6 +84,12 @@ meaning = "No brain was started: the check run as the brain's own user found it 
 agent = "Do not retry. Tell the user brains are refused on this node until its confinement check passes, and quote the reason."
 fix = "Run `openajar brains confinement` to see why. Brains need their own user (run_as), existing and in no privileged group; a non-root agentosd needs agentos-runas running for that user. OPENAJAR_HOME must stay 0700."
 
+[browser_restarted]
+meaning = "The browser's process exited on its own (it crashed or was killed) and was started again, so the page it had and every ref from an earlier snapshot are gone. Nothing was done on the page."
+agent = "Go to the page again with browser_navigate, take a new snapshot, then check whether your last step had already taken effect before doing it again. If the browser keeps restarting, tell the user."
+fix = "If it happens again and again, check `openajar logs --level warn --since 10m` for why the browser exits (memory, a crash) and `openajar doctor`."
+retryable = true
+
 [bundle_invalid]
 meaning = "The audit export bundle cannot be read at all: not a zip, or no manifest. A bundle that reads but does not verify gets a verify report instead."
 agent = "Tell the user the bundle cannot be read; do not try to repair it."
@@ -159,6 +165,26 @@ retry_after = 10
 meaning = "This connector operation is broken on this site (the site changed), so it was not run."
 agent = "Do not fall back to clicking through the page. Tell the user the connector needs a repair."
 fix = "Install a repaired version of the connector; `openajar connector` shows which operation broke."
+
+[extract_check_failed]
+meaning = "The records a flow read from a list do not pass the step's checks (too few, an empty field that must be there, a wrong kind of value): the page probably changed."
+agent = "Do not retry the same run. Read the error's found lines, check the page with flow_probe (flows toolset), then record the list again with flow_record_list or fix the extract with flow_save."
+fix = "Check the page in the browser's live view; if the list moved, record the flow again or fix its extract step's items and fields."
+
+[fix_check_failed]
+meaning = "A click a rescue's fix added was about to act, and its element failed one of the node's checks on the page then (the message names it). Nothing was pressed, and the run ended as it would have."
+agent = "Do not retry the same fix. Read the message: it names the check. Rescue the run again with another element, or tell the user."
+fix = "Look at the page in its live view; the repair that added the step is withdrawn when it was reused. Fix the flow, or answer the next rescue with another element."
+
+[rescue_would_write]
+meaning = "A step a rescue added, moved or ran again sent a write to the site, outside the flow's own commit. The write-proof window stopped it before it left, so nothing was sent, and the run ended as it would have."
+agent = "Do not retry the same fix: the element does something on the site. Rescue the run again with another element, or tell the user."
+fix = "Look at the page in its live view: the element the fix named posts, saves or changes something. Answer the next rescue with another element, or fix the flow."
+
+[rescue_replay_unsafe]
+meaning = "After a fix the page could not be trusted, and going back to the last page load would do again a step that acted and may have published. Nothing was done again, and the run stopped as it would have."
+agent = "Do not run the flow again blindly: read the page first to see whether that step's effect is there already, then run it again or tell the user."
+fix = "Look at the page in its live view. Mark the flow's commit with writes: true, or the steps that publish nothing with publishes: false, so a replay knows what it may do again."
 
 [mail_confirm_hosts]
 meaning = "These mail servers are not what a person was shown, or only DNS or a guess named them and nobody has said yes yet."
@@ -329,7 +355,7 @@ fix = "Nothing to fix: a title names one computer. `openajar environments list` 
 
 [environment_in_use]
 meaning = "The chat that opened the live machine with this title holds it (with no session id, it may be this chat). Nothing was opened. take_over=true moves it once that chat made no call for take_over_minutes (10)."
-agent = "Do not retry the same call. If you opened it, use its on: environment(on=...) waits for ready. Else open your own with another title. take_over=true only when the message says it is quiet and that chat is done."
+agent = "Do not retry the same call. take_over=true once the message says it works. read_only=true reads its jobs and files without taking it. If you opened it, use its on. Use another title only for a separate machine: it lacks this work."
 fix = "Nothing to fix: `openajar environments list` shows who has which. take_over_minutes in environments.toml sets the quiet time."
 
 [environment_full]
@@ -345,8 +371,8 @@ agent = "Ask for fewer hours or a smaller size, as the message says, or tell the
 fix = "Raise the limit the message names with `openajar environments allow --max-hours H`, `--max-size S` or `--monthly-eur E` (vms.toml holds the VM limits too), or close environments with `openajar environments close ID`."
 
 [environment_not_ready]
-meaning = "This chat has an environment, but the call cannot reach it right now: it is starting or closing, or its link is down (a restart, a dropped connection, a new address) and the node is bringing it back. Nothing ran."
-agent = "Call environment(on=\"<your on>\") with the on your environment_open gave: it waits up to a minute for ready (the node starts a tunnel again within a minute), then call again. Do not open another environment for this."
+meaning = "This chat has an environment, but the call cannot reach it right now: it is starting or closing (from environment_open: its save still runs), or its link is down and the node is bringing it back. Nothing ran."
+agent = "Call environment(on=\"<your on>\"): it waits up to a minute for ready, then call again (from environment_open: call it again in a minute, and it resumes that save). Do not open another environment for this."
 fix = "If it does not come back, `openajar environments show ID` shows its state, and `openajar logs --level warn --since 10m` why the tunnel does not start."
 retryable = true
 retry_after = 30
@@ -435,6 +461,11 @@ fix = "Check free disk space and the message, then import again."
 meaning = "A step was running when the node stopped. It may or may not have happened, and it is not safe to repeat by itself."
 agent = "Do not retry. Tell the user, who checks the browser and decides."
 fix = "Look at the browser, then decide with `openajar runs decide <run> retry`, `skip` (it did happen) or `fail`."
+
+[inputs_changed]
+meaning = "After the run waited (for a fix, an approval of its own, a retry or a restart), what the flow had typed was no longer on the page, and entering it again was not safe, so the run stopped before its commit. Nothing more was posted."
+agent = "Do not retry in a loop. Take a snapshot and tell the user: something changed the field while the run waited."
+fix = "Check the browser in its live view, then run the flow again. A flow that fills its fields (fill, not type) enters them again by itself."
 
 [internal]
 meaning = "The node hit an unexpected error while answering the request."
@@ -547,6 +578,11 @@ retryable = true
 meaning = "The environment's machine stopped for good (its provider says its container or server is off or gone), so nothing ran. Unsaved, unpushed work on it is lost."
 agent = "Do not retry here or open another title: environment_open with the same title starts a new machine (from its newest save, if any). Redo what was lost; tell the user it stopped."
 fix = "Nothing to do for a one-off stop. If machines stop often, check the provider (`docker ps -a` for the docker provider, the Hetzner console) and `openajar logs --level warn --since 30m`."
+
+[machine_left]
+meaning = "A close could not delete the environment's machine (the cloud did not answer, or refused), so it still runs and may bill. The environment stays closing, and the node tries the delete again on its next pass."
+agent = "Do not open another machine for this. Tell the user the close could not delete the machine and give them the command the message names."
+fix = "Delete it now with `openajar vm destroy <vm id>` (the message names it), then `openajar environments close ID --discard` closes the record; check the provider's console if that fails too."
 
 [memory_refused]
 meaning = "Workspace memory refused the write. Nothing was written."
@@ -780,6 +816,11 @@ meaning = "A repository is in the middle of a merge, a rebase, a cherry-pick or 
 agent = "Finish it or abort it first (git merge --abort, git rebase --abort, git cherry-pick --abort, git revert --abort, in the repository the message names), then call environment_rollback again."
 fix = "Nothing to fix on the node: the agent finishes or aborts what git is in the middle of."
 
+[same_content]
+meaning = "A post refused because another account on the same site would post the same content: in one fan-out, or within the last day. The same post from several accounts of one site reads as coordinated."
+agent = "Do not post it again, under any account or in any other way. Give each account its own words and its own pictures (per_account), or post from one account only."
+fix = "Write each account's post in its own words, with its own pictures, then run it again."
+
 [sandbox_error]
 meaning = "A terminal's or service's sandbox could not be set up or failed."
 agent = "Tell the user the terminal's sandbox failed."
@@ -806,6 +847,7 @@ fix = "Do what the message names: `openajar environments allow --network limited
 meaning = "A terminal or browser call found no machine this chat holds: none is open, the `on` it passed is not the machine's handle any more (it closed, was let go, or another chat took it over), or this chat holds none."
 agent = "Open your own with environment_open(title=...) and pass the on it returns on every call, or name the account browser you mean with `on`: one the human made always needs `on` (browsers_list in the accounts toolset lists them)."
 fix = "Nothing to fix on the node: the agent opens an environment first. `openajar environments list` shows the open ones."
+reasons = { account_browser = "Call the same tool again with the `on` the message names: that account browser is the one for this page (when it names several, the one whose sites fit the job). Do not open an environment for it." }
 
 [no_sandbox]
 meaning = "This node cannot run a sandboxed terminal or service: agentosd is not root (a hardened node), it is not Linux, or bubblewrap is missing. Nothing was created or run."

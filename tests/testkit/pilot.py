@@ -92,7 +92,7 @@ class FakeTools:
     async def look(self) -> None:
         self.looks += 1
 
-    async def call(self, name: str, **arguments: Any) -> Any:
+    async def call(self, name: str, /, **arguments: Any) -> Any:
         self.calls.append((name, arguments))
         if self.on_call is not None:
             self.on_call(name, arguments)
@@ -104,3 +104,24 @@ class FakeTools:
         if isinstance(result, ToolFailed):
             raise result
         return result
+
+
+class ScriptedRepairModel:
+    """The repair loop's model, from a list of replies: a dict is sent as its JSON, a string as is, an
+    exception is raised; the last entry repeats. Each turn costs `usd`, and every prompt is kept."""
+
+    def __init__(self, *script: Any, name: str = "haiku", usd: float = 0.004, tokens: int = 900):
+        self.script, self.name, self.usd, self.tokens = list(script), name, usd, tokens
+        self.prompts: list[str] = []
+        self.budgets: list[float] = []
+
+    async def complete(self, prompt: str, *, must_not_send: Sequence[str], max_usd: float) -> Text:
+        import json
+
+        self.prompts.append(prompt)
+        self.budgets.append(max_usd)
+        entry = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if isinstance(entry, BaseException):
+            raise entry
+        text = entry if isinstance(entry, str) else json.dumps(entry)
+        return Text(text, usd=self.usd, tokens=self.tokens, latency_ms=1500, model=self.name)

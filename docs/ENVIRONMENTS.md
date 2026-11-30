@@ -285,8 +285,9 @@ What is different from a rented VM, said plainly:
 - Every command goes through two ssh connections (to the machine, then to the container), so each
   call takes a moment longer than on docker on this computer: about a quarter of a second in all when
   the machine is near, more over a slow link.
-- The browser claims no timezone of its own (like docker); give it a proxy, or `this-computer`, when
-  the place matters ([The browser's proxy](#the-browsers-proxy)).
+- The browser claims no timezone of its own (docker on this computer claims this computer's, since it goes
+  out from this computer's address); give it a proxy, or `this-computer`, when the place matters
+  ([The browser's proxy](#the-browsers-proxy)).
 
 #### The whole machine
 
@@ -350,8 +351,13 @@ using your own machine on one node at once (a node has one provider, and a machi
 fixed server: several of them are fine, of both kinds, and environments and saves stay on the
 machine they were made on).
 
-An agent asks for a size by name, and the open's `machine` says what it got and what each bigger
-size would rent and cost (`machine.bigger`):
+An agent asks for a size by name, and the open's `machine` says what it got and, in one line, what each
+bigger size would rent and cost (`machine.bigger`). `machine.facts` is what the agent needs before its
+first command, read on the machine as it comes up: `arch`, `root` (and `sudo`), `cores` and `memory_gb`
+as a container sees them, `disk_free_gb`, and `tools` with each toolchain's version (python, pip, uv,
+node, npm, pnpm, go, rust, cargo, docker, make, gcc), `missing` for the ones it lacks. environment()
+gives the provider, the location and the bring-up's steps; it leaves out what the open already gave the
+chat (`facts`, `ssh`) and what is empty.
 
 | `size` | At least | On Hetzner | On docker | On Morph |
 |---|---|---|---|---|
@@ -410,7 +416,7 @@ reads it back from the running browser and keeps it with the environment's data
 (`environments/<id>/fingerprint.json` in the node's home, never on the VM), and every later launch
 gets exactly that one. A save carries it, so a resumed environment, in any chat and on a new machine,
 is the same device; a new environment draws its own. What a pin never holds follows each launch: the
-timezone and WebRTC address come from the browser proxy's exit (with no proxy, from the machine's own
+timezone comes from the browser proxy's exit (with no proxy, from the machine's own
 place, below), the languages (and the speech
 voices drawn for them) from the launch's locale, and the screen and window from the launch when it
 asks for another size (full screen or the desktop's window). When the VM's
@@ -642,6 +648,51 @@ A VM with the browser and one page open uses about 1 GB of memory (measured on t
 The smallest size (`small`, 2 CPU and 4 GB, a Hetzner cx23) leaves room for a typical dev server; a
 heavy build next to a big dev server wants `size="medium"`.
 
+#### Fast hands on your own app
+
+The browser's hands are a person's (`openajar.node.human`): a look before each click, a wheel to scroll,
+a glide and a held press, keys typed at about 5 a second. A site cannot tell them from a person, and that
+is the point on a real site. On the environment's own app no site is watching, so there `browser_act`
+works at machine speed: a click has no look, no overshoot and no held button, text goes in at once (each
+run of text as one insertion, as Playwright's `fill` does, with a newline or a tab as a real Enter or Tab
+key), a native select takes its option at once, a scroll jumps instead of wheeling, and the pointer does
+not drift between acts.
+
+What counts as the app is decided from the address of the page and of the frame the element is in, both
+of which must be the app's: loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`), a private network
+(10/8, 172.16/12, 192.168/16, IPv6 `fc00::/7`), or the machine's own address. A name is decided by what it
+resolves to here, on this computer (a name only the machine knows, such as a compose service's, keeps the
+human hands; use `localhost` and its port), and only a name that cannot be a public site's is looked up: one
+label or a private suffix (`.internal`, `.local`, `.lan`, `.home.arpa`, `.test`, `.localdomain`,
+`.intranet`, `.corp`). Any other name is a site's and is never looked up from this computer, whose resolver
+would otherwise learn what the environment's browser visits. So a public site named `localhost.example.com`
+keeps the human hands, and so does a public frame inside the app (a payment form). Every other page keeps
+the human hands exactly as before.
+
+```toml
+fast_hands = false   # human hands on your own app too (the default is true)
+```
+
+Measured on this Mac with a real headless Camoufox on localhost (n = 8 each, median and range, load 90 to
+250 on a shared host):
+
+| `browser_act` on localhost | before | fast hands | fast hands off |
+|---|---|---|---|
+| click, the button itself does not change | 4.47 s (3.86 to 5.35) | 0.97 s (0.86 to 1.28) | 1.94 s (1.70 to 2.31) |
+| click, the button changes | 2.05 s (1.84 to 6.77) | 1.18 s (0.90 to 2.41) | 2.19 s (1.64 to 4.45) |
+| fill, 24 characters | 8.14 s (6.73 to 9.43) | 0.99 s (0.74 to 1.61) | 6.92 s (5.90 to 9.25) |
+| fill, 200 characters | 52.8 s (49.1 to 58.5) | 0.80 s (0.70 to 1.20) | 49.7 s (45.1 to 53.0) |
+| select | 3.83 s (3.52 to 4.28) | 1.02 s (0.91 to 1.20) | 3.57 s (3.23 to 3.97) |
+
+The last column is `fast_hands = false`: the human hands with only the read-back's early end (below), which
+is what every real site gets now. A real site keeps its pace: a fill of 24 characters in wikipedia.org's search box took 8.99 s (8.35 to 10.64)
+before and 10.60 s (8.14 to 10.79) after (n = 3, load 150 to 180).
+
+Everywhere, also on real sites, an act's read-back (whether the target's own state changed) ends once the
+target has not changed and the page has been quiet for 300 ms (no request in flight and no change to the
+page), instead of always waiting out its 2.5 s. A page that keeps loading or changing still waits the 2.5 s,
+and a target that changes is read back as before.
+
 ### 3. Git: keys and declared repositories
 
 The VM never holds a git key or your token. Clone, fetch and push go from the VM through an SSH
@@ -844,15 +895,25 @@ browser claims what a browser at that address would, nothing of the datacenter's
   (the red team's `engine.geo_permission`), and with the position given it answers at once even when the
   permission says `prompt` (measured), so the browser gets no position at all. `openajar proxy test`
   still names the place the exit is near.
-- WebRTC: the exit's IP; the machine's own addresses are hidden behind mDNS names, and ICE goes only
-  through the proxy.
-- Its languages: `navigator.languages`, the `Accept-Language` header (with Firefox's own q values),
-  `Intl`'s default locale (how numbers and dates are written) and the browser's own language (a form's
-  messages), the same in pages, frames and workers.
+- Its clock everywhere: the browser's process itself runs in the exit's zone, so `document.lastModified`,
+  a page dated by its server and XSLT's date-time agree with what scripts read.
+- WebRTC: nothing. ICE goes only through the proxy, so a page gets no candidates, no address of the exit
+  or of the machine, and no packet leaves the machine for it, as in a Firefox whose WebRTC is kept to its
+  proxy. A WebRTC call or data channel cannot connect from a proxied browser. (The browser used to be
+  handed the exit's address, and listed candidates no server had given beside a connection that had
+  failed: a mix no Firefox has.)
+- Its languages: `navigator.languages`, the `Accept-Language` header (which the browser makes from them
+  itself, as Firefox does), `Intl`'s default locale (how numbers and dates are written) and the browser's
+  own language (a form's messages), the same in pages, frames and workers.
 - Its keyboard: the machine's screen gets the layout of that language (Lithuanian, German, Polish...), and a
   letter the US layout lacks (ą, ß, é) is typed on its key through the X server, as a person there types it,
-  not inserted with no key press. English keeps the US layout; a language with no layout here, or a
-  machine that cannot (no libXtst), types those letters as text, as before.
+  not inserted with no key press. A letter that layout has no key for either (Lithuanian text at a German
+  exit, or at an English one) is typed as a person with two layouts types it: on the layout that has it, as
+  the screen's second one, with the keyboard switched to it for that key. One second layout is picked for a
+  whole text, the one that types the most of its letters. A page cannot see the switch, only the key. A
+  character no layout has (an emoji) and a machine that cannot (no libXtst) put it in as text, as before.
+- Its sound: a stereo output at 48 kHz that plays to nowhere (PulseAudio, started with the browser). Without
+  it a page read an output of 0 channels at 44100 Hz, which a person's computer does not have.
 
 The language follows `browser_language` in `environments.toml`:
 
@@ -861,20 +922,33 @@ browser_language = "exit"      # the default: the exit country's language, then 
 # browser_language = "en-US"   # a fixed language, wherever the exit is ("de-DE, de, en" for several)
 ```
 
-With `"exit"`, a Lithuanian exit gives `lt-LT, lt, en-US, en` (Intl writes `1 234 567,891`), a Japanese one
-`ja-JP, ja, en-US, en`, a Brazilian one `pt-BR, pt, en-US, en`: the language first, then English, as
-Firefox's own builds for those languages and most browsers set up there look. The language is the
-official one most people in the country speak (CLDR's tables, the ones Camoufox's GeoIP draws from, but
-always the main one: a draw by speaker share gives a Lithuanian address Russian about one time in three). Where
-English is an official language a good part of the people use (India, Nigeria, the Philippines), it is
-English (`en-IN, en`). Canada, Belgium and Switzerland follow the region: Quebec, Wallonia and Brussels,
-and Romandy are French, Ticino Italian. A fixed `"en-US"` suits an agent that should read sites in
+With `"exit"`, an environment's browser takes the language of the exit it first launched at and keeps it,
+as a person who travels keeps the Firefox they installed: the timezone follows the exit on every launch, the
+language stays (it is kept with the device, in its pin and in a save). An environment whose exit later moves
+to another country used to come back as that country's Firefox with the same device, which a site with an
+account sees. An environment first opened with no proxy keeps that launch's language (English). To change
+the language, set fixed tags: those count on every launch, whatever the device kept.
+
+At its first launch the browser reads as the Firefox a person in that country installs, to the letter: the
+build of that language, and that build's own default list. A Lithuanian exit gives `lt, en-US, en, ru, pl`
+(Intl's locale is `lt` and writes `1 234 567,891`), a German or Austrian one `de, en-US, en`, a Spanish one
+`es-ES, es, en-US, en`, a Brazilian one `pt-BR, pt, en-US, en`, a Japanese one `ja, en-US, en`. The first
+tag has a country only where the build's name has one, and the lists are Firefox's own (its
+`locale_service_default_accept_languages`), checked against Mozilla's Firefox 158.0.1 in Lithuanian and
+Spanish: the same `navigator.languages`, the same Intl locale and the same header
+(`lt,en-US;q=0.9,en;q=0.8,ru;q=0.7,pl;q=0.6`). Before 0.9 every country got `<language>-<COUNTRY>,
+<language>, en-US, en` and a header with the q values of an older Firefox, which no Firefox 158 sends. The
+language is the official one most people in the country speak (CLDR's tables, the ones Camoufox's GeoIP
+draws from, but always the main one: a draw by speaker share gives a Lithuanian address Russian about one
+time in three). English outside the United States, Britain and Canada, and a language Firefox does not ship
+in, is the en-US build (`en-US, en`), the one people there use. Canada, Belgium and Switzerland follow the
+region: Quebec, Wallonia and Brussels, and Romandy are French, Ticino Italian. A fixed `"en-US"` suits an agent that should read sites in
 English: an English browser at a Lithuanian address is common and no reason to block by itself, but it
 does not match the place, and sites answer in the language the browser asks for. `openajar proxy test` shows what the browser claims through each proxy:
 
 ```
 lt1  exit 203.0.113.7  Vilnius, LT  Europe/Vilnius
-     browser: Europe/Vilnius, lt-LT, lt, en-US, en (exit near 54.69,25.28)
+     browser: Europe/Vilnius, lt, en-US, en, ru, pl (exit near 54.69,25.28)
      second source: geojs.io agrees (Vilnius, LT)
 ```
 
@@ -905,7 +979,7 @@ after the wait (the "Verify you are human" checkbox) holds the browser for the h
 
 With no proxy the browser goes out from its machine's own address, and claims that machine's place: the
 timezone of where ipinfo.io places the machine's public address (asked from this computer once per
-machine), and that address for WebRTC. When ipinfo.io does not answer, the timezone is the one of the
+machine). WebRTC works as in any Firefox there and shows that same address. When ipinfo.io does not answer, the timezone is the one of the
 server's location (Hetzner's `nbg1` and `fsn1` are Europe/Berlin, `hel1` Europe/Helsinki, `ash`
 America/New_York, `hil` America/Los_Angeles, `sin` Asia/Singapore). When neither is known (a docker
 machine on this computer), the browser starts as before, its clock UTC, and the node's log says so. The
@@ -917,7 +991,7 @@ A check the agent can click. In any browser, an environment's or an account's, a
 a ref, and the browser is not held for it:
 
 ```
-- checkbox "Verify you are human (Cloudflare check)" [ref=c1] [cursor=pointer]
+- checkbox "Verify you are human (Cloudflare check)" [ref=c1]
 - text: a site's check on this browser. Click c1 once (browser_act); an image puzzle after it is for your human
 ```
 
@@ -1035,7 +1109,7 @@ the save and the resume treat it like any label, and `environment()` shows it as
 The browser's forwarder for it has no upstream: it connects to the sites itself, from this computer, so
 the browser's traffic goes machine, SSH tunnel, this computer, site. Before each launch the node asks
 ipinfo.io straight from this computer (with the same second source as for a proxy), and the browser
-claims that exit's timezone, languages and WebRTC address. The check asks over IPv4 first, and the
+claims that exit's timezone and languages. The check asks over IPv4 first, and the
 forwarder connects over the family the check answered over, so a dual stack home shows sites one
 address; it uses the other family only for a name that has none in this one. When the check fails
 (this computer offline or asleep) the browser does not start.
@@ -1257,16 +1331,16 @@ What the agent does:
 | Call | What it does |
 |---|---|
 | `environment_open(title, repo, ref, size, hours, keep, signins, network)` | rents the VM, clones `repo` into `/work/<name>`, opens the browser; returns the workdir and the browser's live view link for you. With `repo` and no `title` it finds that repository's one open or saved environment (several: `environment_choice`, with each title to pick from; none: a new one named after the repository) |
-| `file_read(path, offset, limit)`, `file_edit(path, old, new)`, `file_write(path, content)` | the repository's files on the VM, with line numbers (`file_read(paths=[...])` reads several in one call); an edit replaces exact text that occurs once (a relative path starts in the repository) |
-| `terminal_exec(cmd, cwd, max_bytes)`, `terminal_job_start`, `terminal_job_read(until_exit, until_port)`, `terminal_job_cancel` | commands and dev servers on the VM (`on`: the handle your environment_open gave; the job tools take it too and check it names the job's machine, though the job id alone is enough); in every agent's tool list. A command's output comes back within 16 KB by default (the middle is cut, with the full sizes). `shell_open` and the rest are `tools_more("terminals")`. See [Waiting and memory](#waiting-and-memory) |
+| `file_read(path, offset, limit)`, `file_edit(path, old, new)`, `file_write(path, content)` | the repository's files on the VM, with line numbers (`file_read(paths=[...])` reads several in one call); an edit replaces exact text that occurs once, and `edits=[...]` makes several in one call, all or none (a relative path starts in the repository) |
+| `terminal_exec(cmd, cwd, max_bytes)`, `terminal_job_start`, `terminal_job_read(until_exit, until_port)`, `terminal_job_cancel` | commands and dev servers on the VM (`on`: the handle your environment_open gave; the job tools take it too and check it names the job's machine, though the job id alone is enough); in every agent's tool list. A command's result is stdout, stderr and exit_code, and other fields only when they apply (duration_s from 10 s, timed_out, signal, oom, the full sizes and a `note` when the middle is cut); its output comes back within 6,000 characters of the result by default (a newline counts two), its start and its end. A job's read gives its state and output, not again what `terminal_job_start` returned (`terminal_jobs` has that). `shell_open` and the rest are `tools_more("terminals")`. See [Waiting and memory](#waiting-and-memory) |
 | `browser_navigate(url)`, `browser_snapshot`, `browser_act` | the environment's browser, a desktop window; `localhost` is the VM |
 | `browser_screenshot(proof="checkout after the fix", full_page, width)` | keeps the shot as proof (see below); `width=390` shows the phone layout |
-| `ui_check(url="http://localhost:3000")` | studio's page checks (`tools_more("studio")`), on the VM's dev server; while the environment cannot be reached they fail with `environment_not_ready` and never check the node instead |
+| `ui_check(url="http://localhost:3000")` | studio's page checks (`tools_more("ui_check")` loads them and returns only ui_check's arguments), on the VM's dev server; while the environment cannot be reached they fail with `environment_not_ready` and never check the node instead |
 | `environment()` | state, time left, cost so far, listening ports (a shared one with its `link`), git (branch, ahead, dirty, `pushed`: each branch at its commit on the remote now, `deleted`: branches it deleted, `compare`: GitHub's form for the pushed branch, `pull_requests`), proofs, the agent's `note`, the last calls (a command's `exit_code`, a refusal's `error`), and always the agent's `open` and `saved` environments by title |
-| `environment_pull_request(title, body, base, draft)` | opens the pull request for a branch this environment pushed, with the node's GitHub token, and returns its `url` (see below) |
+| `environment_pull_request(title, body, base, draft, commit, close)` | opens the pull request for a branch this environment pushed, with the node's GitHub token, and returns its `url`; `commit` commits and pushes first, `close` closes after (see below) |
 | `environment_port(port)`, `environment_port(ports=[...], same_numbers=true)` | a link on your own computer to a server on the VM, or several with the VM's own port numbers (see [Ports](#ports)) |
 | `environment_checkpoint(note)`, `environment_rollback(checkpoint)` | a cheap undo with git (see [Checkpoints](#checkpoints)) |
-| `environment_close(discard, final, note, forget)` | refuses with `unsaved_work` while any repository under `/work` has work that is not on a remote (changed or new files, commits on any branch, stashes); then deletes the VM, its terminal and its browser; `machine` says `deleted` only once the provider has no such server (`deleting` while the node still deletes it). `saves` says what became of the saves; `note` and `forget` are in [Keeping an environment](#keeping-an-environment) |
+| `environment_close(discard, final, note, forget, keep_open)` | a kept one (keep "save") answers in seconds with `state: "closing"` while the save and the delete go on ([Closing in seconds](#keeping-an-environment)); a single-use one refuses with `unsaved_work` while any repository under `/work` has work that is not on a remote (changed or new files, commits on any branch, stashes); then deletes the VM, its terminal and its browser; `machine` says `deleted` only once the provider has no such server (`deleting` while the node still deletes it). `saves` says what became of the saves; `note` and `forget` are in [Keeping an environment](#keeping-an-environment); `keep_open=true` leaves it as it is and lets it go, so the next chat's `environment_open(title)` takes it at once |
 
 The agent's default tool list is this loop and nothing else: `environment_open`, `environment`,
 `environment_save`, `environment_close`, `environment_upload`, `environment_download`, the terminal
@@ -1291,7 +1365,8 @@ node can clone) gets there two ways. The agent commits it to a branch, pushes it
 1. `environment_upload(dest)` gives a signed link on
    the node's own address (for an agent on your Mac, `http://localhost:7400` through its tunnel),
    good once and for 15 minutes, and two commands.
-2. The agent runs them in its own shell, in the folder with its code. In a git checkout `pack`
+2. The agent runs `openajar send "<url>"` in its own shell, in the folder with its code (paths after
+   the link send only those), or, without openajar on its PATH, the two commands. In a git checkout `pack`
    takes the tracked and new files and leaves out what git ignores; in a plain folder it takes all
    of it but `node_modules`, `.env`, `.git`, `.venv` and `__pycache__`. The archive goes to the temp
    folder, never into the folder it packs. `send` puts it on the node with curl, so the bytes never
@@ -1315,6 +1390,37 @@ file refuses the whole archive before the VM sees any of it. The link ends when 
 closes or the node restarts, and a used, expired or changed one gets a 403. For a few small files
 without a shell of its own, the agent still has `terminal_upload` and a job's sync.
 
+`openajar send` packs the same files to a temp file of its own, sends them, waits for a busy node and
+removes the file; `openajar fetch "<url>"` does the same for an `environment_download` link and
+unpacks it into the current folder (or `--to`) with the data filter. Each takes only an upload or
+download link of openajar on this computer, so an allow rule for it sends nothing anywhere else, and
+`openajar setup agents` offers those rules in Claude Code (below).
+
+### Your own shell or terminal_exec
+
+In local mode the chat that holds an environment also gets `ssh` in `environment_open`'s result: its
+own shell reaches the machine as `ssh openajar-<id>`, with scp, rsync and git over it
+([LOCAL.md](LOCAL.md#your-own-shell-ssh-openajar-id)). Both ways are logged; choose by the work:
+
+| Use | When |
+|---|---|
+| ssh, rsync, `openajar send` and `openajar fetch` | many files (a whole checkout, a build's output), long interactive work in a shell, an agent's own habits. After the first command, a session on the entry's shared connection (`ControlMaster`) takes about 15 ms. |
+| `terminal_exec` and the other tools | no shell of your own (a server node gives no `ssh`, nor does a remote client), a command whose result and exit code you want in one answer, a dev server that must keep running past the chat (`terminal_job_start`: the live view, the idle rule and resume see it), an edit that must match first (`file_edit`), and wherever openajar's rules must hold: only the chat with the `on` handle reaches the machine, and policy checks each call. |
+
+What runs over ssh is in the environment's call log as `ssh` calls: the command (at most 3,000
+bytes, redacted as every call is), its start, its exit status and the chat that held the
+environment, read from the machine every 5 seconds and once more before a close. The live view's
+terminal shows each as `(ssh) <command>` with its exit code. A login shell shows as one call, and
+neither what is typed in it nor any command's output is logged. While the environment is frozen, or
+the grant of the agent that opened it is revoked, every ssh session is refused with the reason. What
+ssh cannot do: tell one chat on this computer from another (any program running as you can use the
+key), or wait for a person (in an agent's own environment `terminal_exec` never does either).
+
+`openajar setup agents` offers, once, Claude Code allow rules for `ssh openajar-*`, `openajar send`
+and `openajar fetch`, so an agent with nobody to click allow is not stopped on them. rsync and scp
+keep asking: `rsync -e` and `scp -o ProxyCommand=` run a command on this computer, which no allow rule
+can tell apart.
+
 One chat holds a live machine (the owner's rule of 2026-11-16: "only one agent chat should have
 access to the same machine at the same time, even if it is the same project"). `environment_open`
 with a new title opens a new environment, even while others of the same agent are open (the node's
@@ -1331,14 +1437,37 @@ shows it. Only calls that carry it reach the machine: the agent keeps the `on` f
   session too: its calls without `on` go to the one it opened last, and its own id or `env/<id>`
   works as `on`.
 
-The title of a live machine another chat holds is `environment_in_use`, with the fix: open your own
-with another title, like "<title> 2". Once the holder has made no call for `take_over_minutes` (10,
-in `environments.toml`), `environment_open(title, take_over=true)` gives the machine to the new chat
+The title of a live machine another chat holds is `environment_in_use`. Its words say first how to
+get that machine, then how to read it, and last that another title ("<title> 2") is a new machine
+without the work. Once the holder has made no call for `take_over_minutes` (10, in
+`environments.toml`), `environment_open(title, take_over=true)` gives the machine to the new chat
 with a fresh handle (`opened: "taken_over"`), and says the earlier chat's work is on it. The old
 handle stops working (`no_environment`, saying it was taken over), and the move counts as a call, so
 the earlier chat cannot take it straight back. Without `take_over` it is refused, so taking a machine
-is always deliberate. A machine kept live and let go (`environment_close` with keep "live") is
-nobody's: its title gets it back at once, with a new handle. The repository may be left out; the
+is always deliberate.
+
+A chat that has really ended does not hold its machine for those 10 minutes. On evidence that it
+ended, never on silence, its machine is let go and the next chat's `environment_open(title)` takes it
+at once (`opened: "attached"`), with its work, its jobs and its servers as they were:
+
+- the agent said so: `environment_close(keep_open=true)`, when the person asked to leave the machine
+  open or a long build runs on for a later chat. Nothing on it stops, and it closes later by its keep
+  (idle saves a kept one);
+- the chat's MCP session ended (its client's `DELETE`);
+- the stdio bridge that carried the chat's handle exited (`openajar mcp`, `openajar mcp-bridge`): it
+  sends `environment_close(on=..., keep_open=true)` for each machine it opened before it exits;
+- the chat's own close failed to save, so the machine stays ("Closing in seconds", under Keeping an
+  environment).
+
+Until another chat takes it, the old handle still works. Two chats that are both live are still
+refused: the one-chat rule (docs/PRINCIPLES.md) holds. A machine kept live and let go
+(`environment_close` with keep "live") is nobody's too, and its old handle stops at once.
+
+Reading is not holding. `environment_open(title, read_only=true)` gives any chat of the agent a
+read-only `on` for a live machine, held or not: `environment()`, `file_read`, `terminal_jobs` and
+`terminal_job_read` work with it, any other call is refused (`environment_in_use`, nothing ran), its
+calls do not count as the holder's (its quiet time and the idle rule go on), and the holder keeps the
+machine. A new chat asked "is the build done?" reads the job's output this way at once. The repository may be left out; the
 same title with another repository is `environment_already_open`, whose fix is another title. What
 an attach could not give as asked (keep, hours, size, ref) is in `differs`, with the values it has in
 `applied`. With the title of a saved one it resumes it into a new machine leased to the resumer
@@ -1373,17 +1502,26 @@ your account browsers (a post on `personal/x`, say) asks you as before.
 - **Waiting for a dev server.** `terminal_job_read(job, until_port=3000, wait_s=120)` returns as soon
   as something listens on port 3000 on the VM (`listening: true`; a server on `0.0.0.0`,
   `127.0.0.1` or `::1` counts), or when the job ends first (`listening: false`, its exit code, and
-  stdout and stderr are the end of its output), or at `wait_s` (at most 120; call again to wait
+  stdout and stderr are the end of its output), or at `wait_s` (at most 280 on Claude Code and Codex,
+  which keep a call alive while it sends progress, and 120 on any other client; call again to wait
   longer). The waiting is one command on the VM that reads its listening sockets
   (`/proc/net/tcp`), not a loop of calls, and the call sends progress while it waits. No `sleep`
   loops in `terminal_exec`.
-- **Waiting for a job to end.** `terminal_job_read(job, until_exit=true, wait_s=120)` returns when
-  the job ends. When more is left after your offset than `max_bytes` (16 KB by default), stdout and
+- **Waiting for a job to end.** `terminal_job_read(job, until_exit=true, wait_s=280)` returns when
+  the job ends (`wait_s` as for a port). When more is left after your offset than `max_bytes` (6,000
+  characters of the result by default, stdout and stderr together, a newline counting two), stdout and
   stderr are each its start and its end, cut at line ends, as `terminal_exec` keeps them, with a marker
   between them (`[openajar: 6452946 bytes skipped here, of 6468895 in all; read them with
   stdout_offset=3992]`) and the same words in `note`. `next_stdout_offset` is then the end; a read
-  at the offset the marker names pages through what was skipped. A read without `until_exit`, and
-  one with `base64_output`, always gives the bytes right after your offset.
+  at the offset the marker names pages through what was skipped. When the wait ends and the job still
+  runs, each stream is its last lines (about 2,000 bytes), and `note` says where the skipped part
+  starts, so a wait in a loop reads what the job prints now. A read without `until_exit`, and one with
+  `base64_output`, always gives the bytes right after your offset; of a job that ended, `note` says how
+  many bytes are left after the offsets it returns.
+- **Waiting with no model turns.** `openajar job wait <job id>` in your own shell (Claude Code: a
+  background Bash command) waits for the job's end and prints the end of its output and its exit
+  code, with no tool calls meanwhile; the job stays an openajar job (in `terminal_jobs`, counted as
+  use, its output kept on the node).
 - **Out of memory.** When the VM's kernel kills a process for memory, `terminal_job_read` and
   `terminal_exec` say so: `oom` lists each kill since the job or command started (`pid`, `name`,
   `rss_mb`, `at`, `machine_mb`: the machine's memory, and `in_job`: whether it was one of this job's
@@ -1569,6 +1707,13 @@ never a token. Without a login (or when GitHub cannot be asked), commits are by 
 
 After `git push origin <branch>`, `environment_pull_request(title, body=None, base=None,
 draft=False)` opens the pull request on GitHub and returns its `url`, which the agent gives you.
+`commit="<message>"` does the commit and the push in the same call: every change git does not ignore
+(`git add -A`; `committed.files` lists each one with its status), on the branch checked out, or on a
+new `openajar/<the title's words>` branch when that is the one the environment was opened on (`branch`
+names another), pushed through the git gateway with its usual rules. `push=true` pushes without a
+commit. `close=true` closes the environment once the pull request is open, as `environment_close()`
+would (`closed` says how it went; a refusal such as `unsaved_work` leaves it open and the pull request
+stands). One call instead of three.
 The VM has no `gh` and no credential: the node opens it through GitHub's API with the token the
 git gateway pushes with (a token declared for the repository or its owner first, else the GitHub
 login of openajar local, `openajar setup github`; a deploy key cannot open one). It works only for
@@ -1879,13 +2024,39 @@ node.
 - Stopping for the day: `environment_close(note="what is next")` on a kept one saves with that
   note (it comes back in `resumed.note` and `environment()`), then deletes the VM. Its result has
   `saved` and `pause`, what the wait costs and how long a resume takes ("saved: about EUR 0.02 a
-  month, resumes in about a minute"). `environment_save(note=...)` saves without closing, before
-  a risky step.
+  month, resumes in about a minute"), when the save ends within the call's first seconds; else it
+  answers `state: "closing"` and the save goes on (below). `environment_save(note=...)` saves
+  without closing, before a risky step.
+- Leaving it open for the next chat: `environment_close(keep_open=true)` (see "Use it from an agent"
+  above).
 - On one kept running, `environment_close()` only lets go of it, unless `final=true`.
 - Done for good: `environment_close(forget=true)` deletes the VM and every save of its title (with
   unpushed work only together with `discard=true`).
 - `environment_close(discard=true)` makes no save, and its `saves` says so: `made` is null and
   `left` lists the earlier saves that stay.
+
+**Closing in seconds.** An agent's close of a kept one waits at most half a second, then answers
+`state: "closing"` while the node goes on in the background: the file part, then the disk snapshot
+(31 to 200 s on Hetzner), then the delete. Nothing is lost on the way, and the snapshot is always
+made, so the title can always be resumed:
+
+- the close is on the record first (state `closing`). A node killed or stopped during the save finds
+  it on start and saves it again on its next pass, its link brought back first; what the snapshot
+  had stopped (the services, the containers) is kept on the record too, so the save after the
+  restart still starts them on a resume;
+- the machine is deleted only after the save reads back whole, as every delete (no delete without
+  positive evidence);
+- a save that fails gives the machine back as `ready` with `save_error`, let go (its title gets it at
+  once in any chat), and the owner is told; the reaper tries again later;
+- `environment(on=...)` shows `background` (`doing`, `step`, `since`, `seconds`) while it runs, then
+  the end: `closed`, saved as which save, or the failed save and what to do;
+- `environment_open` of the title while its save runs waits for it (up to 150 s, in the call's
+  progress) and then resumes from that save, or gets the machine back if the save failed: never a
+  second machine from an older save. With `wait_s=0`, or past the wait, it is `environment_not_ready`
+  and nothing is opened: call it again in a minute.
+
+A single-use close (keep "none") answers when it is done, as before: its `unsaved_work` check runs
+first, and a delete takes seconds.
 
 **Saved, in the web app.** Under Computers, on the Environments tab, Saved lists each save: the title, repository and
 branch, when it was saved, the snapshot's size and what it costs a month, and the agent's note
@@ -2113,7 +2284,7 @@ Not on it:
 | `no_environment` | a call without `on` in a chat with no environment | the agent calls `environment_open(title=...)` first, or names an account browser with `on` |
 | `which_environment` | a call without the machine's handle: no `on` from a client with no session id, or a title or an id in `on` | the agent passes the `on` its environment_open gave, or opens its own |
 | `environment_already_open` | the title names an open environment with another repository | the agent picks another title |
-| `environment_in_use` | another chat of the agent holds the live machine with this title | the agent opens its own with another title; `take_over=true` once the holder has been quiet for `take_over_minutes` |
+| `environment_in_use` | another chat of the agent holds the live machine with this title (or a read-only `on` was used for more than reading) | `take_over=true` once the holder has been quiet for `take_over_minutes`, at once with no `take_over` when its chat let it go (`keep_open=true`, its connection ended); `read_only=true` reads its jobs and files meanwhile; another title only for a separate machine |
 | `saved_by_earlier_grant` | the title is a computer the agent had under an earlier agent grant of this computer (openajar 0.8.0 and before) | `openajar environments adopt`, then `--yes`; the agent then opens the same title |
 | `environment_not_ready` | the environment is starting, or its link is down (a restart, a dropped connection, this computer's address moved) and the node is bringing it back | wait a minute; `openajar environments show ID`, and `openajar logs --level warn --since 10m` if it does not come back |
 | `machine_gone`, or `state: "gone"` | the machine stopped for good: the provider says, twice, that its container or server no longer exists or is dead; one that only stopped is started again, unless it stopped right after each of 3 starts in 30 minutes ("Costs and the reaper"). On your own machine: the container was removed there, or the machine was taken out with `machine remove` | the agent opens the same title again and gets a new machine; if it happens often, `docker ps -a` or the Hetzner console, and `openajar logs --level warn --since 30m` |

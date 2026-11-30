@@ -70,6 +70,10 @@ class EnvSettings(BaseModel):
     # and Files, the agent's commands in a terminal window; openajar.environments.vmbrowser). false: the
     # browser alone fills the screen, as before.
     desktop: bool = True
+    # Fast hands (openajar.node.human.fast_hands): on the environment's own app (localhost, the machine's private
+    # and own addresses) browser_act clicks, types and selects at machine speed. false: human pace there too.
+    # Every other site keeps human input either way.
+    fast_hands: bool = True
     # Keeping an environment (openajar.environments.saving, docs/design/environments.md "Keeping").
     default_keep: Keep = "save"                           # environment_open's keep when the agent names none
     allow_keep_live: bool = False                         # keep "live" bills the machine all month: opt in
@@ -93,8 +97,8 @@ class EnvSettings(BaseModel):
     # computer's own connection, with no proxy (openajar.environments.thiscomputer). Empty: no proxy.
     browser_proxies: list[str] = Field(default_factory=list)
     # The language a proxied browser claims (navigator.languages, Accept-Language, Intl): "exit" follows the exit's
-    # country (lt-LT, lt, en-US, en at a Lithuanian exit), as a browser there would; or fixed tags ("en-US", or
-    # "de-DE, de, en") for an agent that should read sites in that language wherever the exit is.
+    # country (lt, en-US, en, ru, pl at a Lithuanian exit), as the Firefox a person there installs; or fixed tags
+    # ("en-US", or "de-DE, de, en") for an agent that should read sites in that language wherever the exit is.
     browser_language: str = "exit"
     # Pausing (openajar.environments.pausing): on a provider that pauses with memory (Morph), a save that
     # ends the machine pauses it instead of a snapshot and a delete (false: as on any other provider).
@@ -142,7 +146,7 @@ class EnvSettings(BaseModel):
     @field_validator("browser_language")
     @classmethod
     def _browser_language(cls, v: str) -> str:
-        from openajar.environments.exitplace import EXIT_LANGUAGE, parse_languages
+        from openajar.core.exitplace import EXIT_LANGUAGE, parse_languages
 
         tags = parse_languages(v)
         return ", ".join(tags) if tags else EXIT_LANGUAGE
@@ -183,6 +187,7 @@ class Call(BaseModel):
     exit_code: int | None = None              # a command's exit code (terminal_exec): ok is the tool's own answer
     error: str | None = None                  # the error's code when the call was refused or failed
     client: str | None = None                 # the MCP client that made it ("claude-code 2.1.3"), when it said
+    chat: str | None = None                   # an `ssh` call: the chat that held the environment then (sshaccess.chat_tag)
 
 
 class Push(BaseModel):
@@ -193,11 +198,12 @@ class Push(BaseModel):
 
 
 class Handoff(BaseModel):
-    """Another chat took the environment over (environment_open with its title and take_over=true):
-    the chat that had it is told so on its next call."""
+    """Another chat took the environment over (environment_open with its title and take_over=true, or the
+    title of one its chat let go): the chat that had it is told so on its next call."""
     binding: str                              # the chat that lost it
     at: datetime
     lease: str | None = None                  # the hash of the handle it held (openajar.environments.picking)
+    let_go: bool = False                      # that chat had let it go (keep_open=true, its connection ended)
 
 
 class Machine(BaseModel):
@@ -209,6 +215,7 @@ class Machine(BaseModel):
     size: str | None = None                   # small, medium, large, xlarge: the biggest of SIZES it has
     swap: str | None = None                   # what swap it has, in words (machine.SWAP_ON): "8 GB, compressed in memory (zram)"
     updates: str | None = None                # a keep "live" machine's security updates, in words (openajar.environments.updates)
+    facts: dict | None = None                 # arch, root, cores, memory, free disk, toolchains (openajar.environments.facts)
 
 
 class Environment(BaseModel):
@@ -251,6 +258,9 @@ class Environment(BaseModel):
     pushed: list[Push] = Field(default_factory=list)
     unsaved_noticed: bool = False             # the owner was told it has unsaved work and will not close idle
     handoffs: list[Handoff] = Field(default_factory=list)  # chats it was taken from, newest last
+    # sha256 of the read-only handles other chats of the family got (environment_open(read_only=true)): they
+    # read its jobs and files, and nothing else (openajar.environments.picking), newest last
+    readers: list[str] = Field(default_factory=list)
     # The branches it created on the remote (pushed first, not there before): the only existing branches
     # it may delete or force-push (openajar.git.gateway). Kept with the record, so a restart keeps them.
     own_branches: list[str] = Field(default_factory=list)
@@ -273,6 +283,9 @@ class Environment(BaseModel):
     # files git lists on the disk that the last files-only save did not hold (openajar.environments.savecheck): the
     # machine is kept until a save holds them or the owner closes it, past any grace (openajar.vms.reaping)
     save_unheld: list[str] | None = None
+    # what a save stopped for its disk snapshot (services, containers), kept until a save is made: a node killed
+    # mid snapshot leaves them stopped, and the save after its restart still starts them on a resume
+    save_stopped: dict | None = None
     keep_signins: bool = True                 # a save holds its browser's sign-ins (openajar.environments.signins)
     pull_requests: list[dict] = Field(default_factory=list)  # environment_pull_request opened (url, number, branch)
     # Its network (openajar.environments.networking), as it opened: the level, the names of the secrets

@@ -15,8 +15,6 @@
 │              and its unsaved work.                                           │
 │ replay       Write the replay of an environment's browser to a folder, also  │
 │              after its VM is gone.                                           │
-│ close        Close an environment; refused while its work is not pushed,     │
-│              unless --discard.                                               │
 │ download     Copy a file or a folder off an environment's machine into DIR,  │
 │              without the agent.                                              │
 │ saves        The saved environments: what each save holds and what its       │
@@ -32,10 +30,16 @@
 │              missing.                                                        │
 │ adopt        Give the computers of this computer's earlier agent grants to   │
 │              its current one.                                                │
+│ close        Close an environment now; refused while its work is not pushed, │
+│              unless --discard.                                               │
 │ prepare      Build the repository's prepared machine now, and show its       │
 │              steps.                                                          │
 │ resume       Resume a saved environment now, held by no chat, and give its   │
 │              live view.                                                      │
+│ send         Send this folder (or the paths given) to an environment,        │
+│              through an upload link: packs, sends, cleans up.                │
+│ fetch        Fetch a file or folder from an environment, through a download  │
+│              link: downloads, unpacks here, cleans up.                       │
 │ repo         Connect private repositories: a key or token in the vault, and  │
 │              the declaration for env.                                        │
 │ secret       API keys the app in an environment uses: the machine holds a    │

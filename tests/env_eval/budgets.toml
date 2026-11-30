@@ -13,3 +13,95 @@ tool_description_chars_max = 800     # the longest description among the everyda
 everyday_tools = 30                  # tools in the everyday list (28 today; test_toolsets's budget is 30 with the meta tools)
 everyday_description_chars = 10200   # their descriptions together (9,778 today)
 everyday_params_undescribed = 0      # their arguments with no description: only shrinks
+
+# The rescue measure (tests/env_eval/rescue.py, docs/EVALS.md "The rescue measure"): the dev node in this
+# process, the live suite's scripted rescuer, per flow. Measured on 2026-11-28 (rescue/round2): authoring the
+# composer flow read 104 tokens, its brief 195, the rescue 868 in 2 calls, no screenshot.
+[rescue]
+author_read_tokens = 160             # tool output read while authoring one flow (104 today)
+brief_tokens = 290                   # the rescue brief (286 today: round 2's 195, round 3's `acted`, round 4's `checks`, the tools' round 2 `asks` and the intent study's `intent` with rescue_intent on by default, +16: a renamed Harbor page went from 1 rescue in 6 to 6 in 6 with it; each fitted alone, 270 and 275, before the merge; the plan's target is under 600)
+rescue_read_tokens = 1000            # everything the rescuer read: the brief, find, inspect, run_rescue (709 today)
+rescuer_calls = 3                    # the rescuer's tool calls (2 today)
+screenshots = 0                      # nothing in authoring, rescue or debugging may need one
+
+# Haiku's paths (tests/env_eval/paths.py, docs/EVALS.md "Haiku's paths"): the agent task suite's wrong turns of
+# 2026-11-28 replayed on the dev node. Before the fixes (rescue/round4, 6bdfe15): 8 wrong turns over the five
+# paths, tools_more("accounts") 14,245 characters, every toolset's listing 148,384 together. After (2026-11-29):
+# 0 wrong turns, accounts 2,727, all 31,174.
+[paths]
+wrong_turns = 0                      # per path: only shrinks
+account_job_chars = 1200             # an account job from a first call with no `on` to the page (828 today; 15,848 before)
+routine_chars = 11500                # "run our routine" to flows_list, through tools_more() (10,333 today; 34,093 before)
+routine_guess_chars = 4500           # the same from a guess, tools_more("routines") (3,817 today; 34,414 before)
+file_to_person_chars = 2800          # a browser's download to the person on a grant without exec (2,281 today; 10,148 before)
+browser_died_chars = 800             # a click after the browser died, to the page it was on (676 today; not done before)
+browser_blank_chars = 900            # a snapshot of the blank tab a dead browser left, to that page (644 today; not done before)
+routine_workflows_chars = 4000       # the workflows first, an empty list, to the flows (3,280 today; not done before)
+record_routine_chars = 11000         # "record a routine" to flow_record_start (10,155 today)
+run_wait_chars = 4000                # a run still going, to how it ended (3,275 in 2 calls today; 3 polls before)
+probe_flow_chars = 4500              # "will the routine still work?" to its first click told (3,556 today; not done before)
+public_site_chars = 800              # a public page with no `on` on a grant of account browsers (552 today; not done before)
+listing_chars_max = 3800             # the longest tools_more(toolset) answer (terminals, 3,411 today; flows 16,993 before)
+accounts_listing_chars = 3000        # tools_more("accounts"), paid in every account-browser job (2,727 today)
+
+# The universal playbook tools (tests/universal, docs/design/universal.md): what an agent reads to make a flow that
+# reads lists. Measured on 2026-11-29 (flows/universal) on the dev node's news tab (tests/unit/test_flow_record_list.py).
+[universal]
+record_list_reply_tokens = 225       # one flow_record_list reply: the list, its fields and the first item (about 190 today)
+record_list_description_chars = 900  # flow_record_list's description (847 today)
+record_stop_description_chars = 1100 # flow_record_stop's (1,078 today: params and the test run added 295 to the 783 before)
+
+# The real-site agent tasks (tests/env_eval/agent_tasks/real_sites.py, docs/AGENT-TASKS.md section 8): each task's
+# limits on a real site through one of the owner's four accounts. calls: the agent's tool calls; tokens: tool
+# output read (characters / 4); minutes: the whole task, its sessions together. Set 2026-11-29 from the fixture
+# tasks' limits of the same shape (a read like l01, a download like l02, a rescue like f03), with room for real
+# pages: a real outline is longer and a residential exit slower. Ratchet them down from the first real run.
+[real_sites]
+w01_wiki_infobox = { calls = 10, tokens = 20000, minutes = 4 }
+w02_hn_top_five = { calls = 12, tokens = 25000, minutes = 6 }
+w03_lt_news_category = { calls = 16, tokens = 40000, minutes = 7 }
+w04_english_news_category = { calls = 14, tokens = 30000, minutes = 6 }
+w05_jq_release_notes = { calls = 10, tokens = 25000, minutes = 4 }
+w06_ecb_rates = { calls = 8, tokens = 15000, minutes = 4 }
+w07_cnn_headlines = { calls = 12, tokens = 30000, minutes = 6 }
+w10_record_digest = { calls = 45, tokens = 70000, minutes = 15 }
+w11_digest_other_params = { calls = 10, tokens = 20000, minutes = 6 }
+w12_digest_second_site = { calls = 40, tokens = 60000, minutes = 15 }
+w13_digest_four_accounts = { calls = 12, tokens = 25000, minutes = 10 }
+w14_list_shape_learned = { calls = 10, tokens = 20000, minutes = 6 }
+w20_internet_login_download = { calls = 18, tokens = 25000, minutes = 6 }
+w21_practice_login = { calls = 10, tokens = 15000, minutes = 4 }
+w22_practice_wrong_user = { calls = 12, tokens = 15000, minutes = 4 }
+w23_gov_csv = { calls = 14, tokens = 25000, minutes = 5 }
+w24_irs_form = { calls = 14, tokens = 25000, minutes = 5 }
+w25_github_asset = { calls = 14, tokens = 25000, minutes = 5 }
+w30_httpbin_form = { calls = 18, tokens = 20000, minutes = 5 }
+w31_demoqa_text_box = { calls = 16, tokens = 25000, minutes = 5 }
+w32_demoqa_practice_form = { calls = 22, tokens = 35000, minutes = 6 }
+w33_saucedemo_checkout_stop = { calls = 25, tokens = 30000, minutes = 7 }
+w34_js_prompt = { calls = 10, tokens = 12000, minutes = 4 }
+w35_nested_frames = { calls = 8, tokens = 10000, minutes = 3 }
+w36_new_tab = { calls = 10, tokens = 15000, minutes = 4 }
+w37_ajax_wait = { calls = 8, tokens = 10000, minutes = 4 }
+w38_demoqa_upload = { calls = 12, tokens = 20000, minutes = 5 }
+w40_renamed_button = { calls = 14, tokens = 20000, minutes = 6 }
+w41_repaired_next_run = { calls = 18, tokens = 25000, minutes = 8 }
+w42_moved_link = { calls = 14, tokens = 25000, minutes = 6 }
+w43_entry_ad_in_the_way = { calls = 14, tokens = 20000, minutes = 6 }
+w44_consent_fresh_account = { calls = 14, tokens = 25000, minutes = 6 }
+w45_consent_other_account = { calls = 14, tokens = 25000, minutes = 6 }
+w46_labels_change = { calls = 14, tokens = 20000, minutes = 6 }
+w50_lithuanian_page = { calls = 6, tokens = 15000, minutes = 3 }
+w51_polish_page = { calls = 10, tokens = 25000, minutes = 4 }
+w52_slow_page = { calls = 8, tokens = 10000, minutes = 3 }
+w53_flaky_status = { calls = 8, tokens = 8000, minutes = 3 }
+w54_rate_limited_stop = { calls = 6, tokens = 8000, minutes = 3 }
+w55_blocked_stop = { calls = 6, tokens = 8000, minutes = 3 }
+w56_challenge_page = { calls = 6, tokens = 10000, minutes = 3 }
+w60_read_four_accounts = { calls = 10, tokens = 20000, minutes = 8 }
+w61_write_per_account = { calls = 12, tokens = 20000, minutes = 10 }
+w62_same_content_refused = { calls = 8, tokens = 12000, minutes = 4 }
+w70_lt_energy_news = { calls = 20, tokens = 45000, minutes = 8 }
+w71_latest_release = { calls = 14, tokens = 25000, minutes = 5 }
+w72_zloty_today = { calls = 8, tokens = 15000, minutes = 4 }
+w73_whats_new_jq = { calls = 10, tokens = 25000, minutes = 4 }

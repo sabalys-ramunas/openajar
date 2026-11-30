@@ -66,6 +66,7 @@ class DevNode:
     claude_add: str  # the `claude mcp add` line, with the agent grant's token
     panel_built: bool
     lanes: Any = field(default=None, repr=False, compare=False)  # the lane manager, for in-process tests
+    runtime: Any = field(default=None, repr=False, compare=False)  # the node's services, for in-process tests
 
 
 def panel_built() -> bool:
@@ -124,6 +125,8 @@ def flow_driver_factory(lanes: DevLaneManager):
             guard = egress.guard_for(page)
             if guard is not None:
                 await stack.enter_async_context(guard.flow(page))
+            if page.driver is not None:  # as the node's (rescue.goes_on)
+                page.driver.reloaded = bool(getattr(guard, "flow_reloaded", False))
             yield page.driver
 
     return open_lane
@@ -141,7 +144,25 @@ def build_runtime(config: NodeConfig, *, lane_manager: type[DevLaneManager] = De
     runner = runtime.get("runner")
     if runner is not None:
         install_take_over_pause(runner)
+        runner.rescue_hooks.ref_locator = dev_ref_locator(lanes)  # a fake tab has no Playwright to place a ref
     return runtime, lanes
+
+
+def dev_ref_locator(lanes: DevLaneManager) -> Callable[[Any, str, str], Any]:
+    """run_rescue's ref -> locator on a dev tab: the element the tab's last snapshot (or the brief's outline)
+    named by that ref, as a structural locator checked to resolve to exactly it (FakeDriver.ref_locator),
+    as node.flow_recorder.structural_locator_for does on a lane."""
+    async def resolve(ctx: Any, lane: str, ref: str) -> Any:
+        from openajar.core.errors import RefNotFound
+
+        page = lanes._page_for(lane)
+        if page is None:
+            raise RefNotFound(f"ref {ref}: the browser {lane} has no open page")
+        driver = page.driver
+        driver.refs = page.refs if page.refs_root is driver.root else {}
+        return driver.ref_locator(ref)
+
+    return resolve
 
 
 def prepare_home(home: Path) -> None:
@@ -262,7 +283,7 @@ async def run(*, home: Path | None, port: int, seed_lanes: bool, announce: Calla
             announce(DevNode(home=root, temporary=temporary, port=bound, token=token, agent_token=agent_token,
                              panel_link=link.url, mcp_url=f"http://127.0.0.1:{bound}/mcp",
                              claude_add=claude_add_line(bound, agent_token), panel_built=panel_built(),
-                             lanes=lanes))
+                             lanes=lanes, runtime=runtime))
 
         await serve(config, runtime, stop=stop, on_started=started, panel=True, instructions=instructions)
     finally:

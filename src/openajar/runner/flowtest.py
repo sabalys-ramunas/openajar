@@ -9,13 +9,24 @@ recorded page, and a changed locator fails here as it would on the site:
 
 - a navigate shows the next state loaded at that URL (else the latest one before it);
 - a click or a press shows the next state recorded `after` that action, before the next page load,
-  or, for a link with no such state, loads the link's URL; any other action stays on the page;
+  or, for a link with no such state, loads the link's URL; any other action stays on the page. A state
+  marked `sent: true` is what a request the action sent loaded (a form's submit): the action waits for
+  it, as a lane's does, and a navigation before it arrived would cancel it, so the site would never see
+  it and the replay goes back to the page as it was before (FakeSite.cancelled says so). A click
+  is named by the element's role and name (`click button "Post"`), or by the CSS a flow's step found it
+  with (`click css #close`);
+- an element marked `[css=<selector>]` in an outline is what a flow's CSS locator finds on that page
+  (`]` written `%5D`, `%` written `%25`), so a step that finds its element by CSS works on a replay;
 - typing goes into the page as on the dev web, so a value readback reads what the flow typed;
+- an element marked `[modal]` (a cookie banner, a dialog) covers the rest of its page: an action on an
+  element outside it fails as a lane's does on a covered element (element_not_found), so a flow's
+  interruption can get past it;
 - `${param}` in an outline is the test's param value, so a recorded post shows this test's text.
 
 A test (`<flow id>.test.yaml`, next to the flow) names the recording, the params, and what must
-come out: the run's status, the steps that ran, the failing step and its error, and what the
-flow would publish (each button pressed while the page held text the run entered).
+come out: the run's status, the steps that ran, the failing step and its error, what the flow
+would publish (each button pressed while the page held text the run entered), which locator of a
+step with alternates matched, and the interruptions the run handled.
 
     flow: acme.linkedin.post        # optional: the file name says it
     cases:
@@ -28,6 +39,8 @@ flow would publish (each button pressed while the page held text the run entered
           published:
             - pressed: button "Post"
               fields: {textbox "Text editor for creating content": Fresh rye is out of the oven}
+          matched: {7: 1}               # step 7 found its element through its first alternate
+          interruptions: [cookie banner] # the interruptions handled, in order
 
 A file with no `cases` is one case. scripts and CI run them with `openajar flows test`.
 """
@@ -44,18 +57,21 @@ from urllib.parse import urljoin
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from openajar.core.driver import ElementNotFound
 from openajar.core.errors import InvalidRequest
 from openajar.core.models import NavigateResult, Principal, Signal
 from openajar.node.snapshot import parse_line
-from openajar.runner.fakes import El, FakeClock, FakeDriver, FakeSite, _link, driver_factory
+from openajar.runner.fakes import El, FakeClock, FakeDriver, FakeSite, Submit, _link, driver_factory
 from openajar.runner.flowdoc import FlowDefinition
 from openajar.runner.flowfiles import RECORDING_SUFFIX, SUFFIX, TEST_SUFFIX, load_flow, load_yaml
 from openajar.runner.flows import validation_message
+from openajar.runner.interruptions import INT_PATH
 
 FORMAT: Literal[1] = 1
 OWNER = Principal(kind="human", id="owner", owner="owner")  # the test saves the flow as the owner would
 # outline attributes that are an ARIA state of the element (`[pressed]` is aria-pressed="true")
 STATES = frozenset({"pressed", "checked", "expanded", "selected", "disabled", "required", "busy", "invalid"})
+LIVE_STATES = frozenset({"disabled", "checked"})  # a lane reads these as attributes too: `checked`, `disabled`
 DROPPED = frozenset({"ref", "cursor", "box", "active"})  # where the element sits, not what it is
 VALUE_ROLES = frozenset({"textbox", "searchbox", "combobox", "spinbutton"})  # `: text` after these is the value
 # roles whose accessible name is their own text: a link's words are on the page, and in its parent's text
@@ -75,6 +91,7 @@ class RecordedPage(_Strict):
     url: str
     title: str = ""
     after: str | None = None  # the action that led here: 'click button "Post"', 'press Enter'
+    sent: bool = False  # the page a request the action sent loaded (a form's submit), not a change in place
     signal: Literal["ok", "captcha", "checkpoint", "logged_out", "blocked", "rate_limited", "unknown"] = "ok"
     outline: str = Field(min_length=1)
 
@@ -97,6 +114,8 @@ class Expect(_Strict):
     failed_step: str | int | None = None
     error: str | None = None
     published: list[Published] | None = None
+    matched: dict[str | int, int] | None = None  # step path -> 0 (its locator) or n (its alternate n)
+    interruptions: list[str] | None = None  # the names of the interruptions handled, in order
 
 
 class Case(_Strict):
@@ -154,16 +173,22 @@ def _unquote(text: str) -> str:
     return text
 
 
+def _css_of(flags: tuple[str, ...]) -> tuple[str, ...]:
+    """The selectors a recording marked on an element (`[css=#output #name]`, `]` and `%` escaped): a flow's
+    CSS locator finds it in the replay as it did on the page (runner.trail.mark_css)."""
+    return tuple(f[4:].replace("%5D", "]").replace("%25", "%") for f in flags if f.startswith("css="))
+
+
 def _attrs(flags: tuple[str, ...]) -> dict[str, str]:
     out: dict[str, str] = {}
     for flag in flags:
         key, sep, value = flag.partition("=")
-        if key in DROPPED:
+        if key in DROPPED or key == "css":
             continue
         if key in STATES:
             out[f"aria-{key}"] = value if sep else "true"
-            if key == "disabled":
-                out["disabled"] = value if sep else "true"
+            if key in LIVE_STATES:  # what a lane reads as the element's live property (FlowDriver.read_state)
+                out[key] = value if sep else "true"
         else:
             out[key] = value if sep else "true"
     return out
@@ -171,7 +196,8 @@ def _attrs(flags: tuple[str, ...]) -> dict[str, str]:
 
 def parse_outline(text: str, title: str = "") -> El:
     """An outline (browser_snapshot's text) as the element tree the reference resolver reads:
-    role, accessible name, [attributes], `: text` (a text box's value), `/url:` as href."""
+    role, accessible name, [attributes], `: text` (a text box's value), ` -> /path` (or an older `/url:`
+    line) as href."""
     root = El("document", title)
     stack: list[tuple[int, El]] = [(-1, root)]
     for raw in text.splitlines():
@@ -191,7 +217,9 @@ def parse_outline(text: str, title: str = "") -> El:
             continue
         _start, end = line.attrs_span or (len(raw), len(raw))
         tail = raw[end:].strip()
-        el = El(line.role, line.name or "", attrs=_attrs(line.attrs))
+        el = El(line.role, line.name or "", attrs=_attrs(line.attrs), css=_css_of(line.attrs))
+        if line.url is not None:  # `link "Next" [ref=e3] -> /next`
+            el.attrs["href"] = line.url
         if tail.startswith(":") and tail != ":":
             words = _unquote(tail[1:])
             if line.role in VALUE_ROLES:
@@ -240,6 +268,7 @@ class ReplayDriver(FakeDriver):
         self.state: int | None = None
         self.labels: dict[str, str] = {}  # field key -> its description, for `published`
         self.published: list[dict[str, Any]] = []
+        self.sending: tuple[int, str, dict[str, Any] | None] | None = None  # in flight: its state, action, publish
         self.site.identity = dict(recording.identity) if recording.identity else None
 
     def _page(self) -> RecordedPage | None:
@@ -273,10 +302,13 @@ class ReplayDriver(FakeDriver):
 
     async def navigate(self, url: str) -> NavigateResult:
         self._hook("navigate", url)
+        cancelled = self.sending is not None  # what the last action sent never left: nothing after it happened
+        self._cancel()
+        self.sending = None
         pages = self.recording.pages
         start = -1 if self.state is None else self.state
-        index = next((i for i in range(start + 1, len(pages)) if pages[i].url == url and pages[i].after is None),
-                     None)
+        index = None if cancelled else next(
+            (i for i in range(start + 1, len(pages)) if pages[i].url == url and pages[i].after is None), None)
         if index is None:
             index = next((i for i in range(min(start, len(pages) - 1), -1, -1) if pages[i].url == url), None)
         self._show(index, url)
@@ -284,30 +316,65 @@ class ReplayDriver(FakeDriver):
         return NavigateResult(url=url, title=self.root.name, status=200 if index is not None else 404,
                               signal=self.site.signal)
 
-    def _note_published(self, what: str) -> None:
+    def _would_publish(self, what: str) -> dict[str, Any] | None:
+        """What pressing `what` would publish now: each field the run entered. None when it entered none."""
         fields = {self.labels.get(k, k): v for k, v in self.values.items() if v}
-        if fields:
-            self.published.append({"pressed": what, "fields": fields})
+        return {"pressed": what, "fields": fields} if fields else None
+
+    async def _led_to(self, index: int | None, what: str) -> bool:
+        """After an action: show the state it led to (True), or False when the recording has none. A state a
+        request the action sent loaded (`sent`) shows once that request arrived (settle)."""
+        entry = self._would_publish(what)
+        if index is not None and self.recording.pages[index].sent:
+            self.sending, self.in_flight = (index, what, entry), Submit(what)
+            await self.settle()  # the action waits for what it sent (FlowDriver.click)
+            return True
+        if entry:
+            self.published.append(entry)
+        if index is not None:
+            self._show(index, self.recording.pages[index].url)
+        return index is not None
+
+    async def settle(self) -> None:
+        """What the action sent arrives: what it publishes is published, and the page its answer loaded shows."""
+        if self.sending is None:
+            await super().settle()
+            return
+        (index, what, entry), self.sending, self.in_flight = self.sending, None, None
+        self.site.received.append(what)
+        if entry:
+            self.published.append(entry)
+        self._show(index, self.recording.pages[index].url)
 
     async def click(self, element: El) -> None:
         self._hook("click", element)
         what = describe(element)
-        self._note_published(what)
         index = self._forward(f"click {what}")
-        if index is not None:
-            self._show(index, self.recording.pages[index].url)
-        elif element.attrs.get("href"):
-            await self.navigate(urljoin(self.url, element.attrs["href"]))
-        else:
-            self._render()
+        for css in element.css if index is None else ():  # a step that found it by css: `click css #close`
+            index = self._forward(f"click css {css}")
+            if index is not None:
+                break
+        if not await self._led_to(index, what):
+            if element.attrs.get("href"):
+                await self.navigate(urljoin(self.url, element.attrs["href"]))
+            else:
+                self._render()
         self.log.append(("click", what))
+
+    def _hook(self, op: str, target: Any) -> None:
+        if op in ACTS and isinstance(target, El):
+            self._reachable(target)
+        super()._hook(op, target)
+
+    def _reachable(self, element: El) -> None:
+        """An element outside a `[modal]` one on the page is covered, as a lane reports it."""
+        modals = [el for el in _walk(self.root) if el.attrs.get("modal") == "true"]
+        if modals and not any(m is element or _inside(element, m) for m in modals):
+            raise ElementNotFound(f"{describe(element)} is covered by {describe(modals[0])}")
 
     async def press(self, key: str, element: El | None = None) -> None:
         self._hook("press", element)
-        self._note_published(f"press {key}")
-        index = self._forward(f"press {key}")
-        if index is not None:
-            self._show(index, self.recording.pages[index].url)
+        await self._led_to(self._forward(f"press {key}"), f"press {key}")
         self.log.append(("press", key))
 
     def _entered(self, element: El) -> None:
@@ -333,6 +400,24 @@ class ReplayDriver(FakeDriver):
         return b"\x89PNG replay of " + self.url.encode()
 
 
+ACTS = frozenset({"click", "type", "fill", "select", "upload", "press", "scroll_to"})
+
+
+def _walk(el: El) -> Any:
+    for child in el.children:
+        yield child
+        yield from _walk(child)
+
+
+def _inside(el: El, ancestor: El) -> bool:
+    p = el.parent
+    while p is not None:
+        if p is ancestor:
+            return True
+        p = p.parent
+    return False
+
+
 # ---- running a case -----------------------------------------------------------------------
 
 
@@ -349,9 +434,16 @@ class CaseResult:
 
 
 async def run_case(defn: FlowDefinition, case: Case, recording: Recording, home: Path) -> CaseResult:
-    """Run the flow once on the recording, in a runner of its own on `home`, and check the case."""
+    """Run the flow once on the recording, in a runner of its own on `home`, and check the case. A repair's marks
+    (rescue/provenance.py) are taken off first: the case tests what the flow's steps do on the pages it recorded,
+    and the checks a marked step gets on a live page (its element placed by a browser, its writes held) have no
+    browser here to answer them."""
     from openajar.core.runtime import Runtime
+    from openajar.runner.rescue.provenance import marks_of, unmark
     from openajar.runner.service import build
+
+    for repair in marks_of(defn).repairs():
+        defn = unmark(defn, repair)
 
     driver = ReplayDriver(recording, case.params)
     runtime = Runtime()
@@ -393,8 +485,8 @@ def check(expect: Expect, run: dict[str, Any], published: list[dict[str, Any]]) 
         why = _error_line(run)
         problems.append(f"status: expected {expect.status}, got {status}" + (f": {why}" if why else ""))
     steps = run.get("steps") or []
-    if expect.ran is not None:
-        ran = [str(s["path"]) for s in steps if s.get("status") == "done"]
+    if expect.ran is not None:  # the flow's own steps: an interruption's are in `interruptions`
+        ran = [str(s["path"]) for s in steps if s.get("status") == "done" and not INT_PATH.match(str(s["path"]))]
         want = [str(p) for p in expect.ran]
         if ran != want:
             problems.append(f"ran: expected steps {', '.join(want) or 'none'}, got {', '.join(ran) or 'none'}")
@@ -406,11 +498,37 @@ def check(expect: Expect, run: dict[str, Any], published: list[dict[str, Any]]) 
         text = f"{err.get('code')}: {err.get('message')}" if err else ""
         if expect.error not in text:
             problems.append(f"error: expected one that says {expect.error!r}, got {text or 'none'}")
+    problems += _rescue_problems(expect, steps)
     if expect.published is not None:
         want_pub = [p.model_dump() for p in expect.published]
         if published != want_pub:
             problems.append("published: expected " + _show_pub(want_pub) + ", got " + _show_pub(published))
     return problems
+
+
+def _rescue_problems(expect: Expect, steps: list[dict[str, Any]]) -> list[str]:
+    """`matched` and `interruptions` (runner.alternates, runner.interruptions)."""
+    problems: list[str] = []
+    by_path = {str(s["path"]): s for s in steps}
+    for path, want in (expect.matched or {}).items():
+        step = by_path.get(str(path))
+        if step is None or step.get("status") != "done":
+            problems.append(f"matched: step {path} did not run to done")
+            continue
+        got = int(step.get("matched") or 0)
+        if got != want:
+            problems.append(f"matched: expected step {path} to match " + _which(want) + ", got " + _which(got))
+    if expect.interruptions is not None:
+        got_ints = [str(s.get("interruption")) for s in steps
+                    if (m := INT_PATH.match(str(s["path"]))) and m["i"] == "0" and s.get("status") in ("done", "skipped")]
+        if got_ints != expect.interruptions:
+            problems.append(f"interruptions: expected {', '.join(expect.interruptions) or 'none'}, "
+                            f"got {', '.join(got_ints) or 'none'}")
+    return problems
+
+
+def _which(n: int) -> str:
+    return "its locator" if n == 0 else f"alternate {n}"
 
 
 def _show_pub(items: list[dict[str, Any]]) -> str:

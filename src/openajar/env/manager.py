@@ -224,6 +224,10 @@ class EnvManager(Jobs, Sync):
             await self.shell_close(sid)
         for lane_id in list(self._rts):
             await self.cool(lane_id)
+        stop = getattr(self.remote_launcher, "shutdown", None)
+        if callable(stop):  # the shared ssh connections to VMs this process started
+            with contextlib.suppress(Exception):
+                await stop()
         if self._started:
             await asyncio.to_thread(self.host.cgroup_prune)
         self._started = False
@@ -547,6 +551,10 @@ class EnvManager(Jobs, Sync):
                                  "which deletes the machine too")
         await self.ensure_started()
         await self.cool(lane_id)
+        gone = getattr(self.remote_launcher, "lane_removed", None)
+        if lane.remote is not None and callable(gone):  # its machine is deleted: the node's ssh to it ends
+            with contextlib.suppress(Exception):
+                await gone(lane)
         self.services.pop(lane_id, None)
         self.jobs.forget_lane(lane_id)
         self._stores.pop(lane_id, None)
@@ -641,9 +649,9 @@ class EnvManager(Jobs, Sync):
     async def exec(self, lane_id: str, cmd: str | list[str], *, timeout_s: float | None = None,
                    stdin: str | bytes | None = None, grant_id: str | None = None,
                    max_bytes: int | None = None, oom_check: bool = False, tap: Any = None,
-                   stop: asyncio.Event | None = None, use: bool = True) -> ExecResult:
-        """`max_bytes`: stdout and stderr together, at most (execs.fit); without it each stream is kept
-        to the node's max_output_bytes. `oom_check`: see execs.run. `tap`: sees the output as it is read
+                   stop: asyncio.Event | None = None, use: bool = True, chars: bool = False) -> ExecResult:
+        """`max_bytes`: stdout and stderr together, at most (execs.fit; with `chars`, characters of the JSON
+        an agent reads, as terminal_exec counts); without it each stream is kept to the node's max_output_bytes. `oom_check`: see execs.run. `tap`: sees the output as it is read
         (mirror_tap); it changes nothing of the result. `stop`: set, it ends the command early (execs.run).
         `use=False`: the node's own command, which never counts as use of the lane (warm)."""
         lane = self.store.get_lane(lane_id)
@@ -657,7 +665,8 @@ class EnvManager(Jobs, Sync):
         async with rt.exec_sem:
             res = await execs.run(rt, argv, timeout_s=timeout, stdin=data,
                                   max_bytes=max(self.settings.max_output_bytes, max_bytes or 0),
-                                  env=env or None, budget=max_bytes, oom_check=oom_check, tap=tap, stop=stop)
+                                  env=env or None, budget=max_bytes, oom_check=oom_check, tap=tap, stop=stop,
+                                  chars=chars)
         if use:
             await self.store.run(self.store.touch, lane_id)
         if lane.remote is not None and execs.ssh_lost(res.exit_code, res.stderr):

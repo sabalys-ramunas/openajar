@@ -394,7 +394,8 @@ async def test_an_approval_pending_holds_the_dialog_open(env):
     before = entry.deadline
     with pytest.raises(ApprovalPending):
         await io_tools.browser_dialog(Ctx(runtime, deny=ApprovalPending("ask", "ap_1")), on=LANE, accept=True)
-    assert entry.pending and entry.deadline >= before + io_tools.APPROVAL_HOLD_SECONDS - 61
+    # `before` is the dialog's own wait, about 60 s and never the same twice (at most 96): the hold goes past it
+    assert entry.pending and entry.deadline >= before + io_tools.APPROVAL_HOLD_SECONDS - 97
     assert dialog.answers == []
 
 

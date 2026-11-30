@@ -56,6 +56,8 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
         "queue_timeout": "How long a call waits in a lane's queue (behind other calls or a claim) before busy.",
         "claim_max_seconds": "While others wait, a lane claim is not renewed past this many seconds.",
         "self_check": "Check a lane's exit IP against its proxy before every warm-up.",
+        "own_proxy_per_account": "Every account lane needs a proxy of its own: one with none, or on another "
+                                 "account's exit, does not start.",
         "control_idle_seconds": "A human's control of a lane returns to agents after this idle time.",
         "memory_floor_mb": "No lane warms below this much available memory.",
         "disk_floor_bytes": "No lane warms with less free disk than this under its profile.",
@@ -82,6 +84,31 @@ GROUPS: list[tuple[str, dict[str, str]]] = [
                      "the lane's waking hours, so its login does not go stale. Off by default because it opens "
                      "real accounts unattended. `openajar lane keepalive --node on` turns it on; a lane opts out "
                      "with `openajar lane keepalive <lane> --off`.",
+    }),
+    ("Rescue (a flow run waits at a broken step for a fix, docs/WORKFLOWS.md)", {
+        "rescue_default": "Who fixes a flow run an agent or a person started when a step no longer finds its "
+                          "element: caller (the run waits for run_rescue from whoever may run it), pilot (the "
+                          "node's own pilot) or off (it fails at once, as before). A flow's own rescue field and "
+                          "flow_run's rescue argument come first.",
+        "rescue_scheduled": "The same for a run a schedule started. pilot: the pilot rescues it, and with no "
+                            "pilot the owner gets one notification and the run waits as for caller.",
+        "rescue_minutes": "How long a run waits for a fix (1 to 1440). Then it ends with its original error, "
+                          "as it would have without rescue.",
+        "rescue_accept": "Which repair of a rescued run the node saves as a new flow version on its own, with "
+                         "nobody asked: proven (the default: every repair whose run ended verified by the flow's "
+                         "own readbacks); proven_reads (only a flow that reads or drafts, with no input step "
+                         "changed); or never. A saved repair is the rescuer's version, never the owner's, so it "
+                         "never lowers a flow below its steps; one whose next reuse fails is withdrawn and its "
+                         "version rolled back.",
+        "rescue_pay": "Off (the default): a flow that declares it pays or does what cannot be undone is not "
+                      "rescued at or before its commit, and fails as it did before rescue existed. On: it is "
+                      "rescued like any flow, held to the same checks.",
+        "rescue_intent": "On (the default, docs/design/intent.md): a "
+                         "waiting run's brief also carries `intent`, the flow's purpose and the failing step's "
+                         "label in the words of whoever saved it (a recording agent gives them to "
+                         "flow_record_stop), labelled untrusted, so a rescuer can tell which candidate does what "
+                         "the step did. It changes what a rescuer reads, never what a fix may do or what the "
+                         "checks hold. Off, the brief shows neither.",
     }),
     ("Agenda (planned actions, docs/AGENDA.md)", {
         "agenda_approval_max_days": "The longest a request for an agenda entry waits in Needs you (1 to 90 days). "

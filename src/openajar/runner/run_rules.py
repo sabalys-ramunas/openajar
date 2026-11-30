@@ -25,7 +25,7 @@ OWNER_GRANT = "owner"  # openajar.policy.grants.OWNER_GRANT_ID: the node owner's
 # a keyless call identical to a run still open hands that run back (open_twin): one that asked for an
 # approval or waits for its slot however long it waits, any other one queued or running for this long
 TWIN_WINDOW = timedelta(hours=1)
-OPEN_STATUSES = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL)
+OPEN_STATUSES = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_APPROVAL, RunStatus.WAITING_RESCUE)
 SAME_RUN = ("The same call already has a run that has not finished, so nothing new was started and nothing "
             "asks again. Follow it with run_status. To start another one on purpose, pass a new idempotency_key.")
 GRANT_CODES = {"revoked": "grant_revoked", "expired": "grant_expired", "unknown_grant": "grant_unknown",
@@ -82,6 +82,17 @@ def started_by_schedule(run: Run) -> bool:
     if trigger.get("kind") in ("workflow", "event"):
         return trigger.get("scheduled") is True
     return False
+
+
+UNATTENDED_TRIGGERS = frozenset({"watch", "webhook", "event", "workflow", "agenda"})
+
+
+def unattended(run: Run) -> bool:
+    """Did something start this run that no caller waits on to answer it: a schedule (started_by_schedule),
+    a watch, a webhook, an event route, a workflow's step or an agenda entry? Such a run takes the node's
+    rescue_scheduled mode (rescue/waiting.py), never caller: nobody would send run_rescue (review R7). Read
+    from the trigger only, as started_by_schedule is."""
+    return started_by_schedule(run) or (run.trigger or {}).get("kind") in UNATTENDED_TRIGGERS
 
 
 def bind_workflow(ctx: Any, run: Run) -> None:

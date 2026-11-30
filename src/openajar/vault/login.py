@@ -11,6 +11,11 @@ authorize step never asks a person: it checks the grant holds `secret` for this 
 egress guard holds a short login window for the entry's domain (openajar.node.egress), so the submit
 is not held as a possible publish.
 
+A step is sent with Enter in the field typed last, as a person does. Fields with no form owner (a
+`<div>` of inputs whose button runs a script) submit nothing on Enter, so there the typist clicks the
+step's continue button: the one usable submit button around the fields, after them, with no form owner
+and no "continue with" provider hints (`continue_button`, structure only). None, or several: Enter.
+
 Results carry only {ok, step, needs, signal}, and `next` when needs is "code"; never a username,
 secret or code.
 
@@ -29,7 +34,7 @@ from typing import Any
 from openajar.core.errors import InvalidRequest
 from openajar.core.models import Effect, Signal
 from openajar.core.signals import LOGIN_HUMAN
-from openajar.vault.domains import display_host, parse_origin
+from openajar.vault.domains import Origin, display_host, parse_origin
 from openajar.vault.errors import CodeDeclined, EntryNotFound, ResolutionDenied, SecretTooLong, TypistAborted
 from openajar.vault.models import EntryKind, EntryMeta
 from openajar.vault.policy import (
@@ -44,9 +49,11 @@ from openajar.vault.policy import (
     entry_bound,
     matching_entries,
     otp_group,
+    same_origin_chain,
     secure_origin,
 )
 from openajar.vault.secret import Secret
+from openajar.vault.steps import Action
 from openajar.vault.typist import FieldInfo, Typist
 
 TYPE_MAX = 1024          # characters; longer secrets are refused rather than typed for minutes
@@ -154,6 +161,41 @@ async def _type(typist: Typist, entry: EntryMeta, field: FieldInfo, secret: Secr
         raise
 
 
+def _submits(a: Action) -> bool:
+    """A button that sends what was typed: a button of type submit, or an input of type submit or image."""
+    return (a.tag == "button" and a.type in ("submit", "")) or (a.tag == "input" and a.type in ("submit", "image"))
+
+
+def continue_button(buttons: Sequence[Action], top: Origin) -> Action | None:
+    """The button that sends login fields with no form owner, from the buttons the typist found after
+    them: the only one that is usable, submits, has no form owner either (a `form=` attribute would send
+    another form), sits in the top origin's frame chain and has no "continue with" provider hints. None
+    when there is none or several: nothing is pressed on a guess."""
+    mine = [a for a in buttons if a.usable and a.form is None and _submits(a) and not a.provider
+            and same_origin_chain(top, a.frame_origins)]
+    return mine[0] if len(mine) == 1 else None
+
+
+def _step_fields(typed: FieldInfo, *around: FieldInfo | None) -> list[FieldInfo]:
+    """A step's login fields for _send: the others on the page, then the one typed last."""
+    return [*(f for f in around if f is not None and f.locator != typed.locator), typed]
+
+
+async def _send(typist: Typist, entry: EntryMeta, step: Sequence[FieldInfo]) -> None:
+    """Send a step (`step`: its fields, the one typed last at the end): Enter in that field, or, when it
+    has no form owner, the continue button around the fields if the page is still the entry's site and
+    the typist finds one (continue_button)."""
+    typed = step[-1]
+    press_continue = getattr(typist, "press_continue", None)
+    if typed.form is None and press_continue is not None:
+        url = await typist.page_url()
+        if check_origin(entry, url).allowed:
+            top = parse_origin(url)
+            if await press_continue(step, lambda buttons: continue_button(buttons, top)):
+                return
+    await typist.press(typed, "Enter")
+
+
 def _pool(fields: Sequence[FieldInfo], fresh: FieldInfo) -> list[FieldInfo]:
     found = False
     out = []
@@ -240,8 +282,8 @@ async def login_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, entr
         _deny(ctx, chosen, lane_id, d, first_sink)
 
     await vault.ensure_unsealed()
-    await ctx.authorize(
-        Effect.SECRET, lane_id=lane_id, domain=chosen.domain,
+    await ctx.authorize(  # the grant's domains judge the host the login is typed on, as a navigation's
+        Effect.SECRET, lane_id=lane_id, domain=origin.host,
         summary=f"Log in to {display_host(origin.host)} on lane {lane_id} with vault entry '{chosen.name}'",
         content={"action": "login", "entry": chosen.id, "origin": str(origin), "lane": lane_id},
     )
@@ -252,19 +294,20 @@ async def login_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, entr
             typed = await _fill_secret(ctx, vault, typist, chosen, lane_id, user, fields, Sink.FORM_USERNAME)
             step = "username"
             if pw is None and otp is None:
-                await typist.press(typed, "Enter")
+                await _send(typist, chosen, [typed])
                 await typist.settle(settle_seconds)
                 url, fields, roles = await _read(typist)
                 if not check_origin(chosen, url).allowed:
                     return _result(False, step, "human", await typist.signal())
                 pw = _first(fields, roles, FieldRole.PASSWORD)
                 otp = _first(fields, roles, FieldRole.OTP)
+                user = _username_for(fields, roles, pw)  # the next step's own, if it shows one
         since = datetime.now(UTC)
         if pw is not None:
             typed = await _fill_secret(ctx, vault, typist, chosen, lane_id, pw, fields, Sink.FORM_PASSWORD)
             step = "password"
             since = datetime.now(UTC)
-            await typist.press(typed, "Enter")
+            await _send(typist, chosen, _step_fields(typed, user))
             await typist.settle(settle_seconds)
             step = "submitted"
             url, fields, roles = await _read(typist)
@@ -280,7 +323,7 @@ async def login_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, entr
             if typed is None:
                 return _result(False, step, _no_code(chosen), await typist.signal())
             step = "totp" if chosen.has_totp else "code"
-            await typist.press(typed, "Enter")
+            await _send(typist, chosen, _step_fields(typed, *otp_group(fields, otp)))
             await typist.settle(settle_seconds)
     except TypistAborted:
         ctx.trace("vault.abort", entry=chosen.id, lane=lane_id, step=step)
@@ -348,8 +391,8 @@ async def fill_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, field
     origin = parse_origin(url)
     await vault.ensure_unsealed()
     label = {FieldRole.PASSWORD: "password", FieldRole.USERNAME: "username", FieldRole.OTP: "one-time code"}[role]
-    await ctx.authorize(
-        Effect.SECRET, lane_id=lane_id, domain=meta.domain,
+    await ctx.authorize(  # the host the field is on, as for a navigation (one rule for a grant's domains)
+        Effect.SECRET, lane_id=lane_id, domain=origin.host,
         summary=f"Fill the {label} field on {display_host(origin.host)} on lane {lane_id} "
                 f"from vault entry '{meta.name}'",
         content={"action": "fill", "entry": meta.id, "origin": str(origin), "lane": lane_id,
@@ -373,4 +416,4 @@ async def fill_flow(ctx: Any, vault: Any, typist: Typist, *, lane_id: str, field
     return {"ok": True, "field": role.value, "needs": None, "signal": (await typist.signal()).value}
 
 
-__all__ = ["TYPE_MAX", "ResolutionDenied", "choose_entry", "fill_flow", "login_flow"]
+__all__ = ["TYPE_MAX", "ResolutionDenied", "choose_entry", "continue_button", "fill_flow", "login_flow"]

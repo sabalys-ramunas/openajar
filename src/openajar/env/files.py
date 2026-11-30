@@ -339,28 +339,85 @@ async def lane_file_write(ctx: ToolContext, *, on: str, path: str, content: str)
             "lines": content.count("\n") + (1 if content and not content.endswith("\n") else 0)}
 
 
-async def lane_file_edit(ctx: ToolContext, *, on: str, path: str, old: str, new: str,
-                         replace_all: bool = False) -> dict:
+EDITS_MAX = 50  # changes in one file_edit call
+
+
+def _edit_list(old: Any, new: Any, replace_all: Any, edits: Any) -> list[tuple[str, str, bool]]:
+    """file_edit's changes as (old, new, replace_all): the one old and new, or each of `edits` in order."""
+    if edits is None:
+        pairs = [{"old": old, "new": new, "replace_all": replace_all}]
+    elif old is not None or new is not None:
+        raise InvalidRequest("pass old and new for one change, or edits for several, not both")
+    elif not isinstance(edits, list) or not edits or len(edits) > EDITS_MAX:
+        raise InvalidRequest(f'edits is a list of 1 to {EDITS_MAX} changes, like [{{"old": "a", "new": "b"}}]')
+    else:
+        pairs = edits
+    out = []
+    for i, e in enumerate(pairs, 1):
+        which = f"edit {i}: " if edits is not None else ""
+        if not isinstance(e, dict) or set(e) - {"old", "new", "replace_all"}:
+            raise InvalidRequest(f'{which}each edit is {{"old": "<exact text>", "new": "<its replacement>"}} '
+                                 '(and "replace_all": true for every occurrence)')
+        o, n = e.get("old"), e.get("new")
+        if not isinstance(o, str) or not o:
+            raise InvalidRequest(f"{which}old is the exact text to replace; to write a whole file use file_write")
+        if not isinstance(n, str):
+            raise InvalidRequest(f"{which}new is the text to put in place of old")
+        if o == n:
+            raise InvalidRequest(f"{which}old and new are the same, so there is nothing to change")
+        out.append((o, n, bool(e.get("replace_all", False))))
+    return out
+
+
+def _apply(text: str, changes: list[tuple[str, str, bool]], target: str, *, several: bool) -> tuple[str, list[dict]]:
+    """Each change in order on `text`, all or none: the new text, and per change how many it replaced and
+    where (the offset of its first replacement, its new text)."""
+    done = []
+    for i, (old, new, every) in enumerate(changes, 1):
+        which = f"edit {i} of {len(changes)}: " if several else ""
+        nothing = " Nothing was changed." if several else ""
+        found = text.count(old)
+        if found == 0:
+            raise InvalidRequest(f"{which}old was not found in {target}"
+                                 f"{' after the edits before it' if several and i > 1 else ''}. Read the lines with "
+                                 f"file_read and copy them exactly, whitespace and indentation included.{nothing}")
+        if found > 1 and not every:
+            raise InvalidRequest(f"{which}old occurs {found} times in {target}, so it is not changed. Add surrounding "
+                                 f"lines so it occurs once, or pass replace_all=true.{nothing}")
+        start = text.index(old)
+        text = text.replace(old, new) if every else text.replace(old, new, 1)
+        done.append({"replaced": found if every else 1, "start": start, "new": new})
+    return text, done
+
+
+async def lane_file_edit(ctx: ToolContext, *, on: str, path: str, old: str | None = None, new: str | None = None,
+                         replace_all: bool = False, edits: list[dict] | None = None) -> dict:
     """Replace exact text in a file. `old` must occur once, with its whitespace, unless replace_all;
-    else nothing changes and the error says how many times it occurs.
+    else nothing changes and the error says how many times it occurs. `edits` makes several changes
+    in one call, in order, all or none.
 
     Args:
         path: A relative one starts at the repository.
         old: The exact text.
         new: Its replacement.
         replace_all: Every occurrence.
+        edits: Several changes instead: [{"old": ..., "new": ...}, ...].
     """
-    if not isinstance(old, str) or not old:
-        raise InvalidRequest("old is the exact text to replace; to write a whole file use file_write")
-    if not isinstance(new, str):
-        raise InvalidRequest("new is the text to put in place of old")
-    if old == new:
-        raise InvalidRequest("old and new are the same, so there is nothing to change")
+    changes = _edit_list(old, new, replace_all, edits)
+    several = edits is not None
     target = resolve_path(path, _workdir(ctx, on))
-    mgr = await _authorize(ctx, on, f"Edit {target}",
-                           {"edit": target, "old": "sha256:" + _sha(old), "new": "sha256:" + _sha(new),
-                            "replace_all": bool(replace_all)},
-                           preview=f"Replace {_preview(old, PREVIEW_CHARS // 2)} with {_preview(new, PREVIEW_CHARS // 2)}")
+    if several:
+        content = {"edit": target, "edits": [{"old": "sha256:" + _sha(o), "new": "sha256:" + _sha(n),
+                                              "replace_all": every} for o, n, every in changes]}
+        preview = "; ".join(f"replace {_preview(o, PREVIEW_CHARS // 4)} with {_preview(n, PREVIEW_CHARS // 4)}"
+                            for o, n, _e in changes[:4]) + (f"; and {len(changes) - 4} more" if len(changes) > 4 else "")
+        summary = f"Edit {target} ({len(changes)} changes)"
+    else:
+        (o, n, every), = changes
+        content = {"edit": target, "old": "sha256:" + _sha(o), "new": "sha256:" + _sha(n), "replace_all": every}
+        preview = f"Replace {_preview(o, PREVIEW_CHARS // 2)} with {_preview(n, PREVIEW_CHARS // 2)}"
+        summary = f"Edit {target}"
+    mgr = await _authorize(ctx, on, summary, content, preview=preview)
     res = await _run(ctx, mgr, on, _whole_script(target), max_bytes=EDIT_MAX + 4096)
     words, body = _header(res, target)
     size, nul = _numbers(words)[:2]
@@ -370,15 +427,7 @@ async def lane_file_edit(ctx: ToolContext, *, on: str, path: str, old: str, new:
         raise InvalidRequest(f"{target} is {size} bytes; an edit reads at most {EDIT_MAX}. Change it with "
                              "terminal_exec (sed, a script)")
     text = _decode(body, target, size, cut=False)
-    found = text.count(old)
-    if found == 0:
-        raise InvalidRequest(f"old was not found in {target}. Read the lines with file_read and copy them "
-                             "exactly, whitespace and indentation included")
-    if found > 1 and not replace_all:
-        raise InvalidRequest(f"old occurs {found} times in {target}, so it is not changed. Add surrounding lines "
-                             "so it occurs once, or pass replace_all=true")
-    start = text.index(old)
-    changed = text.replace(old, new) if replace_all else text.replace(old, new, 1)
+    changed, done = _apply(text, changes, target, several=several)
     res = await _run(ctx, mgr, on, _write_script(target, _sha(body)), stdin=changed, max_bytes=4096)
     words, _ = _header(res, target)
     if words[0] == "changed":
@@ -386,8 +435,14 @@ async def lane_file_edit(ctx: ToolContext, *, on: str, path: str, old: str, new:
                              "it again and repeat the edit")
     if words[0] not in ("created", "updated"):
         raise InvalidRequest(f"could not write {target}: {(res.stderr or '').strip()[-300:] or words[0]}")
-    ctx.trace("file_edit", lane=on, path=target, replaced=found if replace_all else 1)
-    return {"path": target, "replaced": found if replace_all else 1, "snippet": _snippet(changed, start, new)}
+    replaced = sum(d["replaced"] for d in done)
+    ctx.trace("file_edit", lane=on, path=target, replaced=replaced)
+    if not several:
+        return {"path": target, "replaced": replaced, "snippet": _snippet(changed, done[0]["start"], done[0]["new"])}
+    # each change's lines as the file is now: its new text's place after every edit
+    return {"path": target, "replaced": replaced,
+            "edits": [{"replaced": d["replaced"], "snippet": _snippet(changed, changed.find(d["new"]), d["new"])}
+                      if d["new"] and changed.find(d["new"]) >= 0 else {"replaced": d["replaced"]} for d in done]}
 
 
 def _snippet(text: str, start: int, new: str) -> str:

@@ -23,6 +23,7 @@ class Toolset:
     tools: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()  # a tool no toolset names lands in the first toolset sharing a tag
     hint: str = ""  # a few words for tools_more's description, when the name alone does not say it
+    instead: str = ""  # what this toolset is often taken for, and where that is (tools_more's answer says it)
 
 
 TOOLSETS: tuple[Toolset, ...] = (
@@ -55,12 +56,15 @@ TOOLSETS: tuple[Toolset, ...] = (
     ), (), "the owner's signed-in browsers"),
     # browser_challenge is here, not in core: the default list has no room for it (tests/unit/test_toolsets.py), and
     # an agent needs it only on a page with a check, whose snapshot line names it when the owner set up a solver
-    Toolset("browser", "more for a browser: its inbox and downloads, scrolling a feed, getting past a site's check", (
+    Toolset("browser", "a browser's files: what it downloaded (to give the person) and the inbox for uploads; "
+            "scrolling a feed; getting past a site's check", (
         "browser_files", "browser_file_get", "browser_file_delete", "browser_scroll", "browser_challenge",
-    ), ("files",), "files, scroll"),
+    ), ("files",), "downloads, scroll, a site's check",
+            "the owner's signed-in account browsers, for a job on their sites, are in tools_more(\"accounts\"): "
+            "browsers_list"),
     Toolset("devtools", "why a page broke: its console messages and page errors, its requests and which "
-            "failed, and one response's body", (
-        "browser_console", "browser_network",
+            "failed, one response's body, where an element is and why a click does nothing", (
+        "browser_console", "browser_network", "browser_find", "browser_inspect",
     ), ("devtools",)),
     Toolset("control", "sharing account browsers: who has one, asking a person for it, the queue, a safety check, "
             "a freeze", (
@@ -69,15 +73,18 @@ TOOLSETS: tuple[Toolset, ...] = (
     Toolset("vault", "stored logins: what the vault holds, filling one login field, asking for a log in", (
         "vault_list", "vault_fill", "browser_login_request",
     ), ("vault",), "stored logins"),
-    Toolset("flows", "saved flows and their runs: list, read, run, record, save, cancel, Ask me first", (
-        "flows_list", "flow_get", "flow_run", "flow_save", "flow_record_start", "flow_record_stop", "run_cancel",
-        "ask_first_on",
-    ), ("flows",), "saved flows and runs"),
-    Toolset("workflows", "routines (workflows): a trigger such as a schedule, a webhook or an email, then "
-            "steps; save, propose, run, retry, and the leads and opt-outs their mail steps use", (
+    Toolset("flows", "saved routines (flows): the steps a person or agent saved or recorded once, a playbook to "
+            "run again; list, run, record, save, probe, fix a run that waits, Ask me first, repairs", (
+        "flows_list", "flow_get", "flow_probe", "flow_run", "flow_save", "flow_record_start", "flow_record_stop", "run_cancel",
+        "ask_first_on", "flow_repairs", "flow_repair_get", "flow_repair_accept", "flow_repair_reject", "flow_stats",
+        "run_trail",
+    ), ("flows",), "saved routines"),
+    Toolset("workflows", "automations (workflows): when a schedule, a webhook or an email comes, run steps; "
+            "save, propose, run, retry, and the leads and opt-outs their mail steps use", (
         "workflow_catalog", "workflow_list", "workflow_get", "workflow_save", "workflow_propose",
         "workflow_run", "workflow_runs", "workflow_retry", "workflow_discard", "leads_propose", "send_suppress",
-    ), ("workflows",), "routines on a schedule or a trigger"),
+    ), ("workflows",), "automations on a schedule or trigger",
+            "a saved routine or playbook to run now is a flow: tools_more(\"flows\") has flow_run"),
     Toolset("connectors", "installed connector operations, one tool per site operation (like "
             "instagram_post_photo), and their health", (
         "connectors_list", "connector_status",
@@ -139,3 +146,22 @@ NAMES: tuple[str, ...] = tuple(t.name for t in TOOLSETS)
 CORE_TOOLS: frozenset[str] = frozenset(next(t for t in TOOLSETS if t.name == CORE).tools)
 # a toolset's name before 2026-11-19 -> its name now (node.toml's mcp_toolsets, a URL's ?toolsets=)
 TOOLSET_ALIASES: dict[str, str] = {"files": "browser"}
+# A person's word for what a toolset holds -> that toolset: tools_more with the word (not a toolset's name)
+# answers which one to ask for. "routine" is a saved flow (an agent in the task suite of 2026-11-28 read the
+# workflows toolset first because its summary said "routines").
+WORDS: dict[str, str] = {
+    "routine": "flows", "playbook": "flows", "saved steps": "flows", "recipe": "flows", "macro": "flows",
+    "recording": "flows", "saved flow": "flows", "flow": "flows", "rescue": "flows",
+    "automation": "workflows", "schedule": "workflows", "cron": "workflows", "trigger": "workflows",
+    "webhook": "workflows", "workflow": "workflows",
+    "download": "browser", "file": "browser", "inbox": "browser", "outbox": "browser", "scroll": "browser",
+    "account": "accounts", "account browser": "accounts", "lane": "accounts", "upload": "accounts",
+    "login": "vault", "password": "vault", "credential": "vault", "secret": "vault",
+    "email": "mail", "mailbox": "mail", "inbox mail": "mail",
+    "console": "devtools", "network": "devtools", "debug": "devtools",
+    "note": "memory", "remember": "memory",
+    "brand": "profiles", "voice": "profiles", "bio": "profiles",
+    "shell": "terminals", "service": "terminals", "vm": "terminals",
+    "desktop": "screen", "window": "screen", "app": "screen",
+    "connector": "connectors", "api": "site_apis",
+}

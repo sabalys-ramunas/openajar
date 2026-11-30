@@ -138,7 +138,7 @@ def test_check_refs_are_refs():
 async def test_the_snapshot_shows_the_check_with_a_ref_in_any_browser():
     page = Page()  # an account's browser as much as an environment's
     assert await checks.check_lines(page, CF_PAGE) == [
-        '- checkbox "Verify you are human (Cloudflare check)" [ref=c1] [cursor=pointer]',
+        '- checkbox "Verify you are human (Cloudflare check)" [ref=c1]',
         "- text: a site's check on this browser. Click c1 once (browser_act); an image puzzle after it is for your human"]
     assert await checks.check_lines(page, PUZZLE) == []  # a puzzle is not a click: it goes to the human
     assert await checks.check_lines(page, OK) == []

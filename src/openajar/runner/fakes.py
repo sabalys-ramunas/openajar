@@ -7,6 +7,7 @@ resolution that the real FlowDriver must match (see Locator's docstring).
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from openajar.core.driver import AmbiguousLocator, ElementNotFound, ElementState, JsonResponse
-from openajar.core.errors import ApprovalPending, LaneNotFound, NotFound, PolicyDenied
+from openajar.core.errors import ApprovalPending, LaneNotFound, NotFound, PolicyDenied, RefNotFound
 from openajar.core.locator import Locator
 from openajar.core.models import (
     ControlState,
@@ -28,6 +29,7 @@ from openajar.core.models import (
     Principal,
     Signal,
 )
+from openajar.runner.fake_requests import FakeRequestsMixin
 from openajar.runner.util import Clock
 
 # ---------------------------------------------------------------- clock
@@ -72,7 +74,8 @@ class El:
     children: list[El] = field(default_factory=list)
     key: str | None = None  # stable id for form values and click handlers
     css: tuple[str, ...] = ()
-    on_click: Callable[[FakeSite, El, FakeDriver], str | None] | None = None
+    # what a click does: None (nothing), a URL (the page it loads at once), or a Submit (a request it sends)
+    on_click: Callable[[FakeSite, El, FakeDriver], str | Submit | None] | None = None
     options: list[str] = field(default_factory=list)
     parent: El | None = field(default=None, repr=False)
 
@@ -214,6 +217,18 @@ def own_lines(el: El, role: str | None = None) -> str:
 # ---------------------------------------------------------------- site and driver
 
 
+@dataclass
+class Submit:
+    """A request a click sends that takes a moment to reach the site, as a form's POST does on a browser:
+    `apply` changes the site's state when it arrives, then the page loads `goto` (None: the address it was
+    on, as a POST that redirects back). A navigation before it arrived cancels it, and the site never sees
+    it (FakeSite.cancelled). FakeDriver.click waits for it to arrive, as every FlowDriver must."""
+
+    what: str
+    apply: Callable[[FakeSite], None] | None = None
+    goto: str | None = None
+
+
 class FakeSite:
     def __init__(self) -> None:
         self.routes: dict[str, Callable[[FakeSite, FakeDriver], El]] = {}
@@ -226,7 +241,24 @@ class FakeSite:
         self.signed_out: dict[str, bool | None] | Callable[[str, str], dict[str, Any]] = {}
         self.signed_out_reads: list[tuple[str, str]] = []
         self.outline = ""  # what FlowDriver.outline reads: a stored outline, for discovery
+        # True: FlowDriver.outline renders the page itself, a ref on every element (as browser_snapshot does),
+        # and FakeDriver.ref_locator turns a ref back into a locator (node.flow_recorder.structural_locator_for)
+        self.refs = False
         self.json: dict[str, list[JsonResponse]] = {}  # page url -> what its own code fetches as it loads
+        # what FlowDriver.cover reports on top (an overlay no dialog role names): (site, driver) -> facts or None
+        self.cover: Callable[[FakeSite, FakeDriver], dict[str, Any] | None] | None = None
+        # the keys of `state` its server holds (runner.fake_requests: a change to one is a write the page sent);
+        # None: fake_requests.SERVER_KEYS
+        self.server: frozenset[str] | None = None
+        # the keys of `state` its forms hold in the page (hidden fields: fake_requests.FORM_KEYS when None), and those
+        # its page sends on a WebSocket (fake_requests.SOCKET_KEYS when None)
+        self.form: frozenset[str] | None = None
+        self.sockets: frozenset[str] | None = None
+        self.received: list[str] = []   # the Submits that reached the site, in order
+        self.cancelled: list[str] = []  # the Submits a navigation cancelled before they left
+        # the WebSockets the page holds open (their URLs), or (site, driver) -> them: what a rescue's step on a browser
+        # that cannot hold sockets reads before it acts (FakeDriver.holds_sockets, runner.fake_requests)
+        self.open_sockets: list[str] | Callable[[FakeSite, FakeDriver], list[str]] = []
 
     def route(self, url: str, builder: Callable[[FakeSite, FakeDriver], El]) -> None:
         self.routes[url] = builder
@@ -263,13 +295,14 @@ class FakeWatch:
             self.driver.watches.remove(self)
 
 
-class FakeDriver:
+class FakeDriver(FakeRequestsMixin):
     """FlowDriver over a FakeSite. `hooks` run before every operation and may raise (to
-    simulate timeouts, crashes, approvals)."""
+    simulate timeouts, crashes, approvals). What its page sends is runner.fake_requests'."""
 
     def __init__(self, site: FakeSite, *, url: str = "about:blank"):
         self.site = site
         self.url = url
+        self.reloaded = False  # as the node's: the lane reloaded the page when the run took it (a test sets it)
         self.values: dict[str, str] = {}
         self.root = El("document")
         self.hooks: list[Hook] = []        # run before an operation
@@ -277,6 +310,11 @@ class FakeDriver:
         self.log: list[tuple[str, str]] = []
         self.big_text: str | None = None
         self.watches: list[FakeWatch] = []  # open ones
+        self.refs: dict[str, El] | None = None  # the last outline's refs (FakeSite.refs)
+        self.scroll_room: int | None = None  # how often scroll_down still moves the page (None: always)
+        self._requests_init()
+        self.in_flight: Submit | None = None  # what a click sent that has not reached the site yet
+        self.in_flight_by: El | None = None  # the element whose click sent it (a form's submitter sends the form)
 
     def _hook(self, op: str, target: Any) -> None:
         for h in list(self.hooks):
@@ -284,13 +322,46 @@ class FakeDriver:
 
     def _post(self, op: str, target: Any) -> None:
         for h in list(self.after_hooks):
-            h(op, target, self)
+            self._page_acts(lambda h=h: h(op, target, self))  # a write it makes is a request (fake_requests)
 
     def _render(self) -> None:
         self.root = self.site.build(self.url, self) or _link(El("document", name="Not found"))
 
+    def _cancel(self) -> None:
+        """A navigation while a request is in flight cancels it, as a browser does: the site never sees it."""
+        if self.in_flight is not None:
+            self.site.cancelled.append(self.in_flight.what)
+            self.log.append(("cancelled", self.in_flight.what))
+            self.in_flight = self.in_flight_by = None
+
+    async def settle(self) -> None:
+        """What the last click sent reaches the site, and the page it leads to loads. It is a write the click sent,
+        judged by the write-proof window as the click's own (runner.fake_requests): one the window holds never
+        reaches the site, and no page loads after it."""
+        sent, by, self.in_flight, self.in_flight_by = self.in_flight, self.in_flight_by, None, None
+        if sent is None:
+            return
+        held = len(self.held)
+        if sent.apply is not None:
+            apply = sent.apply
+            self._page_acts(lambda: apply(self.site), by)
+        if len(self.held) > held:
+            self.log.append(("held", sent.what))
+            return
+        self.site.received.append(sent.what)
+        goto = sent.goto or self.url
+        if goto != self.url and not self.navigates(goto):  # a window may hold the page load too
+            return
+        if goto != self.url:
+            self.values = {}
+        self.url = goto
+        self._render()
+        for watch in self.watches:
+            watch.saw(self.site.json.get(goto, []))
+
     async def navigate(self, url: str) -> NavigateResult:
         self._hook("navigate", url)
+        self._cancel()
         if url != self.url:
             self.values = {}
         self.url = url
@@ -314,12 +385,17 @@ class FakeDriver:
         self._post(op, el)
 
     async def click(self, element: El) -> None:
+        """Click; what the click sends (a Submit) reaches the site before the click returns (FlowDriver.click)."""
         self._hook("click", element)
-        goto = element.on_click(self.site, element, self) if element.on_click else None
-        if goto and goto != self.url:
+        goto = self._page_acts(lambda: element.on_click(self.site, element, self), element) \
+            if element.on_click else None
+        if isinstance(goto, Submit):
+            self.in_flight, self.in_flight_by, goto = goto, element, None
+        if goto and goto != self.url and self.navigates(goto):  # a window may hold the page load (fake_requests)
             self.values = {}
             self.url = goto
         self._render()
+        await self.settle()
         self._after(element, "click")
 
     async def type(self, element: El, text: str) -> None:
@@ -348,9 +424,22 @@ class FakeDriver:
         self._hook("scroll_to", element)
         self._after(element, "scroll_to")
 
+    async def scroll_down(self) -> bool:
+        """Read on down the page (FlowDriver.scroll_down): a hook may add records as a page does near its end;
+        `scroll_room` (a test sets it) is how many times the page can still move."""
+        self._hook("scroll_down", None)
+        self.log.append(("scroll_down", self.url))
+        moved = self.scroll_room is None or self.scroll_room > 0
+        if self.scroll_room:
+            self.scroll_room -= 1
+        self._post("scroll_down", None)
+        return moved
+
     async def upload(self, element: El, file_ref: str) -> None:
         self._hook("upload", element)
-        self.values[element.key or element.name] = file_ref
+        # a file input reports the file's name only, as a browser's does (runner.inputs reads it back so)
+        name = file_ref.split(":", 1)[1] if file_ref.startswith("files:") else file_ref
+        self.values[element.key or element.name] = name.replace("\\", "/").rsplit("/", 1)[-1]
         self._after(element, "upload")
 
     async def read_state(self, locator: Locator) -> ElementState:
@@ -382,9 +471,127 @@ class FakeDriver:
         self._hook("account", site)
         return dict(self.site.identity) if self.site.identity else None
 
+    async def cover(self, locator: Locator | None = None, outline: str | None = None) -> dict[str, Any] | None:
+        self._hook("cover", locator)
+        return self.site.cover(self.site, self) if self.site.cover is not None else None
+
+    async def reach(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """{ref: "unseen" | "covered"} for the elements a test marked so (attrs "unseen", "covered"), as the node's
+        driver reads them (FlowDriver.reach)."""
+        out: dict[str, str] = {}
+        for r in refs[:12]:  # at most 12, as the node's driver reads them
+            el = (self.refs or {}).get(r)
+            for kind in ("unseen", "covered"):
+                if el is not None and el.attrs.get(kind):
+                    out[r] = kind
+        return out
+
+    async def kinds(self, outline: str, refs: list[str]) -> dict[str, str]:
+        """{ref: "file"} for the elements a test made file inputs (attrs type=file), one that holds one, a label of
+        one, or one whose `for` or `aria-controls` names one (attrs, by key), and {ref: "submit"} for a submit button
+        (attrs type=submit or image), as FlowDriver.kinds reads them (KIND_JS), at most 12."""
+        refs_ = self.refs or {}
+        def file(el: El | None) -> bool:
+            return el is not None and str(el.attrs.get("type", "")).lower() == "file"
+
+        def by_key(key: str | None) -> El | None:
+            return next((e for e in refs_.values() if key and e.key == key), None)
+
+        def wired(el: El) -> bool:
+            if file(el) or any(file(c) for c in _descendants(el)):
+                return True
+            label = el if el.role == "label" else next((a for a in _ancestors(el) if a.role == "label"), None)
+            if label is not None and (file(by_key(label.attrs.get("for"))) or any(file(c) for c in _descendants(label))):
+                return True
+            return any(file(by_key(el.attrs.get(a))) for a in ("for", "aria-controls"))
+
+        def submits(el: El) -> bool:  # a submit button (its type, as KIND_JS reads a submitter)
+            return str(el.attrs.get("type", "")).lower() in ("submit", "image")
+
+        out = {r: "file" for r in refs[:12] if (el := refs_.get(r)) is not None and wired(el)}
+        return {**{r: "submit" for r in refs[:12] if (el := refs_.get(r)) is not None and r not in out
+                   and submits(el)}, **out}
+
+    async def locator_lines(self, outline: str, locators: list[Locator]) -> list[int | None]:
+        """The outline's line of the one element each locator finds, by its ref (FlowDriver.locator_lines)."""
+        lines = outline.splitlines()
+        out: list[int | None] = []
+        for loc in locators:
+            try:
+                found = [resolve_one(self.root, loc)]
+            except (ElementNotFound, AmbiguousLocator, ValueError):
+                found = []
+            ref = next((r for r, el in (self.refs or {}).items() if len(found) == 1 and el is found[0]), None)
+            out.append(next((i for i, line in enumerate(lines) if ref is not None and f"[ref={ref}]" in line), None))
+        return out
+
+    async def css_lines(self, outline: str, selectors: list[str]) -> dict[str, int]:
+        """The outline's line of the one element each selector finds (FlowDriver.css_lines), by its ref."""
+        self._hook("css_lines", None)
+        lines = outline.splitlines()
+        out: dict[str, int] = {}
+        for css in selectors:
+            try:
+                found = resolve_all(self.root, Locator(css=css))
+            except (ElementNotFound, AmbiguousLocator, ValueError):
+                continue
+            ref = next((r for r, el in (self.refs or {}).items() if len(found) == 1 and el is found[0]), None)
+            at = next((i for i, line in enumerate(lines) if ref is not None and f"[ref={ref}]" in line), None)
+            if at is not None:
+                out[css] = at
+        return out
+
     async def outline(self) -> str:
         self._hook("outline", None)
-        return self.site.outline
+        if not self.site.refs:
+            return self.site.outline
+        self.refs = {}
+        lines: list[str] = []
+        for child in self.root.children:
+            self._outline_lines(child, 0, lines)
+        return "\n".join(lines)
+
+    def _outline_lines(self, el: El, depth: int, lines: list[str]) -> None:
+        ref = f"e{len(self.refs) + 1}"
+        self.refs[ref] = el
+        name = f" {json.dumps(el.name, ensure_ascii=False)}" if el.name else ""
+        text = f": {el.text}" if el.text and el.text != el.name and el.role not in ("textbox", "combobox") else ""
+        # an element's box and disabled state, when a test gives them (attrs "box": "x,y,w,h", "disabled"), as the
+        # node's snapshot writes them: the rescue's element checks read both
+        flags = "".join(f" [{k}]" for k in ("disabled",) if k in el.attrs) + \
+            (f" [box={el.attrs['box']}]" if el.attrs.get("box") else "")
+        href = el.attrs.get("href") if el.role == "link" else None
+        tail = ":" if (el.children or href) and not text else ""
+        lines.append(f"{'  ' * depth}- {el.role}{name}{flags} [ref={ref}]{text}{tail}")
+        if href:  # a link's address, as the browser's outline writes it
+            lines.append(f"{'  ' * (depth + 1)}- /url: {href}")
+        for child in el.children:
+            self._outline_lines(child, depth + 1, lines)
+
+    def ref_locator(self, ref: str) -> Locator:
+        """A locator for the element a ref of the last outline points at, checked to resolve to exactly it:
+        role and name within its nearest named ancestor first (as structural_locator_for), then on the
+        whole page, nth as a last resort."""
+        el = self.refs.get(str(ref).strip().removeprefix("ref=")) if isinstance(self.refs, dict) else None
+        if el is None or el.parent is None:
+            raise RefNotFound(f"ref {ref} is not on the page (stale after a navigation or a newer snapshot). "
+                              "Take a new snapshot.")
+        anchors = [a for a in _ancestors(el) if a.name and a.role != "document"]
+        for within in [*anchors[:2], None]:
+            loc = Locator(role=el.role, name=el.name or None,
+                          within=self.ref_locator_of(within) if within is not None else None)
+            try:
+                if resolve_all(self.root, loc) == [el]:
+                    return loc
+            except (ElementNotFound, AmbiguousLocator):
+                continue
+        loc = Locator(role=el.role, name=el.name or None)
+        return loc.model_copy(update={"nth": resolve_all(self.root, loc).index(el)})
+
+    def ref_locator_of(self, el: El) -> Locator:
+        loc = Locator(role=el.role, name=el.name or None)
+        found = resolve_all(self.root, loc)
+        return loc if len(found) == 1 else loc.model_copy(update={"nth": found.index(el)})
 
     async def extract_items(self, items: Locator, fields: dict[str, Any], max_items: int,
                             pick: str | None = None) -> tuple[list[dict[str, str | None]], int]:
@@ -578,6 +785,15 @@ class FakeApprovals:
 
         bound = {"kind": "action", "binding": BINDING_CALL, "content_digest": content_digest(fields.get("content"))}
         self.items[approval_id] = {"id": approval_id, "state": "pending", **bound, **fields}
+
+    def ask_for_action(self, binding: Any, requester: Any, reason: str | None, **card: Any) -> Any:
+        """A card made the one way the policy makes one (openajar.policy.approvals.ask_for_action)."""
+        from types import SimpleNamespace
+
+        aid = f"ap_card_{len(self.items) + 1}"
+        self.create(aid, content=binding.content, summary=binding.summary, lane=binding.lane, tool=binding.tool,
+                    effect=binding.effect, reason=reason, grant_id=card.get("grant_id"))
+        return SimpleNamespace(id=aid)
 
     def set(self, approval_id: str, state: str) -> None:
         self.items[approval_id]["state"] = state

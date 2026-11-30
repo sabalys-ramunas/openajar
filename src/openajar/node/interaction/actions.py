@@ -24,9 +24,9 @@ from openajar.node.interaction.dialogs import (
     _pending_error,
     dialog_guard,
 )
-from openajar.node.interaction.pages import _open_pages, _url_of
+from openajar.node.interaction.pages import _consume, _open_pages, _url_of
 from openajar.node.interaction.readback import _state, diff_state
-from openajar.node.interaction.urls import _strip_fragment, normalize_ref
+from openajar.node.interaction.urls import _strip_fragment, fast_hands_for, normalize_ref
 from openajar.node.snapshot import is_check_ref
 
 Page = Any           # playwright.async_api.Page
@@ -36,6 +36,7 @@ ElementHandle = Any  # playwright.async_api.ElementHandle
 RESOLVE_TIMEOUT_MS = 2_000
 READBACK_POLL_MS = 200
 READBACK_SETTLE_MS = 300
+READBACK_QUIET_MS = 300  # a page this long without a request or a DOM change: an unchanged target stays so
 NEW_TAB_SETTLE_MS = 3_000
 
 
@@ -77,6 +78,13 @@ class ActMixin:
         choosers_before = guard.chooser_count(page) if guard is not None else 0
         marks = _download_mark(page, kind, text)
         target = await self._resolve(page, ref)
+        # fast hands on the environment's own app (human.fast_hands), the human plan everywhere else
+        with human.fast_hands(await fast_hands_for(page, target)):
+            return await self._act_on(page, ref, kind, text, target, guard, pages_before, choosers_before, marks)
+
+    async def _act_on(self, page: Page, ref: str, kind: ActionKind, text: str | None, target: ElementHandle,
+                      guard: DialogGuard | None, pages_before: set[Any], choosers_before: int,
+                      marks: tuple[Any, Any] | None = None) -> ActionResult:
         url_before = page.url
         before = await _state(target)
         if before is None:
@@ -219,18 +227,25 @@ class ActMixin:
 
     async def _read_back(self, page: Page, target: ElementHandle, before: dict[str, str], kind: ActionKind,
                          url_before: str) -> tuple[bool | None, str, dict[str, str] | None]:
-        """Poll the target's own state until it changes (then let it settle) or time runs out."""
+        """Poll the target's own state until it changes (then let it settle) or time runs out. A target
+        that has not changed once the page is quiet (no request in flight and no DOM change for
+        READBACK_QUIET_MS) ends it early: a click whose button stays as it was no longer waits out the
+        whole budget. A page that keeps changing or loading waits the budget, as before."""
         loop = asyncio.get_running_loop()
         budget = self.readback_timeout_ms if kind is not ActionKind.HOVER else min(self.readback_timeout_ms, 1_000)
         deadline = loop.time() + budget / 1000
+        quiet = _Quiet(page, target, self._track(page), budget)
         after: dict[str, str] | None = before
-        while True:
-            after = await _state(target)
-            if after is None or diff_state(before, after):
-                break
-            if loop.time() >= deadline:
-                break
-            await asyncio.sleep(READBACK_POLL_MS / 1000)
+        try:
+            while True:
+                after = await _state(target)
+                if after is None or diff_state(before, after):
+                    break
+                if loop.time() >= deadline or quiet.reached():
+                    break
+                await quiet.wait(min(READBACK_POLL_MS / 1000, max(deadline - loop.time(), 0.0)))
+        finally:
+            quiet.stop()
         if after is not None and diff_state(before, after):
             await asyncio.sleep(READBACK_SETTLE_MS / 1000)
             after = await _state(target) or after
@@ -242,3 +257,60 @@ class ActMixin:
         if changes:
             return True, "; ".join(changes), after
         return False, "no change in the target's own state", after
+
+
+# Resolves true once the target's document has had no DOM change for `quietMs`, false when `maxMs` runs out
+# first. Only reads: the observer runs in the isolated world and is disconnected when it resolves.
+_DOM_QUIET_JS = """
+(el, [quietMs, maxMs]) => new Promise((resolve) => {
+  const doc = el.ownerDocument || document;
+  const start = performance.now();
+  let last = start;
+  const observer = new MutationObserver(() => { last = performance.now(); });
+  observer.observe(doc, {subtree: true, childList: true, attributes: true, characterData: true});
+  const tick = () => {
+    const now = performance.now();
+    if (now - last >= quietMs || now - start >= maxMs) {
+      observer.disconnect();
+      resolve(now - last >= quietMs);
+    } else {
+      setTimeout(tick, Math.max(10, Math.min(quietMs - (now - last), maxMs - (now - start))));
+    }
+  };
+  setTimeout(tick, quietMs);
+})
+"""
+
+
+class _Quiet:
+    """Whether the page has gone quiet since the action: its DOM (a watch in the page, renewed while the
+    network is still busy) and its network (requests in flight, _PageState.network)."""
+
+    def __init__(self, page: Page, target: ElementHandle, state: Any, budget_ms: int):
+        self.page, self.target, self.state, self.budget_ms = page, target, state, budget_ms
+        self.started = asyncio.get_running_loop().time()
+        self.watch = self._watch()
+
+    def _watch(self) -> asyncio.Future[Any]:
+        left = self.budget_ms - (asyncio.get_running_loop().time() - self.started) * 1000
+        return asyncio.ensure_future(quietly(self.target.evaluate(_DOM_QUIET_JS, [READBACK_QUIET_MS, max(left, 0)])))
+
+    def reached(self) -> bool:
+        if not self.watch.done() or self.watch.result() is not True:
+            return False
+        busy, idle = self.state.network()
+        if busy == 0 and idle * 1000 >= READBACK_QUIET_MS:
+            return True
+        self.watch = self._watch()  # the DOM was still but a request is out: watch the DOM again
+        return False
+
+    async def wait(self, seconds: float) -> None:
+        if self.watch.done():
+            await asyncio.sleep(seconds)
+        else:
+            await asyncio.wait({self.watch}, timeout=seconds)
+
+    def stop(self) -> None:
+        if not self.watch.done():
+            self.watch.cancel()
+            self.watch.add_done_callback(_consume)

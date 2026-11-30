@@ -74,6 +74,7 @@ LOCAL_TOOLS: tuple[str, ...] = (
     "openajar.node.io_tools",  # browser_tabs, browser_dialog, browser_upload and the files they use
     "openajar.node.control_tools",  # browser_wait_handback: the human took the browser over
     "openajar.node.devtools_tools",  # browser_console, browser_network: why a page broke
+    "openajar.node.debug_tools",  # browser_find, browser_inspect: where an element is, why a click does nothing
     "openajar.freeze.tools",
     "openajar.policy.tools",
     "openajar.git.tools",
@@ -103,17 +104,21 @@ title resumes a save from any chat, and so does environment_open(repo=...) alone
 instructions). environment() lists the open and saved ones. Code only on this \
 computer: environment_upload() gives a link and the commands that pack and send it; \
 environment_download(path) gives the human a one-use link to a file. Give the human links.browser, its \
-live view (in T3 Code: preview_open). With on: file_read (paths=[...] for several)/file_edit for files, never cat or sed, \
+live view (in T3 Code: preview_open). With on: file_read (paths=[...] for several)/file_edit (edits=[...] for several) \
+for files (a grep or sed -n inside a command is fine), \
 terminal_exec for a command, terminal_job_start for a dev server, browser_navigate; localhost there is the VM; \
 browser_screenshot(proof=...) keeps proof, browser_record a video of it. On a sign-in \
 page, login types a login the owner bound to this machine (you never see it). In local mode you can also use your own shell: ssh openajar-<id>, \
 scp, rsync (the open's `ssh` has the commands). Nothing in it waits for a person, a push included. environment() \
 shows ports, git and cost. Push a branch (the default one only when asked); \
-environment_pull_request(title=...) opens its pull request and gives the link, and environment_port(port) \
+environment_pull_request(title=...) opens its pull request and gives the link (commit="<message>" commits and \
+pushes first, close=true closes after), and environment_port(port) \
 gives the human http://127.0.0.1:<p>/ for a dev server. \
 Stopping for the day: environment_close(note="what is next"), then tell the human how to come back \
 ("say: continue <title> in openajar"); environment_save(note) before a risky step. Task done and nobody asked \
-to keep the machine open: environment_close() is your last call, whatever its keep. environment_close(forget=true) \
+to keep the machine open: environment_close() is your last call, whatever its keep (it answers in seconds; a save \
+goes on). Asked to leave it open, or a build runs on for a later chat: environment_close(keep_open=true), and the next \
+chat's environment_open(title) takes it at once. environment_close(forget=true) \
 ends it for good, saves included; environment_forget(title) deletes saves that are done with.
 
 The browser loop: browser_navigate, then browser_snapshot reads the page as an outline where each element you \

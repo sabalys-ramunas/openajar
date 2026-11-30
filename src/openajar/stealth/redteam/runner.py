@@ -216,6 +216,7 @@ async def run_gauntlet(lab: Lab, *, kinds: set[str] | None = None, out: Path | N
         versions = lab.versions()
         await lab.create(lane)
         async with lab.using(lane) as page:
+            versions = lab.versions()  # after the launch: a real proxy's exit is known only then
             visits = await gauntlet.run(ix, page, targets, out=out / "pages" if out else None, say=say)
     finally:
         await lab.stop()

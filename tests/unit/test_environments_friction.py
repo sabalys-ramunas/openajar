@@ -399,13 +399,14 @@ async def test_the_result_says_what_it_got_and_what_bigger_sizes_cost(node):  # 
     out = await opened(node)
     m = out["machine"]
     assert (m["server_type"], m["cpu"], m["memory_gb"], m["size"]) == ("cx23", 2, 4.0, "small")
-    assert [(b["size"], b["server_type"], b["cpu"], b["memory_gb"], b["price_hourly_eur"]) for b in m["bigger"]] == [
-        ("medium", "cpx42", 8, 16.0, 0.04), ("large", "cpx42", 8, 16.0, 0.04), ("xlarge", "cpx62", 16, 32.0, 0.09)]
-    assert 'size="medium"' in m["next"]
+    # one line: each size with its CPUs, memory and price, and the call that opens one
+    assert m["bigger"].startswith("medium (cpx42, 8 CPU, 16 GB, EUR 0.04/h), large (cpx42, 8 CPU, 16 GB, EUR 0.04/h), "
+                                  "xlarge (cpx62, 16 CPU, 32 GB, EUR 0.09/h): ")
+    assert 'size="medium"' in m["bigger"]
     await node["call"]("environment_close")
     big = await opened(node, title="Type check", size="large")
     assert big["state"] == "ready" and big["machine"]["server_type"] == "cpx42", big
-    assert big["machine"]["size"] == "large" and [b["size"] for b in big["machine"]["bigger"]] == ["xlarge"]
+    assert big["machine"]["size"] == "large" and big["machine"]["bigger"].startswith("xlarge (")
     rec = node["vms"].store.get(node["mgr"].get(big["id"]).vm_id)
     assert rec.server_type == "cpx42"
 
@@ -426,7 +427,7 @@ async def test_the_node_bounds_the_size(node):  # noqa: F811
         await node["call"]("environment_open", title=TITLE, size="cpx62")  # 16 CPU by name: bound too
     assert node["vms"].store.recent() == []
     out = await opened(node, size="medium")
-    assert out["state"] == "ready" and out["machine"]["bigger"] == []  # nothing bigger may be asked for
+    assert out["state"] == "ready" and "bigger" not in out["machine"]  # nothing bigger may be asked for
 
 
 def test_the_default_max_size_is_xlarge_and_allow_changes_it(cli_home):
