@@ -712,6 +712,9 @@ async def test_a_warm_machine_starts_the_screen_and_a_new_device_as_a_first_laun
     assert not list(tmp_path.rglob("*.json"))  # nothing pinned for the machine itself
     ahead = vmahead._store(vb)["vm_1"]
     assert ahead.label is None and ahead.ws_path == browser["ws_path"]
+    # where an environment's browser listens since 0.8.2: a loopback address and port drawn for it, never 127.0.0.1
+    assert browser["host"].startswith("127.") and browser["host"] != "127.0.0.1"
+    assert ahead.at == (browser["host"], browser["port"]) and vmahead.place(vb, "vm_1") == ahead.at
 
 
 async def test_no_browser_ahead_when_no_proxy_of_the_pool_is_known(tmp_path):
@@ -730,17 +733,22 @@ def test_an_open_adopts_the_browser_ahead_only_when_it_would_start_the_same_one(
     env = SimpleNamespace(id="e1", vm_id="vm_1")
     fresh, pinned = SimpleNamespace(pin=None), SimpleNamespace(pin=object())
 
+    at = ("127.4.5.6", 41234)
+
     def ahead(key="k"):
-        vmahead._store(vb)["vm_1"] = vmahead.Ahead(key, "/p", {"running": {}}, None)
+        vmahead._store(vb)["vm_1"] = vmahead.Ahead(key, "/p", {"running": {}}, None, at)
 
     ahead()
-    assert vmahead.adopt(vb, env, "k", fresh).ws_path == "/p"
-    assert vmahead.adopt(vb, env, "k", fresh) is None  # once
+    assert vmahead.place(vb, "vm_1") == at  # the environment's tunnel opens to the warm machine's own draw
+    assert vmahead.adopt(vb, env, "k", fresh, at).ws_path == "/p"
+    assert vmahead.adopt(vb, env, "k", fresh, at) is None  # once
     ahead()
-    assert vmahead.adopt(vb, env, "k", pinned) is None  # a resumed title's own device: never the drawn one
+    assert vmahead.adopt(vb, env, "k", pinned, at) is None  # a resumed title's own device: never the drawn one
     assert vmahead._store(vb) == {}  # thrown away: the open's own start replaces it
     ahead("other settings")
-    assert vmahead.adopt(vb, env, "k", fresh) is None
+    assert vmahead.adopt(vb, env, "k", fresh, at) is None
+    ahead()
+    assert vmahead.adopt(vb, env, "k", fresh, ("127.9.9.9", 40000)) is None  # its tunnel carries another place
 
 
 def test_the_launch_key_sees_every_input():

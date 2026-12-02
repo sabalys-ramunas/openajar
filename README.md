@@ -654,13 +654,14 @@ title replaces it with a fresh one. The skill that teaches an agent the loop:
 ## Status
 
 > [!NOTE]
-> **Alpha, at 0.9.0.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
+> **Alpha, at 0.9.1.** 0.5 gave the agent's computer a desktop you can watch and work with, and the
 > new name. 0.6 gave its browser an address of your own: a static residential proxy or this computer's
 > connection, with the proxy's credentials kept off the machine. 0.7 added your own captcha-solving
 > service, off until you add one. 0.8 added a machine of your own in place of a rented VM, and
 > DigitalOcean as an experimental provider. 0.9 makes the everyday loop faster and its results shorter,
 > lets a saved flow wait for a fix when a page changes instead of failing, records flows that read lists,
-> runs one flow for several accounts, and makes the browser harder to tell from a person's Firefox.
+> runs one flow for several accounts, and makes the browser harder to tell from a person's Firefox. 0.9.1
+> opens faster, with a warm machine ready ahead where machines cost nothing (and on a paid provider after a yes).
 > Computers that stay and their logins are new, and the tools may still change between minor versions:
 > see the [changelog](CHANGELOG.md) and the [releases](https://github.com/sabalys-ramunas/openajar/releases).
 > On a laptop there is no `ui_check` yet (it needs a server), and the laptop must be awake while a VM works.

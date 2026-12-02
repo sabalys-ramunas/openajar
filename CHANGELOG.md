@@ -40,6 +40,9 @@ its browser running. On a paid provider a warm machine comes only after you say 
   and desktop), and the open's first browser call takes it: on Docker the first `browser_navigate` after a warm
   open went from 12 s to 3.5 s. An open that would start another browser (a resumed title with its own device,
   another proxy or exit, a setting changed since) starts its own, as before.
+- A save and a resume each take one step less in a row: the save's staging folder on the machine is removed
+  while this computer unpacks and checks it, and the resume's while your files go back, both still before the
+  snapshot and the end.
 
 ### Fixed
 
@@ -47,6 +50,9 @@ its browser running. On a paid provider a warm machine comes only after you say 
   provider while it probes SSH) instead of after the whole 5-minute boot wait, and is replaced once by a new one
   for the same machine (both started hours are booked). A prepared machine's build whose machine did not come
   up is tried once more on a new machine.
+- `openajar dash` could fail while it quit, or draw into a view that was still being built, when an update came
+  at that moment. A redraw now draws nothing while the app shuts down, and a view still being built is drawn
+  whole when it is ready.
 
 ## [0.9.0] - 2026-11-30
 

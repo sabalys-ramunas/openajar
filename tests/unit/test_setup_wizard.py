@@ -331,7 +331,7 @@ def test_step_by_step_asks_once_before_a_warm_machine_bills(world):
     world.docker = (False, False, False)
     world.gh_installed = False
     world.warm_price = 0.0106
-    r = run(input="2\n1\n" + HZ_TOKEN + "\n3\n2\n1\n" + PASTED + "\nn\n25\n6\n3\n2\ny\ny\nn\ny\nn\nn\n")
+    r = run(input="2\n1\n" + HZ_TOKEN + "\n3\n2\n1\n" + PASTED + "\nn\n25\n6\n3\n2\ny\ny\nn\ny\nn\nn\nn\n")
     out = r.output
     assert r.exit_code == 0, out
     assert "EUR 0.0106 an hour, about EUR 0.31 a day if no agent takes it" in out and "Keep one warm?" in out
