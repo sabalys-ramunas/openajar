@@ -40,6 +40,9 @@ Actions, each printing one JSON line:
   and stall check.
 - download_saves {known}: complete files in DOWNLOADS written since the browser started, whose names are not in
   `known`: what the browser saved there without a download the node saw (the PDF viewer's Save, Ctrl+S).
+- warm: reads the browser's and the desktop's files once and loads the browser server's modules, so the
+  first launch on a machine made from an image does not wait for its disk (a warm machine runs it before an
+  open takes it: openajar.environments.warmpool). Starts nothing.
 
 The desk helper's own socket (desk.sock, beside vnc.sock) is how the node shows the agent's commands and
 brings a window to the front; this script only starts it.
@@ -422,6 +425,11 @@ def _desktop_env():
     return env
 
 
+def _title(spec):
+    with open(os.path.join(DESK, "desk.json"), "w", encoding="utf-8") as f:  # the top bar's title (desk.py)
+        json.dump({"title": str(spec.get("title") or "")[:80]}, f)
+
+
 def _desktop(spec, width, height):
     """Start the desktop session on the running screen; raise with the reason when it cannot."""
     import shutil
@@ -432,8 +440,7 @@ def _desktop(spec, width, height):
                            + (f": no {', '.join(missing)}" if missing else ""))
     _write_desktop(spec["files"], width, height, spec.get("window") or (width, height), bool(spec.get("own_titlebar")))
     _wallpaper(spec["wallpaper"], width, height)
-    with open(os.path.join(DESK, "desk.json"), "w", encoding="utf-8") as f:
-        json.dump({"title": str(spec.get("title") or "")[:80]}, f)
+    _title(spec)
     for stale in (DESK_SOCK, DESK_READY):
         try:
             os.unlink(stale)
@@ -514,6 +521,7 @@ def _mend(req, width, height):
     want = req.get("desktop")
     if want and _running("desk") and _running("openbox"):
         out["desktop"] = True
+        os.path.isdir(DESK) and _title(want)  # a screen started before its environment (a warm machine's)
     elif want:
         _stop_desktop()  # what is left of it: an openbox without its helper, or the other way round
         if _desktop_into(out, want, width, height):
@@ -907,6 +915,21 @@ def download_saves(req):
         os.close(dfd)
 
 
+def warm(_req):
+    began, total = time.monotonic(), 0
+    for folder, _dirs, files in (w for root in ("/opt/agentos-browser", "/opt/agentos-desktop") for w in os.walk(root)):
+        for name in files:
+            try:
+                with open(os.path.join(folder, name), "rb") as f:
+                    total += sum(len(c) for c in iter(lambda f=f: f.read(1 << 20), b""))
+            except OSError:
+                continue
+    if os.path.exists(VENV_PY):
+        subprocess.run([VENV_PY, "-I", "-c", "import camoufox.server, playwright"], timeout=120, check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _say(ok=True, bytes=total, seconds=round(time.monotonic() - began, 1))
+
+
 def status(_req):
     _say(ok=True, browser=bool(_running("browser")), display=_screen_runs(),
          desktop=bool(_running("desk") and _running("openbox")))
@@ -917,7 +940,7 @@ def main(req):
     os.chmod(DIR, 0o700)
     action = {"display": display, "browser": browser, "clipboard": clipboard, "stop": stop,
               "status": status, "download_keep": download_keep, "download_size": download_size,
-              "download_saves": download_saves}.get(req.get("action"))
+              "download_saves": download_saves, "warm": warm}.get(req.get("action"))
     if action is None:
         _say(ok=False, error=f"unknown action {req.get('action')!r}")
         return

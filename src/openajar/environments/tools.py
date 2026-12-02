@@ -15,7 +15,7 @@ import contextlib
 from typing import Any
 
 from openajar.core import progress
-from openajar.core.errors import NotFound, OpenajarError, PolicyDenied
+from openajar.core.errors import NotFound, PolicyDenied
 from openajar.core.models import Effect
 from openajar.core.progress import StillWorking
 from openajar.core.tools import ToolContext, ToolSpec, current_elicitor, frozen_off, refuse_frozen
@@ -34,6 +34,7 @@ from openajar.environments.openview import (  # noqa: F401 - link_note and told 
 )
 from openajar.environments.picking import handle_env, lease_of, new_handle
 from openajar.environments.routing import env_ref
+from openajar.environments.sizing import BUILD_SIZE
 
 WAIT_MAX_S = 200.0  # a call never runs past about 240 s: a client gives up at 300 (openajar.core.progress)
 CALLS_SHOWN = 10
@@ -161,8 +162,8 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
             repo finds that repo's environment (several: a list to pick from).
         repo: To clone, like github.com/me/shop. Leave it out for an empty /work.
         ref: A branch, tag or commit (default: the default branch).
-        size: small (2 CPU, 4 GB), medium (4, 8), large (8, 16), xlarge (16, 32), or a server type
-            like cpx42. Only when the work needs more.
+        size: small (2 CPU, 4 GB), medium (4, 8), large (8, 16), xlarge (16, 32), a type like cpx42,
+            or build (builds and test suites: the largest allowed). Only when needed.
         hours: How long it may live (default 2); it closes sooner when idle.
         wait_s: Seconds to wait for ready, 0 to 200.
         keep: save (default: saved when idle or closed, its title resumes it), none (deleted when done),
@@ -182,6 +183,9 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
         from openajar.git.wire import parse_remote
 
         repo = parse_remote(repo).slug
+    build = str(size or "").strip().lower() == BUILD_SIZE  # a build or a test suite: the largest size allowed
+    if build:
+        size = await mgr.size_for_build(hours=hours, keep=keep)
     # the call's own argument errors first: a size past the limit is never hidden by an attach
     await mgr.check_open_args(size=size, hours=hours, keep=keep)
     if read_only:
@@ -226,6 +230,10 @@ async def environment_open(ctx: ToolContext, *, title: str | None = None, repo: 
     with contextlib.suppress(Exception):  # a convenience: the environment works without it
         bigger = await mgr.bigger_sizes(env)
     out = _open_result(ctx, mgr, env, handle, bigger, opened=opened, applied=applied, differs=differs)
+    if build:
+        out["machine"]["build"] = (f"size build: {size}, the largest this node allows, at EUR "
+                                   f"{env.price_hourly_eur or 0:.4f} an hour; run the build with every core (make "
+                                   "-j$(nproc), pytest -n auto)")
     if gone:
         out["replaced"] = gone
         how = ("resumed the title's newest save" if opened == "resumed" else
@@ -267,9 +275,29 @@ async def _open_locked(ctx: ToolContext, mgr: EnvironmentManager, binding: str, 
     if saved is not None:  # this family saved this title: resume it (its repository, branch and machine)
         keep = mgr.check_keep(keep if keep is not None else saved.keep)
         repo, ref = saved.repo, saved.ref
-        plan = await mgr.plan_restore(env_id, saved, hours=hours, keep=keep)
     else:
         keep = mgr.check_keep(keep)
+    check = getattr(ctx, "precheck", None)
+    if callable(check):  # the grant may open a machine on this lane (its profile is checked once planned)
+        check(Effect.VM, lane_id=f"env/{env_id}")
+    reach = mgr.reach_soon(repo) if repo else None  # only then the repository's check, beside the plan
+    try:
+        return await _open_new(ctx, mgr, binding, env_id, saved, reach, title=title, repo=repo, ref=ref, size=size,
+                               hours=hours, keep=keep, signins=signins, network=network)
+    finally:
+        if reach is not None and not reach.done():
+            reach.cancel()
+
+
+async def _open_new(ctx: ToolContext, mgr: EnvironmentManager, binding: str, env_id: str, saved: Any,
+                    reach: asyncio.Task | None, *, title: str, repo: str | None, ref: str | None, size: str | None,
+                    hours: float | None, keep: str, signins: bool | None,
+                    network: str) -> tuple[Environment, str, str] | dict:
+    """A new machine for this title, or a saved one's resumed: planned, checked against the limits, the
+    grant and the repository (`reach`: its check, already running), then created."""
+    if saved is not None:
+        plan = await mgr.plan_restore(env_id, saved, hours=hours, keep=keep)
+    else:
         plan = await mgr.plan(env_id, size=size, hours=hours, keep=keep)
     mgr.check_network_plan(network, plan)
     mgr.check_limits(plan)
@@ -300,7 +328,7 @@ async def _open_locked(ctx: ToolContext, mgr: EnvironmentManager, binding: str, 
         with contextlib.suppress(Exception):  # a card this agent raised for another repo: a name it got wrong
             connect.withdraw(mgr.store, ctx.runtime.get("approvals"), caller.grant_id(ctx), instead=repo)
         try:
-            await mgr.check_repo(repo)
+            await mgr.check_repo(repo, reached=reach)
         except RepoNotConnected as e:  # a card the human answers in the panel (openajar.environments.connect)
             from openajar.environments.connect import card_result
 
@@ -718,81 +746,9 @@ async def environment_app_restart(ctx: ToolContext, *, on: str | None = None) ->
     return {"app": app, "next": nxt}
 
 
-async def environment_pull_request(ctx: ToolContext, *, title: str, body: str | None = None,
-                                   base: str | None = None, draft: bool = False,
-                                   branch: str | None = None, proofs: bool | list[str] | None = None,
-                                   on: str | None = None, commit: str | None = None, push: bool = False,
-                                   close: bool = False) -> dict:
-    """Open a pull request on GitHub for a branch your environment pushed, with the node's token (the VM
-    has no gh). Only a branch this environment created; it never merges. commit="<message>" first
-    commits every change git does not ignore and pushes; close=true then closes the environment. Your
-    proofs go in its Proof section. Give the human its url. pull_request_failed: no token on the node,
-    or GitHub or git refused.
-
-    Args:
-        title: Its title.
-        body: Markdown: what changed, how it was tested.
-        base: The branch to merge into (default: the repository's).
-        draft: As a draft.
-        branch: Which branch (default: the newest pushed; with commit, the current one or a new one).
-        proofs: false: none; a list of proof ids or titles: only those.
-        on: The on environment_open gave.
-        commit: A commit message: commit all and push first.
-        push: Push the current branch first.
-        close: Close the environment after.
-    """
-    from openajar.environments import pulls
-
-    mgr = _mgr(ctx)
-    env = _find(ctx, on)
-    if env is None:
-        raise NoEnvironment("this chat has no environment; environment_open first, push a branch, then call this")
-    shipping = commit is not None or bool(push)
-    await ctx.authorize(Effect.READ, lane_id=None,
-                        summary=(("commit and push, then " if commit is not None else "push, then " if push else "")
-                                 + f"open a pull request for environment {env.id}'s branch on {env.repo}"
-                                 + (", then close it" if close else "")))
-    shipped = None
-    try:
-        if shipping:
-            pulls.github_repo(env)  # not on GitHub: refused before anything is committed
-            progress.step("committing and pushing" if commit is not None else "pushing")
-            shipped = await pulls.commit_and_push(mgr, env, message=commit, branch=branch, title=title,
-                                                  grant_id=getattr(caller.grant_of(ctx), "id", None))
-            env = mgr.get(env.id)  # the git gateway recorded the push: the branch is the environment's own now
-            branch = shipped.get("branch") or branch
-        out = await pulls.open_pull_request(mgr, env, title=title, body=body, base=base, draft=draft, branch=branch,
-                                            proofs=proofs)
-    except OpenajarError as e:
-        mgr.record_call(env.terminal_lane, "environment_pull_request", ok=False, error=e.code)
-        raise
-    row = {"url": out["url"], "number": out["number"], "branch": out["branch"], "base": out["base"]}
-
-    def add(e: Environment) -> None:
-        e.pull_requests = [p for p in e.pull_requests if p.get("url") != row["url"]][-9:] + [row]
-
-    mgr.store.update(env.id, add)
-    mgr.record_call(env.terminal_lane, "environment_pull_request", ok=True, summary=str(out["url"]))
-    ctx.trace("environment_pull_request", lane=env.terminal_lane, environment=env.id, url=out["url"])
-    if shipped is not None:
-        out["committed"] = {k: shipped[k] for k in ("commit", "files") if shipped.get(k)}
-    out["next"] = (("opened. " if out["created"] else "it was open already. ") +
-                   f"Give the human {out['url']}; do not delete the branch {out['branch']} while it is open")
-    if close:
-        try:
-            closed = await environment_close(ctx, on=on)
-        except OpenajarError as e:  # the pull request stands; the machine is still open, and why
-            out["closed"] = {"state": env.state, "why": f"{e.code}: {e.message}"}
-            out["next"] += ". The environment is still open: " + e.message
-        else:
-            out["closed"] = {k: closed[k] for k in ("state", "machine", "cost_eur", "still_working", "saves")
-                             if k in closed}
-            out["next"] += ". The environment is " + ("closing" if closed.get("state") == "closing" else "closed")
-    return out
-
-
 def tool_specs(runtime: Any) -> list[ToolSpec]:
     from openajar.environments.checkpoint_tools import tool_specs as checkpoint_specs
+    from openajar.environments.pull_tools import environment_pull_request
 
     t = ("environments",)
     return [*checkpoint_specs(runtime),

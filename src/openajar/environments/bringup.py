@@ -13,7 +13,7 @@ from typing import Any
 
 from openajar.core.errors import LaneExists, OpenajarError
 from openajar.core.models import LaneSpec
-from openajar.environments import machine, timings
+from openajar.environments import machine, timings, vmahead
 from openajar.environments.errors import (
     EnvironmentFailed,
     EnvironmentLimit,
@@ -169,8 +169,24 @@ class BringUp:
                     raise EnvironmentFailed("the node restarted before the machine was rented")
                 env = await steps.run("VM create", self._rent(env, plan))
             await steps.run("VM ready", self._wait_vm(env))
-            tools = await steps.run("setup check", self._wait_setup(env))
-            await self._set_up_work(env, steps, tools=tools)
+            warm = self.warm_prework(self.store.get(env_id))  # a warm machine ran the setup check, apt and swap
+
+            async def checked() -> bool:
+                return warm["tools"] if warm is not None else await steps.run("setup check", self._wait_setup(env))
+
+            # the tunnels need only SSH: they connect while the setup check runs (their git config waits for it)
+            connected = asyncio.Event()
+            setup = asyncio.ensure_future(checked())
+            tunnel = asyncio.ensure_future(steps.run("tunnels and git",
+                                                     self._start_tunnel(env, after=setup, connected=connected)))
+            try:
+                tools = await setup
+                await self._set_up_work(env, steps, tunnel, connected, tools=tools, warm=warm)
+            finally:
+                for t in (setup, tunnel):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(setup, tunnel, return_exceptions=True)
             await self.prepare_work(self.store.get(env_id), steps)  # .openajar/environment.toml (openajar.environments.preparing)
 
             def ready(e: Environment) -> bool:
@@ -298,36 +314,58 @@ class BringUp:
 
             self.store.update(env.id, noted)
 
-    async def _set_up_work(self, env: Environment, steps: Steps, *, tools: bool = True) -> None:
-        """The tunnels first (the browser's traffic and the clone through the git gateway go over them),
-        then the browser, the clone and the rest at once: each is a few seconds to a minute of its own.
-        What needs no tunnel starts with them: the apt wrappers, swap, the pnpm top-up (only where the setup
-        check found no pnpm) and, in local mode, the agent's own ssh (openajar.environments.sshaccess).
-        A resume waits for the browser and the tools first: its services start in it."""
-        early = [asyncio.ensure_future(steps.run("apt ready", self._apt_ready(env))),
-                 asyncio.ensure_future(steps.run("swap", self._swap(env))),
-                 asyncio.ensure_future(steps.run("facts", self._facts(env)))]
+    async def _set_up_work(self, env: Environment, steps: Steps, tunnel: Any, connected: asyncio.Event, *,
+                           tools: bool = True, warm: dict | None = None) -> None:
+        """Once the setup check is done: the browser, the clone and the rest at once, each a few seconds to
+        a minute of its own. The browser waits for the tunnels to connect (`connected`: they started beside the
+        setup check, and its traffic goes over them) and the machine's network settings after them; the clone
+        of a repository the git gateway serves, or of a machine whose network is not full, waits for `tunnel`
+        (the tunnels and the VM's git config) too; a public one is cloned straight from its host, so it starts
+        at once. `ready` waits for all of it. What needs no tunnel starts with them: the apt wrappers, swap (both
+        done already on a warm machine: `warm`), the machine's facts, the pnpm top-up (only where the setup check
+        found no pnpm) and, in local mode, the agent's own ssh (openajar.environments.sshaccess). A resume waits for the browser
+        and the tools first: its services start in it."""
+        early = [tunnel]
+        if warm is None:
+            early += [asyncio.ensure_future(steps.run("apt ready", self._apt_ready(env))),
+                      asyncio.ensure_future(steps.run("swap", self._swap(env)))]
+        elif warm.get("swap"):
+            self.store.update(env.id, lambda e: setattr(e.machine, "swap", warm["swap"]))
+        early.append(asyncio.ensure_future(steps.run("facts", self._facts(env))))
         if tools:
             early.append(asyncio.ensure_future(steps.run("tools top-up", self._top_up(env))))
         if self.ssh_wanted():
             early.append(asyncio.ensure_future(steps.run("ssh", self.ssh_up(env))))
+
+        async def linked() -> None:  # the tunnels connected, then the machine's side of its network (networking)
+            await connected.wait()
+            await steps.run("network", self.net_setup(env))
+
+        net = asyncio.ensure_future(linked())
+        early.append(net)
+
+        async def then(make: Any, *, git: bool = False) -> Any:  # after the tunnels and the network settings
+            await net
+            if git:
+                await tunnel
+            return await make()
+
         try:
-            await steps.run("tunnels and git", self._start_tunnel(env))
-            await steps.run("network", self.net_setup(env))  # its proxy, placeholders and CA (networking)
             if env.restore_from:
-                await together(steps.run("browser", self._make_browser(env)), *early)
+                await together(then(lambda: steps.run("browser", self._make_browser(env))), *early)
                 await steps.run("restore", self._restore_any(env))
                 self.start_browser(env)  # after the restore: its sign-ins go into the browser as it starts
             elif env.repo:
-                await together(steps.run("browser", self._make_browser(env, start=True)),
-                               steps.run("clone", self._clone(env)), *early)
+                clone = (then(lambda: steps.run("clone", self._clone(env)), git=True) if self._clone_waits(env)
+                         else steps.run("clone", self._clone(env)))
+                await together(then(lambda: steps.run("browser", self._make_browser(env, start=True))), clone, *early)
             else:
                 from openajar.environments.identity import committer, git_identity_cmd
 
                 who = git_identity_cmd(await committer(self), env.agent)  # a repository made here commits as them too
                 mkdir = self.envs().exec(env.terminal_lane, f"mkdir -p {machine.WORK} && {{ {who}; }} || true",
                                          timeout_s=CHECK_TIMEOUT_S)
-                await together(steps.run("browser", self._make_browser(env, start=True)), mkdir, *early)
+                await together(then(lambda: steps.run("browser", self._make_browser(env, start=True))), mkdir, *early)
         finally:
             for t in early:
                 if not t.done():
@@ -358,7 +396,9 @@ class BringUp:
                 raise EnvironmentFailed(f"the machine did not come up: {rec.error or rec.state}", reason="setup")
             if loop.time() > deadline:
                 raise EnvironmentFailed(f"the machine did not answer SSH within {vms.settings.boot_timeout_s} s", reason="setup")
-            await asyncio.sleep(VM_POLL_S)
+            booted = getattr(vms, "wait_booted", None)  # wakes when the boot ends, not at the next poll
+            if not (callable(booted) and await booted(env.vm_id, VM_POLL_S)):
+                await asyncio.sleep(VM_POLL_S)
 
     async def _wait_setup(self, env: Environment) -> bool:
         """Until the machine's setup is done. True when pnpm is missing there (the tools top-up runs). A
@@ -400,12 +440,50 @@ class BringUp:
         raise EnvironmentFailed(f"the machine's setup did not finish within {self.settings.setup_timeout_s} s "
                                 f"({said[-200:] or 'no answer'})", reason="setup")
 
-    async def _start_tunnel(self, env: Environment) -> None:
+    async def _start_tunnel(self, env: Environment, *, after: Any = None, connected: asyncio.Event | None = None) -> None:
+        """The environment's tunnels, then the VM's git config for the gateway. `after`: the setup check,
+        which the git config waits for (git is on the machine once it is done); the tunnels need only SSH,
+        and the check whether the VM reads the repository straight from its host runs while they connect.
+        `connected` is set once the tunnels are up (the browser waits for that, not for git)."""
+        opening = asyncio.ensure_future(self._open_tunnel(env))
+        if connected is not None:
+            opening.add_done_callback(lambda t: connected.set() if not t.cancelled() and t.exception() is None else None)
+        try:
+            if after is not None:
+                await after
+            public = await self._public_from_vm(env) if self._through_gateway(env) else None
+            gateway = await opening
+        finally:
+            if not opening.done():
+                opening.cancel()
+                with contextlib.suppress(BaseException):
+                    await opening
+        if gateway is not None:
+            await self._git_setup(env, public=public)
+
+    def _through_gateway(self, env: Environment) -> bool:
+        """Is env.repo declared for env, so that git on the machine reaches it through the node's git
+        gateway (over the tunnels) rather than straight from its host?"""
+        from openajar.git.wire import parse_remote
+
+        git = self._get("git")
+        if git is None or not env.repo:
+            return False
+        return git.remotes.find(parse_remote(env.repo), [env.terminal_lane, WORKSPACE]) is not None
+
+    def _clone_waits(self, env: Environment) -> bool:
+        """Does the clone wait for the tunnels and the network settings: through the git gateway, or on a
+        machine whose network is not full (its proxy goes over the tunnels)?"""
+        return env.network != "full" or self._through_gateway(env)
+
+    async def _open_tunnel(self, env: Environment) -> int | None:
+        """Start the tunnels (openajar.environments.tunnels) unless they run. Returns the gateway's
+        listener for this VM, or None (no gateway, or the tunnels ran already)."""
         vms = self.vms()
         rec = vms.store.get(env.vm_id)
         old = self._tunnels.get(env.id)
         if old is not None and old.alive:
-            return
+            return None
         if old is not None:  # a dead one still holds its ports (its guards), its sockets and any ssh of it still running
             await old.stop()
         git = self._get("git")
@@ -415,13 +493,21 @@ class BringUp:
                 gateway = await git.vm_listener(env.terminal_lane)
             except Exception as e:  # noqa: BLE001 - the environment works without git through the node
                 log.warning("environment %s: no git gateway listener: %s", env.id, e)
+        # where the machine's browser server listens: the tunnel's before it, or the warm machine's own draw for
+        # the browser it started ahead (vmahead), so that browser can be this environment's
+        ahead_at = vmahead.place(self._vm_browsers, env.vm_id) if self._vm_browsers is not None else None
         on_vm = ({"vm_browser": True, "browser_port": old.browser_port if old else None,
-                  "vm_browser_at": getattr(old, "vm_browser_at", None)} if env.browser == "vm" else {})
+                  "vm_browser_at": getattr(old, "vm_browser_at", None) or ahead_at} if env.browser == "vm" else {})
         tunnel = Tunnel(vms.remote(rec), gateway_port=gateway, socks_port=old.socks_port if old else None, **on_vm)
         tunnel.free_first = bool(getattr(old, "remote_taken", False))  # the machine refused its -R: free it first
         tunnel.net_forwards = await self.net_forwards(env)  # a closed network's proxy, the secret swap
         self.watch_link(env, tunnel)  # type: ignore[attr-defined]  (Relink: a drop brings it back at once)
-        await tunnel.start()
+        try:
+            await tunnel.start()
+        except BaseException:  # cancelled while it connects (the bring-up failed beside it): no ssh is left
+            with contextlib.suppress(Exception):
+                await tunnel.stop()
+            raise
         self._tunnels[env.id] = tunnel
         self._wrap_proxies_loader()
         from openajar.node.interaction import VM_PROXIED_LANES
@@ -430,14 +516,14 @@ class BringUp:
         VM_PROXIED_LANES.add(env.browser_lane)  # its localhost is the VM's: a page there may open it
         # its own app gets machine-speed input (human.fast_hands) unless the owner turned it off
         set_fast_hands(env.browser_lane, self.settings.fast_hands, (rec.host or "",) if rec is not None else ())
-        if gateway is not None:
-            await self._git_setup(env)
+        return gateway
 
-    async def _git_setup(self, env: Environment) -> None:
+    async def _git_setup(self, env: Environment, *, public: bool | None = None) -> None:
         """Give the VM the one token it holds: a gateway token that fetches and pushes env.repo and
         nothing else, good only through this VM's own tunnel, revoked when the environment closes.
         No declared repository: no token at all. It reaches the VM's git config through the
-        command's stdin, never a command line (which `ps` on the node shows)."""
+        command's stdin, never a command line (which `ps` on the node shows). `public`: _public_from_vm's
+        answer, when the bring-up asked it already."""
         git = self._get("git")
         if git is None or not env.repo or not callable(getattr(git, "vm_token", None)):
             return
@@ -446,7 +532,8 @@ class BringUp:
         token = git.vm_token(env.terminal_lane, grant_id=env.grant_id, repo=env.repo)
         if token is None:
             return  # not declared for env: a public repository, cloned straight from the VM
-        public = await self._public_from_vm(env)
+        if public is None:
+            public = await self._public_from_vm(env)
         res = await self.envs().exec(env.terminal_lane, GIT_SETUP,
                                      stdin=vm_gitconfig(env.repo, token, fetch_direct=public),
                                      timeout_s=CHECK_TIMEOUT_S)
@@ -590,8 +677,7 @@ class BringUp:
         remote = parse_remote(env.repo or "")
         name = remote.repo.rsplit("/", 1)[-1]
         dest = f"{machine.WORK}/{name}"
-        git = self._get("git")
-        declared = git is not None and git.remotes.find(remote, [env.terminal_lane, WORKSPACE]) is not None
+        declared = self._through_gateway(env)
         url = f"https://{remote.host}/{remote.repo}.git"
         q = shlex.quote
         checkout = f" && git -C {q(dest)} checkout -q {q(env.ref)}" if env.ref else ""

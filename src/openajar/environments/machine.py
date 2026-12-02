@@ -312,7 +312,7 @@ def dev_image_script() -> str:
     default image script with the environment's setup, its browser and its desktop, so an environment
     booted from the snapshot has them all and its setup check is one call."""
     from openajar.environments.vmbrowser import desktop_install_script, install_script
-    from openajar.vms.manager import image_script
+    from openajar.vms.images import image_script
 
     return image_script(UPDATES_OFF + setup_install() + install_script() + desktop_install_script())
 

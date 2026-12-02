@@ -34,6 +34,8 @@
 │              unless --discard.                                               │
 │ prepare      Build the repository's prepared machine now, and show its       │
 │              steps.                                                          │
+│ warm         What the warm pool keeps booted for the next open, and what it  │
+│              booked today.                                                   │
 │ resume       Resume a saved environment now, held by no chat, and give its   │
 │              live view.                                                      │
 │ send         Send this folder (or the paths given) to an environment,        │

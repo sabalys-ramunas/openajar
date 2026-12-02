@@ -20,6 +20,7 @@ from openajar.environments.models import (
 )
 
 ROOM_SHOWN = 2  # sizes a capacity error offers (the error must fit in an MCP error with them)
+BUILD_SIZE = "build"  # environment_open(size="build"): the largest size the owner's limits allow (size_for_build)
 NO_ROOM_FRESH = timedelta(minutes=30)  # a machine's open that had no room for some types is news this long
 
 
@@ -45,6 +46,23 @@ class Sizing:
         if size in vms.settings.profiles:
             return size, None
         return self.settings.profile, {"server_type": size}
+
+    async def size_for_build(self, *, hours: float | None, keep: str | None) -> str:
+        """size="build", which the agent asks for a build or a test suite: the largest of SIZES the owner's limits
+        allow (max_size, and the month's budget for `hours`), since those use every core (measured on Hetzner:
+        CPython's `make -j` took 117 s on 2 cores, 63 s on 4 and 29.5 s on 8). A size the provider cannot plan
+        is passed over; none at all: the smallest, and the open says why."""
+        names = list(SIZES)[:list(SIZES).index(self.settings.max_size) + 1]
+        budget = self.settings.monthly_eur
+        for name in reversed(names):
+            try:
+                plan = await self.plan("ebuildsize0", size=name, hours=hours, keep=keep if keep == "live" else "none")
+            except OpenajarError:
+                continue
+            price = plan.get("price_hourly_eur")
+            if not budget or price is None or self.booked_eur() + price * -(-plan["ttl_minutes"] // 60) <= budget:
+                return name
+        return names[0]
 
     def _check_size(self, size: str) -> None:
         names = list(SIZES)

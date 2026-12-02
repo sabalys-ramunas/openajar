@@ -376,6 +376,13 @@ It may also name a server type (`cpx42`) or one of your `vms.toml` profiles. The
 may ask for is `max_size` (default `xlarge`; `openajar environments allow --max-size large`); past
 it the open is refused with `environment_limit`.
 
+For a build or a test suite the agent asks `size="build"`: the open picks the largest size your
+limits allow (`max_size`, and what the month's budget still has room for at the asked hours), and
+`machine.build` says which and its price an hour. A build uses every core: on Hetzner CPython's
+`make -j` took 117 s on a cx23 (2 CPU), 63 s on a cx33 (4) and 29.5 s on a cx43 (8), and the
+Pygments suite with `pytest -n` 20.0, 15.0 and 10.1 s. It is the agent's argument, never a guess
+from the repository.
+
 ### 2. The image
 
 Without one, each VM starts from Ubuntu 24.04 and installs git, curl, build tools, Node 22 and
@@ -738,7 +745,8 @@ money, so the node's limits bound it instead. They hold from the start, without 
 | the longest life, `extend` included | 8 hours | `openajar environments allow --max-hours H` |
 | booked in a month | EUR 50 | `openajar environments allow --monthly-eur E` |
 | the biggest machine (`size`) | `xlarge` (16 CPU, 32 GB) | `openajar environments allow --max-size large` |
-| machines kept warm for the next open | 0 | `openajar environments allow --warm N` |
+| machines kept warm for the next open | 1 where machines cost nothing (Docker, your own machine); 1 on Hetzner, DigitalOcean or Morph once you said yes, else 0 | `openajar environments allow --warm N`, `openajar environments setup --warm/--no-warm` |
+| what warm machines book in a day | EUR 0.35 | `warm_daily_eur` in `environments.toml` |
 
 ```
 openajar environments allow --max-live 2 --max-hours 4 --monthly-eur 20
@@ -1888,16 +1896,56 @@ until it is ready or failed; stopping the command leaves the build running.
 ## Warm pool
 
 A warm machine is booted before anyone asks for it, so an open that matches it skips the rent and
-the boot. It is **off by default**: nothing bills until an agent opens a machine.
+the boot, and starts at the tunnels: the setup check, apt and swap ran on it already.
+
+**How many.**
+
+- Where a machine costs nothing (Docker, a machine of your own brought in with containers), one is
+  kept warm by default.
+- Where machines bill by the hour (Hetzner, DigitalOcean, Morph), none until you say yes once.
+  `openajar vm setup` and `openajar environments setup` ask it in a terminal, with the price:
+
+  > Keep one machine warm, so an agent's next open takes seconds instead of about a minute? It bills
+  > while it waits: EUR 0.0106 an hour, about EUR 0.31 a day if no agent takes it. openajar books at
+  > most EUR 0.35 a day for warm machines (warm_daily_eur in environments.toml). A warm machine counts
+  > against your limits. Keep one warm?
+
+  (the numbers are what your provider and size cost; these are a Hetzner cx23's). Yes writes
+  `warm_paid = true` in `environments.toml`; no writes nothing, and the next setup asks again.
+  `--warm` and `--no-warm` answer it without a terminal (`--no-warm` writes `warm = 0`).
+- `openajar environments allow --warm N` sets a count of your own, on any provider (0 turns it off).
+- A machine of your own handed over as a whole holds one environment at a time: no warm one there
+  unless you set a count.
+
+**What it may cost.** Every machine the pool rents books its started hours: each hour it waits
+counts as a started hour (Hetzner bills them so), and one an open took counts up to that open. The
+pool books at most `warm_daily_eur` a day (default EUR 0.35, since midnight here; unset it for no
+daily cap), inside the machines at once and the month's budget. A cx23 at EUR 0.0106 an hour, one
+warm all day, is about EUR 0.31 a day if no open ever takes one, so the default lets one wait the
+whole day; a dearer size or a second warm machine stops at the cap.
 
 ```
-openajar environments allow --warm 1
+openajar environments warm          # what is warm, why that many, and what it booked today
 ```
 
-A running node takes it up at once. What is warmed: a machine booted from the image the newest open
-used (a prepared machine's, or the base image), with the default size and location, up to SSH-ready,
-its setup checked, apt ready and swap on. Nothing that belongs to a chat or a repository: no tunnel,
-no token, no clone.
+What is warmed: a machine booted from the image the newest open used (a prepared machine's, or the
+base image), with the default size and location, up to SSH-ready, its setup checked, apt ready and
+swap on. Nothing that belongs to a chat or a repository: no tunnel, no token, no clone, no browser
+profile, no sign-in.
+
+Where the browser runs on the machine (`browser = "vm"`, as on a laptop), the warm machine also starts
+its screen with the desktop and the browser a new environment's first launch would start: a freshly
+drawn device, through the proxy the next new environment would take (the one of `browser_proxies` the
+fewest open environments use, with that exit's place and languages), else with the machine's own
+place. The proxy's credentials stay on the node: the browser's proxy setting points at the machine's
+127.0.0.1:3132, which only the environment's tunnel carries. The open's first browser call takes that
+browser when it would start the very same one: an environment with no device of its own yet, and the
+same proxy, exit, size and settings. Its device is then pinned as any first launch's is. Anything else
+(a resumed title with its own device, another proxy or exit, a setting changed since) starts its own
+browser, as on a cold machine, and the one started ahead is stopped. Measured on Docker (n = 8 each,
+interleaved, load 40 to 135): the first `browser_navigate` after a warm open went from 12.0 s (8.5 to
+15.5) to 3.5 s (2.2 to 6.6), and the open to a navigated page from 15.1 s to 6.4 s. When the browser
+cannot start ahead (a proxy that does not answer its check), its files are read once instead.
 
 - **When.** When a chat connects (a new MCP session of a grant that may open machines), and after
   each open, to fill the pool again.
@@ -1906,15 +1954,17 @@ no token, no clone.
   the warm machine is deleted first.
 - **How long.** An unclaimed warm machine is deleted after `warm_minutes` (default 50: Hetzner
   bills each started hour, so it goes before its first hour ends). On Docker it costs nothing, so a
-  longer time is fine.
-- **The claim.** An open whose image, server type and location match takes the warm machine: its VM
-  record becomes the environment's (lane, purpose, creator, time limit), and the provider's labels
-  follow where the provider can change them. The environment names the machine first, so a crash in
-  between leaves it deleted by the environment's failed bring-up or by its time limit, never billed
-  for ever. `prepared.warm` in the result says it came from the pool.
+  longer time is fine. When the node stops, its warm machines are deleted: they are of use only while it
+  runs, and on Docker or a machine of yours one would hold its memory.
+- **The claim.** An open whose image, server type and location match takes the warm machine (one
+  whose warming finished first): its VM record becomes the environment's (lane, purpose, creator,
+  time limit), and the provider's labels follow in the background where the provider can change them.
+  The environment names the machine first, so a crash in between leaves it deleted by the
+  environment's failed bring-up or by its time limit, never billed for ever. `prepared.warm` in the
+  result says it came from the pool.
 
-`openajar environments prepared` and the node's report show the pool: how many are warm, since when,
-and what they cost so far.
+`openajar environments prepared`, `openajar environments warm` and the node's report show the pool: how
+many are warm, since when, and what they cost so far and today.
 
 ## Checkpoints
 

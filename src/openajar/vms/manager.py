@@ -39,6 +39,9 @@ from openajar.core.models import LaneState, parse_lane_id, utcnow
 from openajar.env.models import RemoteHost, RemoteVia
 from openajar.vms import capacity, following, netwall, providers, reaping, repos, ssh
 from openajar.vms import keys as vmkeys
+from openajar.vms.addresses import EXIT_IP_URLS, lookup_public_ips
+from openajar.vms.booting import Booting
+from openajar.vms.images import image_script
 from openajar.vms.models import (
     HOME_ID_FILE,
     Size,
@@ -50,7 +53,7 @@ from openajar.vms.models import (
     load_settings,
 )
 from openajar.vms.pausing import Pausing
-from openajar.vms.provider import NOT_OURS, Provider, ServerSpec, boot_error_words, server_state
+from openajar.vms.provider import NOT_OURS, Provider, ServerSpec
 from openajar.vms.reaping import ENV_SAVE_GRACE  # noqa: F401 - its home was here (environments.saving, tests)
 from openajar.vms.store import VmStore
 
@@ -59,45 +62,12 @@ log = logging.getLogger("openajar.vms")
 OVERDUE_ALERT = timedelta(minutes=10)     # a live VM this far past its limit pushes a notification
 SNAPSHOT_WAIT_S = 1200.0  # how long a snapshot the provider still makes is waited for
 SNAPSHOT_POLL_S = 5.0
-EXIT_IP_URLS = ("https://api.ipify.org", "https://ipinfo.io/ip")
-EXIT_IP6_URLS = ("https://api6.ipify.org", "https://v6.ipinfo.io/ip")
 MAX_DELETE_BACKOFF_S = 600
-BOOT_POLL_S = 3.0                         # between SSH probes while a VM boots
 IMAGE_BUILD_MAX = timedelta(hours=2)      # a build VM older than this is deleted by any reaper
 OFFERS_TTL = timedelta(minutes=30)        # server types and prices are read again after this
 LISTED_FRESH = timedelta(minutes=1)       # what has room now (listed_now) is read again after this
 PREFLIGHT_WAITS_S = (2.0, 4.0, 8.0)        # between tries of a short network check before a VM is made
 SPEC_KEYS = ("cores", "memory_gb", "disk_gb", "architecture", "cpu_type")  # a plan's `specs`
-
-# What `openajar vm image build` installs by default: enough to clone, build and test most projects.
-DEFAULT_IMAGE_SCRIPT = """set -eu
-export DEBIAN_FRONTEND=noninteractive
-cloud-init status --wait >/dev/null 2>&1 || true
-apt-get update -q
-apt-get install -y -q --no-install-recommends ca-certificates curl git build-essential pkg-config \\
-  python3 python3-venv python3-pip docker.io docker-compose-v2 jq unzip zip rsync
-curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
-curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-apt-get install -y -q nodejs
-systemctl enable docker
-"""
-# The end of every image build with the default script: no package lists, no caches, no keys, no
-# machine id, so each VM booted from the snapshot is new. A provider whose gateway signs in with the
-# machine's own keys (Morph: OPENAJAR_KEEP_SSH, its script_prefix) keeps them, and one without
-# cloud-init has nothing of it to clean.
-IMAGE_CLEANUP = """apt-get clean
-rm -rf /var/lib/apt/lists/* /root/.cache
-if command -v cloud-init >/dev/null 2>&1; then cloud-init clean --logs --seed; fi
-if [ -z "${OPENAJAR_KEEP_SSH:-}" ]; then rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys; fi
-truncate -s 0 /etc/machine-id
-sync
-"""
-
-
-def image_script(extra: str = "") -> str:
-    """The default image script, with `extra` (more to install) run before the cleanup."""
-    return DEFAULT_IMAGE_SCRIPT + (extra.rstrip() + "\n" if extra else "") + IMAGE_CLEANUP
-
 
 def _label_value(text: str) -> str:
     """Hetzner label values: letters, digits, -, _ and ., at most 63, alphanumeric at both ends."""
@@ -109,23 +79,6 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
-async def lookup_public_ips() -> list[str]:
-    """This computer's public IPv4 address and, when it has one, its IPv6 address, as the internet
-    sees them: each asked over its own address family. [] when nothing answered."""
-    out: list[str] = []
-    for local, urls in (("0.0.0.0", EXIT_IP_URLS), ("::", EXIT_IP6_URLS)):
-        for url in urls:
-            try:
-                transport = httpx.AsyncHTTPTransport(local_address=local)
-                async with httpx.AsyncClient(timeout=10, transport=transport) as c:
-                    r = await c.get(url, headers={"User-Agent": "openajar-vms", "Accept": "text/plain"})
-                out.append(str(ipaddress.ip_address(r.text.strip())))
-                break
-            except (httpx.HTTPError, ValueError, OSError):
-                continue
-    return out
-
-
 def _give_launcher(envs: Any) -> None:
     """VM lanes run over ssh: the env manager (which vms builds on) gets the launcher from here."""
     if getattr(envs, "remote_launcher", "absent") is None:
@@ -133,7 +86,7 @@ def _give_launcher(envs: Any) -> None:
 
         envs.remote_launcher = SshLauncher()
 
-class VmManager(Pausing):
+class VmManager(Pausing, Booting):
     def __init__(self, home: Path, *, runtime: Any = None, provider: Provider | None = None,
                  settings: VmSettings | None = None, node_name: str | None = None, probe=None,
                  public_ip: str | None = None, clock=utcnow, follow_ip: bool = False,
@@ -267,17 +220,32 @@ class VmManager(Pausing):
                 await t
         self._reaper = None
         self._boots.clear()
+        close = getattr(self._provider, "aclose", None)  # a cloud's kept connection to its API (vms.keptclient)
+        if callable(close):
+            with contextlib.suppress(Exception):
+                await close()
 
     async def _reap_loop(self) -> None:
         await asyncio.sleep(1)
         while True:
             if self.configured:
+                await self.fresh_offers()
                 try:
                     self.last_reap = await self.reap_once()
                 except Exception as e:  # noqa: BLE001
                     log.warning("vm reaper: %s", getattr(e, "message", e))
                     self.last_reap = {"at": _iso(self._clock()), "error": str(getattr(e, "message", e))}
             await asyncio.sleep(self.settings.reap_interval_s)
+
+    async def fresh_offers(self) -> None:
+        """Read the provider's server types again before they go stale (OFFERS_TTL), so no open waits
+        for them (Hetzner: types and datacenters; docker: `docker info`, 0.8 s). The reaper calls it, the
+        first time a second after the node starts. A failure leaves it to the next open or round."""
+        early = OFFERS_TTL - timedelta(seconds=2 * self.settings.reap_interval_s)
+        if self._offers is not None and self._clock() - self._offers[0] < early:
+            return
+        with contextlib.suppress(Exception):
+            self._offers = (self._clock(), await self.provider().server_types())
 
     # ================================================================ create
     def _ttl(self, minutes: int | None, *, kept: bool = False) -> int:
@@ -519,7 +487,7 @@ class VmManager(Pausing):
             self._publish(rec, "failed")
             raise
         self._publish(rec, "created")
-        task = asyncio.create_task(self._boot(rec.id), name=f"vm-boot-{rec.id}")
+        task = asyncio.create_task(self._boot(rec.id, cloud_config), name=f"vm-boot-{rec.id}")
         self._boots[rec.id] = task
         task.add_done_callback(lambda _t, i=rec.id: self._boots.pop(i, None))
         wait = self.settings.boot_timeout_s if wait_s is None else max(0.0, wait_s)
@@ -532,12 +500,10 @@ class VmManager(Pausing):
         prov = self.provider()
         k = vmkeys.make(self.dir, rec.id)
         labels = {**self._labels(rec.id, rec.lane_id), **netwall.labels(rec.network)}  # docker reads its wall's mode
-        fw = await netwall.firewall_for(prov, rec.network, f"agentos-{self.node}-{self.home_id}", self._labels(),
-                                        self._ssh_from, on=self.settings.firewall) or None
-        image = await prov.resolve_image(rec.image)
-        key_id = await prov.create_ssh_key(f"agentos-{rec.id}", k.client_pub, labels)
+        fw, image, zones, types = await self._before_create(rec)
+        key_id = await prov.create_ssh_key(f"agentos-{rec.id}", k.client_pub, labels)  # only now: it is left behind
         tries = capacity.plan_tries((rec.server_type, rec.price_hourly_eur), list(rec.fallbacks), rec.location,
-                                    await self._zones(), await self._types_or_none())
+                                    zones, types)
         tried: list[tuple[str, str]] = []
 
         async def make(server_type: str, location: str) -> Any:
@@ -562,6 +528,22 @@ class VmManager(Pausing):
         self.store.put(rec)
         return rec
 
+    async def _before_create(self, rec: VmRecord) -> tuple:
+        """What a server is made with, asked of the provider at once (each is an API call on Hetzner, and
+        none depends on another): its firewall, the image, the locations and the types. The first failure
+        in that order is raised. The throwaway SSH key, the one call that leaves something behind, is made
+        by the caller once they all answered, so a failure or a cancel among them leaves no key."""
+        prov = self.provider()
+        got = await asyncio.gather(
+            netwall.firewall_for(prov, rec.network, f"agentos-{self.node}-{self.home_id}", self._labels(),
+                                 self._ssh_from, on=self.settings.firewall),
+            prov.resolve_image(rec.image), self._zones(), self._types_or_none(), return_exceptions=True)
+        failed = next((g for g in got if isinstance(g, BaseException)), None)
+        if failed is not None:
+            raise failed
+        fw, image, zones, types = got
+        return fw or None, image, zones, types
+
     def _remote(self, rec: VmRecord) -> RemoteHost:
         d = self.dir / rec.id
         return RemoteHost(vm_id=rec.id, host=rec.host or "", port=rec.port, user=rec.ssh_user,
@@ -573,48 +555,6 @@ class VmManager(Pausing):
         """How to reach the VM over SSH (its pinned key and host key), for a node service that holds
         a connection of its own to it (the tunnels of an agent environment)."""
         return self._remote(rec)
-
-    async def _boot(self, vm_id: str) -> None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.settings.boot_timeout_s
-        rec = self.store.get(vm_id)
-        prov = self.provider()
-        last = ""
-        try:
-            while loop.time() < deadline:
-                rec = self.store.get(vm_id)
-                if rec.state != "booting":
-                    return  # destroyed while booting
-                if not rec.host:
-                    s = await prov.get_server(rec.provider_id or "")
-                    if s is None:
-                        raise VmError("the server disappeared while booting")
-                    if s.ipv4:
-                        rec.host, rec.port, rec.via = s.ipv4, s.ssh_port, getattr(s, "via", None)
-                        self.store.put(rec)
-                if rec.host:
-                    ok, last = await self._probe(self._remote(rec), timeout_s=15)
-                    if ok:
-                        break
-                await asyncio.sleep(BOOT_POLL_S)
-            else:
-                raise VmError(f"SSH did not answer within {self.settings.boot_timeout_s} s ({last or 'no answer'})")
-            rec = self.store.get(vm_id)
-            if rec.state != "booting":
-                return
-            self._envs().create_remote(rec.lane_id, self._remote(rec))
-            rec.state, rec.ready_at = "ready", self._clock()
-            self.store.put(rec)
-            self._publish(rec, "ready")
-            log.info("VM %s ready for lane %s at %s", rec.id, rec.lane_id, rec.host)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            rec = self.store.get(vm_id)
-            rec.error = f"{boot_error_words(e)}; {await server_state(prov, rec.provider_id)}"
-            self.store.put(rec)
-            log.warning("VM %s failed to boot: %s", vm_id, rec.error)
-            await self._delete(rec, "failed to boot", final_state="failed")
 
     # ================================================================ delete
     def find(self, ref: str) -> VmRecord:
@@ -753,23 +693,11 @@ class VmManager(Pausing):
         try:
             say(f"creating build VM {rec.id} ({rec.server_type} in {rec.location} from {base})")
             rec = await self._make_server(rec)
-            remote = self._remote(rec)
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + self.settings.boot_timeout_s
-            say(f"waiting for SSH on {rec.host}")
-            while True:
-                if not remote.host:
-                    s = await prov.get_server(rec.provider_id or "")
-                    if s is not None and s.ipv4:
-                        rec.host = s.ipv4
-                        self.store.put(rec)
-                        remote = self._remote(rec)
-                ok, last = (await self._probe(remote, timeout_s=15)) if remote.host else (False, "no IP yet")
-                if ok:
-                    break
-                if loop.time() > deadline:
-                    raise VmError(f"SSH did not answer within {self.settings.boot_timeout_s} s ({last})")
-                await asyncio.sleep(BOOT_POLL_S)
+            say(f"waiting for SSH on {rec.host or 'its address'}")
+            up = await self._ssh_up(rec.id, asyncio.get_running_loop().time() + self.settings.boot_timeout_s)
+            if up is None:
+                raise VmError("the build VM was deleted while it booted")
+            rec, remote = up, self._remote(up)
             say("running the setup script (several minutes)")
             prefix = getattr(prov, "script_prefix", "")  # Morph keeps the machine's SSH keys (openajar.vms.morph)
             code, output = await ssh.run(remote, prefix + (script or image_script()), timeout_s=1800)

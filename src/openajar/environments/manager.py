@@ -266,8 +266,8 @@ class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploa
         self.liveness_install()  # a command that cannot reach its machine asks its provider (openajar.environments.liveness)
 
     async def shutdown(self) -> None:
-        """Stop the reaper, the bring-ups and the tunnels. The VMs stay: a restart of the node must
-        not end an agent's work. The next start brings the tunnels back."""
+        """Stop the reaper, the bring-ups and the tunnels. The environments' VMs stay: a restart of the node
+        must not end an agent's work. The next start brings the tunnels back. Warm machines go (pool_drop_all)."""
         tasks = [t for t in (self._reaper, *self._tasks.values(), *self._warming, *self.side_tasks(),
                                        *self.recording_tasks(), *self.ssh_followers()) if t is not None]
         for t in tasks:
@@ -278,6 +278,7 @@ class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploa
         self._reaper = None
         self._tasks.clear()
         self._warming.clear()
+        await self.pool_drop_all()
         await self.replay_stop()
         for tunnel in list(self._tunnels.values()):
             await tunnel.stop()
@@ -478,14 +479,21 @@ class EnvironmentManager(Closing, Picking, Sizing, BringUp, Views, Proofs, Uploa
             access = await self.repo_access(repo, timeout_s=REPO_RETRY_TIMEOUT_S)
         return access
 
-    async def check_repo(self, repo: str) -> Any:
+    def reach_soon(self, repo: str) -> asyncio.Task:
+        """Start reading `repo` now (_reach_repo, which changes nothing), so environment_open's check of
+        it runs while the open is planned instead of after (half a second of every open: `git ls-remote`
+        to the host). check_repo(repo, reached=<it>) takes its answer; a caller that stops first cancels it."""
+        return asyncio.create_task(self._reach_repo(repo), name=f"environments-reach-{repo[:60]}")
+
+    async def check_repo(self, repo: str, *, reached: asyncio.Task | None = None) -> Any:
         """Can a machine clone `repo`? Asked before anything is rented: declared for env with the
         vault's credential (checked as the git gateway fetches it), or public. Else
         repo_not_connected, with the fix the human runs on the node (openajar.environments.repos).
-        A repository that can be cloned closes the cards that asked a person to connect it."""
+        A repository that can be cloned closes the cards that asked a person to connect it.
+        `reached`: reach_soon's task for it, already running."""
         from openajar.environments import connect, repos
 
-        access = await self._reach_repo(repo)
+        access = await (reached if reached is not None else self._reach_repo(repo))
         if access.ok:
             with contextlib.suppress(Exception):  # a card left open is closed by the reaper's sweep
                 connect.close(self.store, self._get("approvals"), access.slug)

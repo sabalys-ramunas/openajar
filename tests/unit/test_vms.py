@@ -299,7 +299,7 @@ async def test_a_failed_delete_is_retried_and_an_overdue_vm_alerts(env):
 
 
 async def test_a_vm_whose_ssh_never_answers_is_deleted(env, monkeypatch):
-    import openajar.vms.manager as m
+    import openajar.vms.booting as m
     vms, envs, prov, _clock = env
 
     async def bad_probe(remote, *, timeout_s=15):
@@ -315,7 +315,7 @@ async def test_a_vm_whose_ssh_never_answers_is_deleted(env, monkeypatch):
 
 
 async def test_a_boot_failure_with_an_empty_message_still_says_why(env, monkeypatch, caplog):
-    import openajar.vms.manager as m
+    import openajar.vms.booting as m
     vms, _envs, _prov, _clock = env
 
     async def silent_probe(remote, *, timeout_s=15):

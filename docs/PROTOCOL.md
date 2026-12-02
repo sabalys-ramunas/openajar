@@ -357,7 +357,7 @@ rewrites this section, and CI fails when the code's messages change shape or thi
         },
         {
           "name": "browsers_list",
-          "description": "Every account browser you may use on this node (the owner's, signed in to real accounts): id, kind, engine, state (cold, warming, warm, active, quarantined), pr...",
+          "description": "Every account browser you may use on this node (the owner's, signed in to real accounts), one row each: id (pass it as `on`), `for` (its sites and account: pick...",
           "input_schema": {
             "properties": {},
             "title": "browsers_listArguments",
@@ -607,7 +607,7 @@ rewrites this section, and CI fails when the code's messages change shape or thi
     "content": [
       {
         "type": "text",
-        "text": "{\n  \"status\": \"approval_pending\",\n  \"approval_id\": \"ap_0000000000000001\",\n  \"summary\": \"Post a note on personal/reddit: hello\",\n  \"check_with\": \"approval_wait\",..."
+        "text": "{\"status\":\"approval_pending\",\"approval_id\":\"ap_0000000000000001\",\"summary\":\"Post a note on personal/reddit: hello\",\"check_with\":\"approval_wait\",\"then\":\"call pos..."
       }
     ],
     "error": {

@@ -235,7 +235,9 @@ async def test_create_refuses_without_a_pinned_gateway_and_deletes_an_instance_i
             return httpx.Response(500, json={"detail": "not yet"})
         return real(req)
 
-    p._transport = httpx.MockTransport(no_key)
+    from openajar.vms.keptclient import KeptClient
+
+    p._http = KeptClient(morph.TIMEOUT_S, httpx.MockTransport(no_key))  # the provider's kept connection, to the fake
     morph.KEY_WAIT_S, old = 0.0, morph.KEY_WAIT_S
     try:
         with pytest.raises(VmError, match="no SSH key"):  # made with this home's label, as the node labels it
@@ -462,6 +464,9 @@ def test_vm_setup_with_morph_keeps_the_key_pins_the_gateway_and_picks_the_provid
 
     monkeypatch.setattr(MorphProvider, "check", ok)
     monkeypatch.setattr(morph, "pin_gateway", pinned)
+    from openajar.environments import warm_cli
+
+    monkeypatch.setattr(warm_cli, "_plan_price", lambda home: 0.0312)  # what a warm machine costs: no API call
     (tmp_path / "vms.toml").write_text("max_live = 2\n")
     res = CliRunner().invoke(vm_cli.app, ["--home", str(tmp_path), "setup", "--provider", "morph", "--token-stdin"],
                              input=KEY + "\n")
@@ -471,6 +476,7 @@ def test_vm_setup_with_morph_keeps_the_key_pins_the_gateway_and_picks_the_provid
     assert oct((tmp_path / MORPH_TOKEN_FILE).stat().st_mode & 0o777) == "0o600"
     s = VmSettings(**tomllib.loads((tmp_path / "vms.toml").read_text()))
     assert s.provider == "morph" and s.max_live == 2 and s.location == "morph"
+    assert "Warm pool: off until you say yes" in res.output and "EUR 0.0312 an hour" in res.output  # no terminal here
     bad = CliRunner().invoke(vm_cli.app, ["--home", str(tmp_path), "setup", "--provider", "aws", "--token-stdin"],
                              input="x\n")
     assert bad.exit_code != 0
