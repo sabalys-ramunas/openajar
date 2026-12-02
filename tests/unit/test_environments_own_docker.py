@@ -164,7 +164,7 @@ async def node(tmp_path, box):
     vms = VmManager(home, runtime=rt, settings=VmSettings(provider="own", location="testbox"), node_name=node_name)
     rt.register("vms", vms)
     rt.register("lanes", FakeLaneManager())
-    mgr = EnvironmentManager(home, runtime=rt, settings=EnvSettings())
+    mgr = EnvironmentManager(home, runtime=rt, settings=EnvSettings(warm=0))  # no warm machine: the story counts its containers
     rt.register("environments", mgr)
     grant, _ = policy.issue(subject={"id": "agent-1"}, workspaces=["*"], ceiling=Effect.COMMIT,
                             specials={"vm": {}, "exec": {}})

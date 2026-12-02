@@ -89,8 +89,11 @@ CORE_MAX_TOOLS = 30  # the environment loop (28) and the two meta tools: docs/de
 # sentences (speed/localhost): browser_act acts at machine speed on your own app, and browser_snapshot shows a
 # link's target after "->", which each fitted the budget alone and went 17 over beside the results' arguments.
 # +10 for environment_open's read_only and environment_close's keep_open (speed/close), after cutting
-# environment_open's own description by 5; the rest of the cut would be the `on` words a live run needed
-CORE_MAX_TOKENS = 7295
+# environment_open's own description by 5; the rest of the cut would be the `on` words a live run needed.
+# +6 for environment_open's size "build" (0.9.1, speed/opens: about 8, the size line cut to make room): an agent
+# asks for the largest machine the owner allows for a build or a test suite (CPython's make -j: 117 s on 2 cores,
+# 29.5 s on 8) by an argument it can see, not a guess
+CORE_MAX_TOKENS = 7301
 
 CORE_TOOLS = {
     "environment_open", "environment", "environment_save", "environment_close", "environment_upload",

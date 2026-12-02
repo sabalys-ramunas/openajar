@@ -47,6 +47,7 @@ from typing import Any
 
 import httpx
 
+from openajar.vms.keptclient import KeptClient
 from openajar.vms.models import VmError
 from openajar.vms.provider import Server, ServerSpec, check_ours
 
@@ -175,9 +176,14 @@ class MorphProvider:
         self.eur_per_usd = eur_per_usd
         self.host_keys = list(host_keys or [])
         self._transport = transport
+        self._http = KeptClient(TIMEOUT_S, transport)  # one connection to the API, kept between calls
 
     def __repr__(self) -> str:  # never the key
         return f"MorphProvider({self._api})"
+
+    async def aclose(self) -> None:
+        """Close the kept connection to the API (the node's shutdown)."""
+        await self._http.aclose()
 
     # ------------------------------------------------------------------ http
     async def _call(self, method: str, path: str, *, params: Any = None, body: Any = None,
@@ -205,8 +211,7 @@ class MorphProvider:
                          ok_404: bool = False) -> Any:
         headers = {"Authorization": f"Bearer {self._token}", "User-Agent": "openajar-vms"}
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT_S, transport=self._transport) as c:
-                r = await c.request(method, self._api + path, params=params, json=body, headers=headers)
+            r = await self._http.get().request(method, self._api + path, params=params, json=body, headers=headers)
         except httpx.HTTPError as e:
             err = VmError(f"Morph API unreachable ({type(e).__name__})", provider_code=UNREACHABLE)
             err.retry = "not_sent" if isinstance(e, NOT_SENT) else "no_answer"  # type: ignore[attr-defined]

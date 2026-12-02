@@ -1,5 +1,5 @@
-"""`openajar environments prepare`, `prepared` and `prepared forget`: the repositories' prepared machines
-(openajar.environments.prepbuild), and the warm pool's machines, from the node's shell.
+"""`openajar environments prepare`, `prepared`, `prepared forget` and `warm`: the repositories' prepared machines
+(openajar.environments.prepbuild), and the warm pool's machines and what they booked today, from the node's shell.
 
 Its commands join `openajar environments` (openajar.environments.cli's app, which this module adds to and
 openajar.commands.features mounts from here).
@@ -124,9 +124,10 @@ def prepared(ctx: typer.Context, json_out: Annotated[bool, typer.Option("--json"
 def pool_words(pool: dict) -> str:
     """The warm pool in one line or a few."""
     if not pool["target"] and not pool["warm"]:
-        return "Warm pool: off (`openajar environments allow --warm 1` keeps one machine booted for the next open)."
+        return (f"Warm pool: off ({pool.get('why') or 'warm = 0'}). `openajar environments warm` says more, and "
+                "`openajar environments setup --warm` keeps one machine booted for the next open.")
     head = (f"Warm pool: {pool['warm']} of {pool['target']} warm, each kept {pool['minutes']} min unless an open "
-            "takes it.")
+            f"takes it; EUR {pool.get('today_eur') or 0:.4f} booked today.")
     rows = [f"  {m['vm']}  {m['state']}  since {m['since']}  {m['server_type']}  {m['image']}  "
             f"EUR {m['cost_eur'] or 0:.2f} so far" for m in pool["machines"]]
     return "\n".join([head, *rows])
@@ -144,3 +145,30 @@ def forget_prepared(repo: Annotated[str, typer.Argument(help="The repository, li
     except OpenajarError as e:
         raise _fail(e) from None
     typer.echo(f"Forgot {len(gone)} prepared machine{'s' if len(gone) != 1 else ''} of {slug}.")
+
+
+@app.command("warm")
+def warm(json_out: Annotated[bool, typer.Option("--json")] = False) -> None:
+    """What the warm pool keeps booted for the next open, and what it booked today."""
+    mgr, vms = _managers()
+
+    async def ask() -> dict:
+        try:
+            return await mgr.pool_target()
+        finally:
+            await vms.shutdown()
+
+    target = asyncio.run(ask())
+    pool = mgr.pool_view()
+    pool.update(target=target["target"], why=target["why"], price_hourly_eur=target.get("price_hourly_eur"))
+    if json_out:
+        typer.echo(json.dumps(pool, indent=2))
+        return
+    cap = pool["daily_cap_eur"]
+    typer.echo(f"Warm pool: {pool['warm']} warm of {pool['target']} ({pool['why']}).")
+    for m in pool["machines"]:
+        typer.echo(f"  {m['vm']}  {m['state']}  since {m['since']}  {m['server_type']}  {m['image']}  "
+                   f"EUR {m['cost_eur'] or 0:.4f} so far")
+    typer.echo(f"Today: EUR {pool['today_eur']:.4f} booked for warm machines"
+               + (f", at most EUR {cap:.2f} a day (warm_daily_eur)." if cap is not None else ", no daily cap.")
+               + f" Each waits at most {pool['minutes']} min for an open (warm_minutes).")

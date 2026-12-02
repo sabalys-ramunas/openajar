@@ -6,6 +6,48 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-02
+
+This version makes an environment open faster: the steps of an open that waited one after another run
+together, and a warm machine (by default only where machines cost nothing) is ready before the next open, with
+its browser running. On a paid provider a warm machine comes only after you say yes, within a daily cap.
+
+### Added
+
+- A warm machine by default where machines cost nothing (Docker, a machine of your own): the next open takes it
+  and starts at the tunnels. On Hetzner, DigitalOcean or Morph a warm machine bills while it waits, so it comes
+  only after you say yes once: `openajar vm setup`, `openajar environments setup` and `openajar setup` ask, with
+  what one costs an hour and a day (`--warm` and `--no-warm` answer without a terminal). Whatever the count, the
+  warm pool books at most EUR 0.35 a day (`warm_daily_eur` in environments.toml), every hour a machine waits
+  counted as a started hour, inside your limits at once and your month's budget. `openajar environments warm`
+  shows what is warm, why that many, and what it booked today.
+- `environment_open(size="build")`, for a build or a test suite: the largest size your limits allow (`max_size`,
+  and what the month's budget has room for), and `machine.build` says which and its price an hour. Measured on
+  Hetzner: CPython's `make -j` took 117 s on 2 CPU, 63 s on 4 and 29.5 s on 8.
+
+### Changed
+
+- Opens are faster where they waited one step after another. The repository's check runs while the machine
+  is planned (once the grant may open one), the calls to the provider before a server is made go at once, a
+  booting machine is asked every second (a Hetzner action too, at first), the bring-up goes on the moment the
+  machine answers, the tunnels connect while the setup check runs, and a public repository's clone and the
+  browser do not wait for the VM's git config. A Docker machine is ready as soon as its sshd greets, not after
+  three fixed checks. Hetzner, DigitalOcean and Morph keep one connection to their API instead of a new one per
+  call, and the reaper reads the provider's server types before they go stale, so no open waits for them.
+- An open that takes a warm machine skips what the machine did while it waited (the setup check, apt, swap),
+  and the provider's labels follow it in the background. Where the browser runs on the machine, a warm machine
+  runs the browser a new environment would start (a fresh device, your default proxy and its exit, its screen
+  and desktop), and the open's first browser call takes it: on Docker the first `browser_navigate` after a warm
+  open went from 12 s to 3.5 s. An open that would start another browser (a resumed title with its own device,
+  another proxy or exit, a setting changed since) starts its own, as before.
+
+### Fixed
+
+- A server that vanishes at the provider, or stops, while it boots is noticed within 15 s (the boot asks the
+  provider while it probes SSH) instead of after the whole 5-minute boot wait, and is replaced once by a new one
+  for the same machine (both started hours are booked). A prepared machine's build whose machine did not come
+  up is tried once more on a new machine.
+
 ## [0.9.0] - 2026-11-30
 
 This version makes an agent's everyday loop on its computer faster and lighter, lets a saved flow wait for a fix

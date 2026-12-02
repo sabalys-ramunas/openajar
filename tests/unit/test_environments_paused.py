@@ -411,7 +411,7 @@ def test_hetzner_and_docker_keep_their_capabilities():
 
 
 def test_the_image_cleanup_keeps_morphs_ssh_keys():
-    from openajar.vms.manager import IMAGE_CLEANUP
+    from openajar.vms.images import IMAGE_CLEANUP
     from openajar.vms.morph import MorphProvider
 
     script = "set -eu\n" + IMAGE_CLEANUP

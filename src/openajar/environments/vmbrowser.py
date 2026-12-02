@@ -816,15 +816,23 @@ class VmBrowsers:
 
         options.update(proxied or await machineplace.place_options(self.svc, env))  # no proxy: the machine's place
 
+        from openajar.environments import vmahead
+
+        key = vmahead.launch_key(options, vmkeys.request(options, spec.locale), on_desktop)
         # the environment's one device: its pin, or the first launch's draw read back (vmpin)
         pinning = vmpin.prepare(self.svc, env, spec.id, options, build=self.builds.get(env.id))
         host, port = _vm_browser_at(tunnel)
-        await vmsound.ready(self, env)  # a machine that gets PulseAudio now: the browser starts with its sound device
-        started = await steps.run("start", self.ctl(env, "browser", options=options, host=host, port=port,
-                                                    ws_path=ws_path,
-                                                    timeout_s=STEP_LIMIT_S["start"] - 5, max_bytes=READBACK_BYTES,
-                                                    **pinning.request, **vmkeys.request(options, spec.locale),
-                                                    **({"own_titlebar": True} if on_desktop else {})))
+        ahead = vmahead.adopt(self, env, key, pinning, (host, port))  # the same browser, started on the warm machine
+        if ahead is not None:
+            ws_path, started = ahead.ws_path, ahead.started
+            log.info("%s: the browser its warm machine started is this environment's", spec.id)
+        else:
+            await vmsound.ready(self, env)  # a machine that gets PulseAudio now: the browser starts with its sound
+            started = await steps.run("start", self.ctl(env, "browser", options=options, host=host, port=port,
+                                                        ws_path=ws_path, timeout_s=STEP_LIMIT_S["start"] - 5,
+                                                        max_bytes=READBACK_BYTES, **pinning.request,
+                                                        **vmkeys.request(options, spec.locale),
+                                                        **({"own_titlebar": True} if on_desktop else {})))
         self._settle_pin(pinning, started)
         profile_dir.mkdir(parents=True, exist_ok=True)
 

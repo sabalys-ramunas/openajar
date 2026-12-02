@@ -73,14 +73,17 @@ class Fleet:
         return price
 
     async def _pool_plan_price(self) -> float | None:
+        price = (await self._pool_plan()).get("price_hourly_eur")
+        return float(price) if price is not None else None
+
+    async def _pool_plan(self) -> dict:
+        """What the warm pool would rent now (the default size, the newest open's image)."""
         from openajar.environments.models import WORKSPACE
         from openajar.environments.warmpool import WARM_PREFIX
 
         profile, custom = self._size(None)
-        plan = await self.vms().plan(f"{WORKSPACE}/{WARM_PREFIX}price", profile=profile, size=custom,
+        return await self.vms().plan(f"{WORKSPACE}/{WARM_PREFIX}price", profile=profile, size=custom,
                                      ttl_minutes=self.settings.warm_minutes, image=await self._warm_image())
-        price = plan.get("price_hourly_eur")
-        return float(price) if price is not None else None
 
     def pool_month_eur(self, now: datetime) -> float:
         """This month's warm machines that no open took, what they cost so far (one an open claimed is

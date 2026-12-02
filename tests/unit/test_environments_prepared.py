@@ -610,6 +610,61 @@ async def test_builds_can_be_turned_off(node):
     assert out["prepared"]["build"]["started"] is False and "prepared_builds" in out["prepared"]["build"]["why"]
 
 
+async def test_a_build_whose_machine_does_not_come_up_is_tried_once_more(node, monkeypatch):
+    """U2-11: a server can vanish at the provider while it boots; the build goes on with a new machine."""
+    from openajar.environments.prepbuild import MachineFailed
+
+    ready = node.mgr._build_vm_ready
+    tries: list[str] = []
+
+    async def first_fails(vm_id):
+        tries.append(vm_id)
+        if len(tries) == 1:
+            raise MachineFailed("the build machine did not come up: the provider has no such server any more")
+        await ready(vm_id)
+
+    monkeypatch.setattr(node.mgr, "_build_vm_ready", first_fails)
+    out = await node.call("environment_open", title="Shop", repo=REPO)
+    assert out["prepared"]["build"]["started"] is True
+    await builds_done(node.mgr)
+    [rec] = node.mgr.prepared_store().all()
+    assert rec.state == "ready" and rec.error is None and len(tries) == 2 and tries[0] != tries[1]
+    builds = [r for r in node.vms.store.recent(20) if r.lane_id.startswith("env/prep-")]
+    assert len(builds) == 2 and {r.state for r in builds} == {"deleted"}
+    assert len({r.lane_id for r in builds}) == 2
+
+
+async def test_a_build_whose_machine_fails_twice_is_failed_and_says_why(node, monkeypatch):
+    from openajar.environments.prepbuild import MachineFailed
+
+    async def never(vm_id):
+        raise MachineFailed("the build machine did not answer SSH in time")
+
+    monkeypatch.setattr(node.mgr, "_build_vm_ready", never)
+    await node.call("environment_open", title="Shop", repo=REPO)
+    await builds_done(node.mgr)
+    [rec] = node.mgr.prepared_store().all()
+    assert rec.state == "failed" and "did not answer SSH in time" in rec.error
+    builds = [r for r in node.vms.store.recent(20) if r.lane_id.startswith("env/prep-")]
+    assert len(builds) == 2 and not any(r.live for r in builds)
+
+
+async def test_a_failed_repository_setup_is_not_tried_again(node, monkeypatch):
+    real = node.machine.exec
+
+    async def exec_(lane_id, cmd, **kw):  # the repository's setup fails on the build machine only
+        if lane_id.startswith("env/prep-") and "pnpm install --frozen-lockfile" in cmd:
+            return ExecResult(exit_code=1, stdout="ERR_PNPM_OUTDATED_LOCKFILE\n", stderr="", duration_s=0.01)
+        return await real(lane_id, cmd, **kw)
+
+    monkeypatch.setattr(node.envs, "exec", exec_)
+    await node.call("environment_open", title="Shop", repo=REPO)
+    await builds_done(node.mgr)
+    [rec] = node.mgr.prepared_store().all()
+    builds = [r for r in node.vms.store.recent(20) if r.lane_id.startswith("env/prep-")]
+    assert rec.state == "failed" and len(builds) == 1
+
+
 # ------------------------------------------------------------------ no secret in a snapshot
 
 
@@ -733,10 +788,60 @@ async def _warm(node, n=1):
     return made
 
 
-async def test_the_pool_is_off_by_default(node):
-    assert EnvSettings().warm == 0
+async def test_the_pool_waits_for_a_yes_where_machines_bill(node):
+    """A provider that bills by the hour (the fake one does): no warm machine until the owner said yes."""
+    assert EnvSettings().warm is None and not EnvSettings().warm_paid
     node.mgr.session_hint(node.token)
+    for t in list(node.mgr._pool_tasks()):
+        await t
     assert await node.mgr.fill_pool() == [] and not node.mgr.warm_vms()
+    target = await node.mgr.pool_target()
+    assert target["target"] == 0 and "not said yes" in target["why"] and target["price_hourly_eur"] > 0
+    assert node.mgr._known_off()  # later hints start nothing
+    node.mgr.settings = EnvSettings(warm_paid=True)
+    assert len(await node.mgr.fill_pool()) == 1
+
+
+async def test_a_free_provider_keeps_one_warm_machine_by_default(node):
+    for name in list(node.prov.prices):
+        node.prov.prices[name] = 0.0
+    [vm_id] = await node.mgr.fill_pool()
+    assert node.vms.store.get(vm_id).live
+    view = node.mgr.pool_view()
+    assert view["target"] == 1 and "cost nothing" in view["why"] and view["today_eur"] == 0.0
+    assert await node.mgr.fill_pool() == []  # one is enough
+    node.mgr.settings = EnvSettings(warm=0)  # the owner's 0 turns it off
+    assert await node.mgr.pool_reap() == [vm_id]
+
+
+async def test_a_node_that_stops_deletes_its_warm_machines(node):
+    """A warm machine is of use only while the node runs: on Docker it would hold this computer's memory."""
+    [vm_id] = await _warm(node)
+    await node.mgr.shutdown()
+    assert not node.vms.store.get(vm_id).live and node.prov.servers == {}
+
+
+async def test_the_pool_books_at_most_its_daily_cap(node):
+    """Every hour a machine waits is a started hour: a cap of two hours' price lets two machines a day."""
+    price = (await node.mgr._pool_plan())["price_hourly_eur"]
+    node.mgr.settings = EnvSettings(warm=1, warm_daily_eur=round(2.5 * price, 4))
+    [first] = await node.mgr.fill_pool()
+    assert node.mgr.pool_day_eur() == pytest.approx(price)
+    await node.vms.destroy(first, reason="test")  # gone unclaimed: the next one may come
+    [second] = await node.mgr.fill_pool()
+    await node.vms.destroy(second, reason="test")
+    assert node.mgr.pool_day_eur() == pytest.approx(2 * price)
+    assert await node.mgr.fill_pool() == []  # a third would pass the cap
+    assert node.mgr.pool_view()["daily_cap_eur"] == pytest.approx(2.5 * price)
+
+
+async def test_a_claimed_warm_machine_counts_today_up_to_its_open(node):
+    node.reads["text"] = None
+    [vm_id] = await _warm(node)
+    out = await node.call("environment_open", title="Shop", repo=REPO)
+    assert node.mgr.get(out["id"]).vm_id == vm_id
+    rec = node.vms.store.get(vm_id)
+    assert node.mgr.pool_day_eur() >= rec.price_hourly_eur  # its hour as a warm machine, not its environment's life
 
 
 async def test_an_open_claims_a_matching_warm_machine(node):
@@ -761,6 +866,50 @@ async def test_an_open_claims_a_matching_warm_machine(node):
     [again] = node.mgr.warm_vms()
     assert again.id != vm_id
     assert len(node.prov.made_in) == 2  # the warm one the open took, and the refill: the open rented none
+
+
+async def test_an_open_of_a_warm_machine_skips_what_its_prework_did(node):
+    """The setup check, apt and swap ran on the warm machine: the open goes straight to the tunnels."""
+    node.reads["text"] = None
+    [vm_id] = await _warm(node)
+    assert vm_id in node.mgr._prepped()
+    out = await node.call("environment_open", title="Shop", repo=REPO)
+    env = node.mgr.get(out["id"])
+    assert env.vm_id == vm_id and out["state"] == "ready"
+    ran = node.machine.cmds(env.terminal_lane)
+    assert machine.SETUP_STATE not in ran and machine.SWAP_ON not in ran
+    assert "setup check" not in [s.get("step") for s in (env.bringup or {}).get("steps", [])] and env.machine.swap
+    assert vm_id not in node.mgr._prepped()
+
+
+async def test_a_warm_machine_reads_its_browser_once_where_the_browser_runs_on_it(node, monkeypatch):
+    from openajar.environments.models import EnvSettings as Settings
+
+    did: list[str] = []
+
+    class FakeBrowsers:
+        def __init__(self):
+            self.builds, self.camoufox = {}, {}
+
+        async def _ensure_browser(self, env):
+            did.append(f"browser {env.terminal_lane[:9]}")
+
+        def wants_desktop(self):
+            return True
+
+        async def ensure_desktop(self, env):
+            did.append("desktop")
+
+        async def ctl(self, env, action, **kw):
+            did.append(action)
+            return {"ok": True, "bytes": 5_000_000, "seconds": 1.2}
+
+    monkeypatch.setattr(node.mgr, "vm_browsers", lambda: FakeBrowsers())
+    node.mgr.settings = Settings(warm=1, browser="vm")
+    await node.mgr.fill_pool()
+    for t in list(node.mgr._pool_tasks()):
+        await t
+    assert did == ["browser env/warm-", "desktop", "warm"]
 
 
 async def test_a_limited_open_never_takes_a_warm_machine(node):
@@ -934,6 +1083,14 @@ async def test_the_cli_builds_lists_and_forgets_a_prepared_machine(node, cli):
     res = await cli.run("prepared", "forget", REPO)
     assert res.exit_code == 0 and "Forgot 1 prepared machine of example.test/me/shop" in res.output
     assert not node.prov.snapshots
+
+
+async def test_the_cli_shows_the_warm_pool_and_what_it_booked_today(node, cli):
+    [vm_id] = await _warm(node)
+    res = await cli.run("warm")
+    assert res.exit_code == 0, res.output
+    assert "Warm pool: 1 warm of 1 (warm = 1 in environments.toml)." in res.output and vm_id in res.output
+    assert "Today: EUR 0.0060 booked for warm machines, at most EUR 0.35 a day (warm_daily_eur)." in res.output
 
 
 async def test_the_cli_says_when_there_is_nothing_to_prepare(node, cli):
