@@ -221,6 +221,7 @@ def wrap_tool(spec: ToolSpec, runtime: Any, *,
             if getattr(e, "why", None):
                 out["why"] = redact_text(e.why, extra=scrub, max_len=1000)
             out.update(getattr(e, "confirm", None) or {})
+            _panel_way(policy, e.approval_id, out)
             return out
         except PolicyDenied as e:
             end("denied", error=e.message)
@@ -250,6 +251,19 @@ def wrap_tool(spec: ToolSpec, runtime: Any, *,
     call.__doc__ = spec.description
     call.spec = spec  # type: ignore[attr-defined]
     return call
+
+
+def _panel_way(policy: Any, approval_id: str, out: dict) -> None:
+    """Every approval_pending says where a person answers it and how they sign in there, so an agent
+    never hands over a link that ends at a sign-in page it cannot explain."""
+    notifier = getattr(policy, "notifier", None)
+    if notifier is None:
+        return
+    try:
+        out.setdefault("review_url", notifier.review_url(approval_id))
+        out.setdefault("sign_in", notifier.sign_in_hint(approval_id))
+    except Exception:
+        log.debug("no review link for %s", approval_id, exc_info=True)
 
 
 def _opens_environments(grant: Any) -> bool:

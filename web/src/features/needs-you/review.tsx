@@ -151,7 +151,6 @@ function ReviewCard({ org, approval }: { org: string; approval: Approval }) {
         approval={approval}
         shown={shown}
         color={workspace?.color ?? null}
-        layout={narrow ? 'stack' : 'split'}
         stickyActions={narrow}
         done={answered}
         changed={changed}

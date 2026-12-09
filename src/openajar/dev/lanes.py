@@ -209,11 +209,13 @@ class FakeLaneManager(Deaths):
         return info
 
     async def set_sites(self, lane_id: str, sites: list[str], *, strict: bool | None = None,
-                        by: str = "owner") -> LaneInfo:
+                        limit: bool | None = None, by: str = "owner") -> LaneInfo:
         info = self._require(lane_id)
         update: dict[str, Any] = {"sites": sites}
         if strict is not None:
             update["egress_strict"] = strict
+        if limit is not None:
+            update["sites_limit"] = limit
         try:
             info.spec = LaneSpec.model_validate({**info.spec.model_dump(), **update})
         except ValueError as e:

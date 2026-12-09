@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -134,6 +135,18 @@ def node_rotate_token() -> None:
     typer.echo("stops: on that computer, run `openajar connect --upgrade` (it reads the new token over SSH).")
 
 
+def _web_app_in_background(home: Path) -> None:
+    """A node with no web app fetches this release's prebuilt copy beside serving (ops.webapp_install
+    .fetch_when_missing): the panel appears without a restart, and MCP never waits for it."""
+    import threading
+
+    from openajar.ops.webapp_install import fetch_when_missing
+
+    web_log = logging.getLogger("openajar.node.web")
+    threading.Thread(target=fetch_when_missing, args=(home,), kwargs={"log": web_log.warning},
+                     name="web-app-fetch", daemon=True).start()
+
+
 @node_app.command("serve")
 def node_serve(
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Debug logging.")] = False,
@@ -147,6 +160,7 @@ def node_serve(
         raise fail("node.toml has no mcp_token; run `openajar node init`")
     logs.setup(cfg.home, verbose=verbose)  # JSON to journald or logs/agentosd.jsonl (openajar.core.logs)
     install_log_scrubbers(cfg)  # the vault's values join once the runtime is built
+    _web_app_in_background(cfg.home)
     try:
         asyncio.run(serve(cfg))
     except ModuleNotFoundError as exc:

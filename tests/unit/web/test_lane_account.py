@@ -32,7 +32,7 @@ def test_the_account_reads_are_served_for_the_owner(client) -> None:
 
 
 def test_the_site_list_is_what_the_owner_set(client) -> None:
-    assert client.get(f"{BASE}/sites").json() == {"lane": LANE, "sites": [], "strict": False}
+    assert client.get(f"{BASE}/sites").json() == {"lane": LANE, "sites": [], "strict": False, "limit": False}
     added = client.post(f"{BASE}/sites", json={"op": "add", "sites": ["instagram.com"]})
     assert added.status_code == 200, added.text
     assert client.get(f"{BASE}/sites").json()["sites"] == ["instagram.com"]

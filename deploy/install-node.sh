@@ -475,18 +475,20 @@ if [ "$WITH_SYSTEMD" = 1 ] && [ -z "$RENDER_UNIT" ]; then
 fi
 
 # ---- the openajar command on the node ----
-# /usr/local/bin/agentos: the node's CLI with its home, as the service user when root runs it, so
-# files it writes in OPENAJAR_HOME stay the service user's. Commands that need root stay root.
+# /usr/local/bin/openajar (and the legacy-name /usr/local/bin/agentos): the node's CLI with its home, as
+# the service user when root runs it, so files it writes in OPENAJAR_HOME stay the service user's.
+# Commands that need root stay root. So `sudo openajar doctor` and `sudo openajar web install` act on
+# the node's own home, never on a home of their own (~/.openajar).
 WRAPPER=""
-if [ "$WITH_SYSTEMD" = 1 ] && [ -z "$RENDER_UNIT" ]; then
-  WRAPPER=/usr/local/bin/agentos
-  if [ -e "$WRAPPER" ] && ! grep -q '^# openajar-node-wrapper' "$WRAPPER" 2>/dev/null; then
-    warn "$WRAPPER exists and is not this installer's; leaving it as it is"
-    WRAPPER=""
-  else
-    say "Installing $WRAPPER (the CLI with OPENAJAR_HOME=$OPENAJAR_HOME${SERVICE_USER:+, as $SERVICE_USER})"
-    mkdir -p /usr/local/bin
-    cat > "$WRAPPER.new" <<WRAP
+write_wrapper() {
+  local path="$1"
+  if [ -e "$path" ] && ! grep -q '^# openajar-node-wrapper' "$path" 2>/dev/null; then
+    warn "$path exists and is not this installer's; leaving it as it is"
+    return 1
+  fi
+  say "Installing $path (the CLI with OPENAJAR_HOME=$OPENAJAR_HOME${SERVICE_USER:+, as $SERVICE_USER})"
+  mkdir -p /usr/local/bin
+  cat > "$path.new" <<WRAP
 #!/bin/sh
 # openajar-node-wrapper: written by deploy/install-node.sh (run it again to update). The node's CLI,
 # with the node's home. Root runs it as the service user, except for the commands that need root.
@@ -503,8 +505,30 @@ case "\$1 \$2 \$3" in
 esac
 exec runuser -u "\$user" -- env HOME="\$home" OPENAJAR_HOME="\$home" XDG_CACHE_HOME="\$home/.cache" "\$bin" "\$@"
 WRAP
-    chmod 755 "$WRAPPER.new"
-    mv "$WRAPPER.new" "$WRAPPER"
+  chmod 755 "$path.new"
+  mv "$path.new" "$path"
+}
+if [ "$WITH_SYSTEMD" = 1 ] && [ -z "$RENDER_UNIT" ]; then
+  for candidate in /usr/local/bin/openajar /usr/local/bin/agentos; do  # legacy-name: agentos
+    if write_wrapper "$candidate" && [ -z "$WRAPPER" ]; then
+      WRAPPER="$candidate"
+    fi
+  done
+fi
+
+# ---- the web app, when this node has none to serve ----
+# No Node.js and no build that came with the source: fetch this release's prebuilt copy into the node's
+# home (openajar web update: never when the owner said no or OPENAJAR_NO_WEB=1). agentosd tries the
+# same by itself when it starts; doing it here means the first sign-in link already opens the panel.
+if [ ! -f "$INSTALL_PREFIX/web/dist/index.html" ] && [ -x "$INSTALL_PREFIX/.venv/bin/openajar" ]; then
+  say "Fetching this release's prebuilt web app into $OPENAJAR_HOME"
+  if [ -n "$SERVICE_USER" ] && [ "$(id -u)" = 0 ]; then
+    runuser -u "$SERVICE_USER" -- env HOME="$OPENAJAR_HOME" OPENAJAR_HOME="$OPENAJAR_HOME" \
+      "$INSTALL_PREFIX/.venv/bin/openajar" web update --home "$OPENAJAR_HOME" \
+      || warn "the prebuilt web app could not be fetched now; agentosd tries again when it starts"
+  else
+    OPENAJAR_HOME="$OPENAJAR_HOME" "$INSTALL_PREFIX/.venv/bin/openajar" web update --home "$OPENAJAR_HOME" \
+      || warn "the prebuilt web app could not be fetched now; agentosd tries again when it starts"
   fi
 fi
 
@@ -516,13 +540,11 @@ if [ -n "$WRAPPER" ]; then
     echo "On this node, run it with: sudo openajar doctor (OPENAJAR_HOME=$OPENAJAR_HOME)."
   fi
 fi
-if [ ! -f "$INSTALL_PREFIX/web/dist/index.html" ]; then
-  warn "this node has no web UI: the web app is not built$([ "$NO_NODEJS" = 1 ] && echo ", because Node.js is not installed here")."
-  warn "MCP, the API and the CLI work; the sign-in link shows a placeholder page until the web app is built. To add one:"
-  warn "  - install Node.js 22 here and run this installer again, or"
-  warn "  - build on your computer, in your checkout: (cd web && pnpm install && pnpm build);"
-  warn "    then copy that checkout here with its builds (scripts/sync-node.sh --web DIR, or rsync) and run this installer again"
-  warn "    from that copy. \`openajar connect HOST --install\` from a checkout sends it, builds included, on a new node."
+if [ ! -f "$INSTALL_PREFIX/web/dist/index.html" ] && [ ! -f "$OPENAJAR_HOME/web/app/index.html" ]; then
+  warn "this node has no web UI yet: the web app is not built$([ "$NO_NODEJS" = 1 ] && echo " (Node.js is not installed here)") and the prebuilt copy could not be fetched."
+  warn "MCP, the API and the CLI work. agentosd fetches the prebuilt copy by itself when it starts; to try now:"
+  warn "  sudo openajar web install"
+  warn "Or install Node.js 22 here and run this installer again."
 fi
 if [ "$WITH_SYSTEMD" = 1 ] && [ -z "$SERVICE_USER" ] && [ -z "$RENDER_UNIT" ]; then
   say "Note: agentosd runs as root. On a new node, install with --user agentos --hardened instead (deploy/README.md)."

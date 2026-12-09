@@ -1,16 +1,21 @@
 /**
- * The sites this account may reach. Everyone who can see the account reads the list; only the owner adds or
- * removes one, and the node holds the change at once, even on an account that is already open.
+ * The sites this account is for, and whether they limit it. Everyone who can see the account reads the list;
+ * only the owner adds or removes one, or turns "Only these sites" on or off (off by default: the account
+ * reaches any site, like the owner's own browser). The node holds the change at once, even on an account
+ * that is already open.
  */
 import { useState } from 'react';
 import { useAccess, useLaneSites, useSetLaneSites } from '@/api/hooks';
 import type { Lane } from '@/api/types';
 import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/field';
+import { SettingRow } from '@/components/ui/form';
+import { toastChange } from '@/components/ui/toast';
+import { Switch } from '@/components/ui/toggle';
 import { X } from 'lucide-react';
 import { describeError } from '@/lib/errors';
 import { AccountSection } from './account-section';
-import { siteWords, sitesSentence, validSite } from './account-words';
+import { siteWords, sitesLimited, sitesSentence, validSite } from './account-words';
 import { InlineError } from '@/components/ui/states';
 
 export function SitesSection({ org, lane }: { org: string; lane: Lane }) {
@@ -34,10 +39,30 @@ export function SitesSection({ org, lane }: { org: string; lane: Lane }) {
     setFormError(null);
     change.mutate({ op: 'remove', sites: [site] }, { onError: (error) => setFormError(describeError(error)) });
   };
+  const setLimit = (limit: boolean) => change.mutateAsync({ op: 'add', sites: [], limit });
+  const flip = (limit: boolean) => {
+    if (change.isPending) return;
+    setFormError(null);
+    setLimit(limit).then(
+      () =>
+        toastChange(
+          limit
+            ? { said: 'This account reaches only these sites now', undo: () => setLimit(false), undone: 'It can reach any site again' }
+            : { said: 'This account can reach any site now', undo: () => setLimit(true), undone: 'It reaches only these sites again' },
+        ),
+      (error: unknown) => setFormError(describeError(error)),
+    );
+  };
 
   return (
     <AccountSection id="account-sites" title="Sites">
-      <p className="text-secondary text-muted">{sitesSentence(sites)}</p>
+      {canChange && sites.sites.length ? (
+        <SettingRow label="Only these sites" hint={sitesSentence(sites)}>
+          <Switch checked={sitesLimited(sites)} onCheckedChange={flip} aria-disabled={change.isPending || undefined} />
+        </SettingRow>
+      ) : (
+        <p className="text-secondary text-muted">{sitesSentence(sites)}</p>
+      )}
       {sites.sites.length ? (
         <ul className="grid divide-y divide-line">
           {sites.sites.map((site) => {

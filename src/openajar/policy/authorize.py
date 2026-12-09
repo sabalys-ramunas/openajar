@@ -150,7 +150,7 @@ class AuthorizeMixin:
         rfacts = self._routing_facts(g, eff, lane_id, {}, 0, 0.0, now)
         self._ask_first_facts(ctx.tool, None, lane_id, rfacts, commit=eff == Effect.COMMIT)
         rule = self._inside_environment(memory_rules.guard(self.cfg.routing.decide(eff, rfacts), rfacts), eff, rfacts)
-        follows = not rfacts.get("environment") and self._follows(ctx, eff)
+        follows = not rfacts.get("environment") and self._follows(ctx, eff, lane_id)
         return rule.then == "auto" and not follows and self._person_asks(ctx, eff) is None
 
     def _first_use_key(self, g: Grant, eff: Effect, lane_id: str | None, period: str, now: float) -> str:
@@ -300,7 +300,7 @@ class AuthorizeMixin:
             # a call on an agent's own environment acts on a VM and a browser with nothing on them to leak or
             # misuse, so neither the trifecta nor untrusted text it read holds it (docs/design/environments.md)
             trifecta = False if inside else self._trifecta(ctx, eff, host, facts)
-            follows = ctx.follows = None if inside else self._follows(ctx, eff)  # after untrusted content: a person sees it
+            follows = ctx.follows = None if inside else self._follows(ctx, eff, lane_id)  # after untrusted content: a person sees it
             if rule.then == "auto" and not trifecta and not follows:
                 self.meter_notices(g, lane_id)
                 return Decision(eff.value, "auto", rule.note, pace_ids=list(reservation.pace_ids))
@@ -427,13 +427,21 @@ class AuthorizeMixin:
             return "no rule reads this request, and it may spend money or be impossible to undo"
         return None
 
-    def _follows(self, ctx: PolicyContext, eff: Effect) -> list[dict] | None:
+    def _follows(self, ctx: PolicyContext, eff: Effect, lane_id: str | None = None) -> list[dict] | None:
         """The untrusted origins this call follows when its effect is in `[taint] downgrade` and its
-        context read untrusted content; None otherwise. The owner in person never waits on it."""
+        context read untrusted content; None otherwise. The owner in person never waits on it, and
+        nor does anything where the owner set `after_untrusted.when` to "auto" (their agents act on
+        what they read, as the owner's own browser would)."""
         if ctx.in_person or eff.value not in self.cfg.taint.downgrade:
             return None
         found = [*ctx.origins, *self.taint.origins(ctx.context_key)]
-        return [{"kind": o["kind"], "host": o["host"]} for o in found[:10]] or None
+        if not found:
+            return None
+        lane = lane_id or ctx.lane_id
+        workspace = lane.partition("/")[0] if lane and "/" in lane else ctx.grant.workspace()
+        if not self.approvals.confirmation().untrusted_asks(workspace):
+            return None
+        return [{"kind": o["kind"], "host": o["host"]} for o in found[:10]]
 
     def read_untrusted(self, ctx: PolicyContext) -> bool:
         """Has this call's context, or its family, read untrusted text? What a confirmation level

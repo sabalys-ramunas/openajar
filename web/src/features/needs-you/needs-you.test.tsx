@@ -470,7 +470,7 @@ describe('Needs you', () => {
     it('says what a yes does for a push, a VM and a lane, each with its own preview and buttons', async () => {
       const { user } = await ready();
       const push = await screen.findByRole('button', { name: /^Push to main in harbor-supply\/shop/ });
-      expect(push).toHaveTextContent(/If yes\s*3 commits into\s*main\s*forced/);
+      expect(push).toHaveTextContent(/Harbor Supply\s*·\s*3 commits into\s*main\s*forced/);
       await user.click(push);
       await waitFor(() => expect(question()).toBe('Force-push 3 commits to main in harbor-supply/shop?'));
       const pushPreview = card().getByRole('article', { name: 'Push preview' });

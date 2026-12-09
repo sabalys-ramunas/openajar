@@ -484,3 +484,14 @@ async def test_a_promoted_read_never_downgrades_a_built_in_commit_or_write_rule(
     async with guard.acting(gate=gate):
         assert await send(guard, ctx, gate, GQL, gql("CreatePost"))
     assert gate.seen == ["reddit.post"]
+
+
+async def test_a_mutation_is_never_promoted_as_a_read(tmp_path):
+    _, lane_dir, guard, ctx, _clock = node(tmp_path)
+    gate = Gate()
+    async with guard.acting(gate=gate):
+        assert await send(guard, ctx, gate, GQL, gql("UpdateProfileMutation"))
+    shape = next(s for s in gateshapes.log(gateshapes.trace_rows(lane_dir)) if s["op"] == "UpdateProfileMutation")
+    with pytest.raises(InvalidRequest, match="never as a read"):
+        gateshapes.promote(tmp_path, lane_dir, shape["id"], as_="read", lane=LANE, by="owner")
+

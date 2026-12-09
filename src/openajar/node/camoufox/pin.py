@@ -86,6 +86,8 @@ def read_pin(fingerprint_path: Path, lane_id: str = "lane") -> dict[str, Any]:
 #   canvas_noise    whether canvas readback is covered with random data
 #   geo             the exit IP the location keys came from, and that IP's country
 #   filled          the keys openajar set because Camoufox would leave them to chance
+#   maximized       a lane pinned from this version on: its window was drawn to fill the screen's work
+#                   area (window.maximized). A pin without it keeps the window it was drawn with
 #   pinned_at, completed_at, completed_from, camoufox: when, from which version, with what
 
 PIN_META = "agentos:pin"

@@ -363,6 +363,7 @@
          "level": "present"
         },
         "after_untrusted": {
+         "when": "ask",
          "level": "signed_in"
         },
         "methods_off": []

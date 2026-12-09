@@ -26,20 +26,25 @@ from openajar.core.config import (
 )
 from openajar.core.errors import InvalidRequest, OpenajarError
 
-SITES_ACTIONS = ("show", "add", "remove", "clear", "suggest", "strict", "observe")
+SITES_ACTIONS = ("show", "add", "remove", "clear", "suggest", "limit", "strict", "observe")
 
 
 @lane_app.command("sites")
 def lane_sites(
     lane_id: LaneIdArg,
-    action: Annotated[str, typer.Argument(help="show, add, remove, clear, suggest, strict or observe.")] = "show",
+    action: Annotated[str, typer.Argument(
+        help="show, add, remove, clear, suggest, limit, strict or observe.")] = "show",
     values: Annotated[list[str] | None, typer.Argument(
         help="Domain patterns (instagram.com, *.instagram.com, frame:www.google.com, accounts.google.@cc), a "
-             "platform for suggest, on/off for strict, or on <minutes>/off for observe.",
+             "platform for suggest, on/off for limit and strict, or on <minutes>/off for observe.",
         show_default=False)] = None,
 ) -> None:
-    """The lane's site list: the only hosts its pages may load documents from (every navigation, redirect,
-    frame and popup, checked on the node). Empty means no restriction on this lane. `frame:<host>` allows a
+    """The lane's site list, and whether it limits the browser. `limit on` ("Only these sites") makes it the
+    only hosts its pages may load documents from (every navigation, redirect, frame and popup, checked on the
+    node); `limit off`, the default, lets the browser reach any site, like your own, and keeps the list as a
+    record (where the browser starts, which account a site is). Empty means no restriction either way. With
+    the limit on, a captcha's frame and the frames of a listed platform's own hosts still load (Facebook's
+    fbsbx.com, say), never as a page. `frame:<host>` allows a
     host only inside a frame (a captcha), never as a page; `accounts.google.@cc` is that host on any of
     Google's country domains. `suggest` without a platform lists the suggested lists; with one, it adds
     that list (with the sign-in and captcha hosts every login can need). `strict on` also blocks refused
@@ -61,7 +66,7 @@ def lane_sites(
         if values:
             raise fail("show takes no values")
         info = run_manager(current)
-        show_sites(lane_id, info.spec.sites, info.spec.egress_strict, egress)
+        show_sites(lane_id, info.spec.sites, info.spec.egress_strict, egress, limit=info.spec.sites_limit)
         return
     if action == "observe":
         if not values or values[0] not in ("on", "off") or len(values) > 2 or (values[0] == "off" and len(values) > 1):
@@ -103,12 +108,16 @@ def lane_sites(
         if len(values) != 1 or values[0] not in egress.SUGGESTED_SITES:
             raise fail(f"suggest takes one platform: {', '.join(egress.SUGGESTED_SITES)}")
         body = {"op": "add", "sites": list(egress.SUGGESTED_SITES[values[0]])}
+    elif action == "limit":
+        if len(values) != 1 or values[0] not in ("on", "off"):
+            raise fail("limit takes on or off")
+        body = {"op": "add", "sites": [], "limit": values[0] == "on"}
     else:  # strict
         if len(values) != 1 or values[0] not in ("on", "off"):
             raise fail("strict takes on or off")
         body = {"op": "add", "sites": [], "strict": values[0] == "on"}
-    sites, strict, running = change_lane_sites(lane_id, body)
-    show_sites(lane_id, sites, strict, egress, trace=False)
+    sites, strict, limit, running = change_lane_sites(lane_id, body)
+    show_sites(lane_id, sites, strict, egress, limit=limit, trace=False)
     if running:
         typer.echo("The running lane has the new list now.")
 
@@ -494,25 +503,32 @@ def show_gate_log(done: dict, since: str | None) -> None:
         typer.echo("If one is a Page or company page you manage, add it as a surface (`openajar connector bind`, or POST /api/surfaces).")
 
 
-def change_lane_sites(lane_id: str, body: dict) -> tuple[list[str], bool, bool]:
+def change_lane_sites(lane_id: str, body: dict) -> tuple[list[str], bool, bool, bool]:
     """Through the running agentosd, so a warm lane's guard has the new list at once; when it is not
     running (or predates the route), in the store, which the next lane start reads. -> (sites,
-    strict, applied to a running lane)."""
+    strict, limit, applied to a running lane)."""
     from openajar.node.viewer_actions import change_sites
 
     cfg = initialized_config()
     done = daemon_request(cfg, "POST", lane_api_path(lane_id, "sites"), body, absent_ok=True, person=True)
     if isinstance(done, dict):
-        return list(done.get("sites") or []), bool(done.get("strict")), bool(done.get("running"))
+        return (list(done.get("sites") or []), bool(done.get("strict")), bool(done.get("limit")),
+                bool(done.get("running")))
     result = run_manager(lambda manager: change_sites(manager, lane_id, body, by="owner"))
-    return result["sites"], result["strict"], False
+    return result["sites"], result["strict"], result["limit"], False
 
 
-def show_sites(lane_id: str, sites: list[str], strict: bool, egress, *, trace: bool = True) -> None:
+def show_sites(lane_id: str, sites: list[str], strict: bool, egress, *, limit: bool = True,
+               trace: bool = True) -> None:
     from openajar.node import rulehealth
 
     if sites:
-        typer.echo(f"Lane {lane_id} loads documents only from: {', '.join(sites)}")
+        if limit:
+            typer.echo(f"Lane {lane_id} loads documents only from: {', '.join(sites)}")
+        else:
+            typer.echo(f"Lane {lane_id} reaches any site, like your own browser (limit off). Its site list, kept "
+                       f"as a record: {', '.join(sites)}")
+            typer.echo(f"Limit it to these sites with `openajar lane sites {lane_id} limit on`.")
         unruled = [e for e in sites if not e.startswith(egress.FRAME_PREFIX)
                    and not rulehealth.covered(e, egress.EFFECT_RULES)]
         if unruled:

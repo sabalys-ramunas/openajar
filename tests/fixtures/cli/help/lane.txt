@@ -28,10 +28,18 @@
 │                      question). That needs --yes. To share a lane's own      │
 │                      fingerprint instead, make the device from it: openajar  │
 │                      device create <name> --from-lane <lane>.                │
-│ sites                The lane's site list: the only hosts its pages may load │
-│                      documents from (every navigation, redirect,             │
-│                      frame and popup, checked on the node). Empty means no   │
-│                      restriction on this lane. `frame:<host>` allows a       │
+│ sites                The lane's site list, and whether it limits the         │
+│                      browser. `limit on` ("Only these sites") makes it the   │
+│                      only hosts its pages may load documents from (every     │
+│                      navigation, redirect, frame and popup, checked on the   │
+│                      node); `limit off`, the default, lets the browser reach │
+│                      any site, like your own, and keeps the list as a        │
+│                      record (where the browser starts, which account a site  │
+│                      is). Empty means no restriction either way. With        │
+│                      the limit on, a captcha's frame and the frames of a     │
+│                      listed platform's own hosts still load (Facebook's      │
+│                      fbsbx.com, say), never as a page. `frame:<host>` allows │
+│                      a                                                       │
 │                      host only inside a frame (a captcha), never as a page;  │
 │                      `accounts.google.@cc` is that host on any of            │
 │                      Google's country domains. `suggest` without a platform  │
@@ -111,6 +119,8 @@
 │ unfreeze             Unfreeze one lane.                                      │
 │ forward              Reach a port of a terminal or service lane at           │
 │                      http://localhost here, while this command runs.         │
+│ file                 A lane's files. `put` copies one into its inbox, for    │
+│                      browser_upload.                                         │
 │ redteam              Try to catch our own lanes as bots. Lanes visit a       │
 │                      detector site the way an agent drives them              │
 │                      (navigate, snapshot, act), and about 30 detectors judge │

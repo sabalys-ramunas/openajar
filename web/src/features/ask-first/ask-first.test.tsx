@@ -155,7 +155,11 @@ describe('by role', () => {
 describe('on an account', () => {
   it('does not promise more than the switch can do', async () => {
     renderApp(ACCOUNT);
-    expect(await screen.findByText('This switch stops posts on sites openajar recognises. A routine is the surest way to control what goes out.')).toBeInTheDocument();
+    const panel = await screen.findByRole('region', { name: 'Ask me first' });
+    await waitFor(() => expect(panel).toHaveTextContent('This switch covers posts openajar recognises, nothing else.'));
+    // The other stop, after an agent reads a page, is named, with where to turn it off.
+    expect(panel).toHaveTextContent('After an agent reads a page, a separate safety stop still asks you, unless you turn it off in What needs a yes.');
+    expect(within(panel).getByRole('link', { name: 'What needs a yes' })).toHaveAttribute('href', '/northwind-group/settings/yes');
     expect(screen.queryByText(/^Everything agents do/)).not.toBeInTheDocument();
   });
 

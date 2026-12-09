@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any
 
+from openajar.node.camoufox.pin import AVAIL_TOP, os_of
 from openajar.node.display import MAX_SIZE, MIN_SIZE, read_xauthority
 
 log = logging.getLogger("openajar.engine.camoufox")
@@ -61,6 +62,42 @@ def display_size_of(config: dict[str, Any]) -> tuple[int, int] | None:
     if x + window[0] > width or y + window[1] > height or not _servable((width, height)):
         return window
     return width, height
+
+
+def maximized(config: dict[str, Any]) -> dict[str, Any] | None:
+    """The config with its browser window maximized: the window fills the screen's work area (the
+    identity's screen.availWidth x availHeight, at the origin the browser puts the work area at:
+    AVAIL_TOP, so a Mac's window sits under the menu bar as a maximized one does), and keeps the
+    browser's own chrome as drawn (outer minus inner on each axis). The screen is not changed, so
+    the display (display_size_of) stays the pinned screen, and the window fills it wherever the work
+    area is the whole screen (Linux). None when the config lacks the values that size the work area,
+    or the window would not sit on the screen; the config is then left as drawn.
+
+    A drawn window smaller than the screen is what Camoufox gives a fingerprint, and with no window
+    manager nothing maximizes it afterwards, so a new account lane is drawn maximized (engine.plan_launch).
+    A pinned lane keeps the window it has: a site can read its size, and a changed one is a new device."""
+    try:
+        width, height = int(config["screen.width"]), int(config["screen.height"])
+        avail_w, avail_h = int(config["screen.availWidth"]), int(config["screen.availHeight"])
+        outer_w, outer_h = int(config["window.outerWidth"]), int(config["window.outerHeight"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    # the work area's origin is the browser's whatever the config says (AVAIL_TOP: availLeft 0, availTop by OS)
+    left, top = 0, AVAIL_TOP[os_of(config)]
+    if avail_w > width or top + avail_h > height or avail_w < 1 or avail_h < 1:
+        return None
+    out = {**config, "window.outerWidth": avail_w, "window.outerHeight": avail_h,
+           "window.screenX": left, "window.screenY": top}
+    if "window.innerWidth" in config and "window.innerHeight" in config:  # kept as drawn, chrome and all
+        try:
+            chrome_w = outer_w - int(config["window.innerWidth"])
+            chrome_h = outer_h - int(config["window.innerHeight"])
+        except (TypeError, ValueError):
+            return None
+        if chrome_w < 0 or chrome_h < 0 or avail_w - chrome_w < 1 or avail_h - chrome_h < 1:
+            return None
+        out.update({"window.innerWidth": avail_w - chrome_w, "window.innerHeight": avail_h - chrome_h})
+    return out
 
 
 # ---- the real window --------------------------------------------------------------

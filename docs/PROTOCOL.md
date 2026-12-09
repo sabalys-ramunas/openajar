@@ -498,6 +498,7 @@ rewrites this section, and CI fails when the code's messages change shape or thi
             "level": "present"
           },
           "after_untrusted": {
+            "when": "ask",
             "level": "signed_in"
           },
           "methods_off": []

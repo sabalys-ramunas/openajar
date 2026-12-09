@@ -200,10 +200,10 @@ def gql_verdict(site: str, headers: dict[str, str] | None, body: bytes | None, *
             return False, f"a mutation ({name or 'unnamed'})"
         if name and known is not None and known.match(name):
             continue
+        if name and "Mutation" in name:  # before the owner's promoted reads: a mutation is never one
+            return False, f"an unknown mutation {name}"
         if name and extra and name in extra and (doc_id or "") in extra[name]:
             continue
-        if name and "Mutation" in name:
-            return False, f"an unknown mutation {name}"
         if keyword == "query" or keyword == "{":
             by_convention = True
             continue

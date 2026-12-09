@@ -8,7 +8,9 @@ something asks; it never decides whether it asks.
 The floors hold when `policy.toml` loads (a value under a floor refuses to load, like an unknown
 effect, and so does turning off what cannot be turned off) and on every change by a person. `pay` and
 `irreversible` always ask, at `signed_in` or above; `after_untrusted` stays at `signed_in` or above;
-chat is never accepted for those. A level no ready method reaches refuses to start, or everything at
+chat is never accepted for those. Whether what follows untrusted text stops at all is the owner's
+(`after_untrusted.when`): "auto" lets their agents act on what they read, and the level then holds only
+for what asks for another reason. A level no ready method reaches refuses to start, or everything at
 that level would wait until it expired. `requires` reads the setting once, when an approval is created,
 and the approval keeps it, so a change later cannot lower a pending approval, unless a person says so
 (`ApprovalStore.apply_setting_to_waiting`).
@@ -99,7 +101,12 @@ class AskRow(BaseModel):
 
 
 class UntrustedRow(BaseModel):
+    """What follows untrusted text. `when`: "ask" stops such a call for a person; "auto" is the owner's
+    own choice to let their agents act on what they read without that stop (the owner's call, like a
+    browser of their own). The level still holds whenever something else asks, so chat never counts
+    after untrusted text, and pay and irreversible keep asking."""
     model_config = ConfigDict(extra="forbid")
+    when: Literal["auto", "ask"] = "ask"
     level: LevelWord = "signed_in"
 
     @field_validator("level")
@@ -163,6 +170,13 @@ class ConfirmationConfig(BaseModel):
         """`commit.when` for a workspace: the node's, or its own where that asks."""
         rows = self.workspaces.get(workspace or "")
         return self.commit.when == "ask" or (rows is not None and rows.commit is not None and rows.commit.when == "ask")
+
+    def untrusted_asks(self, workspace: str | None = None) -> bool:
+        """Does a call that follows untrusted text stop for a person? The node's row, or its workspace's
+        where that asks: a workspace can ask for more, never less."""
+        rows = self.workspaces.get(workspace or "")
+        return self.after_untrusted.when == "ask" or (
+            rows is not None and rows.after_untrusted is not None and rows.after_untrusted.when == "ask")
 
     def publish_takes_chat(self, workspace: str | None = None) -> bool:
         """Is a publish let off `after_untrusted`? Only as long as nobody asked for more there."""
@@ -384,7 +398,7 @@ class ConfirmationStore:
         except ValidationError as exc:
             raise InvalidRequest(f"{key}: {exc.errors()[0]['msg']}") from None
         out: dict[str, Any] = {}
-        if key == "commit" and row.when == "ask":
+        if key in ("commit", "after_untrusted") and row.when == "ask":
             out["when"] = "ask"
         if row.level is not None:
             level = ConfirmLevel.of(row.level)

@@ -500,3 +500,36 @@ async def test_a_card_asked_before_untrusted_text_never_covers_the_same_call_aft
     with pytest.raises(ApprovalPending):
         await ctx.authorize(Effect.COMMIT, lane_id=LANE, content="x")  # the clean yes is not spent here
     assert svc.approvals.get(clean.value.approval_id).state == "approved"
+
+
+# ------------------------------------------------------------------ the owner's own choice: after_untrusted.when
+
+async def test_the_owner_lets_agents_act_on_what_they_read(env):
+    """after_untrusted.when = auto: a call that follows a page no longer stops for that alone. Money and
+    what cannot be undone keep asking, whatever the switch says."""
+    svc, _ = env
+    g, tok = agent(svc)
+    svc.confirmation.change({"after_untrusted": {"when": "auto"}}, by="owner", role="owner")
+    svc.db.execute("INSERT INTO first_use (key, at) VALUES (?, ?)",
+                   (svc._first_use_key(g, Effect.EXEC, LANE, svc.cfg.routing.first_use_period.get("exec", "ever"),
+                                       svc.clock()), svc.clock()))
+    ctx = svc.context_for_token(tok, tool="lane_exec")
+    read_page(ctx)
+    assert await route(ctx, Effect.EXEC, None, FACTS["exec"]) == "auto"
+    assert await route(ctx, Effect.PAY) == "pending"
+    assert await route(ctx, Effect.IRREVERSIBLE) == "pending"
+
+
+async def test_a_business_that_asks_still_stops_after_a_page(env):
+    """A workspace can ask for more, never less: its own `ask` holds where the owner turned the stop off."""
+    svc, _ = env
+    g, tok = agent(svc)
+    svc.confirmation.change({"after_untrusted": {"when": "auto"},
+                             "workspaces": {"biz-a": {"after_untrusted": {"when": "ask", "level": "signed_in"}}}},
+                            by="owner", role="owner")
+    svc.db.execute("INSERT INTO first_use (key, at) VALUES (?, ?)",
+                   (svc._first_use_key(g, Effect.EXEC, LANE, svc.cfg.routing.first_use_period.get("exec", "ever"),
+                                       svc.clock()), svc.clock()))
+    ctx = svc.context_for_token(tok, tool="lane_exec")
+    read_page(ctx)
+    assert await route(ctx, Effect.EXEC, None, FACTS["exec"]) == "pending"

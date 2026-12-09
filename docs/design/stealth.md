@@ -193,7 +193,10 @@ from real Windows machines, where LibreOffice installs them, so the rule was cor
 
 - The display is the pinned screen, and the browser window is placed where the pin says
   (`engine_camoufox.place_window`, `display_size_of`, `window_position_of`; lanes use the engine's
-  `display_size`). Pins do not change.
+  `display_size`). Pins do not change. A lane pinned from 0.9.2 on gets its window maximized to the screen's
+  work area when the pin is made (`window.maximized`, `"maximized": true` in the pin meta), so the live view
+  is filled; a pin from before keeps the window size it was drawn with. Firefox's Split View is off for
+  every lane (`prefs.SPLIT_VIEW_PREFS`, and its shortcuts emptied in the lane's `customKeys.json`).
 - `lane_os` (node.toml): the OS a new lane's identity claims. Empty keeps Camoufox's mix.
 - `lane_scopes`, `lane_cpu_max_pct`; `lane_memory_max_mb` adds `MemoryHigh`. Since 2026-11-06 every
   lane has a memory ceiling by default (derived from RAM and max_warm_lanes, `openajar.node.memwatch`;

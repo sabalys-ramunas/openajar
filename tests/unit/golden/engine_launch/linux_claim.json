@@ -1,5 +1,6 @@
 {
  "asked": {
+  "_openajar_maximized": true,
   "canvas_noise": false,
   "enable_cache": true,
   "env": {
@@ -10,7 +11,11 @@
   "firefox_user_prefs": {
    "browser.cache.disk.capacity": 262144,
    "browser.cache.disk.smart_size.enabled": false,
+   "browser.sessionstore.resume_from_crash": false,
+   "browser.sessionstore.resume_session_once": false,
    "browser.startup.couldRestoreSession.count": -1,
+   "browser.startup.page": 0,
+   "browser.tabs.splitView.enabled": false,
    "gfx.font_rendering.fallback.async": false,
    "network.proxy.allow_hijacking_localhost": true,
    "network.proxy.autoconfig_url": "file://<tmp>/lane/network-guard.pac",
@@ -66,8 +71,8 @@
   "webGl:vendor": "Google Inc. (Intel)",
   "window.outerHeight": 1032,
   "window.outerWidth": 1920,
-  "window.screenX": 25,
-  "window.screenY": 7
+  "window.screenX": 0,
+  "window.screenY": 0
  },
  "first": true,
  "notes": [
@@ -90,8 +95,8 @@
  "options": {
   "args": [],
   "env": {
-   "CAMOU_CONFIG_1": "{\"navigator.userAgent\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0\",\"navigator.platform\":\"Linux x86_64\",\"navigator.hardwareConcurrency\":4,\"navigator.maxTouchPoints\":10,\"screen.width\":1920,\"screen.height\":1080,\"screen.colorDepth\":24,\"screen.pixelDepth\":24,\"screen.availWidth\":1920,\"screen.availHeight\":1032,\"screen.availLeft\":1920,\"window.outerWidth\":1920,\"window.outerHeight\":1032,\"window.screenX\":25,\"window.screenY\":7,\"navigator.oscpu\":\"Linux x86_64\",\"navigator.appVersion\":\"5.0 (X11; Ubuntu)\",\"fonts\":[\"Calibri\",\"Arial\",\"Tahoma\"],\"webGl:vendor\":\"Google Inc. (Intel)\",\"webGl:renderer\":\"ANGLE (Intel, Intel(R) UHD Graphics 620)\",\"timezone\":\"Europe/Vilnius\",\"locale:language\":\"en\",\"locale:region\":\"US\",\"screen.availTop\":0,\"addons\":[\"/opt/agentos/.venv/camoufox/addons/UBO\"],\"humanize\":true}",
-   "CAMOU_PREFS_1": "{\"browser.cache.disk.smart_size.enabled\":false,\"browser.cache.disk.capacity\":262144,\"browser.startup.couldRestoreSession.count\":-1,\"gfx.font_rendering.fallback.async\":false,\"network.proxy.allow_hijacking_localhost\":true,\"network.proxy.no_proxies_on\":\"\",\"network.proxy.type\":2,\"network.proxy.autoconfig_url\":\"file://<tmp>/lane/network-guard.pac\",\"privacy.baselineFingerprintingProtection.overrides\":\"\",\"webgl.enable-webgl2\":true,\"dom.quotaManager.temporaryStorage.fixedLimit\":52428800,\"intl.locale.requested\":\"en-US\",\"permissions.default.geo\":0}",
+   "CAMOU_CONFIG_1": "{\"navigator.userAgent\":\"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0\",\"navigator.platform\":\"Linux x86_64\",\"navigator.hardwareConcurrency\":4,\"navigator.maxTouchPoints\":10,\"screen.width\":1920,\"screen.height\":1080,\"screen.colorDepth\":24,\"screen.pixelDepth\":24,\"screen.availWidth\":1920,\"screen.availHeight\":1032,\"screen.availLeft\":1920,\"window.outerWidth\":1920,\"window.outerHeight\":1032,\"window.screenX\":0,\"window.screenY\":0,\"navigator.oscpu\":\"Linux x86_64\",\"navigator.appVersion\":\"5.0 (X11; Ubuntu)\",\"fonts\":[\"Calibri\",\"Arial\",\"Tahoma\"],\"webGl:vendor\":\"Google Inc. (Intel)\",\"webGl:renderer\":\"ANGLE (Intel, Intel(R) UHD Graphics 620)\",\"timezone\":\"Europe/Vilnius\",\"locale:language\":\"en\",\"locale:region\":\"US\",\"screen.availTop\":0,\"addons\":[\"/opt/agentos/.venv/camoufox/addons/UBO\"],\"humanize\":true}",
+   "CAMOU_PREFS_1": "{\"browser.cache.disk.smart_size.enabled\":false,\"browser.cache.disk.capacity\":262144,\"browser.startup.couldRestoreSession.count\":-1,\"browser.tabs.splitView.enabled\":false,\"browser.sessionstore.resume_from_crash\":false,\"browser.sessionstore.resume_session_once\":false,\"browser.startup.page\":0,\"gfx.font_rendering.fallback.async\":false,\"network.proxy.allow_hijacking_localhost\":true,\"network.proxy.no_proxies_on\":\"\",\"network.proxy.type\":2,\"network.proxy.autoconfig_url\":\"file://<tmp>/lane/network-guard.pac\",\"privacy.baselineFingerprintingProtection.overrides\":\"\",\"webgl.enable-webgl2\":true,\"dom.quotaManager.temporaryStorage.fixedLimit\":52428800,\"intl.locale.requested\":\"en-US\",\"permissions.default.geo\":0}",
    "DISPLAY": ":150",
    "GDK_BACKEND": "x11",
    "MOZ_ENABLE_WAYLAND": "0"
@@ -100,7 +105,11 @@
   "firefox_user_prefs": {
    "browser.cache.disk.capacity": 262144,
    "browser.cache.disk.smart_size.enabled": false,
+   "browser.sessionstore.resume_from_crash": false,
+   "browser.sessionstore.resume_session_once": false,
    "browser.startup.couldRestoreSession.count": -1,
+   "browser.startup.page": 0,
+   "browser.tabs.splitView.enabled": false,
    "dom.quotaManager.temporaryStorage.fixedLimit": 52428800,
    "gfx.font_rendering.fallback.async": false,
    "intl.locale.requested": "en-US",
@@ -127,6 +136,7 @@
     "ip": "203.0.113.9"
    },
    "hardening": 1,
+   "maximized": true,
    "pinned_at": "<time>",
    "prefs": {
     "dom.quotaManager.temporaryStorage.fixedLimit": 52428800,
@@ -166,7 +176,7 @@
   "webrtc:ipv4": "203.0.113.9",
   "window.outerHeight": 1032,
   "window.outerWidth": 1920,
-  "window.screenX": 25,
-  "window.screenY": 7
+  "window.screenX": 0,
+  "window.screenY": 0
  }
 }

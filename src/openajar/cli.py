@@ -37,6 +37,7 @@ from openajar.studio import cli as studio_cli
 # `openajar lane` lists its commands in the order they are made: lanes, then lane_sites, then browser_control
 from openajar.commands.lanes import lane_app
 from openajar.commands import lane_sites, lane_control  # noqa: F401  (their commands join lane_app)
+from openajar.client import lane_file  # noqa: F401  (lane file put, for the node and a connected computer)
 # isort: on
 
 # feature CLIs (a plugin's among them) and tests read these here
@@ -191,7 +192,7 @@ mount_features(app)
 wire_feature_clis()
 app.add_typer(dev_cli.app, name="dev")  # openajar dev up: a fake node on this machine (openajar.dev)
 app.add_typer(local_cli.app, name="local")  # openajar local: the node on this computer, environments only
-app.add_typer(web_cli.app, name="web")  # openajar web: the prebuilt web app, optional (openajar.setup.webapp)
+app.add_typer(web_cli.app, name="web")  # openajar web: the prebuilt web app, optional (openajar.ops.webapp_install)
 app.add_typer(studio_cli.app, name="studio")  # openajar studio up: the studio tools with a real browser, on a laptop
 app.add_typer(lanebench_cli.app, name="lanebench")  # the local lane benchmark (tests/lanebench)
 

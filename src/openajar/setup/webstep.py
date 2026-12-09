@@ -1,7 +1,7 @@
 """The web app step of `openajar setup` (openajar.setup.cli): offer the prebuilt web app, default yes.
 
 A checkout that built its own (web/dist) keeps it and is not asked. Otherwise the step offers this
-release's copy (openajar.setup.webapp), updates one from another release without asking, and records
+release's copy (openajar.ops.webapp_install), updates one from another release without asking, and records
 a no, so the installer does not fetch it on its own later. Without network, or before a release has
 the app, it says so and setup goes on: the node works without it.
 """
@@ -24,8 +24,8 @@ WHAT = ("The web app shows every environment in your browser: its live browser, 
 
 
 def get_web_app(home: Path) -> Any:
-    """Download, check and unpack this release's web app (openajar.setup.webapp.install)."""
-    from openajar.setup import webapp as installer
+    """Download, check and unpack this release's web app (openajar.ops.webapp_install.install)."""
+    from openajar.ops import webapp_install as installer
 
     return installer.install(home)
 
@@ -62,7 +62,7 @@ def web(ctx: Ctx) -> None:
         return
     ui.say(WHAT)
     if not ui.confirm("Add the web app (a small download from this release)?", default=st.wanted is not False):
-        from openajar.setup import webapp as installer
+        from openajar.ops import webapp_install as installer
 
         installer.decline(ctx.home)
         ui.say("No web app. Your agents and their live view links work without it. "
@@ -78,7 +78,7 @@ def _have(ctx: Ctx, st: webapp.WebStatus, url: str) -> None:
         _install(ctx, url)
         return
     if not ctx.quick and not ui.confirm(f"The web app {st.installed} is installed. Keep it?", default=True):
-        from openajar.setup import webapp as installer
+        from openajar.ops import webapp_install as installer
 
         installer.remove(ctx.home)
         ui.say("Removed. Updates leave it away. `openajar setup web` adds it again.")
@@ -88,7 +88,7 @@ def _have(ctx: Ctx, st: webapp.WebStatus, url: str) -> None:
 
 
 def _install(ctx: Ctx, url: str) -> None:
-    from openajar.setup import webapp as installer
+    from openajar.ops import webapp_install as installer
 
     ui = ctx.ui
     try:

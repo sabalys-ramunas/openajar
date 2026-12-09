@@ -5,7 +5,7 @@
   openajar web update    the same, only when it is wanted and not current (the installer runs it)
   openajar web remove    take it away; upgrades leave it away until `openajar web install`
 
-The steps are in openajar.setup.webapp; `openajar setup web` asks the same question in the setup.
+The steps are in openajar.ops.webapp_install; `openajar setup web` asks the same question in the setup.
 """
 
 from __future__ import annotations
@@ -22,12 +22,19 @@ app = typer.Typer(no_args_is_help=True, help=(
     "The web app at http://127.0.0.1:7410/: a prebuilt copy for this release, optional. "
     "Install, update, remove, status."))
 
-HomeOption = Annotated[Path | None, typer.Option("--home", help="Where openajar keeps its files (default: ~/.openajar).")]
+HomeOption = Annotated[Path | None, typer.Option("--home", help=(
+    "Where openajar keeps its files (default: $OPENAJAR_HOME, else the running node's home, else ~/.openajar)."))]
 
 
 def _home(home: Path | None) -> Path:
+    """--home, else $OPENAJAR_HOME, else the home of the node on this machine (webapp.node_home_here),
+    else the local default (~/.openajar)."""
     from openajar.setup.cli import resolve_home
 
+    if home is None and not os.environ.get("OPENAJAR_HOME"):
+        here = webapp.node_home_here()
+        if here is not None:
+            return here
     return resolve_home(home)
 
 
@@ -56,7 +63,7 @@ def status(home: HomeOption = None) -> None:
 
 
 def _run_install(where: Path, version: str | None) -> None:
-    from openajar.setup import webapp as installer
+    from openajar.ops import webapp_install as installer
 
     try:
         got = installer.install(where, version)
@@ -66,7 +73,7 @@ def _run_install(where: Path, version: str | None) -> None:
         raise typer.Exit(1) from None
     from openajar.setup.webstep import app_url
 
-    typer.echo(f"Installed the web app {got.version} ({got.files} files, sha256 {got.sha256[:12]}).")
+    typer.echo(f"Installed the web app {got.version} ({got.files} files, sha256 {got.sha256[:12]}) in {got.path}.")
     typer.echo(f"Open {app_url(where)}")
 
 
@@ -81,7 +88,7 @@ def install(home: HomeOption = None,
 @app.command("update")
 def update(home: HomeOption = None) -> None:
     """Install or update the web app to match this openajar, unless you said no or OPENAJAR_NO_WEB=1."""
-    from openajar.setup import webapp as installer
+    from openajar.ops import webapp_install as installer
 
     where = _home(home)
     if os.environ.get("OPENAJAR_NO_WEB") == "1":
@@ -104,7 +111,7 @@ def update(home: HomeOption = None) -> None:
 @app.command("remove")
 def remove(home: HomeOption = None) -> None:
     """Remove the installed web app. The node, MCP and live views keep working."""
-    from openajar.setup import webapp as installer
+    from openajar.ops import webapp_install as installer
 
     had = installer.remove(_home(home))
     typer.echo("Removed the web app." if had else "No web app was installed.")

@@ -47,9 +47,9 @@ class LaunchMixin:
         """Give a session's egress guard what only the manager knows: whether a human has control,
         the lane's events, the stored site list, and the hold that follows a refused publish."""
 
-        def settings() -> tuple[list[str], bool]:
+        def settings() -> tuple[list[str], bool, bool]:
             spec = self.store.require(lane_id).spec
-            return list(spec.sites), spec.egress_strict
+            return list(spec.sites), spec.egress_strict, spec.sites_limit
 
         async def violation(block: Any) -> None:
             await self.hold(lane_id, reason=f"egress:{block.rule} {block.host}", by=NODE_BY)

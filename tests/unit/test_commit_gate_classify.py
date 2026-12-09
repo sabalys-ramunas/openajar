@@ -167,3 +167,12 @@ def test_a_draft_grant_reads_the_catch_all_as_before():
     ceiling, the listener) still takes an unknown operation on a GraphQL URL for a read."""
     headers, body = meta("PolarisPostCommentV2Mutation")
     assert classify(IG, "POST", headers, body=body).id == "instagram.read.graphql"
+
+
+def test_a_promoted_read_never_lets_a_mutation_through():
+    """The owner's promoted reads come after the mutation check: a name with Mutation in it stays held even
+    when someone promoted it, so a persisted query with no `mutation` keyword is not let off as a read."""
+    headers, body = meta("ProfileCometProfilePictureSetMutation")
+    read, why = gql_verdict("facebook", headers, body,
+                            extra={"ProfileCometProfilePictureSetMutation": frozenset({"", "1"})})
+    assert not read and "mutation" in why

@@ -61,8 +61,8 @@ Errors start with a code, and a fix: line says what to do. busy: retry later. qu
 human. human_in_control or agent_paused: wait with browser_wait_handback. denied: do not retry. egress_refused: do not look for \
 another way; tell the human. no_environment: environment_open first, or `on` for an account browser; \
 which_environment: pass your on. \
-approval_pending is not an error: \
-tell the human, wait with approval_wait, then make the same call."""
+approval_pending is no error: \
+give the human review_url, wait with approval_wait, then call again."""
 
 
 # ---- the instructions as one caller's grant sees them (openajar.mcp.registry.ToolServer.tailor_instructions) ----

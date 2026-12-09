@@ -123,6 +123,8 @@ from openajar.node.camoufox.prefs import (
     LINUX_HOST_PREFS,
     OWN_EXIT_PREFS,
     PRIVATE_NET_PAC,
+    SPLIT_VIEW_KEYS,
+    SPLIT_VIEW_PREFS,
     STEADY_CHROME_PREFS,
     WEBRTC_PROXY_PREFS,
     WHEEL_PREFS,
@@ -134,7 +136,13 @@ from openajar.node.camoufox.procs import (
     browser_pids_under,
 )
 from openajar.node.camoufox.session import CamoufoxSession
-from openajar.node.camoufox.window import display_size_of, place_window, window_position_of, window_size_of
+from openajar.node.camoufox.window import (
+    display_size_of,
+    maximized,
+    place_window,
+    window_position_of,
+    window_size_of,
+)
 from openajar.node.display import kill_processes
 from openajar.node.egress import TRACE_NAME as EGRESS_TRACE_NAME
 from openajar.node.egress import EgressTrace, LaneGuard
@@ -169,6 +177,8 @@ DESKTOP_WORKSPACES = frozenset({"env"})
 # the pin's timezone, locale and location come from the exit). Camoufox applies a `locale` after its geoip, so
 # the lane's default en-US would otherwise be pinned in Riga or Warsaw beside the exit's timezone.
 EXIT_LOCALE = "_openajar_exit_locale"
+# An option the engine reads: a new account lane's drawn window is made to fill its work area (window.maximized).
+MAXIMIZED_OPTION = "_openajar_maximized"
 DEFAULT_LOCALE = "en-US"  # LaneSpec.locale when nobody chose one
 
 
@@ -190,6 +200,27 @@ def uncovered(pin: Pin, path: Path, lane_id: str) -> Pin:
         log.warning("%s: could not write the pin with its canvas uncovered (%s); this launch has it anyway",
                     lane_id, e)
     return better
+
+
+def clear_split_view_keys(profile_dir: Path) -> None:
+    """Clear the split view shortcuts in the lane's customKeys.json (Firefox's customizable shortcuts, read at
+    every window's start): an entry with no keys is a shortcut with none. Other entries the file holds are kept.
+    Never stops a launch: the pref still holds without it, and the shortcut is a human's key on the live view."""
+    path = profile_dir / "customKeys.json"
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if all(data.get(key) == {} for key in SPLIT_VIEW_KEYS):
+        return
+    data.update({key: {} for key in SPLIT_VIEW_KEYS})
+    try:
+        write_private_json(path, data)
+    except OSError as e:
+        log.warning("could not clear the split view shortcuts in %s (%s); the browser keeps the defaults",
+                    path, e)
 
 
 class CamoufoxEngine:
@@ -269,7 +300,7 @@ class CamoufoxEngine:
         # node's own services (live viewers, the MCP port). Proxied lanes send localhost through
         # the proxy too (it cannot reach the node's loopback); lanes without a proxy get a PAC
         # that blackholes loopback, private and link-local ranges.
-        opts["firefox_user_prefs"] = {**CACHE_PREFS, **STEADY_CHROME_PREFS, **WHEEL_PREFS,
+        opts["firefox_user_prefs"] = {**CACHE_PREFS, **STEADY_CHROME_PREFS, **WHEEL_PREFS, **SPLIT_VIEW_PREFS,
                                       **(LINUX_HOST_PREFS if sys.platform.startswith("linux") else {}),
                                       **self._network_guard_prefs(proxied=bool(proxy), pac_dir=profile_dir.parent),
                                       CANVAS_PREF: ""}
@@ -284,6 +315,8 @@ class CamoufoxEngine:
                 # an environment's tunnel (openajar.environments): names are looked up on its VM too, so
                 # localhost and the VM's own names are the VM's
                 opts["firefox_user_prefs"]["network.proxy.socks_remote_dns"] = True
+        if pin is None and spec.workspace not in DESKTOP_WORKSPACES:
+            opts[MAXIMIZED_OPTION] = True  # a new lane's window fills its work area (plan_launch)
         if pin is None and spec.workspace in DESKTOP_WORKSPACES:
             width, height = self.screen
             opts["screen"] = Screen(min_width=width, max_width=width, min_height=height, max_height=height)
@@ -365,7 +398,9 @@ class CamoufoxEngine:
         and that is the pin. Every later launch: the browser gets exactly the pinned config, with
         the pinned prefs; a pin older than version 2, or one that lacks a key, is completed on this
         launch (once) and rewritten after the browser has started with it."""
-        kwargs = {k: v for k, v in opts.items() if k not in ("persistent_context", EXIT_LOCALE)}
+        maximize = bool(opts.get(MAXIMIZED_OPTION))
+        kwargs = {k: v for k, v in opts.items()
+                  if k not in ("persistent_context", EXIT_LOCALE, MAXIMIZED_OPTION)}
         kwargs.setdefault("pin_cpu_cores", False)  # AsyncNewBrowser's own default
         bumped = self.bump_firefox(lane_id, pin)
         if bumped is not None:  # Camoufox is given the new version, so what it resolves agrees
@@ -392,10 +427,13 @@ class CamoufoxEngine:
         if pin is None:
             config, filled = complete_config(identity, host_cores=_host_cores())
             config, prefs, hardening = harden(config, prefs, host_cores=_host_cores())
+            fitted = maximized(config) if maximize else None  # the drawn window, made to fill the work area
+            config = fitted or config
             meta: dict[str, Any] = {
                 "version": PIN_VERSION, "pinned_at": clock.iso(z=True, timespec="seconds"), "camoufox": _camoufox_version(),
                 "prefs": pinned_prefs(prefs), "canvas_noise": canvas_covered(prefs),
-                "geo": self._exit_record(config), "filled": sorted(filled), "hardening": HARDENING}
+                "geo": self._exit_record(config), "filled": sorted(filled), "hardening": HARDENING,
+                "maximized": fitted is not None}
             new_pin = {**config, PIN_META: meta}
             self._set_prefs(resolved, prefs)
             notes.append(("fingerprint_pinned", {"os": os_of(config), "keys": len(config), "filled": brief(filled),
@@ -634,6 +672,7 @@ class CamoufoxEngine:
         from playwright.async_api import async_playwright
 
         profile_dir.mkdir(parents=True, exist_ok=True)
+        clear_split_view_keys(profile_dir)
         stale = browser_pids(profile_dir, main_only=False)
         if stale:
             log.warning("%s: %d camoufox-bin processes already hold this profile; stopping them", spec.id,
@@ -711,7 +750,7 @@ class CamoufoxEngine:
         if keyboard is not None:
             human.X_KEYBOARDS[session.context] = keyboard
         session.launch_options = plan.options
-        session.guard = LaneGuard(spec.id, sites=spec.sites, strict=spec.egress_strict,
+        session.guard = LaneGuard(spec.id, sites=spec.sites, strict=spec.egress_strict, limit=spec.sites_limit,
                                   trace=EgressTrace(profile_dir.parent / EGRESS_TRACE_NAME)
                                   ).attach(session.context, session.routes)
         await self._install_identity(spec.id, session, profile_dir=profile_dir, proxied=proxied)

@@ -3,7 +3,7 @@
 The order: $OPENAJAR_PANEL_DIR when set, then a checkout's own build (web/dist next to the code),
 then the prebuilt copy `openajar web install` unpacked under the home (<home>/web/app). A checkout
 that builds its own app keeps serving it; an installed openajar (a uv tool, no web/ beside it)
-serves the release's copy. Nothing here touches the network; openajar.setup.webapp downloads.
+serves the release's copy. Nothing here touches the network; openajar.ops.webapp_install downloads.
 """
 
 from __future__ import annotations
@@ -49,6 +49,43 @@ def panel_dir(home: Path | None) -> Path:
     if home is not None and built(installed_dir(home)):
         return installed_dir(home)
     return checkout
+
+
+def running_node_homes() -> list[Path]:
+    """OPENAJAR_HOME of every running `openajar node serve` whose environment this user can read
+    (Linux /proc; empty elsewhere). A node started with none set uses the server default."""
+    from openajar.core.config import DEFAULT_HOME
+    from openajar.core.proc import iter_processes
+
+    homes: list[Path] = []
+    for pid, argv in iter_processes():
+        words = argv[:4]
+        if not (any(os.path.basename(a) == "openajar" for a in words[:2]) and "node" in words and "serve" in words):
+            continue
+        try:
+            env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        found = [e.split(b"=", 1)[1].decode(errors="replace") for e in env if e.startswith(b"OPENAJAR_HOME=")]
+        home = Path(found[0]) if found else DEFAULT_HOME
+        if home not in homes:
+            homes.append(home)
+    return homes
+
+
+def node_home_here() -> Path | None:
+    """The home of the node on this machine, for a command that names none (no --home, no
+    $OPENAJAR_HOME): the one running node's home, else the user's own home when it is a node's (the
+    service user's home is OPENAJAR_HOME), else None. Without this, `openajar web install` run as the
+    service user put the app under ~/.openajar, where the node never looks."""
+    running = running_node_homes()
+    if len(running) == 1:
+        return running[0]
+    try:
+        own = Path.home()
+    except (KeyError, RuntimeError):
+        return None
+    return own if (own / "node.toml").is_file() else None
 
 
 def read_state(home: Path) -> dict[str, Any] | None:

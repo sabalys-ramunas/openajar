@@ -489,12 +489,21 @@ classified without a rule (decision, why, field names).
 `variables`); a body over 2 MB (its text parts), or in another format, is refused (a person could
 not read it, and the digest never binds a prefix). `flatten`
 turns it into `{dotted path: value}` and drops what changes between two clicks of the same post
-or is not content, named exactly and never by a part of a name: VOLATILE_NAMES anywhere (CSRF
-and captcha tokens, `fb_dtsg`, `jazoest`, `lsd`, client mutation and correlation ids, LinkedIn's
-tracking and client request ids), the operation's name at the top (`operation`, `operationName`,
-`query`, `doc_id`...), and RULE_VOLATILE's exact paths per rule (Meta's per-request parameters such
-as `__req` and `__spin_t`, a composer's logging, tracking and navigation blocks). A scheduled time,
-an audience or a target is never volatile. Everything else stays in the
+or is not content, named exactly and never by a part of a name or the shape of a value (a target
+id looks like a token): VOLATILE_NAMES anywhere (CSRF and captcha tokens, `fb_dtsg`, `jazoest`,
+`lsd`, client mutation and correlation ids, LinkedIn's tracking and client request ids, and the
+common frameworks' CSRF and captcha fields such as `authenticity_token`, `csrfmiddlewaretoken`,
+`g-recaptcha-response`), the operation's name at the top (`operation`, `operationName`, `query`,
+`doc_id`, `fb_api_req_friendly_name`...) only when the rule names the operation itself (its `op`),
+SITE_VOLATILE's exact paths and SITE_VOLATILE_NAMES per site, which hold for every rule of the site
+including the gate's `<site>.unknown` (Meta's per-request parameters such as `__req`, `__spin_t`,
+`__hsi`, `__dyn`, `__csr`, and its navigation trace `attribution_id_v2`), and RULE_VOLATILE's exact
+paths per rule (a composer's logging, tracking and navigation blocks). A request no rule reads (a
+signup or a settings form) keeps its operation's name and `doc_id`: no rule names it, so an
+approval of one operation never covers another. A value the page seals afresh on every send
+(Meta's encrypted password, `#PWD_BROWSER:<version>:<time>:<ciphertext>`, SEALED) keeps its
+scheme and version, not its ciphertext, which nobody reading the card could read either. A
+scheduled time, an audience, a target or a typed value is never volatile. Everything else stays in the
 record: the digest binds all the page sends, not only what the card shows, so an injected link
 attachment is other content. A field nobody listed as volatile that changes per click makes two
 clicks differ, and the gate then refuses after an approval (`publish_changed`): it fails closed.

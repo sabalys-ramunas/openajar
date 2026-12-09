@@ -2,7 +2,7 @@
 
 import os as _os
 
-__version__ = "0.9.1"
+__version__ = "0.10.0"
 
 LEGACY_ENV_PREFIX = "AGENTOS_"  # legacy-name: the variables' prefix before the rename (docs/LEGACY-NAMES.md)
 

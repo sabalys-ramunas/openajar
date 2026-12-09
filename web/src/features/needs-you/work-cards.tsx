@@ -1,5 +1,5 @@
 /** Previews for what is not a social post: a payment, an email, a form, a refund, a reply, a command, files and a deletion. */
-import { FileText, Paperclip, SquareTerminal, Star, Trash2 } from 'lucide-react';
+import { AlertTriangle, FileText, Paperclip, SquareTerminal, Star, Trash2 } from 'lucide-react';
 import { BusinessMark } from '@/components/brand/identity';
 import { SiteMark } from '@/components/brand/site-mark';
 import { cn } from '@/lib/cn';
@@ -134,26 +134,45 @@ export function Email({ approval, where }: CardProps) {
 }
 
 /** A form as it will be submitted, every field, with what changed marked and what it was. */
+/** Fields the node sends as a warning for the person, not as part of what is submitted. */
+const WARNING_FIELDS = new Set(['Check first']);
+
+/**
+ * A form as it will be sent: its name, then one hairline row per field (label, then value), the changed ones
+ * marked with what they were. A field the node sends as a warning ("Check first") is said once, above the
+ * rows, as a callout.
+ */
 export function Form({ approval, where }: CardProps) {
   const d = approval.preview.data ?? {};
-  const changed = new Set(d.changed ?? (d.fields ?? []).filter((field) => field.before != null).map((field) => field.label));
+  const all = d.fields ?? [];
+  const warnings = all.filter((field) => WARNING_FIELDS.has(field.label));
+  const fields = all.filter((field) => !WARNING_FIELDS.has(field.label));
+  const changed = new Set(d.changed ?? fields.filter((field) => field.before != null).map((field) => field.label));
   return (
-    <article aria-label="Form preview" className={cn(card, 'max-w-[520px]')}>
+    <article aria-label="Form preview" className={cn(card, 'max-w-[560px]')}>
       <SiteBar where={where} />
-      <div className="px-4 pt-4 pb-2">
-        <h3 className="text-section-title break-words">{d.form ?? approval.summary}</h3>
-        {changed.size ? <p className="mt-1 text-caption text-muted">{changed.size === 1 ? 'One field changes' : `${changed.size} fields change`}, marked below.</p> : null}
+      <div className="px-4 pt-3 pb-1">
+        <h3 className="text-card-title break-words">{d.form ?? approval.summary}</h3>
+        {changed.size ? <p className="text-caption text-muted">{changed.size === 1 ? 'One field changes' : `${changed.size} fields change`}, marked below.</p> : null}
       </div>
-      <dl className="grid gap-2 px-4 pb-4">
-        {(d.fields ?? []).map((field) => {
+      {warnings.map((field) => (
+        <p key={field.label} role="note" className="mx-4 mt-2 flex items-start gap-2 rounded-md border border-(--wait-line) bg-(--wait-soft) px-3 py-2 text-secondary text-pretty break-words text-fg">
+          <AlertTriangle aria-hidden="true" className="translate-y-0.5 size-4 shrink-0 text-warn" />
+          <span className="min-w-0">
+            <span className="font-medium">{field.label}:</span> {field.value}
+          </span>
+        </p>
+      ))}
+      <dl className="mt-2 divide-y divide-line border-t border-line">
+        {fields.map((field) => {
           const isChanged = changed.has(field.label);
           return (
-            <div key={field.label} className={cn('grid gap-1 rounded-lg border px-3 py-2', isChanged ? 'border-(--wait-line) bg-(--wait-soft)' : 'border-line')}>
-              <dt className="flex items-center gap-2 text-caption text-faint">
-                {field.label}
+            <div key={field.label} className={cn('grid gap-1 px-4 py-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-4', isChanged && 'bg-(--wait-soft)')}>
+              <dt className="flex items-center gap-2 self-start text-caption text-faint">
+                <span className="break-words">{field.label}</span>
                 {isChanged ? <span className="rounded-sm bg-(--wait-dot) px-1 text-micro text-(--wait-ink)">Changes</span> : null}
               </dt>
-              <dd className="text-body break-words">
+              <dd className="min-w-0 text-secondary break-words text-fg">
                 {isChanged && field.before ? (
                   <>
                     <span className="text-faint line-through">{field.before}</span>

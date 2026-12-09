@@ -18,6 +18,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import re
 import shlex
 from typing import Any
 from urllib.parse import urlsplit
@@ -46,6 +47,12 @@ from openajar.node.files import (
 )
 from openajar.node.interaction.dialogs import dialog_guard
 
+
+def lane_files_at(config: Any, lane_id: str) -> LaneFiles:
+    """A lane's files on this node: where they live, and the node's size limits. Every writer of an inbox (the
+    browser_file_put tool, `openajar lane file put`) gets its LaneFiles here and stores through
+    `LaneFiles.put_bytes`, so a file is checked and recorded the same way whichever way it came in."""
+    return LaneFiles(config.lane_dir(lane_id) / "files", FilesConfig.from_node(config))
 
 def _session(ctx: ToolContext, on: str, *, read: bool = False) -> Any:
     from openajar.node.claims import ACT, READ
@@ -101,8 +108,7 @@ def _not_paused(ctx: ToolContext, info: LaneInfo) -> None:
 
 
 def lane_files(runtime: Any, on: str) -> LaneFiles:
-    config = _config(runtime)
-    return LaneFiles(config.lane_dir(on) / "files", FilesConfig.from_node(config))
+    return lane_files_at(_config(runtime), on)
 
 
 def _proxy(runtime: Any, info: LaneInfo) -> ProxyConfig | None:
@@ -124,19 +130,51 @@ def _host(url: str) -> str | None:
         return None
 
 
-def _decode(content_base64: str, cap: int) -> bytes:
-    value = content_base64.strip()
-    if value.startswith("data:"):
-        header, sep, value = value.partition(",")
-        if not sep or ";base64" not in header:
-            raise InvalidRequest("a data: URL must be base64 encoded (data:<type>;base64,...)")
-    value = "".join(value.split())
-    if len(value) * 3 // 4 > cap + 3:
+# What a model, a person or a transport leaves in base64 text, and what decode_base64 reads back
+_LINE_BREAK = re.compile(r"[ \t]*[\r\n]+[ \t]*")
+_NOT_BASE64 = re.compile(r"[^A-Za-z0-9+/=]")
+_URL_SAFE = str.maketrans("-_", "+/")
+
+
+def decode_base64(text: str, cap: int) -> bytes:
+    """The bytes of a base64 text, read the way a model or a person writes it. Read: surrounding whitespace,
+    line breaks (with the indent around them), a `data:<type>;base64,` prefix, the url-safe alphabet (- and _)
+    and missing padding. A space is read as a +, because a form or URL layer turns a + into a space and base64
+    has no spaces. The size is checked before decoding, to exactly `cap` bytes. Anything else that is not
+    base64 is refused, and the message names the part that is wrong."""
+    value = text.strip()
+    if not value:
+        raise InvalidRequest("content_base64 is empty: give the file's bytes in base64, or give url instead")
+    if value[:5].lower() == "data:":
+        head, sep, value = value.partition(",")
+        if not sep or ";base64" not in head.lower():
+            raise InvalidRequest("content_base64 starts with data: but is not base64 (a data: URL must be base64 "
+                                 "encoded: data:<type>;base64,<bytes>)")
+        value = value.strip()
+    value = _LINE_BREAK.sub("", value).replace("\t", "").replace(" ", "+").translate(_URL_SAFE)
+    bad = _NOT_BASE64.search(value)
+    if bad:
+        raise InvalidRequest(f"content_base64 is not valid base64: {bad.group()!r} at position {bad.start() + 1} is "
+                             "not a base64 character (A-Z, a-z, 0-9, + and /, and = at the end for padding)")
+    body = value.rstrip("=")
+    if "=" in body:
+        raise InvalidRequest("content_base64 is not valid base64: '=' is in the middle of the text, and padding is "
+                             "only at the end")
+    if len(value) - len(body) > 2:
+        raise InvalidRequest("content_base64 is not valid base64: more than two '=' at the end")
+    if not body:
+        raise InvalidRequest("content_base64 is empty: give the file's bytes in base64, or give url instead")
+    if len(body) % 4 == 1:
+        raise InvalidRequest("content_base64 is not valid base64: it is cut short, since a base64 text cannot end "
+                             "with one character left over; send the whole file")
+    padded = body + "=" * (-len(body) % 4)
+    size = len(padded) // 4 * 3 - (len(padded) - len(padded.rstrip("=")))
+    if size > cap:
         raise InvalidRequest(f"the file is larger than the {human_size(cap)} limit")
     try:
-        return base64.b64decode(value, validate=True)
-    except (binascii.Error, ValueError):
-        raise InvalidRequest("content_base64 is not valid base64") from None
+        return base64.b64decode(padded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise InvalidRequest(f"content_base64 is not valid base64: {exc}") from None
 
 
 def _fetch_hint(config: NodeConfig, path: str) -> str:
@@ -150,14 +188,16 @@ async def files_put(ctx: ToolContext, *, on: str, name: str, content_base64: str
                     url: str | None = None) -> dict:
     """Store a file in the browser's inbox, ready for browser_upload or a connector tool (`on` may
     be a connector surface: the file goes to the browser it acts through). Give either `content_base64`
-    (the bytes, base64; a data: URL works too) or `url` (https on a public host; fetched through
-    the browser's own proxy). `name` is the file name the site will see; the extension is set to
-    match the real type. Only images, videos, PDF, CSV and plain text are accepted, judged by the
-    bytes. Returns the file id, name, type and size. Does not start the
-    browser. Effect: draft. Errors: invalid (both or neither of content_base64 and url, a type the
-    inbox does not take, too large, bad base64), agent_paused (agents are held off the browser:
-    wait with browser_wait_handback), engine_error (the URL could not be fetched: check it, or send the
-    bytes).
+    (the bytes in base64; a data: URL, line breaks and the url-safe alphabet are read too) or `url`
+    (https on a public host; fetched through the browser's own proxy). For a file that is large, or
+    already on a disk (the node's, or the owner's computer), do not send it through here: run
+    `openajar lane file put <lane> <path>` from a shell and pass the file id it prints. `name` is the file
+    name the site will see; the extension is set to match the real type. Only images, videos, PDF, CSV and
+    plain text are accepted, judged by the bytes. Returns the file id, name, type and size. Does not start
+    the browser. Effect: draft. Errors: invalid (both or neither of content_base64 and url, a type the inbox
+    does not take, too large, bad base64: the message names the part that is wrong), agent_paused (agents
+    are held off the browser: wait with browser_wait_handback), engine_error (the URL could not be fetched:
+    check it, or send the bytes).
 
     Args:
         name: The name the site sees.
@@ -174,7 +214,7 @@ async def files_put(ctx: ToolContext, *, on: str, name: str, content_base64: str
                             content={"name": name, "url": url})
         stored = await files.put_url(name, url, proxy=_proxy(ctx.runtime, info))
     else:
-        data = _decode(content_base64 or "", files.config.max_bytes)
+        data = decode_base64(content_base64 or "", files.config.max_bytes)
         await ctx.authorize(Effect.DRAFT, lane_id=on,
                             summary=f"Store a file named {name!r} ({human_size(len(data))}) in the inbox of {on}",
                             content={"name": name, "sha256": hashlib.sha256(data).hexdigest()})

@@ -7,7 +7,6 @@ import { SiteMark } from '@/components/brand/site-mark';
 import { Count } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { IfYes } from '@/components/ui/if-yes';
 import { StateGlyph } from '@/components/ui/state-badge';
 import { Skeleton } from '@/components/ui/states';
 import { Checkbox } from '@/components/ui/toggle';
@@ -118,12 +117,14 @@ export function Row({ approval, business, color, focused, changed, selecting, se
             {needsProof(approval) ? <Fingerprint aria-hidden="true" className="size-3 shrink-0 text-faint" /> : null}
             <span className="ml-auto shrink-0 font-mono text-code-caption text-faint tabular">{waitedShort(approval.created_at)}</span>
           </span>
-          <IfYes title={ifYesWords(approval, where)}>
-            <IfYesValue approval={approval} where={where} />
-          </IfYes>
-          <span className="flex min-w-0 items-center gap-2 text-caption text-faint">
+          {/* One quiet line under the title: whose it is, then what a yes does. */}
+          <span title={`${business}: ${ifYesWords(approval, where)}`} className="flex min-w-0 items-center gap-2 text-caption whitespace-nowrap text-faint">
             <BusinessMark name={business} color={color} size={14} />
-            <span className="truncate">{business}</span>
+            <span className="shrink-0 text-muted">{business}</span>
+            <span aria-hidden="true">·</span>
+            <span className="flex min-w-0 items-center gap-2 truncate">
+              <IfYesValue approval={approval} where={where} />
+            </span>
           </span>
           {changed ? <span className="text-caption font-medium text-fg">Changed, read it again</span> : null}
           {blocked ? <span className="truncate text-caption text-warn">The account needs a hand first</span> : null}

@@ -6,6 +6,63 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
+This version is for running openajar on your business through an agent. An account no longer stops for a yes
+after every page it reads when you have said it may act on its own, its browser reaches any site unless you
+limit it, one yes covers a form whose hidden tokens change, a photo goes into an account with one command, and
+signing in to approve is one link. Needs you and What needs a yes are calmer, and Cmd+V pastes into the live
+view. A node with no web app fetches its own.
+
+### Added
+
+- The owner can let agents act on what they read. In the panel, What needs a yes: After outside words can now go to
+  On its own (or `openajar confirmation set after_untrusted.when auto`). A call that follows a page or an email then
+  runs as its rule says, instead of stopping for a tap in openajar every time. Money and things that can't be
+  undone still always ask, a business can still ask for more, and the trifecta still stops.
+- Each account's site list is now optional ("Only these sites" on the account page, `openajar lane sites LANE
+  limit on|off`), and off by default: the account's browser reaches any site, like your own browser. With it on, a
+  listed platform's own hosts (Facebook's fbsbx.com, facebook.net, messenger.com) and the common captcha hosts
+  load inside its pages, so a checkpoint's captcha frame is no longer stopped.
+- Paste with your own keys in the panel's live view: while you have control, Cmd+V (Ctrl+V) types this computer's
+  clipboard into the account's browser, and on a Mac Cmd+C, Cmd+X and Cmd+A work as Ctrl there, as the node's
+  own /view/ page already did.
+- `openajar lane file put LANE PATH` stores a file in an account's inbox for `browser_upload`, on the node or from a
+  computer set up with `openajar connect` (streamed over SSH). No more base64 through the chat for a photo.
+- `openajar panel login --open --approval ID` signs you in and opens that approval in your browser. It works on the
+  node and on a computer set up with `openajar connect` (the code is minted on the node over SSH and goes straight
+  to the browser, never into a chat). Every `approval_pending` now carries `review_url` and a `sign_in` line, so an
+  agent no longer hands over a link that ends at a sign-in page it cannot explain.
+
+### Changed
+
+- Needs you is a calmer decision screen: the question, one line on why it stopped, what will be sent, a quiet row of
+  facts, and the buttons always at the foot. A safety stop links to What needs a yes.
+- What needs a yes shows one row per kind of action with a picker of named steps, instead of a grid of dots and
+  paragraphs, and works at phone width.
+- An account set to run on its own is no longer stopped by a request no rule reads (on a routine run); money and
+  things that can't be undone still ask.
+
+### Fixed
+
+- An approved form whose page regenerates its hidden tokens (Facebook's `__req`, `__spin_t`, `__dyn` and the like)
+  still matches its approval, so one yes is enough. A changed typed value, operation, endpoint or account still asks
+  again, and a request no rule reads now binds its GraphQL operation.
+- `browser_file_put` takes base64 with the url-safe alphabet, no padding or a `data:` prefix in any case, and says
+  exactly what is wrong when it refuses.
+- A GraphQL mutation can no longer be promoted from the gate log as a read, nor let off as one.
+- A new account's browser window fills the live view (before, it could take a fraction of the screen, with the rest
+  black), and Firefox's Split View is off, so a tab no longer shows a page twice side by side.
+- The account page's Settings panel lost its stray divider, misaligned icon and empty gap, and the Ask me first line
+  says what it covers and what it does not.
+- The SSH sign-in and file scripts run as the owner of the node's home (agentos or openajar), also from root.
+- A node with no web app fetches this release's prebuilt copy by itself when it starts, and the installer fetches
+  it when Node.js is missing, so the link an agent gives opens the panel and not a page saying to build it.
+- `openajar web install` run with no `--home` installs into the home of the node on this machine (the running node's,
+  or the service user's own), not into `~/.openajar`, where the node never looks.
+- The installer writes `/usr/local/bin/openajar`, as its own closing message (`sudo openajar doctor`) said; before,
+  only `/usr/local/bin/agentos` existed.
+
 ## [0.9.1] - 2026-12-02
 
 This version makes an environment open faster: the steps of an open that waited one after another run

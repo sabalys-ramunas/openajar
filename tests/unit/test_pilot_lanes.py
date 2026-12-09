@@ -188,7 +188,24 @@ async def test_a_free_form_standing_approval_does_not_cover_a_workers_publish_on
         await node.lanes.shutdown()
 
 
-async def test_a_request_no_rule_reads_asks_even_on_a_lane_that_runs_on_its_own(tmp_path, quick, monkeypatch):
+async def test_a_request_no_rule_reads_asks_where_nobody_chose_runs_on_its_own(tmp_path, quick, monkeypatch):
+    owner_config(tmp_path)
+    monkeypatch.setitem(publish.RULE_VOLATILE, "social.unknown", (*publish.RULE_VOLATILE["social.post"],
+                                                                  "variables.input.client_mutation_id"))
+    node = await node_with(tmp_path, type_caption, click_share, FINISHED)
+    try:
+        await unread_by_any_rule(node)
+        run = await node.start()
+        assert run["status"] == "waiting_approval" and node.posts == []
+        assert "may spend money" in node.approvals.get(run["approval_id"]).reason
+    finally:
+        await node.lanes.shutdown()
+
+
+async def test_a_request_no_rule_reads_does_not_stop_a_lane_the_owner_set_to_run_on_its_own(tmp_path, quick,
+                                                                                         monkeypatch):
+    """The owner's "Runs on its own" reaches what no rule reads too (openajar.pilot.grant.mint): their
+    agents act there as the owner's own browser would. Pay and irreversible still ask."""
     owner_config(tmp_path)
     monkeypatch.setitem(publish.RULE_VOLATILE, "social.unknown", (*publish.RULE_VOLATILE["social.post"],
                                                                   "variables.input.client_mutation_id"))
@@ -197,8 +214,8 @@ async def test_a_request_no_rule_reads_asks_even_on_a_lane_that_runs_on_its_own(
     try:
         await unread_by_any_rule(node)
         run = await node.start()
-        assert run["status"] == "waiting_approval" and node.posts == []
-        assert "may spend money" in node.approvals.get(run["approval_id"]).reason
+        assert run["status"] != "waiting_approval", run
+        assert not any("may spend money" in (a.reason or "") for a in node.approvals.list(state="pending"))
     finally:
         await node.lanes.shutdown()
 

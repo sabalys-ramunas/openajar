@@ -176,7 +176,7 @@ async def rig(monkeypatch):
 async def launch(config, displays, lane_id: str, *, private: bool):
     engine = CamoufoxEngine()
     engine.allow_private_network = private  # only so the lane can reach the stand-in provider on loopback
-    spec = LaneSpec(id=lane_id, sites=["127.0.0.1"])
+    spec = LaneSpec(id=lane_id, sites=["127.0.0.1"], sites_limit=True)
     fp = config.fingerprint_path(lane_id)
     viewer = await displays.acquire(lane_id, size=engine.display_size(fp))
     return await engine.launch(spec, profile_dir=config.profile_dir(lane_id), fingerprint_path=fp,

@@ -240,7 +240,7 @@ async def config_update(fake, peer, config):
 
 
 CLOUD_DEFAULT = {"commit": {"when": "auto", "level": "chat"}, "pay": {"when": "ask", "level": "present"},
-                 "irreversible": {"when": "ask", "level": "present"}, "after_untrusted": {"level": "signed_in"},
+                 "irreversible": {"when": "ask", "level": "present"}, "after_untrusted": {"when": "ask", "level": "signed_in"},
                  "methods_off": []}
 
 
@@ -377,7 +377,7 @@ async def test_the_inventory_reports_what_is_in_force_after_both_layers(hosted):
     event = await peer.recv("event", where=layered, timeout=10)
     assert event.body["payload"]["inventory"]["confirmation"] == {
         "commit": {"when": "ask", "level": "signed_in"}, "pay": {"when": "ask", "level": "signed_in"},
-        "irreversible": {"when": "ask", "level": "present"}, "after_untrusted": {"level": "signed_in"},
+        "irreversible": {"when": "ask", "level": "present"}, "after_untrusted": {"when": "ask", "level": "signed_in"},
         "methods_off": ["chat"]}
 
 

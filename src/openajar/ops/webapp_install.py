@@ -257,3 +257,33 @@ def update(home: Path, *, base: str | None = None, get: Fetch | None = None) -> 
     if st.installed == st.expected:
         return "current", None
     return "installed", install(home, base=base, get=get)
+
+
+def fetch_when_missing(home: Path, *, get: Fetch | None = None,
+                       log: Callable[[str], None] | None = None) -> str:
+    """What a node does as it starts (`openajar node serve`): with no web app to serve at all (no
+    OPENAJAR_PANEL_DIR, no checkout build, nothing installed), fetch this release's prebuilt copy, so
+    the link an agent gives the owner opens the panel and not a page that says to build it. Never
+    when the owner said no (`openajar web remove`, or no in setup) or set OPENAJAR_NO_WEB=1. Returns
+    what happened: "present", "declined", "skipped", "installed" or "failed"."""
+    say = log or (lambda _line: None)
+    if os.environ.get("OPENAJAR_NO_WEB") == "1":
+        return "skipped"
+    st = webapp.status(home)
+    if st.source != "none":
+        return "present"
+    if st.wanted is False:
+        return "declined"
+    try:
+        got = install(home, get=get)
+    except (WebAppMissing, WebAppRefused) as e:
+        say(f"no web app to serve, and this release's prebuilt copy could not be fetched ({e.message}); "
+            "`openajar web install` tries again")
+        return "failed"
+    except Exception as e:  # noqa: BLE001 - the node serves MCP and the API without it
+        say(f"no web app to serve, and fetching this release's prebuilt copy failed ({type(e).__name__}); "
+            "`openajar web install` tries again")
+        return "failed"
+    say(f"installed this release's web app {got.version} in {got.path}")
+    return "installed"
+

@@ -15,6 +15,7 @@ describe('what needs a yes', () => {
     const stops = within(money).getAllByRole('radio').map((stop) => stop.getAttribute('aria-label'));
     expect(stops).toEqual(['A tap in openajar', "Prove it's you"]);
     expect(screen.getByText(/Money sent can't be taken back from here, so only how strong the yes is can change/)).toBeInTheDocument();
+    expect(screen.getAllByText('On its own', { selector: 'span[aria-hidden="true"]' }).length).toBeGreaterThan(0);
   });
 
   it('shows no level name to a person', async () => {
@@ -49,8 +50,20 @@ describe('what needs a yes', () => {
     await waitFor(() => expect(within(posts).getByRole('radio', { name: 'Just a tap' })).toBeChecked());
   });
 
+  it('lets the owner stop asking after outside words, after checking it is them, and says what that means', async () => {
+    renderToasts();
+    const { user } = renderApp('/northwind-group/settings/yes');
+    const outside = await screen.findByRole('radiogroup', { name: 'How strong a yes: After reading something from outside' });
+    expect(within(outside).getAllByRole('radio').map((stop) => stop.getAttribute('aria-label'))).toEqual(['On its own', 'A tap in openajar', "Prove it's you"]);
+    await user.click(within(outside).getByRole('radio', { name: 'On its own' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/openajar checks it is you first/)).toBeInTheDocument();
+  });
+
   it('lifts the floor for a business, so it can only ask for more', async () => {
-    renderApp('/northwind-group/settings/yes');
+    const { user } = renderApp('/northwind-group/settings/yes');
+    await user.click(await screen.findByRole('combobox', { name: 'Where' }));
+    await user.click(await screen.findByRole('option', { name: /Meridian Travel/ }));
     const money = await screen.findByRole('radiogroup', { name: 'How strong a yes: Money, Meridian Travel' });
     expect(within(money).getAllByRole('radio').map((stop) => stop.getAttribute('aria-label'))).toEqual(["Prove it's you"]);
   });

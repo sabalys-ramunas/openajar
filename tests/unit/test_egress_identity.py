@@ -141,18 +141,20 @@ async def test_an_off_list_document_while_a_human_has_control_sends_one_notice(t
     guard.human_in_control = lambda: True
     top = FakeFrame("https://www.reddit.com/login/")
     sub = FakeFrame("about:blank", parent=top)
-    url = "https://www.google.com/recaptcha/api2/anchor?k=site-key&token=SECRET"
+    # a captcha's own frame loads on a limited list (companion_frames), so it is not noted
+    ctx.emit("request", FakeRequest("https://www.google.com/recaptcha/api2/anchor?k=1", nav=True, frame=sub))
+    url = "https://embed.example.net/widget/anchor?k=site-key&token=SECRET"
     for _ in range(3):
         ctx.emit("request", FakeRequest(url, nav=True, frame=sub))
     ctx.emit("request", FakeRequest("https://accounts.google.lt/accounts/SetSID?sid=SECRET", nav=True, frame=top,
                                     hop=object()))
     await settle()
-    assert [n["host"] for n in notices] == ["www.google.com", "accounts.google.lt"]
+    assert [n["host"] for n in notices] == ["embed.example.net", "accounts.google.lt"]
     first, hop = notices
     assert first["kind"] == "subframe" and first["frame"] is True and first["rule"] == "noted"
     assert guard.stats["blocked"] == 0  # let through: the human decides; agents would be refused
-    assert first["path"] == "/recaptcha/api2/anchor" and first["allow"] == "frame:www.google.com"
-    assert first["command"] == "openajar lane sites biz-a/instagram add frame:www.google.com"
+    assert first["path"] == "/widget/anchor" and first["allow"] == "frame:embed.example.net"
+    assert first["command"] == "openajar lane sites biz-a/instagram add frame:embed.example.net"
     assert hop["kind"] == "redirect" and hop["allow"] == "accounts.google.@cc"
     text = repr(notices)
     assert "SECRET" not in text and "site-key" not in text and "?" not in text and EM_DASH not in text

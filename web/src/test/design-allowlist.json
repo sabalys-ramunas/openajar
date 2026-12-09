@@ -12,8 +12,7 @@
       "src/features/auth/layout.tsx": "The sign-in frame draws the one h1 of every sign-in page it frames, beside the Dawn picture: it is the page header there.",
       "src/features/onboarding/layout.tsx": "The first-run frame draws the one h1 of each step it frames, under the step's progress: it is the page header there.",
       "src/features/settings/layout.tsx": "The settings frame draws the one Settings h1 over its side menu, hidden on a phone's inner pages: it is the page header there.",
-      "src/features/environments/env-panels.tsx": "The panels beside an environment's live screen sit on glass on the night band; a StatTile's card would put a card on glass (DESIGN.md, One environment).",
-      "src/features/confirmations/ladder.tsx": "The yes grid is a matrix of choices with a sticky row head, not a data table: Table's sort, row heights and phone list do not fit it."
+      "src/features/environments/env-panels.tsx": "The panels beside an environment's live screen sit on glass on the night band; a StatTile's card would put a card on glass (DESIGN.md, One environment)."
     },
     "vocabulary:node": {
       "src/features/environments/env-cards.tsx": "The host an environment runs on has no everyday word: the vocabulary keeps node here (owner, 2026-11-19).",

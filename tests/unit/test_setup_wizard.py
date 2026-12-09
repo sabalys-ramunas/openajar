@@ -101,9 +101,9 @@ class World:
         return (user, None) if user else (None, "GitHub refused it (expired, revoked or mistyped)")
 
     def get_web_app(self, home):
-        """The release's web app, as openajar.setup.webapp.install leaves it (tests/unit/test_web_install.py
+        """The release's web app, as openajar.ops.webapp_install.install leaves it (tests/unit/test_web_install.py
         tests the real download)."""
-        from openajar.setup.webapp import Installed, WebAppMissing, _write_state
+        from openajar.ops.webapp_install import Installed, WebAppMissing, _write_state
 
         self.calls.append(("web install",))
         if self.web_fails:
@@ -661,7 +661,7 @@ def test_yes_mode_adds_the_app(no_build):
 
 def test_an_app_from_another_release_is_updated_without_a_question(no_build):
     no_build.get_web_app(no_build.home)
-    from openajar.setup.webapp import _write_state
+    from openajar.ops.webapp_install import _write_state
 
     _write_state(no_build.home, version="0.0.1", sha256="0" * 64, wanted=True)
     assert webapp.status(no_build.home).mismatched

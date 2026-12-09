@@ -33,7 +33,7 @@ async def warm_guard(mgr, sites=()) -> tuple[LaneGuard, FakeContext]:
     mgr._lanes[LANE].session.guard = guard
     mgr._bind_guard(LANE, guard)
     guard.settings = None  # the store is never reread here: only the manager's own call updates the guard
-    await mgr.set_sites(LANE, list(sites))
+    await mgr.set_sites(LANE, list(sites), limit=True)  # "Only these sites" on: the list is enforced
     return guard, ctx
 
 
@@ -69,7 +69,7 @@ async def test_the_sites_route_updates_a_warm_lane_at_once(node):  # noqa: F811
                               headers=person(node.mgr))
         assert r.status_code == 200, r.text
         assert r.json() == {"lane": LANE, "sites": ["reddit.com", "*.reddit.com", "frame:www.google.com"],
-                            "strict": False, "changed": True, "running": True}
+                            "strict": False, "limit": True, "changed": True, "running": True}
         assert guard.sites == ("reddit.com", "*.reddit.com", "frame:www.google.com")  # no restart, no reread
         r = await client.post(api, json={"op": "add", "sites": ["reddit.com"]}, headers=person(node.mgr))
         assert r.json()["changed"] is False
@@ -142,15 +142,17 @@ async def test_an_off_list_document_while_a_human_has_control_reaches_the_live_v
     async with httpx.AsyncClient(timeout=5) as client, client.stream("GET", url) as r:
         reader = EventReader(r)
         await reader.until(lambda ev: ev[-1][0] == "hello")
-        ctx.emit("request", FakeRequest("https://www.google.com/recaptcha/api2/anchor?k=KEY&co=SECRET",
+        # a captcha's frame is admitted on a limited list (companion_frames): nothing to note
+        ctx.emit("request", FakeRequest("https://www.google.com/recaptcha/api2/anchor?k=1", nav=True, frame=frame))
+        ctx.emit("request", FakeRequest("https://embed.example.net/widget/anchor?k=KEY&co=SECRET",
                                         nav=True, frame=frame))
         events = await reader.until(lambda ev: ev[-1][0] == "egress")
         notice = events[-1][1]
-        assert notice["lane"] == LANE and notice["host"] == "www.google.com" and notice["kind"] == "subframe"
-        assert notice["rule"] == "noted" and notice["path"] == "/recaptcha/api2/anchor"
-        assert notice["command"] == "openajar lane sites personal/reddit add frame:www.google.com"
+        assert notice["lane"] == LANE and notice["host"] == "embed.example.net" and notice["kind"] == "subframe"
+        assert notice["rule"] == "noted" and notice["path"] == "/widget/anchor"
+        assert notice["command"] == "openajar lane sites personal/reddit add frame:embed.example.net"
         assert "SECRET" not in repr(notice) and "KEY" not in repr(notice)
-        ctx.emit("request", FakeRequest("https://www.google.com/recaptcha/api2/anchor?k=2", nav=True,
+        ctx.emit("request", FakeRequest("https://embed.example.net/widget/anchor?k=2", nav=True,
                                         frame=frame))  # the same block again: folded, no second notice
         await asyncio.sleep(0.2)
         assert [e for e in reader.events if e[0] == "egress"] == [events[-1]]

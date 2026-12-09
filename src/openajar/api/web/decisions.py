@@ -449,7 +449,8 @@ def _setting(config: dict[str, Any]) -> dict[str, Any]:
         "commit": {"when": (config.get("commit") or {}).get("when", "auto"), "level": (config.get("commit") or {}).get("level")},
         "pay": {"when": "ask", "level": (config.get("pay") or {}).get("level")},
         "irreversible": {"when": "ask", "level": (config.get("irreversible") or {}).get("level")},
-        "after_untrusted": {"level": (config.get("after_untrusted") or {}).get("level")},
+        "after_untrusted": {"when": (config.get("after_untrusted") or {}).get("when", "ask"),
+                            "level": (config.get("after_untrusted") or {}).get("level")},
         "chat": "chat" not in (config.get("methods_off") or []),
     }
 
@@ -462,7 +463,8 @@ def _overlay(rows: dict[str, Any]) -> dict[str, Any]:
         if rows.get(name) is not None:
             out[name] = {"when": "ask", "level": rows[name].get("level")}
     if rows.get("after_untrusted") is not None:
-        out["after_untrusted"] = {"level": rows["after_untrusted"].get("level")}
+        out["after_untrusted"] = {"when": rows["after_untrusted"].get("when") or "ask",
+                                  "level": rows["after_untrusted"].get("level")}
     return out
 
 
@@ -553,7 +555,8 @@ def _setting_patch(setting: dict[str, Any]) -> dict[str, Any]:
         "commit": {"when": setting["commit"]["when"], "level": setting["commit"]["level"]},
         "pay": {"level": setting["pay"]["level"]},
         "irreversible": {"level": setting["irreversible"]["level"]},
-        "after_untrusted": {"level": setting["after_untrusted"]["level"]},
+        "after_untrusted": {"when": setting["after_untrusted"].get("when", "ask"),
+                            "level": setting["after_untrusted"]["level"]},
         "methods_off": [] if setting.get("chat", True) else ["chat"],
     }
 
@@ -575,7 +578,7 @@ def _overlay_patch(overlay: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name, value in overlay.items():
         if name == "after_untrusted":
-            out[name] = {"level": value["level"]}
+            out[name] = {"when": value.get("when", "ask"), "level": value["level"]}
         elif name == "commit":
             out[name] = {"when": value["when"], "level": value["level"]}
         else:

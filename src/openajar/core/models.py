@@ -294,6 +294,12 @@ class LaneSpec(BaseModel):
     # from, checked on the node for every navigation (openajar.node.egress). Empty: no lane
     # restriction, as for every lane made before the list existed.
     sites: list[str] = Field(default_factory=list)
+    # Whether the site list limits the lane's browser ("Only these sites"). Off by default, for new
+    # lanes and for every lane stored before the switch existed: the browser reaches any site, like
+    # the owner's own, and the list stays a record (where the browser starts, which lane a site is).
+    # On: the guard enforces the list (openajar.node.egress, `lane_sites`). The grant's own egress
+    # list, effect rules and the commit gate apply either way.
+    sites_limit: bool = False
     # Strict egress: while an agent acts, a route blocks requests the guard refuses before they
     # leave. Off by default: any route stops the browser storing responses (egress-guard.md).
     egress_strict: bool = False
@@ -319,6 +325,11 @@ class LaneSpec(BaseModel):
     @classmethod
     def _valid_sites(cls, v: list[str]) -> list[str]:
         return validate_sites(v)
+
+    @property
+    def enforced_sites(self) -> list[str]:
+        """The site list the egress guard enforces: the list while "Only these sites" is on, else none."""
+        return list(self.sites) if self.sites_limit else []
 
     @property
     def workspace(self) -> str:
