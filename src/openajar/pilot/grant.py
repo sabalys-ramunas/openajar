@@ -45,5 +45,9 @@ def mint(policy: Any, principal: Principal, *, run_id: str, lane: str, mode: Mod
     out = policy.mint_child_token(principal, purpose=f"pilot run {run_id}", workspace=workspace, lanes=[lane],
                                   ceiling=mode.ceiling, specials=list(specials), ttl_seconds=int(ttl_s),
                                   budget={"usd": max_usd}, pins=pins_for(mode, specs))
-    policy.must_ask(out["grant_id"], "unknown")
+    # a request no rule reads asks a person, unless a person chose "Runs on its own" for this account (as a
+    # written publish does, PilotService._written); pay and irreversible ask whatever this says
+    ask_first = getattr(policy, "ask_first", None)
+    if ask_first is None or not ask_first.chosen_off("lane", lane):
+        policy.must_ask(out["grant_id"], "unknown")
     return ChildGrant(token=out["token"], grant_id=out["grant_id"])

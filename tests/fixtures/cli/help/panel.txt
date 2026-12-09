@@ -7,7 +7,9 @@
 │ --help          Show this message and exit.                                  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ login  Print a one-time sign-in link for the panel (valid for 10 minutes,    │
-│        works once).                                                          │
+│ login  A one-time sign-in link for the panel (valid for 10 minutes, works    │
+│        once). On the node it is minted                                       │
+│        here; on a computer connected with `openajar connect`, on the node    │
+│        over SSH, opening through the tunnel.                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 

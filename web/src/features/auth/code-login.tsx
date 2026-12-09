@@ -45,8 +45,9 @@ export function CodeForm({ next }: { next?: string }) {
         label="Sign-in code"
         hint={
           <>
-            The code is shown in the Terminal of this computer. Open it there and run the sign-in command.
-            {technical ? <span className="mono mt-1 block text-faint">openajar panel login</span> : null}
+            On your computer, run the sign-in command in a terminal. It opens this page signed in, so there is nothing to copy.
+            <span className="mono mt-1 block text-faint">openajar panel login --open</span>
+            {technical ? <span className="mono mt-1 block text-faint">On the machine itself: sudo openajar panel login</span> : null}
           </>
         }
         error={signIn.isError ? describeError(signIn.error) : null}
@@ -60,11 +61,18 @@ export function CodeForm({ next }: { next?: string }) {
   );
 }
 
-/** The address `openajar panel login` prints. The code rides after the #, and signs in by itself. */
+/** Where to go once signed in: a path on this panel only, never another site. */
+export function landingOf(raw: string | null): string | undefined {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return undefined;
+  return raw;
+}
+
+/** The address `openajar panel login` prints or opens. The code rides after the #, and signs in by itself; `next` says where to land. */
 export function CodeLogin() {
-  const signIn = useCodeSignIn();
+  const params = new URLSearchParams(location.hash.slice(1));
+  const code = params.get('code');
+  const signIn = useCodeSignIn(landingOf(params.get('next')));
   const started = useRef(false);
-  const code = new URLSearchParams(location.hash.slice(1)).get('code');
 
   useEffect(() => {
     if (started.current || !code) return;

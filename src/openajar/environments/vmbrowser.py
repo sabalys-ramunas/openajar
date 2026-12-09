@@ -869,7 +869,7 @@ class VmBrowsers:
                 raise
             raise LaunchFailed(steps, steps.current or "connect", 0.0, str(e)) from e
         try:
-            session.guard = LaneGuard(spec.id, sites=spec.sites, strict=spec.egress_strict,
+            session.guard = LaneGuard(spec.id, sites=spec.sites, strict=spec.egress_strict, limit=spec.sites_limit,
                                       trace=EgressTrace(profile_dir.parent / TRACE_NAME)
                                       ).attach(session.context, session.routes)
             await vmkeys.attach(env.id, tunnel, session.context, started)  # letters the US layout lacks, as keys

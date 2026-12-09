@@ -1,11 +1,11 @@
 import type { ConfirmationSetting, ConfirmDay } from '@/api/types';
-import { businessRungs, FLOORS, needsProof, reaches, rungIndex, rungsOf, RUNG_WORDS, RUNGS, shapeOf, stopRung, withBusinessRung, withRung, yesSentence, yesShort } from './confirm';
+import { businessRungs, FLOORS, needsProof, offers, reaches, rungIndex, rungsOf, RUNG_WORDS, RUNGS, shapeOf, stopRung, withBusinessRung, withRung, yesSentence, yesShort } from './confirm';
 
 const SYSTEM: ConfirmationSetting = {
   commit: { when: 'auto', level: 'chat' },
   pay: { when: 'ask', level: 'present' },
   irreversible: { when: 'ask', level: 'present' },
-  after_untrusted: { level: 'signed_in' },
+  after_untrusted: { when: 'ask', level: 'signed_in' },
   chat: true,
 };
 
@@ -33,7 +33,23 @@ describe('how strong a yes is', () => {
   });
 
   it('keeps chat out of money, what cannot be undone and anything after outside words', () => {
-    for (const row of ['pay', 'irreversible', 'after_untrusted'] as const) expect(rungIndex(FLOORS[row])).toBeGreaterThan(rungIndex('chat'));
+    for (const row of ['pay', 'irreversible'] as const) expect(rungIndex(FLOORS[row])).toBeGreaterThan(rungIndex('chat'));
+    expect(offers('after_untrusted', 'chat', FLOORS.after_untrusted)).toBe(false);
+  });
+
+  it('lets the owner turn the stop after outside words off, keeping the level for what still asks', () => {
+    const off = withRung(SYSTEM, 'after_untrusted', 'auto');
+    expect(off.after_untrusted).toEqual({ when: 'auto', level: 'signed_in' });
+    expect(rungsOf(off).after_untrusted).toBe('auto');
+    expect(offers('after_untrusted', 'auto', FLOORS.after_untrusted)).toBe(true);
+    expect(withRung(off, 'after_untrusted', 'present').after_untrusted).toEqual({ when: 'ask', level: 'present' });
+  });
+
+  it('lets a business stop after outside words where everywhere else does not, and never the other way', () => {
+    const off = withRung(SYSTEM, 'after_untrusted', 'auto');
+    expect(withBusinessRung(off, undefined, 'after_untrusted', 'signed_in')).toEqual({ after_untrusted: { when: 'ask', level: 'signed_in' } });
+    expect(businessRungs(off, { after_untrusted: { when: 'ask', level: 'signed_in' } }).after_untrusted).toBe('signed_in');
+    expect(withBusinessRung(SYSTEM, undefined, 'after_untrusted', 'auto')).toEqual({});
   });
 
   it('counts a stronger yes for a weaker ask, and never the other way', () => {
@@ -57,7 +73,7 @@ describe('a business', () => {
   });
 
   it('can never come out lower than the org, whatever it holds', () => {
-    const rungs = businessRungs(SYSTEM, { pay: { when: 'ask', level: 'chat' }, after_untrusted: { level: 'chat' } });
+    const rungs = businessRungs(SYSTEM, { pay: { when: 'ask', level: 'chat' }, after_untrusted: { when: 'ask', level: 'chat' } });
     expect(rungs.pay).toBe('present');
     expect(rungs.after_untrusted).toBe('signed_in');
   });

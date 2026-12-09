@@ -31,7 +31,7 @@ class GuardedEngine(FakeEngine):
 
     async def launch(self, spec, **kw):
         session: FakeSession = await super().launch(spec, **kw)
-        session.guard = LaneGuard(spec.id, sites=spec.sites, strict=spec.egress_strict)
+        session.guard = LaneGuard(spec.id, sites=spec.sites, strict=spec.egress_strict, limit=spec.sites_limit)
         return session
 
 
@@ -52,7 +52,7 @@ async def test_a_new_lane_has_no_site_list_and_set_sites_persists(tmp_path):
 
 async def test_a_running_lane_guard_follows_the_store_control_and_holds(tmp_path):
     mgr, engine, _, _ = make(tmp_path, engine=GuardedEngine(), self_check=False)
-    await mgr.create(LaneSpec(id=LANE, sites=["*.instagram.com"]))
+    await mgr.create(LaneSpec(id=LANE, sites=["*.instagram.com"], sites_limit=True))
     async with mgr.using(LANE):
         pass
     guard: LaneGuard = engine.sessions[-1].guard
@@ -75,6 +75,28 @@ async def test_a_running_lane_guard_follows_the_store_control_and_holds(tmp_path
     assert control.state == ControlState.PAUSED and control.reason == "egress:commit i.instagram.com"
     guard.events(LANE, "egress_blocked", {"rule": "lane_sites", "host": "evil.example"})
     assert any(e.kind == "egress_blocked" for e in mgr.events(LANE))
+
+
+async def test_the_site_limit_is_off_by_default_and_the_switch_reaches_a_running_guard(tmp_path):
+    """Off (the default, also for a lane stored before the switch): the list is a record and limits
+    nothing. On: the guard enforces it at once; the store's change reaches it too."""
+    mgr, engine, _, _ = make(tmp_path, engine=GuardedEngine(), self_check=False)
+    info = await mgr.create(LaneSpec(id=LANE, sites=["*.instagram.com"]))
+    assert info.spec.sites_limit is False
+    assert LaneSpec.model_validate({"id": LANE, "sites": ["instagram.com"]}).enforced_sites == []
+    async with mgr.using(LANE):
+        pass
+    guard: LaneGuard = engine.sessions[-1].guard
+    assert guard.sites == () and guard.listed_sites == ("*.instagram.com",)
+
+    info = await mgr.set_sites(LANE, ["*.instagram.com"], limit=True)
+    assert info.spec.sites_limit and guard.sites == ("*.instagram.com",)
+    [event] = [e for e in mgr.events(LANE) if e.kind == "sites_changed"]
+    assert event.detail["limit"] is True
+    mgr.store.update_spec(mgr.store.require(LANE).spec.model_copy(update={"sites_limit": False}))
+    guard._settings_at = -1e9  # the CLI wrote the store; the guard rereads it after a moment
+    assert guard.sites == () and guard.listed_sites == ("*.instagram.com",)
+    assert guard.summary()["limit"] is False and guard.summary()["sites"] == ["*.instagram.com"]
 
 
 # ---- templates -------------------------------------------------------------------------------

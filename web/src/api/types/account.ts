@@ -281,11 +281,24 @@ export type LaneKeepalive =
       waiting?: string;
     };
 
-/** The domains an account may reach. An empty list is no restriction. */
+/**
+ * The domains an account is for, and whether they limit it. With `limit` off (the default) the list is a
+ * record and the account reaches any site; on, it reaches only these. An empty list is no restriction.
+ */
 export interface LaneSites {
   lane: string;
   sites: string[];
   strict: boolean;
+  /** "Only these sites": the list limits where the account's browser goes. Absent from an older computer: off. */
+  limit?: boolean;
+}
+
+/** A change to the site list or its limit, as the owner sends it. */
+export interface LaneSitesBody {
+  op: 'add' | 'remove' | 'set';
+  sites: string[];
+  strict?: boolean;
+  limit?: boolean;
 }
 
 /** A change to the site list, and what came of it. */

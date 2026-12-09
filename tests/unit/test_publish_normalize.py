@@ -283,10 +283,172 @@ def test_a_field_is_volatile_only_by_its_exact_path_never_by_a_part_of_its_name(
 
 
 def test_the_volatile_keys_are_exact_paths_and_names():
-    assert all(isinstance(p, str) and "*" not in p and "(" not in p for ps in publish.RULE_VOLATILE.values() for p in ps)
+    for table in (publish.RULE_VOLATILE, publish.SITE_VOLATILE):
+        assert all(isinstance(p, str) and "*" not in p and "(" not in p for ps in table.values() for p in ps)
     assert all(isinstance(n, str) for n in publish.VOLATILE_NAMES)
+    assert all(isinstance(n, str) for ns in publish.SITE_VOLATILE_NAMES.values() for n in ns)
     kept = publish.flatten({"variables": {"input": {"scheduled_publish_time": 1, "audience": {"tracking": 2},
                                                     "client_mutation_id": "3", "csrf_token_hint": 4}}},
                            rule="facebook.post")
     assert kept == {"variables.input.scheduled_publish_time": 1, "variables.input.audience.tracking": 2,
                     "variables.input.csrf_token_hint": 4}
+
+
+# ---- a request no rule reads on a site the gate knows (a signup, a settings form) -------------
+# The bug of 2026-12: a Facebook settings or signup form sent again after its approval carried new
+# hidden tokens (`__req`, `__spin_t`, `__hsi`, `__dyn`, `__csr`, ...), so the approval never matched
+# and each click asked again. The site's own volatile fields hold for `facebook.unknown` too; what
+# a person typed, the endpoint, the account and the GraphQL operation are still bound.
+
+FB_GQL = "https://www.facebook.com/api/graphql/"
+FB_SIGNUP = "https://www.facebook.com/reg/submit/"
+
+
+def unknown(url: str) -> egress.EffectRule:
+    found = egress.unknown_rule(egress.EFFECT_RULES, urlsplit_host(url), url, "POST")
+    assert found is not None and found.id == "facebook.unknown"
+    return found
+
+
+def urlsplit_host(url: str) -> str:
+    return (__import__("urllib.parse").parse.urlsplit(url).hostname or "").lower()
+
+
+def facebook_settings(name="Ramunė Pavardenė", friendly="useCometSettingsNameChangeMutation",
+                      doc_id="9123456789012345", **extra: str):
+    """A settings change on Facebook's GraphQL endpoint: an operation no rule names."""
+    n = next(_n)
+    variables = {"input": {"first_name": name, "actor_id": "61596476060059", "client_mutation_id": str(n),
+                           "attribution_id_v2": f"CometSettingsRoot.react,comet.settings,tap,{1730700000 + n},1"}}
+    headers, body = meta_form(friendly, variables, __hsdp=secrets.token_hex(8), __hblp=secrets.token_hex(8),
+                              __sjsp=secrets.token_hex(8), **extra)
+    form = dict(__import__("urllib.parse").parse.parse_qsl(body.decode()))
+    form["doc_id"] = doc_id
+    return FB_GQL, headers, urlencode(form).encode()
+
+
+def facebook_signup(first="Ramunė", email="new.person@example.com", password_version="5"):
+    """Facebook's signup form: hidden tokens and a password the page encrypts on every send."""
+    n = next(_n)
+    form = {"jazoest": str(25000 + n), "lsd": secrets.token_hex(6), "firstname": first, "lastname": "Pavardenė",
+            "reg_email__": email, "reg_email_confirmation__": "",
+            "reg_passwd__": f"#PWD_BROWSER:{password_version}:{1730700000 + n}:{secrets.token_urlsafe(48)}",
+            "birthday_day": "4", "birthday_month": "11", "birthday_year": "1990", "sex": "1", "terms": "on",
+            "reg_instance": secrets.token_urlsafe(16), "captcha_persist_data": secrets.token_urlsafe(64),
+            "__user": "0", "__a": "1", "__req": f"{n:x}", "__hs": f"20031.BP:DEFAULT.2.0...{n}", "dpr": "1",
+            "__ccg": "GOOD", "__rev": "1017935553", "__s": secrets.token_hex(4), "__hsi": str(7433000000000000000 + n),
+            "__dyn": secrets.token_hex(20), "__csr": secrets.token_hex(20), "__spin_r": "1017935553",
+            "__spin_b": "trunk", "__spin_t": str(1730700000 + n)}
+    return FB_SIGNUP, {"content-type": "application/x-www-form-urlencoded"}, urlencode(form).encode()
+
+
+def unknown_cap(shape) -> publish.Capture:
+    url, headers, body = shape
+    return publish.capture(unknown(url), url, "POST", headers, body)
+
+
+@pytest.mark.parametrize("make", [facebook_settings, facebook_signup])
+def test_a_form_sent_again_with_new_hidden_tokens_has_the_same_digest(make):
+    a, b = unknown_cap(make()), unknown_cap(make())
+    assert a.record == b.record and a.digest("test/facebook") == b.digest("test/facebook")
+    record = json.dumps(a.record)
+    for word in ("__req", "__spin", "__hsi", "__dyn", "__csr", "__hsdp", "__hblp", "__sjsp", "__ccg", "fb_dtsg",
+                 "jazoest", "lsd", "reg_instance", "captcha_persist", "client_mutation", "attribution"):
+        assert word not in record, word
+
+
+def test_a_changed_typed_value_is_other_content():
+    base = unknown_cap(facebook_settings()).digest("test/facebook")
+    assert unknown_cap(facebook_settings(name="Kitas Vardas")).digest("test/facebook") != base
+    signup = unknown_cap(facebook_signup()).digest("test/facebook")
+    assert unknown_cap(facebook_signup(first="Kitas")).digest("test/facebook") != signup
+    assert unknown_cap(facebook_signup(email="someone.else@example.com")).digest("test/facebook") != signup
+
+
+@pytest.mark.parametrize("change", [{"doc_id": "1111111111111111"}, {"friendly": "useCometDeleteAccountMutation"}])
+def test_another_graphql_operation_is_other_content(change):
+    """No rule names the operation of a request it does not read, so its doc_id and name are bound."""
+    a = unknown_cap(facebook_settings())
+    assert a.record["fields"]["doc_id"] == "9123456789012345"
+    assert a.record["fields"]["fb_api_req_friendly_name"] == "useCometSettingsNameChangeMutation"
+    assert unknown_cap(facebook_settings(**change)).digest("test/facebook") != a.digest("test/facebook")
+
+
+def test_another_operation_name_in_a_json_body_is_other_content():
+    url = "https://www.facebook.com/api/graphql/"
+
+    def body(op: str) -> bytes:
+        return json.dumps({"operationName": op, "variables": {"input": {"name": "x"}},
+                           "fb_dtsg": secrets.token_hex(8)}).encode()
+
+    a = publish.capture(unknown(url), url, "POST", {"content-type": "application/json"}, body("RenamePage"))
+    b = publish.capture(unknown(url), url, "POST", {"content-type": "application/json"}, body("RenamePage"))
+    c = publish.capture(unknown(url), url, "POST", {"content-type": "application/json"}, body("DeletePage"))
+    assert a.digest("x/y") == b.digest("x/y") != c.digest("x/y")
+
+
+def test_the_account_and_the_endpoint_are_still_bound():
+    url, headers, body = facebook_settings()
+    a = unknown_cap((url, headers, body))
+    other_account = body.replace(b"__user=61596476060059", b"__user=10000000000001")
+    assert unknown_cap((url, headers, other_account)).digest("test/facebook") != a.digest("test/facebook")
+    elsewhere = "https://www.facebook.com/api/graphql/other/"
+    b = publish.capture(unknown(elsewhere), elsewhere, "POST", headers, body)
+    assert b.digest("test/facebook") != a.digest("test/facebook")  # the rule (its path) is in what is bound
+
+
+def test_an_encrypted_password_keeps_its_scheme_not_its_ciphertext():
+    rec = unknown_cap(facebook_signup()).record
+    assert rec["fields"]["reg_passwd__"].startswith("#PWD_BROWSER:5 (") and "1730700" not in rec["fields"]["reg_passwd__"]
+    assert unknown_cap(facebook_signup(password_version="6")).digest("x/y") != unknown_cap(facebook_signup()).digest("x/y")
+    # only on the sites that seal it, and only the whole shape: elsewhere the value is bound as sent
+    raw = "#PWD_BROWSER:5:1730700000:" + "a" * 20
+    assert publish.flatten({"p": raw}, rule="reddit.unknown") == {"p": raw}
+    assert publish.flatten({"p": raw + " and more"}, rule="facebook.unknown") == {"p": raw + " and more"}
+
+
+def test_the_framework_csrf_fields_are_volatile_by_exact_name_only():
+    flat = publish.flatten({"authenticity_token": "a", "csrfmiddlewaretoken": "b", "_token": "c",
+                            "g-recaptcha-response": "d", "csrf_token_hint": "kept", "my_token": "kept"},
+                           rule="example.unknown", names_op=False)
+    assert flat == {"csrf_token_hint": "kept", "my_token": "kept"}
+
+
+def test_a_rule_that_names_its_operation_still_leaves_the_name_out():
+    """The verified rules are unchanged: their op names the operation, so its build-specific doc_id is out."""
+    rec = cap("facebook.post", facebook_post()).record
+    assert "doc_id" not in json.dumps(rec) and "fb_api_req_friendly_name" not in json.dumps(rec)
+
+
+async def test_the_commit_gate_lets_the_approved_form_go_when_its_tokens_changed():
+    """End to end through the gate: the approval made for the first click covers the retry that
+    carries new hidden tokens, and not one whose typed value changed."""
+    from test_commit_gate_digest import Ctx, Request
+
+    from openajar.core.errors import ApprovalPending
+    from openajar.node import commitgate
+    from openajar.node.egress import typed_in
+
+    typed = "Ramunė Pavardenė"
+
+    def gate(ctx) -> commitgate.ActGate:
+        g = commitgate.ActGate(ctx, "lane-a", call={"ref": "e1", "action": "click", "text": None}, submit_like=True)
+        g.typed = lambda body: typed_in([typed, "Kitas Vardas"], body)
+        g.active = True
+        return g
+
+    url, headers, first = facebook_settings(name=typed)
+    ctx = Ctx()
+    g = gate(ctx)
+    assert await g.hold(unknown(url), Request(url, headers, first), url, "POST") is not None
+    assert isinstance(g.outcome, ApprovalPending) and len(ctx.asked) == 1
+    ctx.approved.add(ctx.asked[0])  # the person approves what the first click sends
+    _, _, retry = facebook_settings(name=typed)  # the page regenerated its hidden tokens meanwhile
+    assert retry != first
+    g2 = gate(ctx)
+    assert await g2.hold(unknown(url), Request(url, headers, retry), url, "POST") is None
+    assert g2.outcome is None and len(ctx.asked) == 1
+    _, _, changed = facebook_settings(name="Kitas Vardas")
+    g3 = gate(ctx)
+    assert await g3.hold(unknown(url), Request(url, headers, changed), url, "POST") is not None
+    assert isinstance(g3.outcome, ApprovalPending) and len(ctx.asked) == 2

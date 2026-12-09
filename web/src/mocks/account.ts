@@ -11,6 +11,8 @@ import type {
   LaneKeepalive,
   LaneQueue,
   LaneSites,
+  LaneSitesBody,
+  LaneSitesChange,
   LaneTaint,
   LanePace,
   Limits,
@@ -32,7 +34,8 @@ export interface AccountRecords {
   pace: Record<string, Pace | null>;
   /** A lane's own limits. `null` once the owner removed them. */
   limits: Record<string, Limits | null>;
-  sites: Record<string, { sites: string[]; strict: boolean }>;
+  /** A lane's site list, and whether it limits the account ("Only these sites"). */
+  sites: Record<string, { sites: string[]; strict: boolean; limit: boolean }>;
   /** A workspace's clock, for lanes with no zone of their own. */
   clocks: Record<string, string | null>;
   /** The grant families that read outside text on an account, and what they read. */
@@ -57,7 +60,7 @@ export function makeAccount(now: number, grants: Grant[]): AccountRecords {
       'aster/instagram': { commits_per_day: 8, min_gap_minutes: 45, active_hours: ['08:00-22:00'] },
     },
     limits: { 'aster/instagram': { commits_per_day: 6 } },
-    sites: { 'aster/instagram': { sites: ['instagram.com', 'frame:www.google.com'], strict: false } },
+    sites: { 'aster/instagram': { sites: ['instagram.com', 'frame:www.google.com'], strict: false, limit: false } },
     clocks: { aster: null },
     taint: {
       'aster/instagram': {
@@ -379,16 +382,16 @@ export function laneKeepalive(lane: Lane): LaneKeepalive {
 }
 
 export function laneSites(data: OrgData, lane: Lane): LaneSites {
-  const record = data.account.sites[lane.id] ?? { sites: [], strict: false };
-  return { lane: lane.id, sites: record.sites, strict: record.strict };
+  const record = data.account.sites[lane.id] ?? { sites: [], strict: false, limit: false };
+  return { lane: lane.id, sites: record.sites, strict: record.strict, limit: record.limit };
 }
 
 /** Owner only, as the node holds it. `remove` names only what is on the list. */
 export function setLaneSites(
   data: OrgData,
   lane: Lane,
-  body: { op: 'add' | 'remove' | 'set'; sites: string[]; strict?: boolean },
-): { lane: string; sites: string[]; strict: boolean; changed: boolean; running: boolean } {
+  body: LaneSitesBody,
+): LaneSitesChange & { limit: boolean } {
   const current = laneSites(data, lane);
   const next =
     body.op === 'add'
@@ -397,12 +400,14 @@ export function setLaneSites(
         ? current.sites.filter((site) => !body.sites.includes(site))
         : body.sites;
   const strict = body.strict ?? current.strict;
-  data.account.sites[lane.id] = { sites: next, strict };
+  const limit = body.limit ?? current.limit ?? false;
+  data.account.sites[lane.id] = { sites: next, strict, limit };
   return {
     lane: lane.id,
     sites: next,
     strict,
-    changed: next.join() !== current.sites.join() || strict !== current.strict,
+    limit,
+    changed: next.join() !== current.sites.join() || strict !== current.strict || limit !== current.limit,
     running: lane.state === 'warm' || lane.state === 'active',
   };
 }

@@ -5,6 +5,7 @@ import { keys } from '../keys';
 import type {
   ControlRequest,
   LaneSites,
+  LaneSitesBody,
   Limits,
   Pace,
 } from '../types';
@@ -104,9 +105,14 @@ export function useSetLaneSites(org: string, ws: string, name: string) {
   const client = useQueryClient();
   return useMutation({
     meta: { inline: true },
-    mutationFn: (body: { op: 'add' | 'remove' | 'set'; sites: string[] }) => fleet.setLaneSites(org, ws, name, body),
+    mutationFn: (body: LaneSitesBody) => fleet.setLaneSites(org, ws, name, body),
     onSuccess: (change) => {
-      client.setQueryData<LaneSites>(accountPart(org, `${ws}/${name}`, 'sites'), { lane: change.lane, sites: change.sites, strict: change.strict });
+      client.setQueryData<LaneSites>(accountPart(org, `${ws}/${name}`, 'sites'), {
+        lane: change.lane,
+        sites: change.sites,
+        strict: change.strict,
+        limit: change.limit ?? false,
+      });
     },
   });
 }

@@ -6,7 +6,6 @@ import { DecisionButtons, DecisionCard, DoneState, TechnicalDetails, useShown } 
 import { useNarrow } from './use-narrow';
 import { doingOf } from './words';
 import { stakeOf } from './kinds';
-import { waitedShort } from './queue-words';
 
 /** The item on screen: the card, its buttons or its done state, and the technical details. */
 export function Focused({
@@ -64,15 +63,9 @@ export function Focused({
         approval={approval}
         shown={shown}
         color={color}
-        layout={narrow ? 'stack' : 'split'}
         stickyActions={narrow}
         band={!narrow}
-        status={
-          <span className="flex items-center gap-3">
-            <span className="text-caption text-faint max-sm:hidden">{waitedShort(approval.created_at)} ago</span>
-            {status}
-          </span>
-        }
+        status={status}
         done={done}
         changed={changed}
         actions={actions}

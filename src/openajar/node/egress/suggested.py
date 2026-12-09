@@ -49,3 +49,13 @@ PLATFORM_SITES: dict[str, tuple[str, ...]] = {
 }
 SUGGESTED_SITES: dict[str, tuple[str, ...]] = {
     platform: hosts + IDENTITY_SITES for platform, hosts in PLATFORM_SITES.items()}
+
+# ---- frames a limited lane's pages always load -------------------------------------------
+
+# Captcha and challenge widgets of the big providers, admitted as frames on any lane whose site list
+# limits it, though the list does not name them: a site's own challenge must not break its page. The
+# frame entries of IDENTITY_SITES, and gstatic, where reCAPTCHA's own frames load from.
+CHALLENGE_FRAMES: tuple[str, ...] = (
+    *(entry for entry in IDENTITY_SITES if entry.startswith("frame:")),
+    "frame:www.gstatic.com", "frame:arkoselabs.com", "frame:funcaptcha.com",
+)

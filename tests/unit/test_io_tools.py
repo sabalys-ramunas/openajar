@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import inspect
+import random
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +39,7 @@ from openajar.core.runtime import Runtime
 from openajar.core.tools import TOOL_NAME_RE, ToolImage
 from openajar.node import io_tools
 from openajar.node.camoufox.engine import PageTracker
-from openajar.node.files import MB, FileStatus, LaneFiles
+from openajar.node.files import MB, FilesConfig, FileStatus, LaneFiles
 from openajar.node.interaction import UploadResult
 
 PNG = bytes.fromhex(
@@ -183,9 +184,81 @@ async def test_files_put_refusals(env, kwargs, error):
 
 async def test_files_put_size_is_checked_before_decoding(env, monkeypatch):
     runtime, _, _ = env
-    monkeypatch.setattr(io_tools.FilesConfig, "from_node", classmethod(lambda cls, cfg: cls(max_bytes=1000)))
+    monkeypatch.setattr(FilesConfig, "from_node", classmethod(lambda cls, cfg: cls(max_bytes=1000)))
     with pytest.raises(InvalidRequest, match="larger than"):
         await io_tools.files_put(Ctx(runtime), on=LANE, name="a.pdf", content_base64=b64(PDF + b"0" * 2000))
+
+
+# ---- base64 as a model, a person or a transport writes it ---------------------------------------
+
+# About 90 KB, and not a multiple of 3 bytes, so the base64 ends in padding and has + and / in it.
+JPEG_90K = b"\xff\xd8\xff\xe0" + random.Random(7).randbytes(90 * 1024 - 3)
+STD = base64.b64encode(JPEG_90K).decode()
+
+
+def wrap(text: str, width: int = 76, eol: str = "\n") -> str:
+    return eol.join(text[i:i + width] for i in range(0, len(text), width))
+
+
+def test_the_photo_fixture_is_the_shape_the_tolerance_is_about():
+    assert "+" in STD and "/" in STD and STD.endswith("==") and len(JPEG_90K) == 90 * 1024 - 3 + 4
+
+
+DECODABLE = {
+    "plain": lambda s: s,
+    "line_breaks_76": wrap,
+    "crlf_line_breaks": lambda s: wrap(s, eol="\r\n"),
+    "indented_lines": lambda s: "    " + wrap(s).replace("\n", "\n    "),
+    "trailing_newline": lambda s: s + "\n",
+    "tab_in_the_middle": lambda s: s[:40] + "\t" + s[40:],
+    "data_url": lambda s: "data:image/jpeg;base64," + s,
+    "data_url_wrapped": lambda s: "data:image/jpeg;base64,\n" + wrap(s),
+    "data_url_keyword_in_capitals": lambda s: "DATA:image/jpeg;BASE64," + s,
+    "url_safe_alphabet": lambda s: s.translate(str.maketrans("+/", "-_")),
+    "url_safe_without_padding": lambda s: s.translate(str.maketrans("+/", "-_")).rstrip("="),
+    "padding_dropped": lambda s: s.rstrip("="),
+    "plus_turned_into_space": lambda s: s.replace("+", " "),
+}
+
+
+@pytest.mark.parametrize("make", DECODABLE.values(), ids=DECODABLE.keys())
+def test_decode_base64_reads_what_a_model_or_a_transport_leaves(make):
+    assert io_tools.decode_base64(make(STD), 200 * MB) == JPEG_90K
+
+
+def test_decode_base64_size_cap_is_exact_and_holds_for_every_spelling():
+    assert io_tools.decode_base64(wrap(STD), len(JPEG_90K)) == JPEG_90K  # exactly at the cap: accepted
+    for text in (STD, wrap(STD), "data:image/jpeg;base64," + wrap(STD)):
+        with pytest.raises(InvalidRequest, match="larger than the 80.0 KB limit"):
+            io_tools.decode_base64(text, 80 * 1024)
+    with pytest.raises(InvalidRequest, match="larger than"):
+        io_tools.decode_base64(STD, len(JPEG_90K) - 1)  # one byte under: refused
+
+
+@pytest.mark.parametrize(("text", "error"), [
+    ("not base64!!", r"content_base64 is not valid base64: '!' at position 11 is not a base64 character"),
+    (STD[:100] + "%" + STD[101:], r"'%' at position 101 is not a base64 character"),
+    (STD[:100] + "é" + STD[101:], r"'é' at position 101 is not a base64 character"),
+    (STD[:100] + "=" + STD[100:], r"'=' is in the middle of the text"),
+    (STD + "===", r"more than two '=' at the end"),
+    (STD[:-3], r"it is cut short"),
+    ("data:image/png,rawtext", r"a data: URL must be base64 encoded"),
+    ("data:image/png;base64,", r"content_base64 is empty"),
+    ("", r"content_base64 is empty"),
+    ("==", r"content_base64 is empty"),
+])
+def test_decode_base64_refusals_say_what_is_wrong(text, error):
+    with pytest.raises(InvalidRequest, match=error):
+        io_tools.decode_base64(text, 200 * MB)
+
+
+async def test_files_put_stores_a_90k_photo_sent_as_a_wrapped_data_url(env):
+    runtime, _, _ = env
+    out = await io_tools.files_put(Ctx(runtime), on=LANE, name="beach.jpg",
+                                   content_base64="data:image/jpeg;base64,\n" + wrap(STD))
+    assert out["file"]["size"] == len(JPEG_90K) and out["file"]["mime"] == "image/jpeg"
+    stored = runtime.config.lane_dir(LANE) / "files" / "inbox" / out["file"]["id"] / "beach.jpg"
+    assert stored.read_bytes() == JPEG_90K
 
 
 async def test_files_put_url_uses_the_lane_proxy_and_never_goes_around_it(env, monkeypatch):
@@ -222,7 +295,7 @@ async def test_files_get_returns_text_inline_and_large_files_as_a_path(env, monk
     got = await io_tools.files_get(ctx, on=LANE, file_id=pdf["file"]["id"])
     assert got["path"].endswith("/terms.pdf") and got["fetch"].startswith("scp mynode:") and got["fetch"].endswith(" .")
 
-    monkeypatch.setattr(io_tools.FilesConfig, "from_node", classmethod(lambda cls, cfg: cls(inline_image_bytes=10)))
+    monkeypatch.setattr(FilesConfig, "from_node", classmethod(lambda cls, cfg: cls(inline_image_bytes=10)))
     img = await put(ctx, PNG, "big picture.png")
     got = await io_tools.files_get(ctx, on=LANE, file_id=img["file"]["id"])
     assert isinstance(got, dict) and "path" in got and "'mynode:" in got["fetch"]  # quoted: the name has a space

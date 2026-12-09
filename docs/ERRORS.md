@@ -2259,7 +2259,7 @@ The web app for this openajar release could not be downloaded: the release has n
 - **Agent:** Nothing for an agent to do: the web app is for a person. Keep working; live view links work without it.
 - **You:** Run `openajar web install` again when you are online. A release made before the web app was published has none: update openajar (run the installer again).
 - **Retry:** yes, once the cause is fixed
-- **Raised by:** `openajar.setup.webapp.WebAppMissing`
+- **Raised by:** `openajar.ops.webapp_install.WebAppMissing`
 
 ## web_app_refused
 
@@ -2268,7 +2268,7 @@ The web app download was refused: its sha256 is not GitHub's digest of it, its r
 - **Agent:** Nothing for an agent to do. Tell the user the web app download was refused, and why.
 - **You:** Do what the message says. A mirror's copy needs OPENAJAR_WEB_SHA256 set to the sha256 you checked. A GitHub release refused again is not the released file: report it, and use the node without the web app.
 - **Retry:** no
-- **Raised by:** `openajar.setup.webapp.WebAppRefused`
+- **Raised by:** `openajar.ops.webapp_install.WebAppRefused`
 
 ## which_environment
 

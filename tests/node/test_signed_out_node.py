@@ -222,7 +222,7 @@ def _temp_profiles() -> set[str]:
 
 async def test_a_signed_out_visitor_sees_the_public_post_and_not_the_held_one(lanes, site):
     mgr = lanes
-    await mgr.create(LaneSpec(id=LANE, proxy_label="stand-in", sites=["social.example"]))
+    await mgr.create(LaneSpec(id=LANE, proxy_label="stand-in", sites=["social.example"], sites_limit=True))
     marker = "m" + uuid.uuid4().hex[:12]
     temp_before = _temp_profiles()
     async with mgr.using(LANE) as page:

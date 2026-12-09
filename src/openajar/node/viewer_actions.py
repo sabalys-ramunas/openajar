@@ -85,18 +85,21 @@ async def apply_action(lanes: Any, lane_id: str, action: Any, *, by: str, note: 
 
 async def change_sites(lanes: Any, lane_id: str, body: Any, *, by: str) -> dict[str, Any]:
     """Change a lane's site list on this manager, so a warm lane's guard has it at once:
-    `{"op": "add" | "remove" | "set", "sites": [...], "strict"?: bool}`. `add` appends what is not
-    there yet, `remove` refuses entries that are not on the list, `set` replaces it (`[]`: no lane
-    restriction). Returns {lane, sites, strict, changed, running}."""
+    `{"op": "add" | "remove" | "set", "sites": [...], "strict"?: bool, "limit"?: bool}`. `add` appends
+    what is not there yet, `remove` refuses entries that are not on the list, `set` replaces it (`[]`:
+    no lane restriction). `limit` turns "Only these sites" on or off (off: the list limits nothing).
+    Returns {lane, sites, strict, limit, changed, running}."""
     if not isinstance(body, dict):
         raise InvalidRequest('send JSON like {"op": "add", "sites": ["reddit.com"]}')
-    op, sites, strict = body.get("op", "add"), body.get("sites", []), body.get("strict")
+    op, sites, strict, limit = body.get("op", "add"), body.get("sites", []), body.get("strict"), body.get("limit")
     if op not in SITES_OPS:
         raise InvalidRequest(f"op must be one of {', '.join(SITES_OPS)}")
     if not isinstance(sites, list) or not all(isinstance(x, str) for x in sites):
         raise InvalidRequest("sites must be a list of domain patterns")
     if strict is not None and not isinstance(strict, bool):
         raise InvalidRequest("strict must be true or false")
+    if limit is not None and not isinstance(limit, bool):
+        raise InvalidRequest("limit must be true or false")
     try:
         wanted = validate_sites(sites) if sites else []
     except ValueError as e:
@@ -112,8 +115,15 @@ async def change_sites(lanes: Any, lane_id: str, body: Any, *, by: str) -> dict[
         new = [x for x in current if x not in wanted]
     else:
         new = wanted
-    before = (current, info.spec.egress_strict)
-    info = await lanes.set_sites(lane_id, new, strict=strict, by=by)
+
+    def state(spec: Any) -> tuple[list[str], bool, bool]:
+        return list(spec.sites), spec.egress_strict, spec.sites_limit
+
+    before = state(info.spec)
+    if limit is None:
+        info = await lanes.set_sites(lane_id, new, strict=strict, by=by)
+    else:
+        info = await lanes.set_sites(lane_id, new, strict=strict, limit=limit, by=by)
     return {"lane": lane_id, "sites": list(info.spec.sites), "strict": info.spec.egress_strict,
-            "changed": (list(info.spec.sites), info.spec.egress_strict) != before,
+            "limit": info.spec.sites_limit, "changed": state(info.spec) != before,
             "running": info.state in (LaneState.WARM, LaneState.ACTIVE)}

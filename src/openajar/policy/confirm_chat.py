@@ -181,8 +181,10 @@ class ChatConfirm:
         """The panel, for what chat cannot answer. The link opens the approval and approves nothing."""
         return {"status": "review", "approval_id": ap.id, "requires": ap.requires, "why": why,
                 "review_url": self.policy.notifier.review_url(ap.id, ap.expires_at),
+                "sign_in": self.policy.notifier.sign_in_hint(ap.id),
                 "next": "Show the person this link. It opens the approval in the panel, where they decide signed in; "
-                        "the link itself approves nothing. Then wait with approval_wait."}
+                        "the link itself approves nothing. If they are not signed in, follow sign_in. Then wait "
+                        "with approval_wait."}
 
     def person(self, ap: Approval) -> Any | None:
         """The grant of the person behind the agent, if they may approve this: who answers a chat prompt.

@@ -60,7 +60,6 @@ function Current({
           approval={approval}
           shown={shown}
           color={color}
-          layout="stack"
           done={done}
           actions={null}
           technical={<TechnicalDetails org={org} approval={approval} open={open} onToggle={() => setOpen((value) => !value)} />}

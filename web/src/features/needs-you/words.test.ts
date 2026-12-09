@@ -81,7 +81,7 @@ describe('an approval in plain words', () => {
     const reason = 'it follows untrusted text from a web page at evil.example; Ask me first is on for routine x';
     const why = whyAsked({ reason, effect: 'commit' });
     expect(why).toMatchObject({ kind: 'safety', title: 'A safety check stopped this' });
-    expect(why?.detail).toBe('This would normally run on its own. It read text from a web page at evil.example, which nobody here wrote and which could be steering it.');
+    expect(why?.detail).toBe('This would normally run on its own. It read text from a web page at evil.example first, and words from outside can steer an agent.');
     const asked = { ...base, reason };
     expect(factsOf(asked, whereOf(asked, 'Aster Coffee'), 'Claude Code').some((fact) => fact.key === 'why')).toBe(false);
   });

@@ -279,6 +279,7 @@ def test_panel_not_built_page(tmp_path):
     (tmp_path / "web" / "package.json").write_text("{}")
     client, _, _ = make(panel_dir=tmp_path / "web" / "dist")
     r = client.get("/")
-    assert r.status_code == 200 and "not built" in r.text and "—" not in r.text
+    assert r.status_code == 200 and "not here yet" in r.text and "pnpm build" in r.text and "—" not in r.text
+    assert "openajar web install" in r.text  # a node that lost its app is told how to add it back
     r = make(panel_dir=tmp_path / "nope")[0].get("/")
-    assert r.status_code == 200 and "has no web app" in r.text and "—" not in r.text
+    assert r.status_code == 200 and "not here yet" in r.text and "web install" in r.text and "—" not in r.text

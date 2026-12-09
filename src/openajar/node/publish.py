@@ -8,10 +8,14 @@ rule (form-encoded, JSON, multipart, and the JSON a form field carries, such as 
 - `fields`: every leaf the request sends, flattened to dotted paths (`variables.input.message.text`,
   `attachments[0].photo.id`), minus the volatile ones, named exactly (never by a part of their
   name): CSRF and captcha tokens, client and correlation ids, Meta's per-request parameters, a
-  rule's logging and tracking blocks, and the operation's own name (VOLATILE_NAMES, and each
-  rule's `RULE_VOLATILE` paths). A scheduled time, an audience or a target is never one. What is left is
-  what two identical clicks send alike, so the record binds everything the page sends, not only
-  what the card shows: an injected link attachment changes the digest.
+  rule's logging and tracking blocks, and the operation's own name where the rule names the
+  operation (VOLATILE_NAMES, each site's SITE_VOLATILE paths and SITE_VOLATILE_NAMES, which hold
+  for every rule of the site, the gate's `<site>.unknown` among them, and each rule's
+  `RULE_VOLATILE` paths). A scheduled time, an audience, a target, a typed value or the operation
+  of a request no rule reads (its GraphQL `doc_id` and name) is never one. A value the page seals
+  afresh on every send (Meta's encrypted password, SEALED) keeps its scheme, not its ciphertext.
+  What is left is what two identical clicks send alike, so the record binds everything the page
+  sends, not only what the card shows: an injected link attachment changes the digest.
 - what a person reads on the card, picked out of the fields per rule (DISPLAY): the text, a
   title, a link, the target (a subreddit, the post a comment answers, a media id), the account
   the body acts as (Meta's `actor_id`), the visibility, and media references. A media reference
@@ -51,33 +55,64 @@ MAX_DEPTH = 32                # nested deeper than this: refused
 # here because a recorded shape (tests/unit/test_publish_normalize.py, the canary's field names in
 # a canary run of 2026-11-04) shows it changes from one click to the next, or because it only names
 # the operation, which the rule already names. A volatile field missing here makes two clicks
-# differ: the gate then asks again (publish_changed), which fails closed.
+# differ: the gate then asks again (publish_changed), which fails closed. Never by the shape of a
+# value either: a target id (Facebook's base64 `feedback_id`, a `pfbid...` post id) looks just like
+# a token, and an approval must never cover another target.
 #
-# Names volatile wherever they sit (CSRF and captcha tokens, client and correlation ids):
+# Names volatile wherever they sit (CSRF and captcha tokens, client and correlation ids), on every
+# site: the sites' own, and the anti-forgery and captcha fields of the common web frameworks and
+# captcha widgets (Rails, Django, Laravel, Express, ASP.NET, WordPress, reCAPTCHA, hCaptcha,
+# Turnstile), each by its exact name. None of them is ever content: it proves the page or a person
+# made the request, and the site hands out a new one whenever it likes.
 VOLATILE_NAMES = frozenset({
     "client_mutation_id", "idempotence_token", "csrf_token", "__csrf", "fb_dtsg", "fb_dtsg_ag", "jazoest", "lsd",
     "recaptchaToken", "correlationId", "trackingId", "clientRequestId",
+    "authenticity_token", "csrfmiddlewaretoken", "_csrf", "_csrf_token", "csrfToken", "xsrf_token", "_xsrf",
+    "__RequestVerificationToken", "_wpnonce", "_token", "g-recaptcha-response", "h-captcha-response",
+    "cf-turnstile-response",
 })
-# Paths at the top of the body that name the operation (the rule already names it)
-_OPERATION = ("operation", "operationName", "query", "queryId", "doc_id", "extensions")
+# Paths at the top of the body that name the operation. Left out only where the rule names the
+# operation itself (its `op`); kept where it does not (the gate's `<site>.unknown` for a request no
+# rule reads, a rule by path alone), so an approval of one operation never covers another (a
+# GraphQL `doc_id`, `operationName` or Meta's friendly name).
+_OPERATION = ("operation", "operationName", "query", "queryId", "doc_id", "extensions", "fb_api_req_friendly_name")
 # The request parameters Meta's web clients (Facebook, Instagram) add to every form: per-request
-# counters and hashes, the build they were served, and the operation's name. The account (`av`,
-# `__user`) is kept.
-_META = ("__req", "__hs", "__s", "__hsi", "__dyn", "__csr", "__spin_t", "__rev", "__spin_r", "__spin_b", "__ccg",
-         "fb_api_req_friendly_name", "fb_api_caller_class", "server_timestamps")
+# counters and hashes, the build and page state they were served (`__dyn`, `__csr`, `__hsdp`,
+# `__hblp`, `__sjsp` grow as the page loads more of its code), and the connection quality. The
+# account (`av`, `__user`) is kept, and so are the parameters that stay the same for one browser
+# (`__a`, `dpr`, `__comet_req`, `__crn`, `__aaid`). The signup form's `reg_instance` (one per page
+# load) and `captcha_persist_data` (a captcha token) are from the public signup page, not recorded
+# on a real account.
+_META = ("__req", "__hs", "__s", "__hsi", "__dyn", "__csr", "__hsdp", "__hblp", "__sjsp", "__spin_t", "__rev",
+         "__spin_r", "__spin_b", "__ccg", "fb_api_caller_class", "server_timestamps", "reg_instance",
+         "captcha_persist_data")
+# Per site, for every rule of the site: the built-in ones, a rule the owner learned or promoted, and
+# the gate's own `<site>.unknown` for a request no rule reads (a signup or a settings form). Exact
+# dotted paths, as RULE_VOLATILE's.
+SITE_VOLATILE: dict[str, tuple[str, ...]] = {"facebook": _META, "instagram": _META}
+# Per site, names volatile wherever they sit there: Meta's navigation trace, which ends in a
+# timestamp ("CometHomeRoot.react,comet.home,tap_tabbar,1730700000,1").
+SITE_VOLATILE_NAMES: dict[str, frozenset[str]] = {
+    "facebook": frozenset({"attribution_id_v2"}), "instagram": frozenset({"attribution_id_v2"})}
+# Per site, a value the page seals afresh on every send: Meta's browsers encrypt a password into
+# `#PWD_BROWSER:<version>:<unix time>:<ciphertext>` (a new key and time each time), so no two sends
+# of one password match. Nobody reading a card can read a password in it either way: the record
+# keeps the scheme and version (a password is sent, and how) and leaves out the ciphertext.
+SEALED: dict[str, re.Pattern[str]] = {
+    site: re.compile(r"^#(PWD_[A-Z_]{2,40}):(\d{1,3}):\d{9,11}:[A-Za-z0-9+/=_-]{8,}$")
+    for site in ("facebook", "instagram")}
+SEALED_NOTE = "a password the page encrypted (a new ciphertext on every send, so it is not bound)"
 # Per rule, exact dotted paths (`[]` any index); a path drops what is under it too.
 RULE_VOLATILE: dict[str, tuple[str, ...]] = {
-    "facebook.post": (*_META, "variables.input.source", "variables.input.composer_source_surface",
+    "facebook.post": ("variables.input.source", "variables.input.composer_source_surface",
                       "variables.input.composer_type", "variables.input.navigation_data",
                       "variables.input.event_share_metadata", "variables.input.logging", "variables.input.tracking"),
-    "facebook.comment": (*_META, "variables.input.feedback_source", "variables.input.vod_video_timestamp",
+    "facebook.comment": ("variables.input.feedback_source", "variables.input.vod_video_timestamp",
                          "variables.input.is_tracking_encrypted", "variables.input.tracking",
                          "variables.input.session_id", "variables.input.attribution_id_v2", "variables.feedLocation",
                          "variables.feedbackSource", "variables.focusCommentID", "variables.scale",
                          "variables.useDefaultActor", "variables.UFI2CommentsProvider_commentsKey"),
-    "instagram.comment": (*_META, "variables.root_connections"),
-    "instagram.post": _META,
-    "instagram.comment.rest": _META,
+    "instagram.comment": ("variables.root_connections",),
     "linkedin.post": ("requestId",),
     "linkedin.comment": ("requestId",),
     # the profile edits (to capture): requestId names the operation, as for a post
@@ -303,10 +338,26 @@ def decode(headers: dict[str, str] | None, body: bytes | None) -> tuple[Any, lis
     raise Unbindable(f"its body is in a format the node cannot read ({kind or 'no content type'})")
 
 
-def flatten(value: Any, *, rule: str = "", keep_volatile: bool = False) -> dict[str, Any]:
-    """Leaves as {dotted path: value}, the volatile ones left out (VOLATILE_NAMES, RULE_VOLATILE: exact
-    names and paths) unless `keep_volatile`."""
-    volatile = frozenset((*_OPERATION, *RULE_VOLATILE.get(rule, ())))
+def volatile_paths(rule: str, site: str | None = None, *, names_op: bool = True) -> frozenset[str]:
+    """The exact paths left out of a body of rule `rule` on `site` (by default the site its id
+    names): the site's (SITE_VOLATILE) and the rule's own (RULE_VOLATILE), and the operation's name
+    (_OPERATION) only when the rule names the operation itself (`names_op`)."""
+    site = rule.split(".", 1)[0] if site is None else site
+    paths = {*SITE_VOLATILE.get(site, ()), *RULE_VOLATILE.get(rule, ())}
+    return frozenset(paths | set(_OPERATION) if names_op else paths - set(_OPERATION))
+
+
+def flatten(value: Any, *, rule: str = "", site: str | None = None, names_op: bool = True,
+            keep_volatile: bool = False) -> dict[str, Any]:
+    """Leaves as {dotted path: value}, the volatile ones left out (VOLATILE_NAMES, SITE_VOLATILE_NAMES,
+    volatile_paths: exact names and paths) unless `keep_volatile`. A value the site seals afresh on
+    every send (SEALED) keeps its scheme only. `names_op`: the rule names the operation (its `op`), so
+    the body's own name for it is left out too; a rule that does not (the gate's `<site>.unknown`)
+    binds it."""
+    site = rule.split(".", 1)[0] if site is None else site
+    volatile = volatile_paths(rule, site, names_op=names_op)
+    names = VOLATILE_NAMES | SITE_VOLATILE_NAMES.get(site, frozenset())
+    sealed = SEALED.get(site)
     out: dict[str, Any] = {}
 
     def walk(v: Any, path: str, depth: int) -> None:
@@ -318,7 +369,7 @@ def flatten(value: Any, *, rule: str = "", keep_volatile: bool = False) -> dict[
             for key in sorted(v, key=str):
                 k = str(key)
                 sub = f"{path}.{k}" if path else k
-                if not keep_volatile and (k in VOLATILE_NAMES or re.sub(r"\[\d+\]", "[]", sub) in volatile):
+                if not keep_volatile and (k in names or re.sub(r"\[\d+\]", "[]", sub) in volatile):
                     continue
                 walk(_maybe_json(k, v[key]), sub, depth + 1)
         elif isinstance(v, list):
@@ -326,6 +377,8 @@ def flatten(value: Any, *, rule: str = "", keep_volatile: bool = False) -> dict[
                 walk(item, f"{path}[{i}]", depth + 1)
         elif v is None or v == "" or v == [] or v == {}:
             return
+        elif isinstance(v, str) and sealed is not None and (m := sealed.match(v)):
+            out[path or "body"] = f"#{m.group(1)}:{m.group(2)} ({SEALED_NOTE})"
         else:
             out[path or "body"] = v if isinstance(v, (bool, int, float)) else str(v)  # whole: never a prefix
 
@@ -387,7 +440,9 @@ def capture(rule: Any, url: str, method: str, headers: dict[str, str] | None, bo
     parts = urlsplit(url)
     value, files = decode(headers, body)
     rid = rule.id
-    flat = flatten(value, rule=rid)
+    # the rule names the operation (its op), or the body's own name for it is bound (a `<site>.unknown`)
+    names_op = getattr(rule, "op", None) is not None
+    flat = flatten(value, rule=rid, site=rule.site, names_op=names_op)
     spec = DISPLAY.get(rid, {})
 
     def pick(key: str) -> list[tuple[str, Any]]:
@@ -421,7 +476,8 @@ def capture(rule: Any, url: str, method: str, headers: dict[str, str] | None, bo
     if flags:
         shown.update(k for k, _ in flags)
         record["flags"] = {k.rsplit(".", 1)[-1]: v for k, v in flags}
-    media = _media(flat, flatten(value, rule=rid, keep_volatile=True), spec, files, uploads, shown, site=rule.site)
+    media = _media(flat, flatten(value, rule=rid, site=rule.site, keep_volatile=True), spec, files, uploads, shown,
+                   site=rule.site)
     if media:
         record["media"] = media
     if isinstance(value, list):  # a batch: each operation, by name, with its text (the fields bind them all)

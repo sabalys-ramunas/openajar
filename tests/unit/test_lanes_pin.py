@@ -41,6 +41,9 @@ from openajar.node.camoufox.engine import (
     window_size_of,
     with_config,
 )
+from openajar.node.camoufox.pin import AVAIL_TOP, os_of
+from openajar.node.camoufox.prefs import SPLIT_VIEW_KEYS, SPLIT_VIEW_PREFS
+from openajar.node.camoufox.window import maximized
 
 VILNIUS = {"country": "LT", "timezone": "Europe/Vilnius", "latitude": 54.6872, "longitude": 25.2797}
 RIGA = {"country": "LV", "timezone": "Europe/Riga", "latitude": 56.9496, "longitude": 24.1052}
@@ -501,6 +504,118 @@ def test_engine_display_size_reads_the_pin(tmp_path):
     assert CamoufoxEngine().display_size(fp) == display_size_of(load_pin(fp).config)
     fp.write_text("{")
     assert CamoufoxEngine().display_size(fp) is None
+
+
+def test_a_maximized_window_fills_the_work_area_and_keeps_its_chrome():
+    linux = {"navigator.platform": "Linux x86_64", "screen.width": 1536, "screen.height": 864,
+             "screen.availWidth": 1536, "screen.availHeight": 864, "window.outerWidth": 690,
+             "window.outerHeight": 500, "window.innerWidth": 690, "window.innerHeight": 414,
+             "window.screenX": 206, "window.screenY": 2}
+    top = maximized(linux)
+    assert (top["window.outerWidth"], top["window.outerHeight"]) == (1536, 864)
+    assert (top["window.innerWidth"], top["window.innerHeight"]) == (1536, 778)  # 86 px of toolbars, as drawn
+    assert (top["window.screenX"], top["window.screenY"]) == (0, 0)
+    # the window is the screen: the display (the pinned screen) and the window are one size, at one place
+    assert window_size_of(top) == display_size_of(top) == (1536, 864)
+    assert window_position_of(top) == (0, 0)
+    assert {k: v for k, v in top.items() if not k.startswith("window.")} == \
+        {k: v for k, v in linux.items() if not k.startswith("window.")}
+
+
+def test_a_maximized_mac_window_sits_under_the_menu_bar_and_a_scaled_windows_one_fills_the_screen():
+    mac = {"navigator.platform": "MacIntel", "screen.width": 1440, "screen.height": 900,
+           "screen.availWidth": 1440, "screen.availHeight": 824, "window.outerWidth": 900,
+           "window.outerHeight": 700, "window.screenX": 100, "window.screenY": 30}
+    top = maximized(mac)
+    assert (top["window.outerWidth"], top["window.outerHeight"]) == (1440, 824)
+    assert (top["window.screenX"], top["window.screenY"]) == (0, 25)
+    assert "window.innerWidth" not in top  # no inner size was drawn: the browser reports its own
+    assert window_size_of(top) == (1440, 824) and display_size_of(top) == (1440, 900)
+    win = {"navigator.platform": "Win32", "screen.width": 1536, "screen.height": 864,
+           "screen.availWidth": 1536, "screen.availHeight": 816, "window.outerWidth": 1000,
+           "window.outerHeight": 700, "window.innerWidth": 984, "window.innerHeight": 620,
+           "window.devicePixelRatio": 1.25}
+    top = maximized(win)
+    assert (top["window.innerWidth"], top["window.innerHeight"]) == (1520, 736)  # 16 px border, 80 px bars
+    assert window_size_of(top) == (1920, 1020) and display_size_of(top) == (1920, 1080)
+
+
+def test_a_maximized_window_is_not_made_where_the_work_area_would_not_sit_on_the_screen():
+    mac = {"navigator.platform": "MacIntel", "screen.width": 1440, "screen.height": 800,
+           "screen.availWidth": 1440, "screen.availHeight": 824, "window.outerWidth": 900,
+           "window.outerHeight": 700}
+    assert maximized(mac) is None  # 25 + 824 is more than the 800 px screen
+    assert maximized({k: v for k, v in mac.items() if k != "screen.availHeight"}) is None
+    assert maximized({**mac, "screen.availHeight": 760, "window.innerWidth": 1000,
+                      "window.innerHeight": 600}) is None  # a window narrower than its own content
+    assert maximized({**mac, "screen.availWidth": 1500, "screen.availHeight": 700}) is None
+
+
+def test_a_new_account_lane_is_drawn_with_its_window_maximized(lane):
+    _engine, fp, launch = lane
+    first = launch()
+    stored = json.loads(fp.read_text())
+    assert stored[PIN_META]["maximized"] is True
+    assert (stored["window.outerWidth"], stored["window.outerHeight"]) == \
+        (stored["screen.availWidth"], stored["screen.availHeight"])
+    assert (stored["window.screenX"], stored["window.screenY"]) == (0, AVAIL_TOP[os_of(stored)])
+    for plan in (first, launch()):  # the first session and every relaunch show the same window
+        assert window_size_of(plan.config) == (stored["screen.availWidth"], stored["screen.availHeight"])
+        assert window_position_of(plan.config) == (0, AVAIL_TOP[os_of(stored)])
+
+
+def test_a_pinned_lane_keeps_the_window_it_was_drawn_with(lane):
+    _engine, fp, launch = lane
+    fp.write_text(json.dumps(v1_pin()))
+    launch()
+    stored = json.loads(fp.read_text())
+    assert "maximized" not in stored[PIN_META]
+    assert (stored["window.outerWidth"], stored["window.outerHeight"], stored["window.screenY"]) == (1920, 1032, 0)
+
+
+def test_split_view_is_off_and_no_session_is_restored_on_any_launch(tmp_path):
+    for stored in (None, v1_pin()):
+        prefs = options_for(tmp_path, stored)["firefox_user_prefs"]
+        assert prefs["browser.tabs.splitView.enabled"] is False
+        assert prefs["browser.sessionstore.resume_from_crash"] is False  # a SIGKILLed lane is not reopened
+        assert prefs["browser.sessionstore.resume_session_once"] is False
+        assert prefs["browser.startup.page"] == 0  # not 3: the previous session is never opened again
+    assert set(SPLIT_VIEW_PREFS) <= set(options_for(tmp_path, None)["firefox_user_prefs"])
+
+
+def test_only_a_new_account_lane_is_asked_for_a_maximized_window_and_camoufox_never_sees_the_option(tmp_path):
+    pytest.importorskip("camoufox.fingerprints")
+    fake = FakeCamoufox()
+    engine = CamoufoxEngine(resolve=fake, geo=FakeGeo())
+    opts = engine.options(LaneSpec(id="a/b"), profile_dir=tmp_path / "profile",
+                          fingerprint_path=tmp_path / "fingerprint.json", display=":150", proxy=None)
+    assert opts[ec.MAXIMIZED_OPTION] is True
+    engine.plan_launch("a/b", opts, None)
+    assert ec.MAXIMIZED_OPTION not in fake.calls[-1]
+    desk = engine.options(LaneSpec(id="env/desk"), profile_dir=tmp_path / "desk",
+                          fingerprint_path=tmp_path / "desk.json", display=":151", proxy=None)
+    assert ec.MAXIMIZED_OPTION not in desk  # an environment's desktop browser keeps the window it is given
+
+
+def test_the_split_view_shortcuts_are_cleared_in_the_profile_and_other_entries_kept(tmp_path):
+    custom = tmp_path / "customKeys.json"
+    custom.write_text(json.dumps({"key_other": {"key": "x"}}))
+    ec.clear_split_view_keys(tmp_path)
+    expected = {"key_other": {"key": "x"}, **{key: {} for key in SPLIT_VIEW_KEYS}}
+    assert json.loads(custom.read_text()) == expected
+    ec.clear_split_view_keys(tmp_path)  # a second launch leaves the same file
+    assert json.loads(custom.read_text()) == expected
+
+
+def test_an_unreadable_customkeys_file_is_replaced_and_a_failed_write_never_stops_a_launch(tmp_path, caplog):
+    custom = tmp_path / "customKeys.json"
+    custom.write_text("{not json")
+    ec.clear_split_view_keys(tmp_path)
+    assert json.loads(custom.read_text()) == {key: {} for key in SPLIT_VIEW_KEYS}
+    blocked = tmp_path / "not-a-folder"
+    blocked.write_text("x")  # a profile that cannot be a folder: the write fails, the launch goes on
+    ec.clear_split_view_keys(blocked)
+    assert "could not clear the split view shortcuts" in caplog.text
 
 
 def test_a_linux_node_measures_fallback_text_the_same_on_every_launch(tmp_path, monkeypatch):

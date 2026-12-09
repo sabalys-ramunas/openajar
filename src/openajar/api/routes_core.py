@@ -672,7 +672,8 @@ class Handlers:
         await access_of(request).authorize(Effect.READ, action="lane.sites", lane_id=lane_id,
                                            summary=f"Site list of lane {lane_id}")
         info = await maybe_await(self.api.svc("lanes").get(lane_id))
-        return {"lane": lane_id, "sites": list(info.spec.sites), "strict": info.spec.egress_strict}
+        return {"lane": lane_id, "sites": list(info.spec.sites), "strict": info.spec.egress_strict,
+                "limit": info.spec.sites_limit}
 
     async def lanes_checks(self, request: Request) -> dict:
         """The worst level per lane the caller may see: from the last run (the health monitor runs every

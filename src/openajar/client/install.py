@@ -30,6 +30,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 from openajar.client.errors import ClientError, SshError
 from openajar.client.remote import explain_ssh_failure, ssh_read_command, valid_host
@@ -126,8 +127,9 @@ $S "$src/deploy/install-node.sh" {args}
 
 LOGIN = """\
 # openajar-panel-login
-S=; [ "$(id -u)" = 0 ] || S="sudo -n"
-$S -u {user} env OPENAJAR_HOME={home} {bin} panel login --base-url {base}
+U=$(stat -c %U {home} 2>/dev/null || echo {user})
+if [ "$(id -un)" = "$U" ]; then AS=; elif [ "$(id -u)" = 0 ]; then AS="runuser -u $U --"; else AS="sudo -n -u $U"; fi
+$AS env OPENAJAR_HOME={home} {bin} panel login --base-url {base}
 """
 
 
@@ -215,6 +217,24 @@ def send_command(rsync: str, ssh: str, host: str, checkout: Path, *, as_root: bo
 def login_script(remote_home: str, local_port: int) -> str:
     return LOGIN.format(user=SERVICE_USER, home=shlex.quote(remote_home), bin=OPENAJAR_BIN,
                         base=shlex.quote(f"http://localhost:{local_port}"))
+
+
+LANE_FILE_TIMEOUT = 30 * 60  # a file of up to the node's limit, over a slow link
+LANE_FILE_SCRIPT = (
+    "U=$(stat -c %U {home} 2>/dev/null || echo {user})\n"
+    'if [ "$(id -un)" = "$U" ]; then S=; elif [ "$(id -u)" = 0 ]; then S="runuser -u $U --"; '
+    'else S="sudo -n -u $U"; fi\n'
+    "exec $S env OPENAJAR_HOME={home} {bin} lane file put {lane} - --name={name}\n"
+)
+
+
+def lane_file_command(remote_home: str, lane_id: str, name: str) -> str:
+    """The one command line ssh runs on the node: `sh -c` of a script that stores standard input in the
+    lane's inbox with the node's own CLI, as the service user. Every value is shell-quoted, so a name cannot
+    add a command."""
+    script = LANE_FILE_SCRIPT.format(user=SERVICE_USER, home=shlex.quote(remote_home), bin=OPENAJAR_BIN,
+                                     lane=shlex.quote(lane_id), name=shlex.quote(name))
+    return f"sh -c {shlex.quote(script)}"
 
 
 @dataclass
@@ -386,3 +406,22 @@ class RemoteInstaller:
             return None
         found = re.search(r"https?://\S+", proc.stdout) if proc.returncode == 0 else None
         return found.group(0) if found else None
+
+    def put_lane_file(self, host: str, remote_home: str, lane_id: str, name: str,
+                      source: BinaryIO) -> subprocess.CompletedProcess[str]:
+        """Stream `source` (the file's bytes) to the node over SSH, where `openajar lane file put` stores it in
+        the lane's inbox. Returns the node's exit code and output. Raises SshError when ssh cannot run or the
+        node cannot be reached."""
+        argv = [self.ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-T", valid_host(host),
+                lane_file_command(remote_home, lane_id, name)]
+        try:
+            proc = subprocess.run(argv, stdin=source, capture_output=True, text=True, timeout=LANE_FILE_TIMEOUT,
+                                  check=False)
+        except subprocess.TimeoutExpired:
+            raise SshError(f"the file did not finish reaching {host} in {LANE_FILE_TIMEOUT // 60} minutes",
+                           "check the connection, then put the file again") from None
+        except OSError as exc:
+            raise SshError(f"could not run ssh: {exc}") from None
+        if proc.returncode == 255:
+            raise explain_ssh_failure(host, proc.stderr)
+        return proc

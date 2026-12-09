@@ -113,3 +113,21 @@ WHEEL_PREFS: dict[str, Any] = {}
 LINUX_HOST_PREFS: dict[str, Any] = {
     "gfx.font_rendering.fallback.async": False,
 }
+
+
+# Firefox's Split View (two tabs side by side in one window, each with its own scroll). This build ships it on
+# (firefox.js: browser.tabs.splitView.enabled true), and it is made from a menu, an alt-click or a shortcut; the
+# pref gates the first two, not the shortcut (see SPLIT_VIEW_KEYS). Checked against the Camoufox 158.0.1 beta.41
+# omni.ja. The session prefs restate what camoufox.cfg already ships (resume_from_crash false, startup.page 0,
+# max_resumed_crashes 0), so a profile cannot turn a restore back on: a restore brings a split pair back as it
+# was, and does not read the split pref.
+SPLIT_VIEW_PREFS: dict[str, Any] = {
+    "browser.tabs.splitView.enabled": False,
+    "browser.sessionstore.resume_from_crash": False,
+    "browser.sessionstore.resume_session_once": False,
+    "browser.startup.page": 0,  # the blank page, as camoufox.cfg ships it: never 3, the previous session
+}
+
+# The shortcuts that make a split and take one apart, cleared in the lane's customKeys.json (Firefox's
+# customizable shortcuts: an entry with no keys is a shortcut with none). Written before each launch.
+SPLIT_VIEW_KEYS: tuple[str, ...] = ("key_addTabSplitView", "key_separateTabSplitView")

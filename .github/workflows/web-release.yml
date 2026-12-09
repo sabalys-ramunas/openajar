@@ -1,7 +1,7 @@
 name: web-release
 
 # The web app, prebuilt for each release, so `openajar web install` (and the web step of `openajar setup`)
-# downloads it instead of needing Node.js and pnpm (openajar.setup.webapp). Attached to the release as
+# downloads it instead of needing Node.js and pnpm (openajar.ops.webapp_install). Attached to the release as
 # openajar-web-<version>.tar.gz and openajar-web-<version>.tar.gz.sha256: the installer takes both from
 # the release of the openajar it runs (v<version>), and trusts only GitHub's own digest of the archive on
 # a release GitHub keeps immutable (published once, its files and tag never change).

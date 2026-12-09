@@ -1,7 +1,7 @@
 /**
- * What needs a yes: one setting, drawn as the day it shapes. Most things flow on their own, a few
- * stop at a person, and each row says how strong a yes it takes. Concept stage, on the mock only.
- * A business can ask for more than the org and never less, so choosing one lifts the floor.
+ * What needs a yes: one setting, read as yesterday's day it shapes. Pick where (everywhere, or one
+ * business), then each thing that can stop for a person shows its strength by name. A business can
+ * ask for more than everywhere else and never less, so choosing one lifts the floor.
  */
 import { Link, useParams } from '@tanstack/react-router';
 import { Card } from '@/components/ui/card';
@@ -12,6 +12,7 @@ import { isCancelled } from '@/api/http';
 import type { ConfirmationView, ConfirmRow, Workspace } from '@/api/types';
 import { AgentMark } from '@/components/brand/identity';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 import { InlineError, QueryView, Skeleton } from '@/components/ui/states';
 import { Switch } from '@/components/ui/toggle';
 import { describeError } from '@/lib/errors';
@@ -20,21 +21,25 @@ import { timeAgo } from '@/lib/format';
 import type { Rung, Rungs } from '@/lib/confirm';
 import { businessRungs, FLOORS, ROWS, rungIndex, rungsOf, RUNG_WORDS, shapeOf, withBusinessRung, withRung } from '@/lib/confirm';
 import { SettingsHeader } from '@/features/settings/page';
-import { DayShapeView } from './day-shape';
-import { LadderLegend, RowNotes, YesGrid } from './ladder';
-import type { GridScope } from './ladder';
+import { DaySummary } from './day-shape';
+import { YesRows } from './ladder';
 import './confirmations.css';
 import { switched, toastChange } from '@/components/ui/toast';
 
 const CHANGED_BY = { commit: 'confirmation.update', marked: 'confirmation.update', after_untrusted: 'confirmation.money', pay: 'confirmation.money', irreversible: 'confirmation.money' } as const;
 
-/** What the row really did on the day, in the words of what happened. */
-function seenOn(view: ConfirmationView, row: ConfirmRow, business: string | null): string {
+const EVERYWHERE = 'everywhere';
+
+/** What the row really did on the day, in the words of what happened; null when nothing did. */
+function seenOn(view: ConfirmationView, row: ConfirmRow, business: string | null): string | null {
   const mine = <T extends { business: string }>(items: T[]) => (business ? items.filter((item) => item.business === business) : items);
-  if (row === 'commit') return `Yesterday: ${mine(view.day.ticks).filter((tick) => tick.kind === 'commit').length} of these`;
+  if (row === 'commit') {
+    const count = mine(view.day.ticks).filter((tick) => tick.kind === 'commit').length;
+    return count ? `Yesterday: ${count} of these` : null;
+  }
   const stops = mine(view.day.stops).filter((stop) => stop.row === row);
   const [first] = stops;
-  if (!first) return 'None yesterday';
+  if (!first) return null;
   return `Yesterday: ${first.title}${stops.length > 1 ? `, and ${stops.length - 1} more` : ''}`;
 }
 
@@ -47,8 +52,8 @@ function ChatAnswers({ view, canChange, busy, onChange }: { view: ConfirmationVi
           <h3 className="text-section-title">Answers in chat</h3>
           <p className="mt-1 max-w-[56ch] text-secondary text-pretty text-muted">
             {on
-              ? 'Your chat app can show a yes and a no, in words openajar wrote. Good for anyone without a Mac or an iPhone. Money, what can\'t be undone and anything after outside words never count there.'
-              : 'A yes in a chat counts for nothing now. Everything is answered here or in the Mac app, and a chat can still say no.'}
+              ? "A yes and a no in your chat app, in words openajar wrote. Never for money, what can't be undone, or after outside words."
+              : 'A yes in a chat counts for nothing now. A chat can still say no.'}
           </p>
         </div>
         <Switch aria-label="Let people answer in chat" aria-disabled={busy || !canChange || undefined} checked={on} onCheckedChange={(next) => !busy && canChange && onChange(next)} className="relative mt-1 aria-disabled:opacity-50" />
@@ -68,15 +73,59 @@ function ChatAnswers({ view, canChange, busy, onChange }: { view: ConfirmationVi
           ))}
         </ul>
       ) : null}
-      {on ? <p className="text-secondary text-pretty text-faint">A chat app that answers by itself would turn this yes into nothing. If you can&apos;t be sure of one, turn this off.</p> : null}
     </Card>
+  );
+}
+
+/** Beside yesterday: what pointing at a step would do to a day like it, or how far it is from the default. */
+function noteFor(peeking: boolean, more: number, name: string | null): string {
+  const where = name ? ` in ${name}` : '';
+  if (peeking) {
+    if (more === 0) return 'That would change how strong the yes is, and no more would stop.';
+    return more > 0 ? `That would stop ${more} more for a person on a day like this${where}.` : `That would let ${-more} more go on their own on a day like this${where}.`;
+  }
+  return more > 0 ? `${more} more than the system default would stop.` : 'Point at a step below to see what it would change.';
+}
+
+interface HeadProps {
+  canAny: boolean;
+  where: string | null;
+  places: { value: string; label: string; hint?: string }[];
+  showReset: boolean;
+  onWhere: (where: string | null) => void;
+  onReset: () => void;
+}
+
+/** The card's head: what it is, where it applies, and the way back to the default. */
+function YesHead({ canAny, where, places, showReset, onWhere, onReset }: HeadProps) {
+  const hint = !canAny ? 'An owner or admin can change this.' : where ? 'A business can ask for more than everywhere else, never less.' : 'Pick a step to change it.';
+  return (
+    <div className="grid gap-3 border-b border-line px-6 py-4">
+      <div className="min-w-0">
+        <h3 id="yes-grid-title" className="text-section-title">
+          How strong a yes each thing needs
+        </h3>
+        <p className="mt-1 text-secondary text-faint">{hint}</p>
+      </div>
+      {places.length > 1 || showReset ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {places.length > 1 ? <Select size="sm" aria-label="Where" className="w-full sm:w-56" value={where ?? EVERYWHERE} onValueChange={(next) => onWhere(next === EVERYWHERE ? null : next)} options={places} /> : null}
+          {showReset ? (
+            <Button size="sm" variant="ghost" icon={<RotateCcw className="size-4" />} onClick={onReset}>
+              Back to the system default
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
 function Page({ org, view, workspaces }: { org: string; view: ConfirmationView; workspaces: Workspace[] }) {
   const access = useAccess(org);
   const set = useSetConfirmation(org);
-  const [peek, setPeek] = useState<{ scope: string | null; row: ConfirmRow; rung: Rung } | null>(null);
+  const [where, setWhere] = useState<string | null>(null);
+  const [peek, setPeek] = useState<{ row: ConfirmRow; rung: Rung } | null>(null);
   const [said, setSaid] = useState<{ row: ConfirmRow | 'chat'; words: string; bad?: boolean } | null>(null);
 
   const orgRungs = useMemo(() => rungsOf(view.setting), [view.setting]);
@@ -89,22 +138,21 @@ function Page({ org, view, workspaces }: { org: string; view: ConfirmationView; 
     return floors;
   };
 
-  // The day above is drawn for where the pointer is: everywhere, or the business being pointed at.
-  const scope = peek?.scope ?? null;
-  const rungs = rungsIn(scope);
+  // The day above is drawn for the place chosen: everywhere, or one business.
+  const rungs = rungsIn(where);
   const seen = useMemo(() => {
     if (!peek) return rungs;
-    const overlay = peek.scope ? view.overlays[peek.scope] : undefined;
+    const overlay = where ? view.overlays[where] : undefined;
     return { ...rungs, ...rungsOf(withRung({ ...view.setting, ...overlay }, peek.row, peek.rung)) };
-  }, [peek, rungs, view.setting, view.overlays]);
-  const shape = useMemo(() => shapeOf(view.day, seen, scope), [view.day, seen, scope]);
-  const base = useMemo(() => shapeOf(view.day, peek ? rungs : system, scope), [view.day, peek, rungs, system, scope]);
+  }, [peek, rungs, where, view.setting, view.overlays]);
+  const shape = useMemo(() => shapeOf(view.day, seen, where), [view.day, seen, where]);
+  const base = useMemo(() => shapeOf(view.day, peek ? rungs : system, where), [view.day, peek, rungs, system, where]);
 
   // The toast says what changed. Undo is there only when the change let more go on its own: putting it back
   // asks more again. A stronger yes is never undone from a toast (web/DESIGN.md, Forms).
   const latest = useRef(view);
   latest.current = view;
-  const pick = (where: string | null, row: ConfirmRow, rung: Rung) => {
+  const pick = (row: ConfirmRow, rung: Rung) => {
     setPeek(null);
     setSaid({ row, words: 'Telling your computers.' });
     const before = rungsIn(where)[row];
@@ -137,66 +185,48 @@ function Page({ org, view, workspaces }: { org: string; view: ConfirmationView; 
   };
 
   const isSystem = JSON.stringify(view.setting) === JSON.stringify(view.system);
-  const more = shape.stopped - base.stopped;
-  const name = nameOf(scope);
-  const note = peek
-    ? more === 0
-      ? 'That would change how strong the yes is, and no more would stop.'
-      : more > 0
-        ? `That would stop ${more} more for a person on a day like this${name ? ` in ${name}` : ''}.`
-        : `That would let ${-more} more go on their own on a day like this${name ? ` in ${name}` : ''}.`
-    : more > 0
-      ? `That is ${more} more than the system default would stop.`
-      : 'This is the shape of the system default: most things on their own, money and the rest at a person.';
+  const name = nameOf(where);
+  const note = noteFor(peek !== null, shape.stopped - base.stopped, name);
   const weak = (['pay', 'irreversible'] as const).some((row) => orgRungs[row] === 'signed_in');
 
   const canAny = access.can('confirmation.update');
-  const scopes: GridScope[] = [
-    { id: null, name: 'Everywhere', rungs: orgRungs, floors: floorsIn(null) },
-    ...workspaces.map((workspace) => ({
-      id: workspace.id,
-      name: workspace.name,
-      color: workspace.color,
-      rungs: rungsIn(workspace.id),
-      floors: floorsIn(workspace.id),
-      raised: Object.keys(view.overlays[workspace.id] ?? {}).length > 0,
-    })),
+  const places = [
+    { value: EVERYWHERE, label: 'Everywhere' },
+    ...workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name, hint: Object.keys(view.overlays[workspace.id] ?? {}).length > 0 ? 'Asks for more' : undefined })),
   ];
+  const scope = { id: where, name: name ?? 'Everywhere', rungs, floors: floorsIn(where) };
+  const status = said && said.row !== 'chat' ? said.words : weak ? 'Lower than the system default: anyone signed in on an open laptop could say yes to money or what cannot be undone.' : null;
 
   return (
     <div className="grid gap-4">
-      <DayShapeView day={view.day} shape={shape} note={note} lit={peek?.rung ?? null} />
+      <DaySummary day={view.day} shape={shape} note={note} lit={peek?.rung ?? null} />
       <Card role="region" aria-labelledby="yes-grid-title" className="shadow-lift">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-6 pt-5">
-          <h3 id="yes-grid-title" className="text-section-title">
-            How strong a yes each thing needs
-          </h3>
-          <span className="text-secondary text-faint">{canAny ? 'Click a step to change it' : 'An owner or admin can change this.'}</span>
-          {!isSystem && canAny ? (
-            <Button size="sm" variant="ghost" className="ml-auto" icon={<RotateCcw className="size-4" />} onClick={() => set.mutate({ setting: view.system })}>
-              Back to the system default
-            </Button>
-          ) : null}
-        </div>
-        <div className="mt-4 border-y border-line px-6 py-3">
-          <LadderLegend chat={view.setting.chat} />
-        </div>
-        <YesGrid
-          scopes={scopes}
+        <YesHead
+          canAny={canAny}
+          where={where}
+          places={places}
+          showReset={!isSystem && canAny && !where}
+          onWhere={(next) => {
+            setPeek(null);
+            setWhere(next);
+          }}
+          onReset={() => set.mutate({ setting: view.system })}
+        />
+        <YesRows
+          scope={scope}
+          chat={view.setting.chat}
           may={(row) => access.can(CHANGED_BY[row])}
-          onPeek={(where, row, rung) => setPeek(rung ? { scope: where, row, rung } : null)}
+          seen={(row) => seenOn(view, row, where)}
+          onPeek={(row, rung) => setPeek(rung ? { row, rung } : null)}
           onPick={pick}
         />
-        <div className="grid gap-4 border-t border-line px-6 py-4">
-          <p role="status" className={cn('min-h-5 text-secondary', said?.bad ? 'text-bad' : said ? 'text-muted' : 'text-faint')}>
-            {said && said.row !== 'chat'
-              ? said.words
-              : weak
-                ? 'Lower than the system default: anyone signed in on an open laptop could say yes to money or what cannot be undone.'
-                : 'A business can ask for more than everywhere else, never less. What sits under a row\'s lowest step is drawn, and cannot be chosen.'}
+        {status ? (
+          <p role="status" className={cn('border-t border-line px-6 py-3 text-secondary', said?.bad ? 'text-bad' : said ? 'text-muted' : 'text-warn')}>
+            {status}
           </p>
-          <RowNotes seen={(row) => seenOn(view, row, null)} />
-        </div>
+        ) : (
+          <p role="status" className="sr-only" />
+        )}
       </Card>
       <ChatAnswers view={view} canChange={canAny} busy={set.isPending} onChange={setChat} />
       {said?.row === 'chat' ? (
@@ -217,7 +247,7 @@ function Page({ org, view, workspaces }: { org: string; view: ConfirmationView; 
 function PageSkeleton() {
   return (
     <div className="grid gap-8" role="status" aria-label="Loading">
-      <Skeleton className="h-96 rounded-xl" />
+      <Skeleton className="h-24 rounded-xl" />
       <div className="grid gap-4">
         <Skeleton className="h-6 w-1/3" />
         {Array.from({ length: 5 }, (_, index) => (
@@ -234,7 +264,7 @@ export function WhatNeedsAYes() {
   const workspaces = useWorkspaces(org).data ?? [];
   return (
     <>
-      <SettingsHeader title="What needs a yes" description="Most things just happen. This is what stops for a person, and how much of a person it takes." />
+      <SettingsHeader title="What needs a yes" description="Choose what stops for you, and how you say yes." />
       <QueryView query={query} card skeleton={<PageSkeleton />}>
         {(view) => <Page org={org} view={view} workspaces={workspaces} />}
       </QueryView>

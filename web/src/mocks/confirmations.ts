@@ -6,7 +6,7 @@
  */
 import { delay, http, HttpResponse } from 'msw';
 import type { Approval, ConfirmationOverlay, ConfirmationSetting, ConfirmationView, ConfirmDay, ConfirmDayStop, ConfirmDayTick, ConfirmLevel, ConfirmMethodId, ConfirmMethodView, Effect } from '@/api/types';
-import { businessRungs, FLOORS, needsProof, reaches, rungIndex, rungsOf } from '@/lib/confirm';
+import { businessRungs, FLOORS, needsProof, offers, reaches, rungIndex, rungsOf } from '@/lib/confirm';
 import { reviewPath } from './s3';
 import type { Helpers } from './s3';
 import { scenario } from './scenario';
@@ -17,7 +17,7 @@ export const SYSTEM_SETTING: ConfirmationSetting = {
   commit: { when: 'auto', level: 'chat' },
   pay: { when: 'ask', level: 'present' },
   irreversible: { when: 'ask', level: 'present' },
-  after_untrusted: { level: 'signed_in' },
+  after_untrusted: { when: 'ask', level: 'signed_in' },
   chat: true,
 };
 
@@ -150,8 +150,11 @@ export function requiresOf(data: OrgData, approval: Pick<Approval, 'effect' | 'l
   const row = ROW_OF[approval.effect];
   if (row) return rungs[row] === 'auto' ? 'present' : rungs[row];
   if (approval.effect !== 'commit') return null;
-  const asked = UNTRUSTED.test(approval.reason ?? '') ? rungs.after_untrusted : rungs.marked;
-  return asked === 'auto' ? 'chat' : asked;
+  const untrusted = UNTRUSTED.test(approval.reason ?? '');
+  const asked = untrusted ? rungs.after_untrusted : rungs.marked;
+  // On its own after outside words lets the stop go, but whatever still asks never takes chat there.
+  if (asked === 'auto') return untrusted ? 'signed_in' : 'chat';
+  return asked;
 }
 
 /** The ready methods that could reach this for the person looking. */
@@ -178,7 +181,7 @@ export function spendProof(data: OrgData, approval: Approval): ConfirmLevel | nu
 function refusal(helpers: Pick<Helpers, 'failure' | 'stepUpNeeded' | 'stepUpValid'>, current: ConfirmationSetting, next: ConfirmationSetting): Response | null {
   const rungs = rungsOf(next);
   for (const [row, floor] of Object.entries(FLOORS) as [keyof typeof FLOORS, (typeof FLOORS)[keyof typeof FLOORS]][]) {
-    if (rungIndex(rungs[row]) < rungIndex(floor)) return helpers.failure(409, 'below_floor', 'That is lower than this can ever go, so nothing changed.');
+    if (!offers(row, rungs[row], floor)) return helpers.failure(409, 'below_floor', 'That is lower than this can ever go, so nothing changed.');
   }
   const before = rungsOf(current);
   const lowered = (['pay', 'irreversible', 'after_untrusted'] as const).some((row) => rungIndex(rungs[row]) < rungIndex(before[row]));

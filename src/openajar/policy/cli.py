@@ -512,7 +512,7 @@ def confirmation_show(as_json: Annotated[bool, typer.Option("--json")] = False) 
     typer.echo(f"commit           when {now['commit']['when']}, level {now['commit']['level']}")
     for row in ("pay", "irreversible"):
         typer.echo(f"{row:<16} always asks, level {now[row]['level']}")
-    typer.echo(f"after_untrusted  level {now['after_untrusted']['level']}")
+    typer.echo(f"after_untrusted  when {now['after_untrusted'].get('when', 'ask')}, level {now['after_untrusted']['level']}")
     typer.echo(f"controller       believed up to {now['controller_max_level']}")
     if now["controller"] is not None:
         typer.echo(f"                 asks for more: what is above is the stricter of this node and {now['controller']['set_by']}")
@@ -530,9 +530,9 @@ def confirmation_show(as_json: Annotated[bool, typer.Option("--json")] = False) 
 @confirmation_app.command("set")
 def confirmation_set(
     key: Annotated[str, typer.Argument(help="commit.when, commit.level, pay.level, irreversible.level, "
-                                            "after_untrusted.level, controller_max_level, chat, telegram or "
+                                            "after_untrusted.when, after_untrusted.level, controller_max_level, chat, telegram or "
                                             "publish_in_chat")],
-    value: Annotated[str, typer.Argument(help="a level; ask or auto for commit.when; on or off for chat, telegram "
+    value: Annotated[str, typer.Argument(help="a level; ask or auto for commit.when and after_untrusted.when; on or off for chat, telegram "
                                               "and publish_in_chat")],
     apply_to_waiting: Annotated[bool, typer.Option(
         "--apply-to-waiting", help="also apply the setting to approvals already waiting, never below a floor")] = False,

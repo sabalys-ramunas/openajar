@@ -178,7 +178,7 @@ async def test_the_lane_lends_its_browser_on_a_display_of_its_own(tmp_path):
     from openajar.node.lanes import ResourcesLow
 
     mgr, engine, displays, _ = make(tmp_path, max_slots=4)
-    await mgr.create(LaneSpec(id=LANE, sites=["social.example"]))
+    await mgr.create(LaneSpec(id=LANE, sites=["social.example"], sites_limit=True))  # the list limits it
     with pytest.raises(ServiceUnavailable, match="not open"):  # cold: no browser to lend its options
         await mgr.read_signed_out(LANE, POST_URL, CAPTION)
     calls = []

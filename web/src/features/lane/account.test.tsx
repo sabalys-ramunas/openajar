@@ -187,7 +187,35 @@ describe('sites', () => {
   it('is refused for anyone but the owner', async () => {
     asMember();
     await expect(fleet.setLaneSites(ORG, 'aster', 'instagram', { op: 'add', sites: ['evil.example'] })).rejects.toMatchObject({ status: 403 });
+    await expect(fleet.setLaneSites(ORG, 'aster', 'instagram', { op: 'add', sites: [], limit: true })).rejects.toMatchObject({ status: 403 });
     expect(data().account.sites['aster/instagram']?.sites).toEqual(['instagram.com', 'frame:www.google.com']);
+    expect(data().account.sites['aster/instagram']?.limit).toBe(false);
+  });
+
+  it('reaches any site by default, and the owner limits it to the list with one switch', async () => {
+    recentSignIn();
+    const { user } = renderApp(ASTER);
+    const limit = await screen.findByRole('switch', { name: 'Only these sites' });
+    expect(limit).not.toBeChecked();
+    expect(screen.getByText('This account can reach any site, like your own browser.')).toBeInTheDocument();
+    expect(screen.getByText('instagram.com')).toBeInTheDocument(); // the list stays, as a record
+
+    await user.click(limit);
+    expect(await screen.findByText('This account reaches only these sites.')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Only these sites' })).toBeChecked();
+    expect(data().account.sites['aster/instagram']).toMatchObject({ sites: ['instagram.com', 'frame:www.google.com'], limit: true });
+
+    await user.click(screen.getByRole('switch', { name: 'Only these sites' }));
+    expect(await screen.findByText('This account can reach any site, like your own browser.')).toBeInTheDocument();
+    expect(data().account.sites['aster/instagram']?.limit).toBe(false);
+  });
+
+  it('tells a member which way it is, with no switch', async () => {
+    data().account.sites['aster/instagram'] = { sites: ['instagram.com'], strict: false, limit: true };
+    asMember();
+    renderApp(ASTER);
+    expect(await screen.findByText('This account reaches only these sites.')).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Only these sites' })).not.toBeInTheDocument();
   });
 });
 

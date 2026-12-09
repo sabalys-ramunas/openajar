@@ -125,7 +125,7 @@ export function PostPreview({ approval, where, color, children, className, bare 
           {where.site ? <SiteMark site={where.site} size={14} label={false} /> : null}
           {stageLabel(kind, where)}
         </p>
-        <div className="relative grid [&>article]:w-full [&>article]:max-w-none">
+        <div className="relative grid [&>article]:w-full">
           <Card approval={approval} where={where} color={color} />
           {children}
         </div>

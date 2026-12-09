@@ -232,30 +232,34 @@ class SpecsMixin:
         return self.get(lane_id)
 
     async def set_sites(self, lane_id: str, sites: list[str], *, strict: bool | None = None,
-                        by: str = "owner") -> LaneInfo:
+                        limit: bool | None = None, by: str = "owner") -> LaneInfo:
         """Set the lane's site list (openajar.node.egress; empty: no lane restriction) and, when given,
-        its strict egress mode. On the daemon's manager this takes effect at once on a warm lane's
-        guard (the CLI calls it through POST /api/lanes/{ws}/{name}/sites while agentosd runs); a
-        store written by another process is reread by the guard within SITES_TTL_S."""
+        its strict egress mode and whether the list limits the browser ("Only these sites"). On the
+        daemon's manager this takes effect at once on a warm lane's guard (the CLI calls it through
+        POST /api/lanes/{ws}/{name}/sites while agentosd runs); a store written by another process is
+        reread by the guard within SITES_TTL_S."""
         rec = self.store.require(lane_id)
         update: dict[str, Any] = {"sites": sites}
         if strict is not None:
             update["egress_strict"] = strict
+        if limit is not None:
+            update["sites_limit"] = limit
         try:
             spec = LaneSpec.model_validate({**rec.spec.model_dump(), **update})
         except ValueError as e:
             raise InvalidRequest(_first_error(e)) from None
-        if spec.sites == rec.spec.sites and spec.egress_strict == rec.spec.egress_strict:
+        old = rec.spec
+        if (spec.sites, spec.egress_strict, spec.sites_limit) == (old.sites, old.egress_strict, old.sites_limit):
             return self.get(lane_id)
         self.store.update_spec(spec)  # plain: no await between reading the spec and writing it back
         lane = self._lanes.get(lane_id)
         guard = getattr(getattr(lane, "session", None), "guard", None)
         if guard is not None:
-            guard.set_sites(spec.sites, spec.egress_strict)
-        self._event(lane_id, "sites_changed", {"from": rec.spec.sites, "to": spec.sites,
-                                               "strict": spec.egress_strict, "by": _who(by)})
-        log.info("%s: site list set to %s (strict %s, by %s)", lane_id, ", ".join(spec.sites) or "none",
-                 spec.egress_strict, _who(by))
+            guard.set_sites(spec.sites, spec.egress_strict, spec.sites_limit)
+        self._event(lane_id, "sites_changed", {"from": old.sites, "to": spec.sites, "strict": spec.egress_strict,
+                                               "limit": spec.sites_limit, "by": _who(by)})
+        log.info("%s: site list set to %s (limit %s, strict %s, by %s)", lane_id, ", ".join(spec.sites) or "none",
+                 "on" if spec.sites_limit else "off", spec.egress_strict, _who(by))
         return self.get(lane_id)
 
     def _refuse_busy(self, lane_id: str, what: str) -> None:

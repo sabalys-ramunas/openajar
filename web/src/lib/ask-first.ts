@@ -17,7 +17,13 @@ export const ALWAYS_ASKS = "Money and things that can't be undone always ask you
  * A publish by clicking is refused only where the lane's guard recognises it (ROUTING.md, "Clicks");
  * one no rule matches still goes through. So an account's switch never promises more than this.
  */
-export const ACCOUNT_LIMIT = 'This switch stops posts on sites openajar recognises. A routine is the surest way to control what goes out.';
+export const ACCOUNT_LIMIT = 'This switch covers posts openajar recognises, nothing else.';
+/**
+ * The other stop an account's switch does not touch: after an agent reads a page, what it does next asks a person,
+ * unless the owner turned that off in What needs a yes. Said beside the switch so turning it off promises no more.
+ */
+export const AFTER_A_PAGE = 'After an agent reads a page, a separate safety stop still asks you, unless you turn it off in';
+export const ALWAYS_ASKS_SHORT = "Money and things that can't be undone always ask.";
 export const ALWAYS_ASKS_NO_SWITCH = "Money and things that can't be undone always ask you.";
 /** Only ever asked when turning a switch off: it is the moment a person stops being asked. */
 export const TURNING_OFF = "It will act without waiting for anyone, so openajar checks it is you first. Money and things that can't be undone still ask. You will not be asked to confirm again for 10 minutes.";

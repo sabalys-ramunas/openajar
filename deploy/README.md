@@ -28,8 +28,8 @@ default only so that `openajar upgrade` and a re-run of the installer never chan
 node runs. On a new node, always pass `--user agentos --hardened`. The installer prints a reminder
 when it installs the root unit.
 
-**The `openajar` command on the node.** With `--systemd` the installer writes `/usr/local/bin/agentos`,
-a small wrapper that runs `/opt/agentos/.venv/bin/openajar` with the node's `OPENAJAR_HOME`. Run as root,
+**The `openajar` command on the node.** With `--systemd` the installer writes `/usr/local/bin/openajar`
+(and the legacy-name `/usr/local/bin/agentos`), a small wrapper that runs `/opt/agentos/.venv/bin/openajar` with the node's `OPENAJAR_HOME`. Run as root,
 it runs the command as the service user (so `sudo openajar doctor` or `sudo openajar lane list` read and
 write the home as agentosd does); `upgrade`, `backup restore` and `migrate-service-user` stay root,
 because they need it. The long form (`sudo -u agentos OPENAJAR_HOME=/var/lib/agentos
@@ -37,12 +37,11 @@ because they need it. The long form (`sudo -u agentos OPENAJAR_HOME=/var/lib/age
 left alone.
 
 **The web UI.** The installer builds the web app when Node.js 22 is on the node. Without Node.js it
-uses a build that came with the source (a `web/dist` built from the same sources), and with neither
-the node has **no web UI**: MCP, the API and the CLI work, and the sign-in link shows a placeholder
-page. The installer says so at the end. To add one, install Node.js 22 and run the installer again,
-or build on your computer (`cd web && pnpm install && pnpm build`), copy that checkout to the node with its builds
-(`scripts/sync-node.sh --web DIR`, or rsync) and run the installer again from that copy.
-`openajar connect HOST --install`, run from a checkout, sends that checkout with its builds.
+uses a build that came with the source (a `web/dist` built from the same sources), and with neither it
+fetches this release's prebuilt copy into `OPENAJAR_HOME/web/app` (`openajar web update`, checked against
+the release's sha256). agentosd does the same by itself when it starts with no web app to serve, so a node
+that missed it heals on its next restart. Neither happens when you said no (`openajar web remove`) or set
+`OPENAJAR_NO_WEB=1`. To fetch it by hand: `sudo openajar web install` (it finds the node's own home).
 
 `--user NAME` creates a system user (home = OPENAJAR_HOME, shell `/usr/sbin/nologin`), gives it
 OPENAJAR_HOME (`chown -R`, `chmod -R go-rwx`), and keeps its Camoufox browser in

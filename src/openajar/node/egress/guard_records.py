@@ -25,7 +25,7 @@ from openajar.node.egress.constants import (
 from openajar.node.egress.helpers import _path, _post_data, _short
 from openajar.node.egress.rules import _REGISTER_RULE, EffectRule
 from openajar.node.egress.shapes import request_shape
-from openajar.node.egress.sites import allow_entry, host_of, in_sites
+from openajar.node.egress.sites import admits, allow_entry, host_of, in_sites
 from openajar.node.egress.suggested import IDENTITY_SITES
 from openajar.node.egress.verdicts import Block, Refusal
 
@@ -41,7 +41,7 @@ class GuardRecords:
         """A document a human loaded from a host off the lane's list: let through, and noted in the
         lane's egress trace (rate-limited) so the owner can add the host for agents later."""
         host = host_of(url)
-        if not host or in_sites(self.sites, host, frame=frame):
+        if not host or admits(self.sites, host, frame=frame):
             return
         if kind in DOCUMENT_KINDS and self.on_notice is not None:  # the live view says it and offers Allow
             self._seq += 1
@@ -182,8 +182,9 @@ class GuardRecords:
     def _unruled(self, host: str) -> bool:
         """Is `host` one of the lane's own sites (a plain entry of its list, not a sign-in or captcha
         host) that no effect rule names? A publish there is not gated: the commit gate's route covers
-        only the hosts the rules name (docs/design/egress-guard.md 8.12)."""
-        sites = self.sites
+        only the hosts the rules name (docs/design/egress-guard.md 8.12). The list as the owner keeps it,
+        whether or not it limits the browser: tracing what no rule reads limits nothing."""
+        sites = self.listed_sites
         if not host or not sites or not in_sites(sites, host):
             return False
         if in_sites(IDENTITY_SITES, host):

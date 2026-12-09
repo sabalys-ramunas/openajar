@@ -82,9 +82,11 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
     """The egress guard of one lane's browser context. See the module docstring."""
 
     def __init__(self, lane_id: str, *, sites: list[str] | tuple[str, ...] = (), strict: bool = False,
-                 trace: EgressTrace | None = None, clock: Callable[[], float] = time.monotonic):
+                 limit: bool = True, trace: EgressTrace | None = None, clock: Callable[[], float] = time.monotonic):
         self.lane_id = lane_id
         self._sites: tuple[str, ...] = tuple(sites)
+        # "Only these sites" (LaneSpec.sites_limit): off, the list is a record and limits nothing
+        self.limit = limit
         self.strict = strict
         self.trace = trace
         self.clock = clock
@@ -93,7 +95,8 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         self.human_in_control: Callable[[], bool] = lambda: False
         self.events: Events | None = None
         self.on_violation: Callable[[Block], Any] | None = None
-        self.settings: Callable[[], tuple[list[str], bool]] | None = None
+        # (sites, strict, limit) from the store; an older caller's (sites, strict) keeps the limit as it is
+        self.settings: Callable[[], tuple[Any, ...]] | None = None
         self.on_notice: Callable[[dict[str, Any]], Any] | None = None  # the live view's block notices
         # a publish a person made by hand (in control): recorded on the lane's posting pace, never judged
         self.on_human_commit: Callable[[], Any] | None = None
@@ -219,13 +222,23 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
 
     @property
     def sites(self) -> tuple[str, ...]:
+        """The site list the guard enforces: the lane's list while its limit is on, else none."""
+        self._refresh()
+        return self._sites if self.limit else ()
+
+    @property
+    def listed_sites(self) -> tuple[str, ...]:
+        """The lane's site list as the owner keeps it, whether or not it limits anything."""
         self._refresh()
         return self._sites
 
-    def set_sites(self, sites: list[str] | tuple[str, ...], strict: bool | None = None) -> None:
+    def set_sites(self, sites: list[str] | tuple[str, ...], strict: bool | None = None,
+                  limit: bool | None = None) -> None:
         self._sites = tuple(sites)
         if strict is not None:
             self.strict = strict
+        if limit is not None:
+            self.limit = limit
         self._settings_at = self.clock()
 
     def _refresh(self) -> None:
@@ -236,11 +249,13 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
             return
         self._settings_at = now
         try:
-            sites, strict = self.settings()
+            sites, strict, *limit = self.settings()
         except Exception:
             log.warning("%s: could not read the lane's site list; keeping the last one", self.lane_id, exc_info=True)
             return
         self._sites, self.strict = tuple(sites), bool(strict)
+        if limit:
+            self.limit = bool(limit[0])
 
     @property
     def rules(self) -> tuple[EffectRule, ...]:
@@ -974,5 +989,6 @@ class LaneGuard(GuardFlows, GuardLogin, GuardPrevention, GuardRecords, GuardLear
         return task
 
     def summary(self) -> dict[str, Any]:
-        return {"sites": list(self.sites), "strict": self.strict, "driver": self.driver.public() if self.driver else None,
+        return {"sites": list(self.listed_sites), "limit": self.limit, "strict": self.strict,
+                "driver": self.driver.public() if self.driver else None,
                 **self.stats}

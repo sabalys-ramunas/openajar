@@ -1,4 +1,4 @@
-"""The prebuilt web app: scripts/web_asset.py packs it, openajar.setup.webapp downloads, checks and unpacks
+"""The prebuilt web app: scripts/web_asset.py packs it, openajar.ops.webapp_install downloads, checks and unpacks
 it, openajar.core.webapp says which copy `/` serves, and the API serves it as static files only.
 
 The release is a loopback HTTP server laid out like GitHub's release downloads
@@ -22,7 +22,7 @@ from typer.testing import CliRunner
 
 from openajar import __version__
 from openajar.core import webapp
-from openajar.setup import webapp as installer
+from openajar.ops import webapp_install as installer
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -399,3 +399,60 @@ def test_the_doctor_warns_about_a_mismatched_copy(release, home, tmp_path):
     release.publish(_dist(tmp_path / "now"))
     installer.install(home)
     assert check_web(ctx)[0].status == "pass"
+
+
+# ---- a node with no app fetches it by itself, and the CLI finds the node's own home
+
+
+def test_a_node_with_no_app_fetches_this_releases_copy_as_it_starts(release, home, tmp_path, monkeypatch):
+    said: list[str] = []
+    release.publish(_dist(tmp_path))
+    assert installer.fetch_when_missing(home, log=said.append) == "installed"
+    assert webapp.status(home).source == "installed" and said and "installed" in said[0]
+    assert installer.fetch_when_missing(home) == "present"
+
+
+def test_a_node_never_fetches_an_app_the_owner_said_no_to(release, home, tmp_path, monkeypatch):
+    release.publish(_dist(tmp_path))
+    installer.remove(home)
+    assert installer.fetch_when_missing(home) == "declined" and not webapp.installed_dir(home).exists()
+    monkeypatch.setenv("OPENAJAR_NO_WEB", "1")
+    assert installer.fetch_when_missing(home) == "skipped"
+
+
+def test_a_failed_fetch_is_said_and_the_node_goes_on(release, home):
+    said: list[str] = []
+    assert installer.fetch_when_missing(home, log=said.append) == "failed"
+    assert "openajar web install" in said[0] and "—" not in said[0]
+
+
+def test_the_web_cli_without_a_home_uses_the_node_home_it_runs_in(release, tmp_path, monkeypatch):
+    """The service user's home is OPENAJAR_HOME: `openajar web install` run as it, with neither --home nor
+    $OPENAJAR_HOME, installs where the node serves from, not under ~/.openajar."""
+    from openajar.cli import app
+
+    node_home = tmp_path / "var-lib-openajar"
+    node_home.mkdir()
+    (node_home / "node.toml").write_text("")
+    monkeypatch.delenv("OPENAJAR_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(node_home))
+    monkeypatch.setattr(webapp, "running_node_homes", list)
+    release.publish(_dist(tmp_path))
+    r = CliRunner().invoke(app, ["web", "install"])
+    assert r.exit_code == 0, r.output
+    assert webapp.built(webapp.installed_dir(node_home)) and str(node_home) in r.output
+    assert not (node_home / ".openajar").exists()
+
+
+def test_the_web_cli_prefers_the_one_running_node(release, tmp_path, monkeypatch):
+    from openajar.setup import web_cli
+
+    running = tmp_path / "running"
+    monkeypatch.delenv("OPENAJAR_HOME", raising=False)
+    monkeypatch.setattr(webapp, "running_node_homes", lambda: [running])
+    assert web_cli._home(None) == running
+    monkeypatch.setattr(webapp, "running_node_homes", lambda: [running, tmp_path / "other"])
+    monkeypatch.setenv("HOME", str(tmp_path / "plain"))
+    assert web_cli._home(None) != running  # two nodes: nothing is guessed
+    monkeypatch.setenv("OPENAJAR_HOME", str(tmp_path / "named"))
+    assert web_cli._home(None) == tmp_path / "named"

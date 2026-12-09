@@ -816,6 +816,17 @@ class Notifier:
         exp = self._link_expiry(expires_ts)
         return f"{base}/{self.ORG}/needs-you?approval={approval_id}&e={exp}&s={self.link_signer(approval_id, 'review', exp)}#{approval_id}"
 
+    def sign_in_hint(self, approval_id: str) -> str:
+        """What an agent tells the person who must answer in the panel and may not be signed in yet: the
+        command that signs them in and opens this approval in their browser. The code goes straight to
+        the browser and never into the chat. It is minted where only the node's operator can mint one
+        (on the node, or over the SSH `openajar connect` set up), so it gives an agent nothing it did
+        not hold already."""
+        return (f"Not signed in to the panel yet? On the person's own computer, `openajar panel login --open "
+                f"--approval {approval_id}` signs them in and opens this approval in their browser (the "
+                "one-time code goes to the browser, never to the chat; on the node itself: `sudo openajar "
+                "panel login`). You may run it for them; never ask them to paste a code to you.")
+
     @property
     def panel_url(self) -> str:
         """The panel in a plain link: the owner's setting, else this node's own address."""

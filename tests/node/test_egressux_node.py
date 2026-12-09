@@ -276,7 +276,7 @@ async def frames_loaded(page) -> dict[str, bool]:
 
 async def test_signing_in_with_the_suggested_list_a_notice_and_a_live_change(lanes, proxy, monkeypatch):
     monkeypatch.setattr(egress.constants, "NOTICE_WINDOW_S", 1.0)  # each step below gets its own notice budget
-    await lanes.create(LaneSpec(id=LANE, proxy_label="stand-in", sites=["reddit.com", "*.reddit.com"]))
+    await lanes.create(LaneSpec(id=LANE, proxy_label="stand-in", sites=["reddit.com", "*.reddit.com"], sites_limit=True))
     await lanes.open(LANE)
     session = lanes._lanes[LANE].session
     guard = session.guard

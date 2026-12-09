@@ -37,6 +37,8 @@ export interface RowWords {
   covers: string;
   /** Why it can go no lower, said beside the lock. */
   because?: string;
+  /** Said when the row is set to on its own, because that is a choice with a cost. */
+  whenAuto?: string;
   /** The sites on this row, as marks. */
   sites: string[];
 }
@@ -45,34 +47,35 @@ export const ROWS: readonly RowWords[] = [
   {
     key: 'commit',
     title: 'Posts, emails and replies',
-    covers: 'What goes out for your businesses, every day.',
+    covers: 'What goes out for your businesses every day.',
     sites: ['instagram', 'gmail', 'linkedin'],
   },
   {
     key: 'marked',
     title: 'What you marked Ask me first',
-    covers: 'The routines and accounts you want to read before they go.',
+    covers: 'Routines and accounts you want to read before they go.',
     sites: ['instagram', 'reddit'],
   },
   {
     key: 'after_untrusted',
     title: 'After reading something from outside',
-    covers: 'A review, an email or a page that nobody here wrote.',
-    because: 'Words from outside can steer an agent, and the chat is where it lives. So a yes in chat never counts here.',
+    covers: 'A page, a review or an email that nobody here wrote.',
+    because: 'Words from outside can steer an agent, so a yes in chat never counts here.',
+    whenAuto: 'Agents act on pages and emails they read without stopping. Words from outside can steer an agent, so only do this for accounts you trust.',
     sites: ['tripadvisor', 'gmail'],
   },
   {
     key: 'pay',
     title: 'Money',
-    covers: 'Payments, refunds and paid ads.',
-    because: "Always asks. Money sent can't be taken back from here, so only how strong the yes is can change.",
+    covers: 'Payments, refunds and paid ads. Always asks.',
+    because: "Money sent can't be taken back from here, so only how strong the yes is can change.",
     sites: ['quickbooks', 'shopify'],
   },
   {
     key: 'irreversible',
     title: "Things that can't be undone",
-    covers: 'Deleting for good, and filing a return.',
-    because: "Always asks. Once it's gone it's gone, so only how strong the yes is can change.",
+    covers: 'Deleting for good, and filing a return. Always asks.',
+    because: "Once it's gone it's gone, so only how strong the yes is can change.",
     sites: ['blog', 'gov'],
   },
 ];
@@ -82,19 +85,28 @@ export type Rungs = Record<ConfirmRow, Rung>;
 export const rungsOf = (setting: ConfirmationSetting): Rungs => ({
   commit: setting.commit.when === 'auto' ? 'auto' : rungOfLevel(setting.commit.level),
   marked: rungOfLevel(setting.commit.level),
-  after_untrusted: rungOfLevel(setting.after_untrusted.level),
+  after_untrusted: setting.after_untrusted.when === 'auto' ? 'auto' : rungOfLevel(setting.after_untrusted.level),
   pay: rungOfLevel(setting.pay.level),
   irreversible: rungOfLevel(setting.irreversible.level),
 });
 
-/** The lowest rung a row may ever take, wherever it is set. These are the contract's floors. */
+/**
+ * The lowest rung a row may ever take, wherever it is set. These are the contract's floors. What follows
+ * outside words may go to on its own (the owner's choice), but never to just a tap: chat never counts there.
+ */
 export const FLOORS: Record<ConfirmRow, Rung> = {
   commit: 'auto',
   marked: 'chat',
-  after_untrusted: 'signed_in',
+  after_untrusted: 'auto',
   pay: 'signed_in',
   irreversible: 'signed_in',
 };
+
+/** Rungs a row skips though they sit above its floor: a yes in chat never counts after outside words. */
+const SKIPS: Partial<Record<ConfirmRow, Rung>> = { after_untrusted: 'chat' };
+
+/** May this row be set to this rung, given the lowest it may take here? */
+export const offers = (row: ConfirmRow, rung: Rung, floor: Rung) => rungIndex(rung) >= rungIndex(floor) && SKIPS[row] !== rung;
 
 const higher = (a: Rung, b: Rung) => (rungIndex(a) >= rungIndex(b) ? a : b);
 
@@ -121,7 +133,7 @@ export function withRung(setting: ConfirmationSetting, row: ConfirmRow, rung: Ru
     case 'marked':
       return { ...setting, commit: { ...setting.commit, level } };
     case 'after_untrusted':
-      return { ...setting, after_untrusted: { level } };
+      return { ...setting, after_untrusted: rung === 'auto' ? { ...setting.after_untrusted, when: 'auto' } : { when: 'ask', level } };
     case 'pay':
       return { ...setting, pay: { when: 'ask', level } };
     case 'irreversible':

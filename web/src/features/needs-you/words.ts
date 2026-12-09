@@ -202,7 +202,7 @@ export function whyAsked(approval: Pick<Approval, 'reason' | 'effect'>): WhyAske
   const leak = /private data/i.test(reason);
   if (follows || leak) {
     const host = /sends data to ([^;]+)/i.exec(reason)?.[1]?.trim();
-    const read = follows ? `It read text from ${follows}, which nobody here wrote and which could be steering it.` : 'It read private information and text from outside.';
+    const read = follows ? `It read text from ${follows} first, and words from outside can steer an agent.` : 'It read private information and text from outside.';
     const sends = leak ? ` This would send data to ${host ?? 'a place'} it has not been allowed to reach.` : '';
     const usual = approval.effect === 'commit' ? 'This would normally run on its own. ' : '';
     return { kind: 'safety', title: 'A safety check stopped this', detail: `${usual}${read}${sends}` };

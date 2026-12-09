@@ -50,7 +50,7 @@ def test_the_owner_reads_the_defaults_and_what_can_be_turned_off(node):
     body = owner(node).get("/api/confirmation").json()
     assert body["commit"] == {"when": "auto", "level": "chat"}
     assert body["pay"] == {"when": "ask", "level": "present"}
-    assert body["after_untrusted"] == {"level": "signed_in"}
+    assert body["after_untrusted"] == {"when": "ask", "level": "signed_in"}
     assert body["controller_max_level"] == "present" and body["methods_off"] == []
     assert body["can_turn_off"] == ["chat", "telegram"] and body["chat_clients"] == []
     assert body["defaults"]["pay"]["level"] == "present"

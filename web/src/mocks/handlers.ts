@@ -31,6 +31,7 @@ import type {
   Session,
   Status,
   Workspace,
+  LaneSitesBody,
 } from '@/api/types';
 import { idleControl, needsHand } from '@/lib/lanes';
 import { laneScreenshot, postPreview } from './art';
@@ -1035,7 +1036,7 @@ export const handlers = [
     '/api/orgs/:org/lanes/:ws/:name/sites',
     org(async (data, { params, request }) => {
       if (data.role !== 'owner') return denied();
-      const body = await jsonBody<{ op: 'add' | 'remove' | 'set'; sites: string[]; strict?: boolean }>(request);
+      const body = await jsonBody<LaneSitesBody>(request);
       return onLane(data, params, (lane) => {
         if (body.op === 'remove') {
           const current = laneSites(data, lane).sites;

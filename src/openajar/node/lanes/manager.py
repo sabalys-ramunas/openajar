@@ -383,7 +383,7 @@ class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, R
         viewer = await self._acquire_display(key, self._window_size(spec))
         try:
             return await read(url, text, display=viewer.display, timeout_ms=timeout_ms, lane_id=lane_id,
-                              sites=tuple(spec.sites), strict=spec.egress_strict)
+                              sites=tuple(spec.enforced_sites), strict=spec.egress_strict)
         finally:
             await asyncio.shield(self.displays.release(key))
 

@@ -103,6 +103,7 @@ import type {
   LanePace,
   LaneQueue,
   LaneSites,
+  LaneSitesBody,
   LaneSitesChange,
   LaneTaint,
   Limits,
@@ -507,7 +508,7 @@ export const fleet = {
   laneChecks: (org: string) => served(http<LaneChecks>(path`/api/orgs/${org}/lanes/checks`)),
   laneKeepalive: (org: string, ws: string, name: string) => served(http<LaneKeepalive>(path`/api/orgs/${org}/lanes/${ws}/${name}/keepalive`)),
   laneSites: (org: string, ws: string, name: string) => served(http<LaneSites>(path`/api/orgs/${org}/lanes/${ws}/${name}/sites`)),
-  setLaneSites: (org: string, ws: string, name: string, body: { op: 'add' | 'remove' | 'set'; sites: string[]; strict?: boolean }) =>
+  setLaneSites: (org: string, ws: string, name: string, body: LaneSitesBody) =>
     http<LaneSitesChange>(path`/api/orgs/${org}/lanes/${ws}/${name}/sites`, { method: 'POST', body }),
   /** A signed link to watch this account. Shown once; the node says whether it was made as the owner. */
   laneViewLink: (org: string, ws: string, name: string) =>

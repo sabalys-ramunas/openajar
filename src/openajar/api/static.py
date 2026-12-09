@@ -25,11 +25,13 @@ NOT_BUILT = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>openajar</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="font: 16px system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem">
-<h1>The web app is not built yet</h1>
-<p>The API and MCP are running. Build the web app once with <code>pnpm install &amp;&amp; pnpm build</code>
-in <code>web/</code> (Node.js 22 or later; <code>npx pnpm@10.33.0</code> works without installing pnpm),
-then start openajar again. Or add this release's prebuilt copy with <code>openajar web install</code>, or point
-<code>OPENAJAR_PANEL_DIR</code> at a built copy.</p>
+<h1>The web app is not here yet</h1>
+<p>The API and MCP are running. The node fetches this release's web app by itself when it starts, so
+reload this page in a minute.</p>
+<p>Still here? On the node, run <code>sudo openajar web install</code> and reload. It finds the node's own
+folder by itself.</p>
+<p>Working on openajar itself? Build it instead with <code>pnpm install &amp;&amp; pnpm build</code> in
+<code>web/</code> (Node.js 22 or later), or point <code>OPENAJAR_PANEL_DIR</code> at a built copy.</p>
 </body></html>"""
 
 # an installation without the app's source (no web/ beside it) and no installed copy (openajar web install)
@@ -37,9 +39,11 @@ NO_APP = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>openajar</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="font: 16px system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem">
-<h1>This node has no web app</h1>
-<p>The API and MCP are running. Add the web app with <code>openajar web install</code> on this computer,
-then reload this page.</p>
+<h1>The web app is not here yet</h1>
+<p>The API and MCP are running. The node fetches this release's web app by itself when it starts, so
+reload this page in a minute.</p>
+<p>Still here? On the node, run <code>sudo openajar web install</code> (or <code>openajar web install</code> on
+this computer) and reload. If you said no to the web app before, that command adds it back.</p>
 <p>To watch an environment, open the live view link the agent gives you (it starts with
 <code>/view/</code>), or run <code>openajar environments list</code>, <code>openajar environments show ID</code>
 and <code>openajar open --terminal</code> on the node.</p>

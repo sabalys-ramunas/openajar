@@ -324,3 +324,20 @@ def test_a_ready_method_with_a_new_level_opens_that_level(tmp_path):
     store = ConfirmationStore(DB(tmp_path / "policy.db", ""), base=ConfirmationConfig(), clock=lambda: 1.0,
                               methods=methods)
     assert store.change({"pay": {"level": "device_key"}}, by="owner", role="owner").pay.level == "device_key"
+
+
+def test_only_the_owner_turns_the_stop_after_untrusted_text_off(store):
+    assert store.change({"after_untrusted": {"when": "auto"}}, by="owner", role="owner").untrusted_asks() is False
+    assert store.current().after_untrusted.level == "signed_in"  # it still holds for what asks for another reason
+    with pytest.raises(Denied) as e:
+        store.change({"after_untrusted": {"when": "ask"}}, by="m_1", role="admin")
+    assert e.value.reason == "owner_only"
+
+
+def test_a_controller_can_turn_the_stop_after_untrusted_text_back_on_never_off(store):
+    store.change({"after_untrusted": {"when": "auto"}}, by="owner", role="owner")
+    store.apply_controller({"after_untrusted": {"when": "ask"}}, by="controller")
+    assert store.own().untrusted_asks() is False and store.current().untrusted_asks() is True
+    store.change({"after_untrusted": {"when": "ask"}}, by="owner", role="owner")
+    store.apply_controller({"after_untrusted": {"when": "auto"}}, by="controller")
+    assert store.current().untrusted_asks() is True

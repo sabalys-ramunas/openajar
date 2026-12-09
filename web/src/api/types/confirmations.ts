@@ -5,7 +5,8 @@ export interface ConfirmationSetting {
   commit: { when: 'auto' | 'ask'; level: ConfirmLevel };
   pay: { when: 'ask'; level: ConfirmLevel };
   irreversible: { when: 'ask'; level: ConfirmLevel };
-  after_untrusted: { level: ConfirmLevel };
+  /** `auto`: the owner lets agents act on what they read; the level still holds when something else asks. */
+  after_untrusted: { when: 'auto' | 'ask'; level: ConfirmLevel };
   /** Off means a yes in chat counts for nothing, wherever it comes from. */
   chat: boolean;
 }

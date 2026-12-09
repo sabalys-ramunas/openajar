@@ -1,13 +1,13 @@
 /**
- * One approval as a person reads it: whose account, the plain question, the post as it will look,
- * a warning when the account cannot act, four plain facts, how big it is, and two big buttons
- * named for the action. Everything technical sits behind "Technical details".
+ * One approval as a person reads it, decision first: whose account, the plain question, one line of
+ * why it stopped, the thing itself as it will look, a quiet row of facts (who asked, who sees it,
+ * can it be undone, until when, how big it is), and two buttons named for the action. Everything
+ * technical sits behind "Technical details".
  *
  * Used by Needs you (desk and phone), the one-by-one view and a Review link, so the same item
  * reads the same everywhere.
  */
 import { Link } from '@tanstack/react-router';
-import { Card } from '@/components/ui/card';
 import { AlertTriangle, Check, ChevronRight, Clock, Fingerprint, Hand, Lock, RotateCcw, ShieldAlert, Users, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useAccess } from '@/api/hooks';
@@ -26,29 +26,21 @@ import { PostPreview } from './post-preview';
 import type { Blocker, Fact, Verbs, Where } from './words';
 import { SCALE, blockerOf, factsOf, questionOf, scaleOf, verbsOf, whereOf, whyAsked } from './words';
 
-/** "How big is this?": four steps in amber, filled up to this one. Only this step is named, at the top; the ends of
- * the scale (Private, Can't undo) sit under it, so it reads at a glance at any width. */
-export function ScaleBar({ step }: { step: number }) {
+/** "How big is this?": four short steps in amber, filled up to this one, then its name. Small enough for the facts row. */
+export function ScaleChip({ step }: { step: number }) {
   return (
-    <Card role="img" aria-label={`How big is this: ${SCALE[step]}`} className="p-4">
-      <p className="flex items-baseline justify-between gap-2 text-secondary">
-        <span className="text-muted">How big is this?</span>
-        <span className="font-semibold text-fg">{SCALE[step]}</span>
-      </p>
-      <div className="mt-3 grid grid-cols-4 gap-1" aria-hidden="true">
+    <span role="img" aria-label={`How big is this: ${SCALE[step]}`} className="inline-flex items-center gap-2" title={`How big is this? ${SCALE[step]}`}>
+      <span className="grid w-12 shrink-0 grid-cols-4 gap-px" aria-hidden="true">
         {SCALE.map((label, index) => (
           <span key={label} className={cn('h-1 rounded-full', index <= step ? 'bg-warn-dot' : 'bg-pressed')} />
         ))}
-      </div>
-      <p aria-hidden="true" className="mt-2 flex justify-between gap-2 text-caption text-faint">
-        <span>{SCALE[0]}</span>
-        <span>{SCALE[SCALE.length - 1]}</span>
-      </p>
-    </Card>
+      </span>
+      <span aria-hidden="true">{SCALE[step]}</span>
+    </span>
   );
 }
 
-const FACT_ICON = { why: Hand, audience: Users, undo: RotateCcw, deadline: Clock } as const;
+const FACT_ICON = { audience: Users, undo: RotateCcw, deadline: Clock } as const;
 
 /** Where to change why this one asked: its routine, or else its account. */
 function ChangeLink({ org, approval }: { org: string; approval: Approval }) {
@@ -69,53 +61,62 @@ function ChangeLink({ org, approval }: { org: string; approval: Approval }) {
   );
 }
 
-/** Who asked, who will see it, can it be undone, until when: each an icon and two lines. */
-export function Facts({ org, facts, approval }: { org: string; facts: Fact[]; approval: Approval }) {
+/**
+ * The facts in one quiet row: who asked and when, who will see it, can it be undone, until when, and how
+ * big it is. Each says its second line on hover; the reason it asked has a line of its own (`WhyLine`).
+ */
+export function Facts({ facts, approval }: { facts: Fact[]; approval: Approval }) {
   return (
-    <ul className="grid gap-4">
-      {facts.map((fact) => {
-        const Icon = fact.key === 'asked' ? null : fact.locked ? Lock : FACT_ICON[fact.key];
-        return (
-          <li key={fact.key} className="flex items-start gap-3">
-            {Icon ? (
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted">
-                <Icon aria-hidden="true" className="size-4" />
-              </span>
-            ) : (
-              <AgentMark principal={approval.requested_by} size={32} />
-            )}
-            <span className="min-w-0">
-              <span className="block text-body break-words">{fact.title}</span>
-              {fact.detail ? (
-                <span className="block text-secondary break-words text-faint">
-                  {fact.detail}
-                  {fact.key === 'why' && !fact.locked ? (
-                    <>
-                      {' '}
-                      <ChangeLink org={org} approval={approval} />
-                    </>
-                  ) : null}
-                </span>
-              ) : null}
-            </span>
-          </li>
-        );
-      })}
+    <ul aria-label="About this" className="flex flex-wrap items-center gap-x-5 gap-y-2 text-secondary text-muted">
+      {facts
+        .filter((fact) => fact.key !== 'why')
+        .map((fact) => {
+          const Icon = fact.key === 'asked' || fact.key === 'why' ? null : FACT_ICON[fact.key];
+          return (
+            <li key={fact.key} className="flex min-w-0 items-center gap-2" title={fact.detail ?? undefined}>
+              {Icon ? <Icon aria-hidden="true" className="size-4 shrink-0 text-faint" /> : <AgentMark principal={approval.requested_by} size={16} />}
+              <span className="break-words">{fact.title}</span>
+            </li>
+          );
+        })}
+      <li className="flex items-center">
+        <ScaleChip step={scaleOf(approval.effect)} />
+      </li>
     </ul>
   );
 }
 
-/** It would have run on its own, and a safety check made it ask: said first, in plain words. */
-export function SafetyNotice({ title, detail }: { title: string; detail: string | null }) {
+const WHY_ICON = { safety: ShieldAlert, chosen: Hand, always: Lock } as const;
+
+/**
+ * Why it stopped, in one line with the place to change it: a safety check (after the agent read words
+ * from outside) leads to What needs a yes, a switch someone turned on leads to its routine or account,
+ * and money or what can't be undone says it always asks.
+ */
+export function WhyLine({ org, approval }: { org: string; approval: Approval }) {
+  const why = whyAsked(approval);
+  if (!why) return null;
+  const Icon = WHY_ICON[why.kind];
+  const safety = why.kind === 'safety';
   return (
-    <div role="note" className="flex items-start gap-3">
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-(--wait-line)">
-        <ShieldAlert aria-hidden="true" className="size-4 text-warn" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-label break-words">{title}</p>
-        {detail ? <p className="text-secondary text-pretty break-words text-muted">{detail}</p> : null}
-      </div>
+    <div role={safety ? 'note' : undefined} className={cn('flex items-start gap-3 rounded-lg border px-3 py-2', safety ? 'border-(--wait-line) bg-(--wait-soft)' : 'border-line')}>
+      <Icon aria-hidden="true" className={cn('translate-y-0.5 size-4 shrink-0', safety ? 'text-warn' : 'text-faint')} />
+      <p className="min-w-0 flex-1 text-secondary text-pretty break-words text-muted">
+        <span className="font-medium text-fg">{why.title}</span>.{why.detail ? <> {why.detail}</> : null}
+        {safety ? (
+          <>
+            {' '}
+            <Link to="/$org/settings/yes" params={{ org }} className="link whitespace-nowrap">
+              Change what needs a yes
+            </Link>
+          </>
+        ) : why.kind === 'chosen' ? (
+          <>
+            {' '}
+            <ChangeLink org={org} approval={approval} />
+          </>
+        ) : null}
+      </p>
     </div>
   );
 }
@@ -124,18 +125,16 @@ export function SafetyNotice({ title, detail }: { title: string; detail: string 
 export function BlockerNotice({ org, approval, blocker }: { org: string; approval: Approval; blocker: Blocker }) {
   const [ws = '', name = ''] = approval.lane.split('/');
   return (
-    <div role="note" className="flex items-start gap-3 rounded-lg border border-(--wait-line) bg-(--wait-soft) p-4">
-      <AlertTriangle aria-hidden="true" className="size-4 shrink-0 translate-y-0.5 text-warn" />
-      <div className="min-w-0 flex-1">
-        <p className="text-body break-words">{blocker.sentence}</p>
-        {ws && name ? (
-          <Button asChild size="sm" className="mt-2">
-            <Link to="/$org/lanes/$ws/$name" params={{ org, ws, name }}>
-              {blocker.fix}
-            </Link>
-          </Button>
-        ) : null}
-      </div>
+    <div role="note" className="flex items-start gap-3 rounded-lg border border-(--wait-line) bg-(--wait-soft) px-3 py-2">
+      <AlertTriangle aria-hidden="true" className="translate-y-0.5 size-4 shrink-0 text-warn" />
+      <p className="min-w-0 flex-1 text-secondary break-words text-fg">{blocker.sentence}</p>
+      {ws && name ? (
+        <Button asChild size="sm" className="shrink-0">
+          <Link to="/$org/lanes/$ws/$name" params={{ org, ws, name }}>
+            {blocker.fix}
+          </Link>
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -157,10 +156,12 @@ interface ButtonsProps {
 export function DecisionButtons({ verbs, onYes, onNo, armed, who, keys: wantKeys = true, proof }: ButtonsProps) {
   // A long label ("Post it once fixed") needs the room more than the key hint does.
   const keys = wantKeys && verbs.yes.length <= 10 && verbs.no.length <= 10;
+  // What no means is said on the button itself, on hover and to a screen reader, not in a line under it.
+  const noMeans = `${verbs.no} tells ${who} no. ${verbs.noMeans}`;
   return (
     <div className="grid gap-2">
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end" data-armed={armed || undefined}>
-        <Button size="lg" className="h-auto min-h-10 px-4 whitespace-normal" icon={<X className="size-4" />} disabled={!armed} onClick={onNo}>
+        <Button size="lg" className="h-auto min-h-10 px-4 whitespace-normal" icon={<X className="size-4" />} disabled={!armed} onClick={onNo} title={noMeans}>
           {verbs.no}
           {keys ? (
             <Kbd aria-hidden="true" className="ml-1 hidden lg:inline-flex">
@@ -177,9 +178,6 @@ export function DecisionButtons({ verbs, onYes, onNo, armed, who, keys: wantKeys
           ) : null}
         </Button>
       </div>
-      <p className="text-center text-caption text-faint sm:text-right">
-        {verbs.no} tells {who} no. {verbs.noMeans}
-      </p>
     </div>
   );
 }
@@ -300,8 +298,6 @@ interface CardProps {
   approval: Approval;
   shown: Shown;
   color: string | null;
-  /** `split` puts the preview beside the facts (a desk); `stack` puts one under the other. */
-  layout: 'split' | 'stack';
   /** The buttons, or the done state in their place. */
   actions: ReactNode;
   /** Decided here a moment ago: the check over the preview. */
@@ -316,21 +312,16 @@ interface CardProps {
   status?: ReactNode;
 }
 
-export function DecisionCard({ org, approval, shown, color, layout, actions, done, changed, technical, stickyActions, band, status }: CardProps) {
-  const { where } = shown;
-  // "Just a tap" tells a person how to answer. Someone who cannot answer it is not told how.
-  const canAnswer = useAccess(org).can('approvals.decide');
-  const tap = canAnswer ? <TapLine approval={approval} /> : null;
-  const why = whyAsked(approval);
-  const safety = why?.kind === 'safety' ? why : null;
-  const head = band ? (
-    <header className="grid gap-4">
+/** Whose account: the business, then the site and the handle it acts as. */
+function Head({ where, color, question, status }: { where: Where; color: string | null; question: string; status?: ReactNode }) {
+  return (
+    <header className="grid gap-3">
       <div className="flex min-w-0 items-center gap-3">
-        <BusinessMark name={where.business ?? 'Business'} color={color} size={40} />
-        <span className="grid min-w-0 flex-1">
-          <span className="truncate text-label font-semibold text-fg">{where.business ?? 'No business'}</span>
+        <BusinessMark name={where.business ?? 'Business'} color={color} size={32} />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-secondary text-muted">
+          <span className="truncate font-medium text-fg">{where.business ?? 'No business'}</span>
           {where.siteLabel ? (
-            <span className="flex min-w-0 items-center gap-1 text-secondary text-muted">
+            <span className="flex min-w-0 items-center gap-1">
               {where.site ? <SiteMark site={where.site} size={14} label={false} /> : null}
               <span className="truncate">{where.handle ?? where.siteLabel}</span>
             </span>
@@ -338,80 +329,49 @@ export function DecisionCard({ org, approval, shown, color, layout, actions, don
         </span>
         {status ? <span className="shrink-0">{status}</span> : null}
       </div>
-      <h2 className="text-page-title-compact break-words">{shown.question}</h2>
-    </header>
-  ) : (
-    <header className="grid gap-2">
-      <p className="flex min-w-0 items-center gap-2 text-secondary text-muted">
-        <BusinessMark name={where.business ?? 'Business'} color={color} size={20} />
-        <span className="truncate font-medium text-fg">{where.business ?? 'No business'}</span>
-        {where.siteLabel ? (
-          <>
-            <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-faint" />
-            {where.site ? <SiteMark site={where.site} size={16} label={false} /> : null}
-            <span className="truncate">{where.handle ?? where.siteLabel}</span>
-          </>
-        ) : null}
-      </p>
-      <h2 className="text-page-title-compact break-words">{shown.question}</h2>
+      <h2 className="text-page-title-compact break-words">{question}</h2>
     </header>
   );
+}
+
+export function DecisionCard({ org, approval, shown, color, actions, done, changed, technical, stickyActions, band, status }: CardProps) {
+  const { where } = shown;
+  // "Just a tap" tells a person how to answer. Someone who cannot answer it is not told how.
+  const canAnswer = useAccess(org).can('approvals.decide');
+  const tap = canAnswer ? <TapLine approval={approval} /> : null;
   const notices = (
     <>
       {changed ? <ChangedNotice /> : null}
       <RefusedDelivery approval={approval} />
-      {safety ? <SafetyNotice title={safety.title} detail={safety.detail} /> : null}
+      <WhyLine org={org} approval={approval} />
       {shown.blocker ? <BlockerNotice org={org} approval={approval} blocker={shown.blocker} /> : null}
     </>
   );
-  // Mono: what a yes does, under the one caps label, then the preview fitted to the kind.
+  // The thing itself, full width, with what it is said in one quiet line over it.
   const preview = (
-    <section aria-label="If you say yes" className="grid gap-3">
-      <p className="text-eyebrow text-faint">If you say yes</p>
-      <PostPreview approval={approval} where={where} color={color}>
+    <section aria-label="If you say yes" className="grid min-w-0">
+      <PostPreview approval={approval} where={where} color={color} bare>
         {done ? <DoneMark decision={done} /> : null}
       </PostPreview>
     </section>
   );
-  const actionsBox = stickyActions ? (
-    <div className="sticky bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] z-10 -mx-4 border-t border-line bg-card/95 px-4 pt-3 pb-3 backdrop-blur md:bottom-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-0 lg:backdrop-blur-none">
-      {actions}
-    </div>
-  ) : (
-    <div className="border-t border-line pt-4">{actions}</div>
-  );
-  const details = (
-    <div className={cn('grid items-start gap-6', layout === 'split' && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,320px)]')}>
-      <Facts org={org} facts={shown.facts} approval={approval} />
-      <div className="grid gap-4">
-        <ScaleBar step={scaleOf(approval.effect)} />
-        {technical}
-      </div>
+  const about = (
+    <div className="grid gap-2 border-t border-line pt-4">
+      <Facts facts={shown.facts} approval={approval} />
+      {technical}
     </div>
   );
 
   if (band) {
-    // The desk's card, as drawn: the preview beside how big it is and the facts, then the answers in a band.
+    // The desk: the decision, the thing, the facts, then the answers in a band pinned to the card's foot.
     return (
       <article aria-label={shown.question} className="grid gap-5">
-        {head}
+        <Head where={where} color={color} question={shown.question} status={status} />
         {notices}
-        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,280px)]">
-          <div className="grid min-w-0 gap-4">
-            <section aria-label="If you say yes" className="grid">
-              <PostPreview approval={approval} where={where} color={color} bare>
-                {done ? <DoneMark decision={done} /> : null}
-              </PostPreview>
-            </section>
-            <YesStep approval={approval} />
-          </div>
-          <div className="grid min-w-0 gap-5">
-            <ScaleBar step={scaleOf(approval.effect)} />
-            <Facts org={org} facts={shown.facts} approval={approval} />
-            {technical}
-          </div>
-        </div>
-        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-b-xl border-t border-line bg-inset px-6 py-4">
+        {preview}
+        <YesStep approval={approval} />
+        {about}
+        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-b-xl border-t border-line bg-inset px-6 py-3">
           <div className="min-w-0 flex-1 basis-56 [&_p]:justify-start">{tap}</div>
           <div className="min-w-0 basis-auto">{actions}</div>
         </div>
@@ -419,15 +379,25 @@ export function DecisionCard({ org, approval, shown, color, layout, actions, don
     );
   }
 
+  const actionsBox = stickyActions ? (
+    <div className="sticky bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] z-10 -mx-4 grid gap-2 border-t border-line bg-card/95 px-4 pt-3 pb-3 backdrop-blur md:bottom-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-0 lg:backdrop-blur-none">
+      {actions}
+      {tap}
+    </div>
+  ) : (
+    <div className="grid gap-2 border-t border-line pt-4">
+      {actions}
+      {tap}
+    </div>
+  );
   return (
     <article aria-label={shown.question} className="grid gap-5">
-      {head}
+      <Head where={where} color={color} question={shown.question} status={status} />
       {notices}
       {preview}
       <YesStep approval={approval} />
       {actionsBox}
-      {tap}
-      {details}
+      {about}
     </article>
   );
 }

@@ -15,7 +15,7 @@ from openajar.core.tools import gate_kind
 from openajar.node.egress.constants import SAFE_METHODS, SHAPE_PARSE_MAX
 from openajar.node.egress.rules import EffectRule
 from openajar.node.egress.shapes import body_covered, gql_verdict, request_op
-from openajar.node.egress.sites import host_of, in_list, in_sites, site_scope
+from openajar.node.egress.sites import admits, host_of, in_list, site_scope
 
 # ---- who drives the lane -----------------------------------------------------------------
 
@@ -289,7 +289,7 @@ def _page_refusal(host: str, sites: tuple[str, ...] | list[str], *, frame: bool,
                   driver: Driver | None) -> Refusal | None:
     """A document load (to a readable address): on the lane's site list (a frame entry only inside
     a page), and on the egress list of an agent's grant."""
-    if sites and not in_sites(sites, host, frame=frame):
+    if sites and not admits(sites, host, frame=frame):
         if site_scope(sites, host) == "frame":
             return Refusal("lane_sites", f"{host} is on this browser's site list only as a frame inside a page, "
                                          "not as a page of its own")
@@ -309,7 +309,7 @@ def _send_refusal(host: str, method: str, sites: tuple[str, ...] | list[str], *,
         grant_lists_set = agent and driver is not None and driver.lists is not None
         if sites or grant_lists_set:
             return Refusal("non_get", f"a {method} to an unreadable address")
-    elif sites and not in_sites(sites, host, frame=True):
+    elif sites and not admits(sites, host, frame=True):
         return Refusal("non_get", f"a {method} to {host} goes outside the hosts this browser allows")
     elif agent and driver is not None and not driver.allows_host(host):
         return Refusal("non_get", f"a {method} to {host} goes outside the hosts this browser and its grant allow")

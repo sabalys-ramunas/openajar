@@ -135,8 +135,8 @@ You see the everyday tools; tools_more(toolset) adds a toolset's tools and tools
 runs any tool. Errors start with a code, and a fix: line says what to do. busy: retry later. denied: do \
 not retry. no_environment: environment_open first. which_environment: pass the on your \
 environment_open gave. human_in_control: the human took the browser over; wait \
-with browser_wait_handback. Status approval_pending is not an error: tell the human, wait with approval_wait, \
-then call the same tool again with the same arguments.
+with browser_wait_handback. Status approval_pending is not an error: give the human its review_url (sign_in if \
+they are not signed in), wait with approval_wait, then call the same tool again with the same arguments.
 """
 
 NODE_BROWSER_REFUSED = ('environments.toml says browser = "node", but this computer cannot run an environment\'s '

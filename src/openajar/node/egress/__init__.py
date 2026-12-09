@@ -2,10 +2,14 @@
 (docs/design/egress-guard.md, which has the measurements behind every choice here).
 
 What is allowed. A document navigation (top-level or a subframe, from any source) may go to a
-host that is inside the lane's site list (when it has one) and inside every egress list of the
-grant driving the lane (when an agent drives it and the grant sets one). A `frame:` entry admits
-its host only as a subframe (captchas, sign-in helper frames), and `<host>.google.@cc` that host on
-Google's country domains (core.models.validate_sites). While a human has
+host that is inside the lane's site list (when it has one and its limit, "Only these sites"
+(LaneSpec.sites_limit), is on; off by default, when the list limits nothing) and inside every
+egress list of the grant driving the lane (when an agent drives it and the grant sets one). A
+`frame:` entry admits its host only as a subframe (captchas, sign-in helper frames), and
+`<host>.google.@cc` that host on Google's country domains (core.models.validate_sites). A limited
+list also admits, as subframes only, the captcha widgets (CHALLENGE_FRAMES) and the own hosts of
+each platform it names (companion_frames: Facebook's fbsbx.com and facebook.net), so a site's own
+challenge never breaks its page. While a human has
 control of the lane, only the lane's list applies. A lane with an empty list, driven by a grant
 that sets no list, behaves exactly as before the guard existed.
 
@@ -294,7 +298,9 @@ from openajar.node.egress.shapes import (  # noqa: F401 - re-exported
 )
 from openajar.node.egress.sites import (  # noqa: F401 - re-exported
     _PCT,
+    admits,
     allow_entry,
+    companion_frames,
     host_of,
     in_list,
     in_sites,
@@ -303,6 +309,7 @@ from openajar.node.egress.sites import (  # noqa: F401 - re-exported
     site_scope,
 )
 from openajar.node.egress.suggested import (  # noqa: F401 - re-exported
+    CHALLENGE_FRAMES,
     IDENTITY_SITES,
     PLATFORM_SITES,
     SUGGESTED_SITES,

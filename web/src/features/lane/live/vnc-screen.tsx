@@ -22,6 +22,8 @@ import { streamUrl } from './stream';
 import { useStream } from './use-stream';
 import { StageTools } from './stage-slot';
 import { useRefreshLane } from '@/api/hooks';
+import { toast } from 'sonner';
+import { PASTE_LIMIT, useKeyboardPaste } from './paste';
 
 /** noVNC fires `connect` after the handshake; the first full frame lands just after. */
 const FIRST_FRAME_MS = 200;
@@ -296,6 +298,9 @@ export default function VncScreen({ org, lane, interactive, holder, canTake, exp
   }, [driving, live, name]);
 
   useLaneFocus(interactive, driving, () => rfb.current?.focus({ preventScroll: true }), root);
+  const pasteTooLong = useCallback(() => toast.error(`That is too long to paste here (over ${PASTE_LIMIT} characters). Paste it in parts.`), []);
+  // Cmd+V (Ctrl+V) pastes this computer's clipboard into the lane while you drive it.
+  useKeyboardPaste(root, rfb, driving, pasteTooLong);
   // Shift Escape leaves the lane for its toolbar, or on a stage for the control pill's button.
   useLeaveKey(root, () =>
     (root.current?.querySelector<HTMLElement>('[data-screen-toolbar] button') ?? root.current?.closest('[data-stage]')?.querySelector<HTMLElement>('.control-pill button'))?.focus(),

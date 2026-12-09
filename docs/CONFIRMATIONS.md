@@ -52,7 +52,7 @@ above it.
 commit       = { when = "auto", level = "chat" }
 pay          = { when = "ask",  level = "present" }
 irreversible = { when = "ask",  level = "present" }
-after_untrusted = { level = "signed_in" }
+after_untrusted = { when = "ask", level = "signed_in" }
 methods_off  = []            # ways to confirm turned off; only "chat" and "telegram" can be
 controller_max_level = "present"
 ```
@@ -62,7 +62,7 @@ controller_max_level = "present"
 | `read`, `draft` | run on their own, not in the setting | nobody |
 | `commit` | `auto`; when something does ask, `chat` is enough | owner or admin: `when` and `level` |
 | `pay`, `irreversible` | `ask`, at `present` | owner: `level` up or down to `signed_in`. `when` stays `ask`: it is a floor, not a default a setting can lower |
-| `after_untrusted` | `signed_in`: the same for the trifecta overlay | owner: level, never below `signed_in`. Not below what `policy.toml` says: lower it there. An admin never lowers it, and a controller can only raise it, through its layer |
+| `after_untrusted` | `ask`, at `signed_in`: the same for the trifecta overlay | owner: `when` (`ask` or `auto`) and the level, never below `signed_in`. Not below what `policy.toml` says: lower it there. An admin never changes it, a workspace can only turn it back to `ask`, and a controller can only raise it, through its layer |
 | anything else that asks (a command, an install, a service, metered spend, owner-trust memory, a question) | `signed_in`: what a member needs for it today | nobody |
 | `methods_off` | empty | owner or admin turn `chat` or `telegram` off; only the owner turns one back on. `panel`, `cli` and `passkey` cannot be turned off, so a person can always decide |
 | `controller_max_level` | `present` | owner, on the node. A controller never sets it |
@@ -79,6 +79,16 @@ controller_max_level = "present"
   the panel, whatever the approval requires. `chat` adds a place to answer; it takes nothing from the others.
 - **Levels only rise down the chain.** Node, workspace, routine or account: the strictest level that applies wins.
   An overlay can raise what a row says. Nothing lowers `after_untrusted` for a routine.
+- **The owner can let agents act on what they read (`after_untrusted.when = "auto"`).** By default a call in
+  `[taint] downgrade` that follows untrusted text stops for a person, even where its rule says it runs on its own.
+  On a business's own accounts nearly every action follows a page, so that stop asks for almost everything. The
+  owner, in person, can set `when` to `auto` (in the panel, What needs a yes: After outside words, On its own; or
+  `openajar confirmation set after_untrusted.when auto`). Then such a call runs as its rule says, as it would in
+  the owner's own browser. What still stops: `pay` and `irreversible` (they always ask), the trifecta (private data
+  leaving for a host outside the grant), anything its rule sends to a person, and a workspace whose own row says
+  `ask`. Whatever asks after untrusted text keeps the level, so chat never answers it. The cost is the reason it is
+  `ask` by default: words on a page can steer an agent, and with `auto` nothing stands between those words and a
+  post or a form on that account.
 - **A floor for `chat`.** An approval that follows untrusted text, or names `pay` or `irreversible`, never takes
   `chat`, whatever the setting says. Those are the cases where a hijacked agent is the threat, and a chat client
   is the same place it lives. "Follows untrusted text" reads the session, not `[taint] downgrade`, so emptying that

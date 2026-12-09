@@ -13,7 +13,7 @@ import { useAccess, useLaneAskFirst, useSetFlowAskFirst, useSetLaneAskFirst, use
 import { isCancelled } from '@/api/http';
 import type { AskFirstSetBy, Flow, Lane, LaneAskFirst } from '@/api/types';
 import { Switch } from '@/components/ui/toggle';
-import { ACCOUNT_LIMIT, ALWAYS_ASKS, ALWAYS_ASKS_NO_SWITCH, ASKS, accountAsk, routineAsk, RUNS, whoSetIt, whoSetItShort, whyWords } from '@/lib/ask-first';
+import { ACCOUNT_LIMIT, AFTER_A_PAGE, ALWAYS_ASKS, ALWAYS_ASKS_NO_SWITCH, ALWAYS_ASKS_SHORT, ASKS, accountAsk, routineAsk, RUNS, whoSetIt, whoSetItShort, whyWords } from '@/lib/ask-first';
 import type { AskView } from '@/lib/ask-first';
 import { cn } from '@/lib/cn';
 import { describeError } from '@/lib/errors';
@@ -170,40 +170,61 @@ interface PanelProps {
   line: ReactNode;
   refused: string | null;
   busy: boolean;
-  /** A narrow column: the switch gets its own row, so the word stays on one line. */
+  /** Inside an account's settings: a section like its neighbours, with the switch at its right. */
   stacked?: boolean;
-  /** What this switch cannot promise, beside the switch. */
-  limit?: string | null;
+  /** What this switch cannot promise, beside the switch. It replaces the line about money. */
+  limit?: ReactNode;
 }
 
 /**
  * The state, what it means, who set it, and what no switch ever changes, as a quiet strip: it belongs
- * to the routine or the account, so it never competes with them. `stacked` is the same in a narrow
- * column. The slot under the word stays open wherever a flip can fill it, so nothing moves.
+ * to the routine or the account, so it never competes with them. `stacked` is the same as a section of an
+ * account's settings: the word as its heading, the switch at the right, and no rule or reserved space around it.
  */
 function Panel({ view, control, line, refused, busy, stacked, limit }: PanelProps) {
   // Something that always asks has just said so.
-  const always = view.fixed && view.asks ? null : view.switchable ? ALWAYS_ASKS : ALWAYS_ASKS_NO_SWITCH;
+  const always = limit ? null : view.fixed && view.asks ? null : view.switchable ? ALWAYS_ASKS : ALWAYS_ASKS_NO_SWITCH;
+  const parts = [line, limit, always].filter(Boolean);
+  const said = refused ?? (busy ? 'Telling the computer.' : parts.map((part, index) => (index ? <span key={index}> {part}</span> : <span key={index}>{part}</span>)));
+  if (stacked) {
+    return (
+      <section aria-label="Ask me first" className="grid gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <div className="min-w-0 flex-1 basis-64">
+            <h2 className="flex items-center gap-2 text-label">
+              <AskIcon view={view} className="size-4 shrink-0 text-faint" />
+              {view.word}
+            </h2>
+            <p className="text-secondary text-pretty text-muted">{view.sentence}</p>
+          </div>
+          {control}
+        </div>
+        <p aria-live="polite" className={cn('text-caption text-pretty', refused ? 'text-bad' : 'text-faint')}>
+          {said}
+        </p>
+      </section>
+    );
+  }
   return (
-    <section aria-label="Ask me first" className={cn(stacked ? 'border-t border-line pt-4' : 'border-y border-line py-3')}>
-      <div className={cn('flex items-center gap-3', stacked && 'flex-wrap')}>
+    <section aria-label="Ask me first" className="border-y border-line py-3">
+      <div className="flex items-center gap-3">
         <AskIcon view={view} className="size-4 shrink-0 text-faint" />
-        <div className={cn('min-w-0 flex-1', !stacked && 'md:flex md:items-baseline md:gap-3')}>
+        <div className="min-w-0 flex-1 md:flex md:items-baseline md:gap-3">
           <h2 className="text-label whitespace-nowrap">{view.word}</h2>
-          <p className={cn('text-secondary text-pretty text-muted', view.switchable && stacked && 'min-h-15')}>{view.sentence}</p>
+          <p className="text-secondary text-pretty text-muted">{view.sentence}</p>
         </div>
         {control}
       </div>
-      <p aria-live="polite" className={cn('mt-1 pl-7 text-caption text-pretty', view.switchable && (stacked ? 'min-h-28' : 'min-h-12 md:min-h-4'), refused ? 'text-bad' : 'text-faint')}>
-        {refused ?? (busy ? 'Telling the computer.' : [line, limit, always].filter(Boolean).map((part, index) => (index ? <span key={index}> {part}</span> : <span key={index}>{part}</span>)))}
+      <p aria-live="polite" className={cn('mt-1 pl-7 text-caption text-pretty', view.switchable && 'min-h-12 md:min-h-4', refused ? 'text-bad' : 'text-faint')}>
+        {said}
       </p>
     </section>
   );
 }
 
-function LabelledSwitch({ children, stacked }: { children: ReactNode; stacked?: boolean }) {
+function LabelledSwitch({ children }: { children: ReactNode }) {
   return (
-    <span className={cn('flex shrink-0 items-center gap-2 text-secondary text-muted', stacked && 'w-full justify-between pl-7')}>
+    <span className="flex shrink-0 items-center gap-2 text-secondary text-muted">
       <span aria-hidden="true">Ask me first</span>
       {children}
     </span>
@@ -258,11 +279,21 @@ export function AccountAskPanel({ org, lane }: { org: string; lane: Lane }) {
     <>
       <Panel
         stacked
-        limit={view.switchable ? ACCOUNT_LIMIT : null}
+        limit={
+          view.switchable ? (
+            <>
+              {ACCOUNT_LIMIT} {AFTER_A_PAGE}{' '}
+              <Link to="/$org/settings/yes" params={{ org }} className="link">
+                What needs a yes
+              </Link>
+              . {ALWAYS_ASKS_SHORT}
+            </>
+          ) : null
+        }
         view={view}
         busy={busy}
         refused={refused}
-        control={view.switchable && can.on ? <LabelledSwitch stacked><AskSwitch name={name} view={view} busy={busy} can={can} onFlip={flip} /></LabelledSwitch> : null}
+        control={view.switchable && can.on ? <LabelledSwitch><AskSwitch name={name} view={view} busy={busy} can={can} onFlip={flip} /></LabelledSwitch> : null}
         line={lineOf(who, note)}
       />
       <AccountOverrides org={org} laneId={lane.id} />

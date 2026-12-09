@@ -283,7 +283,16 @@ def test_lane_sites_add_remove_suggest_strict_and_show(fake_manager, runner):
 
     added = runner.invoke(app, ["lane", "sites", "biz-a/instagram", "add", "Instagram.com", "*.instagram.com"])
     assert added.exit_code == 0, added.output
-    assert "loads documents only from: instagram.com, *.instagram.com" in added.output
+    # "Only these sites" is off by default: the list is a record, and the browser reaches any site
+    assert "reaches any site, like your own browser (limit off)" in added.output
+    assert "kept as a record: instagram.com, *.instagram.com" in added.output
+    assert not fake_manager.lanes["biz-a/instagram"].spec.sites_limit
+    limited = runner.invoke(app, ["lane", "sites", "biz-a/instagram", "limit", "on"])
+    assert limited.exit_code == 0, limited.output
+    assert "loads documents only from: instagram.com, *.instagram.com" in limited.output
+    assert fake_manager.lanes["biz-a/instagram"].spec.sites_limit
+    assert fake_manager.lanes["biz-a/instagram"].spec.sites == ["instagram.com", "*.instagram.com"]
+    assert EM_DASH not in added.output + limited.output
     listed = runner.invoke(app, ["lane", "sites", "biz-a/instagram", "suggest"])
     assert listed.exit_code == 0 and "instagram: instagram.com" in listed.output
     assert fake_manager.lanes["biz-a/instagram"].spec.sites == ["instagram.com", "*.instagram.com"]  # listing only
@@ -362,6 +371,9 @@ def test_lane_sites_go_through_a_running_daemon(fake_manager, runner, monkeypatc
         assert r.exit_code != 0 and "not on the list: nope.example" in r.output and EM_DASH not in r.output
         assert runner.invoke(app, ["lane", "sites", "personal/reddit", "strict", "on"]).exit_code == 0
         assert sent[-1][1] == {"op": "add", "sites": [], "strict": True}
+        r = runner.invoke(app, ["lane", "sites", "personal/reddit", "limit", "on"])
+        assert r.exit_code == 0 and sent[-1][1] == {"op": "add", "sites": [], "limit": True}, r.output
+        assert fake_manager.lanes["personal/reddit"].spec.sites_limit and "loads documents only from" in r.output
         assert runner.invoke(app, ["lane", "sites", "personal/reddit", "clear"]).exit_code == 0
         assert fake_manager.lanes["personal/reddit"].spec.sites == []
 
@@ -388,7 +400,7 @@ def test_lane_sites_observe_on_and_off(fake_manager, runner):
 
 
 @pytest.mark.parametrize("args", [["add"], ["add", "*"], ["add", "bad host.com"], ["remove", "nope.example"],
-                                  ["suggest", "myspace"], ["strict", "maybe"], ["frobnicate"], ["show", "x.com"],
+                                  ["suggest", "myspace"], ["strict", "maybe"], ["limit", "maybe"], ["frobnicate"], ["show", "x.com"],
                                   ["observe"], ["observe", "on", "999"], ["observe", "on", "x"], ["observe", "off", "1"]])
 def test_lane_sites_rejects(fake_manager, runner, args):
     assert runner.invoke(app, ["lane", "create", "biz-a/instagram"]).exit_code == 0

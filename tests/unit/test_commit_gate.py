@@ -124,6 +124,10 @@ async def test_the_agent_sees_approval_pending_with_the_id_and_what_to_do(node):
     assert out["status"] == "approval_pending" and out["check_with"] == "approval_wait"
     assert out["approval_id"].startswith("ap_") and "same arguments" in out["then"]
     assert "Pumpkin flat white" in out["summary"] and node.sent == []
+    # where a person answers it, and how they sign in there without pasting a code into the chat
+    assert out["approval_id"] in out["review_url"]
+    assert f"openajar panel login --open --approval {out['approval_id']}" in out["sign_in"]
+    assert "—" not in out["sign_in"]
 
 
 async def test_a_denied_publish_is_refused_and_nothing_is_sent(node):

@@ -185,7 +185,7 @@ def static(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 async def test_the_guard_installs_no_route_and_the_cache_keeps_working(rig, rec):
     config, displays, engine = rig
-    spec = LaneSpec(id="test/egress-cache", sites=["127.0.0.1"])
+    spec = LaneSpec(id="test/egress-cache", sites=["127.0.0.1"], sites_limit=True)
     async with Lane(config, displays, engine, spec) as session:
         assert session.guard is not None and session.guard.sites == ("127.0.0.1",)
         session.guard.drive(AGENT)
@@ -204,7 +204,7 @@ async def test_the_guard_installs_no_route_and_the_cache_keeps_working(rig, rec)
                                   "popup"])
 async def test_every_kind_of_refused_navigation_is_stopped(rig, rec, case):
     config, displays, engine = rig
-    spec = LaneSpec(id="test/egress-nav", sites=["127.0.0.1"])
+    spec = LaneSpec(id="test/egress-nav", sites=["127.0.0.1"], sites_limit=True)
     async with Lane(config, displays, engine, spec) as session:
         guard = session.guard
         guard.drive(AGENT)
@@ -248,7 +248,7 @@ async def test_a_click_on_a_refused_link_or_form_sends_nothing(rig, rec):
     from openajar.node.snapshot import take_snapshot
 
     config, displays, engine = rig
-    spec = LaneSpec(id="test/egress-act", sites=["127.0.0.1"])
+    spec = LaneSpec(id="test/egress-act", sites=["127.0.0.1"], sites_limit=True)
     async with Lane(config, displays, engine, spec) as session:
         guard = session.guard
         guard.drive(AGENT)
@@ -275,7 +275,7 @@ async def test_a_click_on_a_refused_link_or_form_sends_nothing(rig, rec):
 
 async def test_strict_lanes_block_before_sending_and_route_only_while_acting(rig, rec):
     config, displays, engine = rig
-    spec = LaneSpec(id="test/egress-strict", sites=["127.0.0.1"], egress_strict=True)
+    spec = LaneSpec(id="test/egress-strict", sites=["127.0.0.1"], sites_limit=True, egress_strict=True)
     async with Lane(config, displays, engine, spec) as session:
         guard = session.guard
         guard.drive(AGENT)

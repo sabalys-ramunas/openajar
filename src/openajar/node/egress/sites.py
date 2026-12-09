@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from functools import lru_cache
 from urllib.parse import unquote, urlsplit
 
 from openajar.core import globs
@@ -15,6 +16,7 @@ from openajar.core.models import (
     split_site,
 )
 from openajar.node.egress.constants import WEB_SCHEMES
+from openajar.node.egress.suggested import CHALLENGE_FRAMES, PLATFORM_SITES
 from openajar.vault.domains import (  # noqa: F401 - the guard reads them here, so a test can patch them
     registrable_domain,
     same_site,
@@ -112,3 +114,27 @@ def allow_entry(host: str, frame: bool) -> str | None:
     if i >= 0 and (i == 0 or host[i - 1] == ".") and suffix != "com" and suffix in GOOGLE_COUNTRY_SUFFIXES:
         entry = host[:i] + "google." + COUNTRY_TOKEN
     return FRAME_PREFIX + entry if frame else entry
+
+
+@lru_cache(maxsize=256)
+def companion_frames(sites: tuple[str, ...]) -> tuple[str, ...]:
+    """The frames a lane's pages may load besides its own site list: the captcha and challenge widgets
+    (CHALLENGE_FRAMES), and for each platform the list names as a page (facebook.com or
+    www.facebook.com), that platform's own hosts (PLATFORM_SITES: Facebook's fbsbx.com, facebook.net,
+    messenger.com), as frames only, never as a page. None for an empty list, which limits nothing."""
+    if not sites:
+        return ()
+    out = list(CHALLENGE_FRAMES)
+    for hosts in PLATFORM_SITES.values():
+        main = hosts[0]
+        if in_sites(sites, main) or in_sites(sites, "www." + main):
+            out += [h if h.startswith(FRAME_PREFIX) else FRAME_PREFIX + h for h in hosts]
+    return tuple(dict.fromkeys(out))
+
+
+def admits(sites: tuple[str, ...] | list[str], host: str, *, frame: bool = False) -> bool:
+    """Does a limited lane admit this host: its site list (in_sites), or, as a subframe, a companion
+    frame of what the list names (companion_frames)?"""
+    if in_sites(sites, host, frame=frame):
+        return True
+    return frame and in_sites(companion_frames(tuple(sites)), host, frame=True)

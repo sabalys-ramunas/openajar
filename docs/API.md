@@ -434,13 +434,16 @@ A save answers `{ "profile", "version", "state", "created", "changes": { surface
   served on the panel's own address, so the cookie goes with it): the page then works on an owner link of
   its own (`owner_link` in the control answer, or the page's boot when the owner was already signed in).
   Without it they get `presence_required` (403), and the relay passes no input from it at all.
-- `GET /api/lanes/{ws}/{name}/sites` -> `{ lane, sites, strict }`: the list as it stands. Anyone who can see the
-  lane reads it; a grant outside the lane gets 403.
-- `POST /api/lanes/{ws}/{name}/sites` `{ "op": "add" | "remove" | "set", "sites": [...], "strict"? }` ->
-  `{ lane, sites, strict, changed, running }`. Changes the lane's site list on the daemon's own lane
-  manager, so a warm lane's egress guard has it at once (no restart; `running` says a warm lane got it).
-  `add` appends what is not there, `remove` refuses entries that are not on the list, `set` replaces it
-  (`[]`: no lane restriction). Entries as in `openajar lane sites` (docs/design/egress-guard.md, section 5:
+- `GET /api/lanes/{ws}/{name}/sites` -> `{ lane, sites, strict, limit }`: the list as it stands, and `limit`
+  ("Only these sites"): true when the list limits where the lane's browser goes; false, the default for
+  every lane, when the browser reaches any site and the list is a record (where it starts, which lane a
+  site is). Anyone who can see the lane reads it; a grant outside the lane gets 403.
+- `POST /api/lanes/{ws}/{name}/sites` `{ "op": "add" | "remove" | "set", "sites": [...], "strict"?, "limit"? }`
+  -> `{ lane, sites, strict, limit, changed, running }`. Changes the lane's site list, or its limit, on the
+  daemon's own lane manager, so a warm lane's egress guard has it at once (no restart; `running` says a warm
+  lane got it). `add` appends what is not there, `remove` refuses entries that are not on the list, `set`
+  replaces it (`[]`: no lane restriction). With the limit on, the captcha widgets and a listed platform's
+  own hosts still load as frames (`companion_frames` in openajar.node.egress). Entries as in `openajar lane sites` (docs/design/egress-guard.md, section 5:
   `frame:<host>`, `accounts.google.@cc`). The owner in person only: the owner's panel session, or
   `openajar lane sites` on the node (the node token with a one-time code from panel.db). The node token
   alone and the device credential get `presence_required` (403); a member or any grant, an admin grant

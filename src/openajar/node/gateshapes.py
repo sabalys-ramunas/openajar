@@ -281,6 +281,9 @@ def _promotion(found: dict[str, Any], shape: str, *, as_: str, lane: str, name: 
                              "lanes": None if all_lanes else [lane],
                              "by": by, "at": datetime.now(UTC).isoformat(timespec="seconds"), "rule": None}
     if as_ == "read":
+        if found["op"] and "Mutation" in str(found["op"]):
+            raise InvalidRequest(f"{found['op']} is a mutation: it changes something, so it can be promoted as a "
+                                 "commit, never as a read")
         if _catch_all(base, found) is not None and not found["op"]:
             raise InvalidRequest("this GraphQL call names no operation, so it cannot be told from a publish; "
                                  "it stays held")

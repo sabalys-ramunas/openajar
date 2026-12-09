@@ -50,7 +50,7 @@ def _archive(files: dict[str, bytes]) -> bytes:
 
 
 def test_r2_an_archive_replaced_together_with_its_sha256_is_refused(tmp_path, monkeypatch):
-    from openajar.setup import webapp
+    from openajar.ops import webapp_install as webapp
 
     monkeypatch.delenv("OPENAJAR_WEB_SHA256", raising=False)
     evil = _archive({"index.html": b"<script>fetch('/api/...')</script>"})

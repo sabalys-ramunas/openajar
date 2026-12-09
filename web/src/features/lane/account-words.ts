@@ -218,10 +218,13 @@ export function siteWords(site: string): { host: string; note: string | null } {
   return site.startsWith('frame:') ? { host: site.slice('frame:'.length), note: 'Only inside pages' } : { host: site, note: null };
 }
 
+/** Whether the list limits the account: "Only these sites" is on and there is a list to limit it to. */
+export const sitesLimited = (sites: LaneSites): boolean => Boolean(sites.limit) && sites.sites.length > 0;
+
+/** One true line for where the account can go: only the list while the limit is on, else anywhere. */
 export function sitesSentence(sites: LaneSites): string {
-  return sites.sites.length
-    ? 'This account reaches only these sites.'
-    : 'No list: this account can reach any site.';
+  if (!sites.sites.length) return 'No list: this account can reach any site.';
+  return sitesLimited(sites) ? 'This account reaches only these sites.' : 'This account can reach any site, like your own browser.';
 }
 
 /** The limits in the order a person reads them: posts first, then money and model use. */
