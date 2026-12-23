@@ -253,7 +253,7 @@
     "content": [
      {
       "type": "text",
-      "text": "agent_paused: openajar paused biz-a/social itself (no person stopped you): a robot check (CAPTCHA) appeared (needs_human:captcha). Nothing runs there until the human solves it in the live view and hands the browser back. Tell your user that. Do not retry, and do not ask again in a loop: wait with browser_wait_handback.\nfix: Stop working on this browser and tell the user what the message says: who paused it and why. Do not retry; wait with browser_wait_handback."
+      "text": "agent_paused: openajar paused biz-a/social itself (no person stopped you): a robot check (CAPTCHA) appeared (needs_human:captcha). Nothing runs there until the human solves it in the live view and hands the browser back. Do this now, once: call browser_view, give your user its link with one sentence on what waits there (the page asks them to sign in to openajar if they are not, and shows what to do), then call browser_wait_handback until agent_may_act is true. Do not retry, and do not ask again in a loop.\nfix: Stop working on this browser and tell the user what the message says: who paused it and why. Do not retry; wait with browser_wait_handback."
      }
     ],
     "structured": null
