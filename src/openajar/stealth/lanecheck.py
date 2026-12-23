@@ -585,7 +585,8 @@ class LaneChecker:
                         "the pin is written once the browser has started" if data.get("pin_pending") else
                         "not pinned yet (pinned on first launch)")
             return Check("profile", OK, f"Profile intact: {pin_part}, {human_size(size)} used"
-                         + (f", {human_size(free)} free." if free is not None else "."), None, data)
+                         + (f", {human_size(free)} free." if free is not None else ".")
+                         + _small_window(lane_id, pin, data), None, data)
         level = worst(p[0] for p in problems)
         chosen = [p for p in problems if p[0] == level]
         fixes = [p[2] for p in chosen if p[2]]
@@ -746,6 +747,19 @@ def _pin_problems(facts: LaneFacts, lane_dir: Path, pin: dict | None, pin_error:
         problems.append((WARN, (f"The pin is version {version}; it is completed on the next launch "
                          "(the old file is kept as fingerprint.json.pin-v1.bak)."), None))
     return version
+
+
+def _small_window(lane_id: str, pin: dict | None, data: dict[str, Any]) -> str:
+    """A sentence when an older pin's window leaves part of the live view black: a matter of comfort, so
+    the check stays ok. Empty when the window fills its screen."""
+    from openajar.node.lane_window import window_gap
+
+    gap = window_gap(pin)
+    if gap is None:
+        return ""
+    data["window"] = {"size": gap[0], "fills_at": gap[1]}
+    return (f" Its window ({gap[0]}) does not fill its screen ({gap[1]}), so part of the live view is black; "
+            f"openajar lane fill-window {lane_id} changes that.")
 
 
 def _read_pin(path: Path) -> tuple[dict | None, str | None]:

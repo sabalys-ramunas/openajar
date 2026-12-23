@@ -1505,6 +1505,11 @@ their own meters in `grant_info` (`meters`).
   "confirm": bool }` -> `{ "plan", "lane" }`. A move the lane's site would notice (it has launched,
   so a new fingerprint or a new IP) without `confirm` answers 409 `confirm_required` and changes
   nothing. The move needs a person (the panel, or `openajar lane set-device` on the node).
+- `GET /api/lanes/{ws}/{name}/window` -> `{ "lane", "device", "lanes", "from", "to", "changes", "warnings",
+  "confirm" }`: what filling the screen with the lane's browser window changes, and for which lanes (a
+  device's lanes share it) | `POST /api/lanes/{ws}/{name}/window` `{ "confirm": bool }` -> `{ "plan", "lane" }`:
+  closes their browsers and writes the new size (`plan.done`, `plan.kept`: the fingerprint as it was). Without
+  `confirm`, 409 `confirm_required` and nothing changes. It needs a person (`openajar lane fill-window` on the node).
 - `GET /api/settings/notifications` | `PUT` | `POST /api/settings/notifications/test`
 
 ### Live updates

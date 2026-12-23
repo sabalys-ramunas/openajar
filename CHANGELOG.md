@@ -6,6 +6,20 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-23
+
+A fix for older accounts whose browser covers only part of the live view.
+
+### Added
+
+- `openajar lane fill-window LANE` makes an older account's browser window fill its screen. An account or device
+  set up before 0.10.0 kept the window size it was first given, which could be a third of the live view with the
+  rest black, and nothing inside the browser could change it. The command shows what changes, and `--yes` does it:
+  the browser closes and opens again at the new size, still signed in. Only the window changes, not the rest of
+  the browser's fingerprint, every account on the same device gets the new window, and the earlier file is kept
+  beside it. A site can read the window's size and may ask you to verify, so nothing changes until you ask.
+- `openajar lane check` and `browser_check` say when an account's window does not fill its screen, with the command.
+
 ## [0.10.0] - 2026-12-09
 
 This version is for running openajar on your business through an agent. An account no longer stops for a yes

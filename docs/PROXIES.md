@@ -107,6 +107,23 @@ right pin is back (`openajar lane audit` names them). At start, a lane copy newe
 pin becomes the device's pin, and the older one is kept as `fingerprint.json.replaced.bak`, listed
 by the audit until you remove it.
 
+## A browser window that does not fill the live view
+
+A lane or device pinned before openajar 0.10.0 keeps the window size it was drawn with, which can be a third
+of its screen: the live view shows the browser in a corner and black beside it. Nothing inside the browser
+changes that (full screen and a double-click on the tab bar do nothing on a lane's display).
+
+```
+openajar lane fill-window biz-a/facebook           # shows what changes; nothing is written
+openajar lane fill-window biz-a/facebook --yes     # its window fills its screen
+```
+
+The browser closes and opens again at the new size, still signed in; what is typed on a page and not saved
+is lost. Only the window changes, as when a person maximizes theirs. A site can read the window's size
+and may ask the account holder to verify, so do it at a quiet moment. On a device every lane gets the new
+window, because they share the fingerprint. The earlier one is kept as `fingerprint.json.before-window.bak`.
+`openajar lane check` names a lane whose window does not fill its screen.
+
 ## Checking it
 
 - `openajar device list` and `openajar device show <name>`: each device's proxy, its pin (OS,

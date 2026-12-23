@@ -15,6 +15,11 @@ names proxies, like the proxy list.
                                                A move its site would notice without confirm: 409
                                                confirm_required, nothing changed. Needs a person: a
                                                move can change the lane's exit
+  GET    /api/lanes/{ws}/{name}/window         what filling the screen with the lane's browser window
+                                               changes (openajar.node.lane_window), and for which lanes
+  POST   /api/lanes/{ws}/{name}/window         {confirm: bool}: do it; its browser closes. Without
+                                               confirm: 409 confirm_required, nothing changed. Needs a
+                                               person: a site can read the window's size
 
 "Browser devices" because the panel's "devices" are the passkeys and phones people sign in with.
 """
@@ -48,6 +53,10 @@ class DeviceCreate(BaseModel):
 
 class DeviceMove(BaseModel):
     device: str | None = Field(default=None, pattern=NAME)
+    confirm: bool = False
+
+
+class WindowFill(BaseModel):
     confirm: bool = False
 
 
@@ -126,6 +135,21 @@ def routes(api: Api) -> list[Route]:
         api.publish("lane", lane)
         return {"plan": jsonable(plan), "lane": lane}
 
+    async def window_plan(request: Request) -> dict:
+        lane_id = scoped_lane_id(request, "lane.window")
+        return jsonable(await maybe_await(_lanes(api).plan_fill_window(lane_id)))
+
+    async def window_fill(request: Request) -> dict:
+        lane_id = scoped_lane_id(request, "lane.window")
+        body = await read_body(request, WindowFill)
+        plan = await _lanes(api).fill_window(lane_id, confirm=body.confirm, by=request.state.auth.principal.id)
+        if plan.get("done"):
+            access_of(request).trace("lane.window", lane=lane_id,
+                                     summary=f"Fill the screen with {lane_id}'s window ({plan['from']} to {plan['to']})")
+            for changed in plan["lanes"]:
+                api.publish("lane", await one_lane(api, changed))
+        return {"plan": jsonable(plan), "lane": await one_lane(api, lane_id)}
+
     return [
         Route("/api/browser-devices", endpoint(api, devices, owner=True), methods=["GET"]),
         Route("/api/browser-devices", endpoint(api, device_create, owner=True), methods=["POST"]),
@@ -134,5 +158,8 @@ def routes(api: Api) -> list[Route]:
         Route("/api/lanes/{ws}/{name}/device-move", endpoint(api, device_move_plan, owner=True), methods=["GET"]),
         # a move changes the lane's exit or the computer its site sees: a person's call (docs/THREAT-MODEL.md)
         Route("/api/lanes/{ws}/{name}/device", endpoint(api, device_move, owner=True, presence=Presence.PERSON),
+              methods=["POST"]),
+        Route("/api/lanes/{ws}/{name}/window", endpoint(api, window_plan, owner=True), methods=["GET"]),
+        Route("/api/lanes/{ws}/{name}/window", endpoint(api, window_fill, owner=True, presence=Presence.PERSON),
               methods=["POST"]),
     ]

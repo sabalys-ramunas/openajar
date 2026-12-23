@@ -455,6 +455,15 @@ class FakeLaneManager(Deaths):
             plan["changes"].append(f"{lane_id} has never launched, so its site has not seen it")
         return plan
 
+    def plan_fill_window(self, lane_id: str) -> dict:
+        info = self._require(lane_id)
+        return {"lane": lane_id, "device": info.spec.device, "lanes": [lane_id], "from": None, "to": None,
+                "changes": [f"{lane_id}'s window already fills its screen; nothing changes"], "warnings": [],
+                "confirm": False}
+
+    async def fill_window(self, lane_id: str, *, confirm: bool = False, by: str = "owner") -> dict:
+        return self.plan_fill_window(lane_id)  # a fake lane's screen has no window to fill
+
     async def set_device(self, lane_id: str, device: str | None, *, confirm: bool = False,
                          by: str = "owner") -> dict:
         plan = self.plan_device_move(lane_id, device)

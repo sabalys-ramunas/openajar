@@ -24,6 +24,7 @@ from openajar.node.claims import DEFAULT_MAX_TOTAL_S, SYSTEM, ClaimsFile, holder
 from openajar.node.devices import DevicesMixin
 from openajar.node.handback import HandbackTracker
 from openajar.node.interfaces import DisplayManager, Engine
+from openajar.node.lane_window import WindowMixin
 from openajar.node.lanes import resources as _resources
 from openajar.node.lanes.access import AccessMixin
 from openajar.node.lanes.base import (
@@ -61,7 +62,7 @@ _DEFAULT: Any = object()
 
 
 class LaneManagerImpl(ControlMixin, AccessMixin, QuarantineMixin, LaunchMixin, ResourcesMixin, SpecsMixin,
-                      DevicesMixin, FramesMixin, OwnExitMixin):
+                      DevicesMixin, WindowMixin, FramesMixin, OwnExitMixin):
     # probe_exit_ip() judges the exit itself (IP-literal proxies, pinned gateway exits, never the
     # node's IP) and quarantines on a mismatch, so health checks take its verdict.
     judges_exit_ip = True
