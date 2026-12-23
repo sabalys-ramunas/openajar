@@ -9,6 +9,8 @@
 const boot = JSON.parse(document.getElementById('openajar-boot').textContent);
 const path = boot.paths && boot.paths.login;
 
+const IDLE_PAUSE_MS = 2000;
+
 const STATE_WORDS = {
   working: 'Working on it',
   ask: 'Your turn',
@@ -29,11 +31,18 @@ let busy = false;
 let shotUrl = null;
 let shotNo = null;
 let person = Boolean(boot.person); // only a person may log a browser in; viewer.js says when that changes
-let what = ''; // what the browser waits for ("logged_out"), from the same place
+let what = /:logged_out\b/.test(boot.lane?.control?.reason || '') ? 'logged_out' : ''; // what the browser waits for ("logged_out"), from the same place
 let following = false;
 
+// The page's own link: the one it was given for the owner (boot.token), which can differ from the agent's in the
+// address, until viewer.js renews it or gets another and puts that in the address. The two scripts may start in
+// either order, so this never relies on viewer.js having run.
+const inAddress = () => new URL(location.href).searchParams.get('t');
+const opened = inAddress();
+
 function token() {
-  return new URL(location.href).searchParams.get('t') || boot.token;
+  const now = inAddress();
+  return now && now !== opened ? now : boot.token;
 }
 
 function url(suffix = '', query = {}) {
@@ -255,6 +264,8 @@ async function follow() {
       if (!was && data.state && data.state !== 'none' && data.state !== 'paused') open = true;
       if (was === 'paused' && data.state && data.state !== 'paused') open = true; // handed back: the form again
       render();
+      // no login: whatever the node answers, and however fast, this page never asks without a pause
+      if (!data.state || data.state === 'none') await new Promise((r) => setTimeout(r, IDLE_PAUSE_MS));
     } catch {
       await new Promise((r) => setTimeout(r, 4000));
     }

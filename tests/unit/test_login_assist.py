@@ -261,3 +261,24 @@ def test_a_resume_after_hand_back_is_kept_until_it_ends_and_its_failure_is_logge
     with caplog.at_level(logging.ERROR, logger="openajar.login"):
         asyncio.run(main())
     assert "resuming after the hand back failed" in caplog.text
+
+
+async def test_waiting_on_a_browser_with_no_login_holds_the_request_until_something_happens(monkeypatch):
+    """The live view asks again as soon as it is answered: an answer at once made it ask without end."""
+    import asyncio
+    import time as _time
+    from types import SimpleNamespace
+
+    from openajar.node import login_assist
+    from openajar.node.login_assist import LoginAssist, LoginRequest
+
+    monkeypatch.setattr(login_assist, "NO_LOGIN_POLL_S", 0.02)
+    assist = LoginAssist(SimpleNamespace())
+    started = _time.monotonic()
+    assert await assist.wait_change("a/b", 0, 0.2) is None
+    assert _time.monotonic() - started >= 0.19
+    waiting = asyncio.create_task(assist.wait_change("a/b", 0, 20))
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
+    assist._requests["a/b"] = LoginRequest(lane="a/b", why="Signed out.", by="agent", at=_time.time())
+    await asyncio.wait_for(waiting, 2)  # an agent asked: the open page hears it now

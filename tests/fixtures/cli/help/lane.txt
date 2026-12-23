@@ -20,6 +20,16 @@
 │                      rarely. A lane that has launched needs --yes.           │
 │ list                 Lanes on this node: from the running agentosd (which    │
 │                      knows which browsers run), else from the store.         │
+│ fill-window          Make a lane's browser window fill its screen, when the  │
+│                      live view shows the browser in a part of it and         │
+│                      black beside it. Lanes made before openajar 0.10.0 can  │
+│                      have such a window; newer ones fill it already.         │
+│                      Shows what changes; --yes does it. The browser closes   │
+│                      and opens again at the new size, still signed in.       │
+│                      Only the window changes, not the rest of the            │
+│                      fingerprint (the browser details a site sees), and the  │
+│                      file as it was is kept. On a device, every lane of the  │
+│                      device gets the new window.                             │
 │ set-device           Move a lane that is not running onto a device, or off   │
 │                      it. A lane that has launched gets the device's          │
 │                      fingerprint (the browser details a site sees), which is │

@@ -45,6 +45,8 @@ missing, and works on a phone. Also a fix for older accounts whose browser cover
   which may not log a browser in.
 - Signing in from a link that said where to go next could lose that place.
 - The login form showed the word "null" under its text.
+- A live view open on a link of the owner's asked the node about the login hundreds of times a second, for as long as
+  it was open.
 
 ## [0.10.0] - 2026-12-09
 

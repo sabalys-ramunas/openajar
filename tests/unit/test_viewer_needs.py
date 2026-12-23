@@ -105,6 +105,7 @@ def test_the_page_shows_the_card_and_the_login_form_uses_the_owners_link():
     login = (ASSETS / "login.js").read_text()
     assert 'id="need-primary"' in page and 'id="btn-zoom"' in page and "interactive-widget=resizes-content" in page
     assert "location.assign(boot.paths.sign_in)" in js and "Boolean(data.warning)" in js
-    # an owner who opened an agent's link acts on their own: the address changes before login.js reads it
+    # an owner who opened an agent's link acts on their own, whichever of the two scripts starts first
     assert "boot.owner && new URL(location.href).searchParams.get('t') !== state.token" in js
+    assert "return now && now !== opened ? now : boot.token;" in login
     assert "body.append(choiceList" not in login  # `append(null)` writes the word "null"

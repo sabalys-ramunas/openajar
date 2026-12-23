@@ -265,7 +265,7 @@ class ViewTokens:
         if link.lane_id != lane_id:
             raise TokenError("wrong_lane", "This viewer link is for a different lane.")
         if min(link.expires_at, link.hard_until) <= self.clock():
-            raise TokenError("expired", "This link has expired. Ask the agent for a new one.")
+            raise TokenError("expired", "This link has expired. Ask the agent for a new one (browser_view).")
         return link
 
 
