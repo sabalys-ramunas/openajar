@@ -480,6 +480,43 @@ svg {
   max-width: 100%;
 }
 
+/* what the person has to do now (needs.js): why the agent waits, and one main button */
+.need {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: min(760px, 100%);
+  padding: 12px 12px 12px 18px;
+  border-radius: 20px;
+  background: var(--pill-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 50%, var(--pill-edge)), var(--pill-shadow);
+  animation: rise 0.25s var(--ease);
+}
+
+.need-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  align-self: flex-start;
+  margin-top: 6px;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+
+.need-words { flex: 1; min-width: 0; margin-right: 10px; }
+.need-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.need-text { margin: 1px 0 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty; }
+.need-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.need .btn { height: 40px; padding: 0 16px; border-radius: 20px; }
+.need .btn-primary { padding: 0 20px; background: var(--go-bg); border-color: var(--go-bg); color: var(--go-text); font-weight: 600; }
+.need .btn-primary:hover { background: var(--go-hover); }
+.app[data-need="info"] .need { box-shadow: inset 0 0 0 1px var(--pill-edge), var(--pill-shadow); }
+.app[data-need="info"] .need-dot { background: var(--faint); box-shadow: 0 0 0 3px var(--surface-2); }
+/* the card says what waits, so the words under it only say who; no empty line below either */
+.app[data-need="ask"] .hint:empty, .app[data-need="info"] .hint:empty { display: none; }
+
 .pill {
   display: flex;
   align-items: center;
@@ -574,7 +611,7 @@ svg {
 .pill .btn:hover { background: var(--accent-soft); }
 .pill .btn-primary, .pill .btn-primary:hover { padding: 0 18px; background: var(--go-bg); color: var(--go-text); font-weight: 600; }
 .pill .btn-primary:hover { background: var(--go-hover); }
-.pill #btn-take:not(.btn-primary) { border-color: var(--pill-edge); }
+.pill #btn-take:not(.btn-primary), .pill #btn-handback:not(.btn-primary) { border-color: var(--pill-edge); color: var(--text); }
 .pill .btn-icon { width: 38px; padding: 0; color: var(--muted); }
 .pill .btn-icon:hover { color: var(--text); }
 .btn-icon .btn-label {
@@ -654,6 +691,11 @@ svg {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+#btn-zoom[aria-pressed="true"] { color: var(--pill-strong); background: var(--surface-2); }
+#btn-zoom[aria-pressed="true"] .zoom-plus { display: none; }
+/* zoomed in, the picture is a window on the screen, so the agent's pointer would be in the wrong place */
+.app[data-zoom="true"] .agent-cursor { display: none; }
+.menu-item.phone-only { display: none; }
 .when-full { display: none; }
 :root:fullscreen .when-full { display: block; }
 :root:fullscreen .when-normal { display: none; }
@@ -859,6 +901,8 @@ kbd {
 }
 .error-card h1 { margin: 16px 0 8px; font-size: 20px; }
 .error-card p { margin: 0; color: var(--muted); }
+.error-card .error-more { margin-top: 14px; }
+.error-card .saved-actions { margin-top: 18px; }
 .error-mark {
   width: 48px;
   height: 48px;
@@ -889,29 +933,46 @@ kbd {
   .frame { padding: 10px 8px max(12px, env(safe-area-inset-bottom)); gap: 12px; justify-content: space-between; }
   .card { --card-radius: 12px; margin-block: auto; }
   .dock { width: 100%; gap: 8px; }
-  /* one bar at the thumb: who has control on its own line, then the action and the round buttons */
+  /* one bar at the thumb: who has control and the round buttons, then what to do, as wide as the bar */
   .dock-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto auto;
-    gap: 8px;
+    gap: 8px 4px;
     width: 100%;
-    padding: 10px;
+    padding: 6px 6px 6px 16px;
     border-radius: 26px;
     background: var(--pill-bg);
     box-shadow: inset 0 0 0 1px var(--pill-edge), var(--pill-shadow);
   }
   .pill { display: contents; }
-  .who { grid-column: 1 / -1; justify-content: center; padding: 4px 0 2px; font-size: 15px; }
+  .who { grid-column: 1; grid-row: 1; font-size: 15px; gap: 12px; }
   .who-since { display: none; }
-  .actions { grid-column: 1; }
+  .actions, .la-launch { grid-column: 1 / -1; margin: 0 4px 4px -6px; }
   .actions .btn-primary { flex: 1; }
-  .pill .btn-primary { height: 46px; padding: 0 18px; }
+  .pill #btn-take, .pill #btn-handback { flex: 1; height: 46px; border-radius: 23px; font-size: 16px; }
+  /* no main button in the bar (the card has it): the tools take the room, with their names */
+  .actions:not(:has(#btn-take:not([hidden]), #btn-handback:not([hidden]))) .btn-icon { flex: 1; width: auto; border-color: var(--pill-edge); color: var(--text); }
+  .actions:not(:has(#btn-take:not([hidden]), #btn-handback:not([hidden]))) .btn-icon::after { content: attr(data-short); font-size: 15px; }
+  .app[data-need="ask"] .who-tag { display: none; }
+  .pill .btn-primary { height: 46px; padding: 0 18px; border-radius: 23px; font-size: 16px; }
   .pill .btn-icon { width: 46px; height: 46px; }
-  .round-btn { width: 46px; height: 46px; box-shadow: none; }
-  #btn-record { grid-column: 2; grid-row: 2; }
-  #btn-fullscreen { grid-column: 3; grid-row: 2; }
-  .menu-wrap { grid-column: 4; grid-row: 2; }
-  .hint { font-size: 12.5px; order: -1; }
+  .round-btn { width: 44px; height: 44px; box-shadow: none; }
+  #btn-zoom { grid-column: 2; grid-row: 1; }
+  #btn-record { grid-column: 3; grid-row: 1; }
+  .menu-wrap { grid-column: 4; grid-row: 1; }
+  /* seldom used on a phone: they wait in the More menu (a running recording shows its button) */
+  #btn-fullscreen, #btn-record:not([data-recording="true"]) { display: none; }
+  .menu-item { height: 46px; }
+  .menu-item.phone-only { display: flex; }
+  .need { flex-wrap: wrap; gap: 12px 14px; width: 100%; padding: 16px; border-radius: 24px; }
+  .need-words { flex: 1 1 0; margin-right: 0; }
+  .need-title { font-size: 17px; }
+  .need-dot { margin-top: 7px; }
+  .need-text { font-size: 15px; line-height: 21px; margin-top: 3px; }
+  .need-actions { width: 100%; }
+  .need .btn { flex: 1; height: 48px; border-radius: 24px; font-size: 16px; }
+  .need .btn-primary { flex: 1.6; }
+  .hint { font-size: 14px; line-height: 20px; color: var(--muted); order: -1; }
   .hint:empty { display: none; }
   .banner { flex-wrap: wrap; }
   .banner-actions { width: 100%; }
@@ -922,12 +983,24 @@ kbd {
 
 @media (max-height: 520px) and (orientation: landscape) {
   .frame { flex-direction: row; padding: 8px; gap: 8px; }
-  .dock { flex-direction: column; }
-  .dock-row { flex-direction: column; }
-  .pill { flex-direction: column; border-radius: 22px; padding: 10px; gap: 8px; }
+  .dock { flex-direction: column; width: 210px; max-height: 100%; overflow-y: auto; scrollbar-width: none; }
+  .dock:has(.menu:not([hidden])) { overflow: visible; }
+  .dock-row { flex-wrap: wrap; justify-content: center; width: 100%; }
+  .pill, .app[data-mode="view"] .pill, .pill:has(.actions[hidden]) { flex-direction: column; width: 100%; border-radius: 22px; padding: 10px; gap: 8px; }
+  .actions { flex-wrap: wrap; justify-content: center; width: 100%; }
+  .actions #btn-take, .actions #btn-handback { flex: 1 0 100%; }
+  #btn-fullscreen, #btn-record:not([data-recording="true"]) { display: none; }
+  .menu-item.phone-only { display: flex; }
+  .menu { max-height: calc(100dvh - 90px); overflow-y: auto; }
   .who-since, .who-tag { display: none; }
-  .who { white-space: normal; text-align: center; max-width: 140px; font-size: 13px; }
+  .who { white-space: normal; max-width: 180px; font-size: 13px; }
   .hint { display: none; }
+  .need { flex-direction: column; align-items: stretch; width: 100%; padding: 12px; border-radius: 18px; gap: 10px; }
+  .need-dot { display: none; }
+  .need-words { flex: none; margin: 0; }
+  .need-text { font-size: 13px; line-height: 18px; }
+  .need-actions { flex-direction: column-reverse; align-items: stretch; width: 100%; }
+  .need .btn, .need .btn-primary { flex: none; height: 40px; }
 }
 
 /* ---- the agent's pointer: where the agent acts in its browser, drawn over the screen ----

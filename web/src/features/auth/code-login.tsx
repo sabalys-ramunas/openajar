@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/field';
 import { describeError } from '@/lib/errors';
 import { useTechnical } from '@/lib/technical';
+import { land } from './land';
 import { AuthLayout, Notice, PromisePicture } from './layout';
 
 function useCodeSignIn(next?: string) {
@@ -23,7 +24,7 @@ function useCodeSignIn(next?: string) {
     onSuccess: (session) => {
       setCsrfToken(session.csrf);
       client.setQueryData(keys.session, session);
-      router.history.push(next ?? '/');
+      land(next, (path) => router.history.push(path));
     },
   });
 }
@@ -69,9 +70,12 @@ export function landingOf(raw: string | null): string | undefined {
 
 /** The address `openajar panel login` prints or opens. The code rides after the #, and signs in by itself; `next` says where to land. */
 export function CodeLogin() {
-  const params = new URLSearchParams(location.hash.slice(1));
-  const code = params.get('code');
-  const signIn = useCodeSignIn(landingOf(params.get('next')));
+  // Read once: the code leaves the address as soon as it is used, and `next` still has to be known after that.
+  const [{ code, next }] = useState(() => {
+    const params = new URLSearchParams(location.hash.slice(1));
+    return { code: params.get('code'), next: landingOf(params.get('next')) };
+  });
+  const signIn = useCodeSignIn(next);
   const started = useRef(false);
 
   useEffect(() => {
@@ -89,7 +93,7 @@ export function CodeLogin() {
       caption="Agents work on computers of their own. A post set to ask, a payment or a push to main asks you first."
     >
       {signIn.isError ? <Notice alert>{describeError(signIn.error)}</Notice> : null}
-      {signIn.isError || !code ? <CodeForm /> : <p className="text-body text-muted">Signing you in.</p>}
+      {signIn.isError || !code ? <CodeForm next={next} /> : <p className="text-body text-muted">Signing you in.</p>}
     </AuthLayout>
   );
 }

@@ -6,6 +6,7 @@
 
 import RFB from './vendor/novnc/core/rfb.js';
 import keysyms from './vendor/novnc/core/input/keysymdef.js';
+import { holdOf, needOf, waitsForPerson } from './needs.js';
 import { Clip, LIMIT_S, clipName, elapsed, recordFormat, save } from './record.js';
 
 const boot = JSON.parse(document.getElementById('openajar-boot').textContent);
@@ -31,6 +32,8 @@ const state = {
   ended: null, // "expired" | "gone" | "frozen" | "revoked": nothing more to do
   said: null, // the mode text last said to screen readers
   phase: null, // what the card shows: connecting, live, reconnecting, idle or ended
+  refused: false, // the last hand back was refused: the page still shows the check
+  zoom: false, // a phone: the screen at its real size, moved with a finger
   notices: [], // off-list documents while a human has control (let through, agents would be refused), newest first
 };
 
@@ -63,6 +66,7 @@ const SIGNAL_LABELS = {
   rate_limited: ['Rate limited', 'warn'],
   blocked: ['Blocked', 'danger'],
   logged_out: ['Logged out', 'warn'],
+  checkpoint: ['Security check', 'warn'],
 };
 
 // ---- small helpers ----
@@ -120,7 +124,9 @@ function whoWords() {
       if (canControl() && by === boot.me) return ['You', ' have control'];
       return by ? [capitalize(by), ' has control'] : ['Someone', ' has control'];
     case 'paused':
-      return [boot.agent || 'The agent', by ? ` is stopped by ${by}` : ' is stopped'];
+      if (waitsForPerson(c)) return [boot.agent || 'The agent', canControl() ? ' is waiting for you' : ' is waiting for a person'];
+      if (c.hold_until) return [boot.agent || 'The agent', ' is taking a break'];
+      return [boot.agent || 'The agent', by && by !== 'node' && by !== 'idle' ? ` is stopped by ${by}` : ' is stopped'];
     default:
       return [boot.agent || 'The agent', ' has control'];
   }
@@ -135,8 +141,49 @@ function untilText() {
   return `works until ${clock(new Date(state.expiresAt).toISOString())}`;
 }
 
+// What the person has to do now (needs.js), and whether its card stands in for the bar's own buttons.
+function currentNeed() {
+  return needOf({
+    control: state.control,
+    laneState: state.lane.state,
+    ended: state.ended,
+    canControl: canControl(),
+    person: state.person,
+    mine: state.control?.by === boot.me,
+    refused: state.refused,
+    canLogin: Boolean(boot.paths.login),
+    clock,
+  });
+}
+
+function renderNeed(need) {
+  $('need').hidden = !need;
+  app.dataset.need = need ? need.tone : '';
+  if (!need) return;
+  if ($('need-title').textContent !== need.title) $('need-title').textContent = need.title;
+  if ($('need-text').textContent !== need.text) $('need-text').textContent = need.text;
+  for (const [id, button] of [['need-primary', need.primary], ['need-secondary', need.secondary]]) {
+    $(id).hidden = !button;
+    $(id).textContent = button?.label || '';
+    $(id).dataset.action = button?.action || '';
+    $(id).disabled = state.busy;
+  }
+  $('need-actions').hidden = !need.primary && !need.secondary;
+}
+
+// The login form (login.js) follows who is here and what the browser waits for.
+let toldLogin = '';
+function tellLogin() {
+  const detail = { person: state.person && canControl(), what: holdOf(state.control).what, ended: Boolean(state.ended) };
+  const key = JSON.stringify(detail);
+  if (key === toldLogin) return;
+  toldLogin = key;
+  document.dispatchEvent(new CustomEvent('openajar:view', { detail }));
+}
+
 function render() {
   const c = controlState();
+  if (c === 'agent') state.refused = false;
   const changed = app.dataset.control !== c;
   app.dataset.control = c;
   app.dataset.mode = state.mode;
@@ -208,15 +255,23 @@ function render() {
 
   // actions: one primary at a time
   const ended = Boolean(state.ended);
-  $('btn-take').hidden = !canControl() || c === 'human' || ended;
-  $('btn-handback').hidden = !canControl() || c === 'agent' || ended;
-  $('btn-stop').hidden = !canControl() || c === 'paused' || ended;
+  const asked = Boolean(state.control?.takeback_requested) && c !== 'agent';
+  const need = currentNeed();
+  const carded = need?.tone === 'ask'; // the card has the buttons, so the bar does not repeat them
+  renderNeed(need);
+  $('btn-take').hidden = !canControl() || c === 'human' || ended || carded;
+  $('btn-handback').hidden = !canControl() || c === 'agent' || ended || carded || asked;
+  // one main button: none while the agent rests by itself, and after a stop it is the one that lets it go on
   $('btn-take').classList.toggle('btn-primary', c !== 'paused');
+  $('btn-handback').classList.toggle('btn-primary', !need);
+  $('menu-login').hidden = !boot.paths.login || !canControl() || !state.person || ended;
+  $('btn-stop').hidden = !canControl() || c === 'paused' || ended;
   $('btn-paste').hidden = !interactive() || !state.connected;
   $('btn-keyboard').hidden = !interactive() || !state.connected || !touchFirst();
   if ($('btn-keyboard').hidden && document.activeElement === $('kbd-input')) $('kbd-input').blur();
   $('btn-copy-out').hidden = !interactive() || !state.connected || !boot.paths.clipboard;
-  $('actions').hidden = !canControl() || ended;
+  $('actions').hidden = ![...$('actions').children].some((b) => !b.hidden);
+  $('btn-zoom').hidden = !touchFirst() || !state.connected || ended;
   for (const id of ['btn-take', 'btn-handback', 'btn-stop', 'btn-request-handback', 'btn-request-keep']) {
     $(id).disabled = state.busy;
   }
@@ -224,16 +279,13 @@ function render() {
   // the line under the pill: only what the pill does not say already
   let hint;
   if (ended) hint = '';
+  else if (need) hint = '';
   else if (!canControl()) hint = 'You can watch, but this link cannot take over.';
-  else if (!state.person && (c === 'paused' || state.control?.reason)) {
-    hint = 'Sign in to the panel in this browser (the same address, at /login), then take over and hand it back. An agent may hold this link, so it cannot do that alone.';
-  } else if (!state.person && c === 'human') {
-    hint = 'Agents are kept off the screen. To click or type in it, sign in to the panel in this browser (the same address, at /login), because an agent may hold this link.';
-  } else if (c === 'human') {
+  else if (c === 'human') {
     hint = state.lane.state === 'active'
       ? 'The agent is finishing its current step. Then the screen is all yours.'
       : touchFirst()
-        ? `A tap on the screen is a click, and the keyboard button types. ${boot.agent || 'The agent'} gets it back after ${minutes(boot.control_idle_seconds)} without input.`
+        ? `${state.zoom ? 'Drag to move the screen, tap to click.' : 'Tap to click. Zoom in for small things.'} ${boot.agent || 'The agent'} gets it back after ${minutes(boot.control_idle_seconds)} without input.`
         : `Your mouse and keyboard go to the screen. ${boot.agent || 'The agent'} gets it back after ${minutes(boot.control_idle_seconds)} without input.`;
     // an environment is the agent's own computer: its tools stay off the screen now, but its commands run as
     // root there (docs/THREAT-MODEL.md, "An environment's desktop")
@@ -245,7 +297,6 @@ function render() {
   if ($('hint').textContent !== hint) $('hint').textContent = hint;
 
   // the agent's request for control back
-  const asked = Boolean(state.control?.takeback_requested) && c !== 'agent';
   $('request-banner').hidden = !asked;
   if (asked) {
     $('request-reason').textContent = state.control.takeback_reason || 'no reason given';
@@ -260,10 +311,14 @@ function render() {
 
   if (ended && clip) clip.stop('ended');
   $('btn-record').hidden = !RECORD_FORMAT || (ended && !clip);
+  $('menu-record').hidden = $('btn-record').hidden;
+  $('btn-fullscreen').hidden = !document.fullscreenEnabled; // an iPhone has none for a page
+  $('menu-fullscreen').hidden = $('btn-fullscreen').hidden;
 
   const until = untilText();
   $('link-info').textContent = `${boot.node} · ${canControl() ? 'control link' : 'view-only link'}${until ? ` · ${until}` : ''}`;
   renderOverlay();
+  tellLogin();
 }
 
 // ---- block notices ----
@@ -376,7 +431,7 @@ function overlay(title, text = '', spinner = false, phase = 'idle') {
 
 function renderOverlay() {
   if (state.ended === 'expired') {
-    return overlay('This link has expired', 'Ask the agent for a new one with browser_view.', false, 'ended');
+    return overlay('This link has expired', 'Sign in below, or ask the agent for a new link.', false, 'ended');
   }
   if (state.ended === 'gone') {
     return overlay('This screen was removed', 'There is nothing left to show here.', false, 'ended');
@@ -385,7 +440,7 @@ function renderOverlay() {
     return overlay('This screen is frozen', 'Agents and their links are stopped here. To watch or take over, open it in your panel.', false, 'ended');
   }
   if (state.ended === 'revoked') {
-    return overlay('This link was revoked', 'Ask the agent for a new one with browser_view.', false, 'ended');
+    return overlay('This link was revoked', 'Ask the agent for a new link.', false, 'ended');
   }
   if (state.lane.state === 'quarantined') {
     return overlay('The lane is quarantined', state.lane.quarantine_reason || 'It failed its network self-check.');
@@ -461,10 +516,12 @@ function layoutCard() {
   const w = frame.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (row ? dock.offsetWidth + gap : 0);
   const h = frame.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (row ? 0 : dock.offsetHeight + gap);
   if (w <= 0 || h <= 0) return;
-  const scale = Math.min(w / fb.w, h / fb.h);
+  // zoomed in, the card is a window on the screen at its real size, as large as the room allows
+  const zoomed = state.zoom && state.connected;
+  const scale = zoomed ? 1 : Math.min(w / fb.w, h / fb.h);
   const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(1, Math.floor(fb.w * scale * dpr) / dpr);
-  const height = Math.max(1, Math.floor(fb.h * scale * dpr) / dpr);
+  const width = Math.max(1, Math.floor(Math.min(w, fb.w * scale) * dpr) / dpr);
+  const height = Math.max(1, Math.floor(Math.min(h, fb.h * scale) * dpr) / dpr);
   card.style.width = `${width}px`;
   card.style.height = `${height}px`;
   card.dataset.sized = '';
@@ -520,6 +577,32 @@ function onPointer(p) {
   cursor.timer = setTimeout(hideCursor, CURSOR_FADE_MS);
 }
 
+// A phone shows a computer's screen a fifth of its size, too small to tap. Zoomed in, the screen has its real
+// size: one finger moves it, a tap still clicks (noVNC's own clip and drag). It starts at the middle, where
+// sign-in forms and checks usually are.
+function setZoom(on) {
+  const rfb = state.rfb;
+  state.zoom = Boolean(on && rfb);
+  app.dataset.zoom = String(state.zoom);
+  $('btn-zoom').setAttribute('aria-pressed', String(state.zoom));
+  $('btn-zoom').setAttribute('aria-label', state.zoom ? 'Show the whole screen' : 'Zoom in');
+  $('btn-zoom').title = state.zoom ? 'Show the whole screen' : 'Zoom in';
+  if (rfb) {
+    rfb.scaleViewport = !state.zoom;
+    rfb.clipViewport = state.zoom;
+    rfb.dragViewport = state.zoom;
+  }
+  render();
+  layoutCard();
+  if (!state.zoom) return;
+  setTimeout(() => {  // once noVNC has measured the larger card
+    const view = $('screen-wrap');
+    if (state.zoom && state.rfb === rfb) {
+      rfb._display.viewportChangePos(Math.round((fb.w - view.clientWidth) / 2), Math.round((fb.h - view.clientHeight) / 2));
+    }
+  }, 120);
+}
+
 function queueLayout() {
   if (layoutQueued) return;
   layoutQueued = true;
@@ -534,6 +617,7 @@ function watchFrameSize(rfb) {
   const canvas = $('screen').querySelector('canvas');
   if (!canvas || state.rfb !== rfb) return;
   const read = () => {
+    if (state.zoom) return;  // the canvas is the window on the screen now, not the whole of it
     if (!canvas.width || !canvas.height || (canvas.width === fb.w && canvas.height === fb.h)) return;
     fb.w = canvas.width;
     fb.h = canvas.height;
@@ -596,6 +680,7 @@ function connect() {
     state.rfb = null;
     state.connected = false;
     state.drawn = false;
+    if (state.zoom) setZoom(false);
     scheduleReconnect();
   });
   rfb.addEventListener('credentialsrequired', () => rfb.disconnect());
@@ -609,6 +694,7 @@ function disconnect() {
   state.connected = false;
   state.drawn = false;
   if (rfb) rfb.disconnect();
+  if (state.zoom) setZoom(false);
 }
 
 function scheduleReconnect() {
@@ -771,7 +857,7 @@ function execCopy(text) {
 function copyFailed(err) {
   if (err?.code === 'nothing') toast('Nothing is copied on the screen.');
   else if (err?.code === 'presence_required') {
-    toast('Only a person can copy from the screen. Sign in to the panel in this browser (the same address, at /login), then copy again.', 'error');
+    toast('Only you, signed in to openajar in this browser, can copy from the screen.', 'error');
   } else if (err?.code) toast(err.message, 'error');  // the node's own words, with what to do (xclip missing, say)
   else toast(COPY_REFUSED, 'error');
 }
@@ -945,7 +1031,7 @@ function applyControl(control) {
   if (controlState() !== 'agent') hideCursor();
   render();
   if (interactive() && !before) {
-    toast('You have control. The agent waits until you hand it back.');
+    if (!currentNeed()) toast('You have control. The agent waits until you hand it back.'); // else the card says it
     state.rfb?.focus();
   } else if (!interactive() && before) {
     releaseCmd();
@@ -1044,13 +1130,12 @@ async function act(action, done) {
   try {
     const data = await post(boot.paths.control, { action });
     adoptOwnerLink(data.owner_link);
+    state.refused = Boolean(data.warning); // the page still shows the check: the card says so, and what to do
     applyLane(data.lane);
-    if (done) toast(done);
+    if (done && !data.warning) toast(done);
   } catch (err) {
-    if (err.code === 'presence_required') {
-      state.person = false;
-      toast('Sign in to the panel in this browser first (the same address, at /login), then press again.', 'error');
-    } else toast(err.message, 'error');
+    if (err.code === 'presence_required') state.person = false; // the card asks to sign in
+    if (err.code !== 'presence_required' || !currentNeed()) toast(err.message, 'error');
   } finally {
     state.busy = false;
     render();
@@ -1059,6 +1144,14 @@ async function act(action, done) {
 
 const take = () => { if (controlState() !== 'human') act('take'); };
 const handBack = () => { if (controlState() !== 'agent') act('hand_back', 'Handed back. The agent continues.'); };
+const NEED_ACTIONS = {
+  sign_in: () => location.assign(boot.paths.sign_in), // it comes back to this page
+  reopen: () => location.assign(boot.paths.page),
+  login: () => document.dispatchEvent(new CustomEvent('openajar:login')),
+  take,
+  hand_back: handBack,
+};
+const doNeed = (e) => NEED_ACTIONS[e.currentTarget.dataset.action]?.();
 const keepControl = () => act('deny_request', 'You keep control. The agent was told no.');
 const confirmStop = () => { if (canControl() && controlState() !== 'paused') $('dlg-stop').showModal(); };
 
@@ -1165,6 +1258,12 @@ window.addEventListener('keydown', (e) => {
 
 function wire() {
   $('btn-take').addEventListener('click', take);
+  $('need-primary').addEventListener('click', doNeed);
+  $('need-secondary').addEventListener('click', doNeed);
+  $('btn-zoom').addEventListener('click', () => setZoom(!state.zoom));
+  $('menu-login').addEventListener('click', () => { setMenu(false); NEED_ACTIONS.login(); });
+  $('menu-record').addEventListener('click', () => { setMenu(false); toggleRecording(); });
+  $('menu-fullscreen').addEventListener('click', () => { setMenu(false); toggleFullscreen(); });
   $('btn-handback').addEventListener('click', handBack);
   $('btn-stop').addEventListener('click', () => { setMenu(false); confirmStop(); });
   $('btn-request-handback').addEventListener('click', handBack);
@@ -1242,6 +1341,15 @@ function wire() {
   const sizes = new ResizeObserver(queueLayout);
   sizes.observe($('frame'));
   sizes.observe($('actionbar'));
+  // a phone's keyboard covers the page's foot: the page takes the room above it, so the screen and the bar stay in view
+  const seen = window.visualViewport;
+  if (seen && touchFirst()) {
+    seen.addEventListener('resize', () => {
+      if (seen.scale > 1.01) return;  // the person zoomed the page itself
+      app.style.height = seen.height < window.innerHeight - 80 ? `${Math.floor(seen.height)}px` : '';
+      window.scrollTo(0, 0);
+    });
+  }
 
   for (const kbd of document.querySelectorAll('kbd[data-mod]')) {
     kbd.textContent = isMac ? 'Option Shift' : 'Alt Shift';
@@ -1269,6 +1377,11 @@ function start() {
   setActivity(activity === 'open', false);
   $('agent-cursor-tag').textContent = boot.agent || 'Agent';
   wire();
+  // The owner, signed in here, opened an agent's link (or none): the page got a link of their own. It goes in the
+  // address too, so a reload and the login form use it, not the agent's.
+  if (boot.owner && new URL(location.href).searchParams.get('t') !== state.token) {
+    history.replaceState(null, '', withToken(boot.paths.page));
+  }
   render();
   layoutCard();
   renderActions();

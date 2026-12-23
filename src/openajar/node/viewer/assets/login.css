@@ -5,7 +5,7 @@
   position: fixed;
   top: 64px;
   right: 16px;
-  bottom: 16px;
+  max-height: calc(100% - 80px);
   z-index: 40;
   width: min(400px, calc(100vw - 32px));
   display: flex;
@@ -31,6 +31,10 @@
 
 .la-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .la-sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.la .btn { height: 40px; border-radius: 20px; }
+.la .la-choice { height: auto; }
+.la .btn-primary, .la .btn-primary:hover { background: var(--go-bg); border-color: var(--go-bg); color: var(--go-text); font-weight: 600; }
+.la .btn-primary:hover { background: var(--go-hover); }
 .la-close span { font-size: 20px; line-height: 1; }
 
 .la-body {
@@ -119,4 +123,6 @@
     border-radius: var(--radius) var(--radius) 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
+  .la .btn { height: 48px; border-radius: 24px; font-size: 16px; }
+  .la-body { font-size: 15px; }
 }

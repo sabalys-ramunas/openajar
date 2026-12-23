@@ -82,7 +82,7 @@ from openajar.core.errors import LaneNotFound, OpenajarError
 from openajar.core.live import CLOSE_DENIED, CLOSE_REVOKED, LiveEntry, LiveSockets
 from openajar.core.models import ControlState, LaneInfo, parse_lane_id
 from openajar.core.presence import Presence
-from openajar.node import lane_clipboard, viewer_media, viewer_saved
+from openajar.node import lane_clipboard, viewer_media, viewer_pages, viewer_saved
 from openajar.node.agent_pointer import POINTERS
 from openajar.node.viewer_actions import ACTIONS, apply_action, change_sites, handback_warning, person_needed
 from openajar.node.viewer_state import (
@@ -117,8 +117,8 @@ HEARTBEAT_SECONDS = 15.0
 # copies a few times a minute; the limit only stops a loop.
 CLIPBOARD_READS = 30
 CLIPBOARD_WINDOW = 60.0
-NEEDS_PERSON_HERE = ("Only a person can do this, and an agent may hold this link. Sign in to the panel on this node "
-                     "in this browser (the same address, at /login), then press it again. Or run "
+NEEDS_PERSON_HERE = ("Only a person can do this, and an agent may hold this link. Sign in to openajar "
+                     "in this browser (the same address, at /sign-in), then press it again. Or run "
                      "`openajar lane handback` on the node.")
 
 
@@ -399,15 +399,7 @@ class ViewerApp:
         }
 
     def _error_page(self, request: Request, status: int, title: str, message: str) -> HTMLResponse:
-        base = request.scope.get("root_path", "")
-        body = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>{html.escape(title)} · openajar</title>
-<link rel="stylesheet" href="{base}{ASSETS_PATH}/viewer.css"></head>
-<body class="error-page"><main class="error-card" role="main">
-<div class="error-mark" aria-hidden="true"></div>
-<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></main></body></html>"""
-        return HTMLResponse(body, status_code=status, headers=self._security_headers(request))
+        return viewer_pages.error_page(self, request, status, title, message, assets=ASSETS_PATH)
 
     # -- routes --
     async def page(self, request: Request) -> Response:
@@ -416,8 +408,10 @@ class ViewerApp:
         except TokenError as e:
             # a saved environment's link, expired: its page for the signed-in owner (openajar.node.viewer_saved)
             saved = viewer_saved.expired_page(self, request) if e.code == "expired" else None
-            titles = {"expired": "Link expired", "wrong_lane": "Wrong lane"}
-            return saved or self._error_page(request, 403, titles.get(e.code, "Link not valid"), e.message)
+            own = None if saved else viewer_pages.owner_link(self, request, e)
+            if own is None:
+                return saved or viewer_pages.bad_link_page(self, request, e)
+            lane_id, link = own  # the signed-in owner needs no link of an agent's
         try:
             info = self.lanes.get(lane_id)
         except LaneNotFound:  # an environment's browser that was saved, or is still starting, has its own page
@@ -459,7 +453,7 @@ class ViewerApp:
                 "sites": f"{base}/view/{workspace}/{name}/sites",
                 "clipboard": f"{base}/view/{workspace}/{name}/clipboard",
                 "page": f"{base}/view/{workspace}/{name}",
-                "sign_in": f"{base}/login",
+                "sign_in": viewer_pages.sign_in_path(request, lane_id),
                 # an agent environment's browser holds no account, so it has nothing to log in to
                 **({"login": f"{base}/view/{workspace}/{name}/login"}
                    if self.login_service and workspace != "env" else {}),
@@ -584,7 +578,7 @@ class ViewerApp:
         if not (person or holder):
             return _error(403, "presence_required", "Only a person can copy from the screen, and an agent may hold "
                                                     "this link. Sign in to the panel on this node in this browser "
-                                                    "(the same address, at /login), then copy again.")
+                                                    "(the same address, at /sign-in), then copy again.")
         try:
             viewer = self.lanes.view(lane_id)
         except LaneNotFound as e:

@@ -193,8 +193,9 @@ def take_over_link(runtime: Any, on: str, *, ttl_s: float | None = None, ssh_hos
         "path": path,
         "expires_at": link.expires_iso,
         "tunnel": f"ssh -N -L {local}:localhost:{port} {ssh_host}",
-        "take_over": ("Give the human the tunnel command and the url. In the viewer they watch, and, signed in "
-                      "to this node's panel in that browser, take control, clear the challenge and hand it back. "
+        "take_over": ("Give the human the url (and the tunnel command, when this node is on another computer) and one "
+                      "sentence on what waits there. The page says why you stopped, asks them to sign in to openajar if "
+                      "they are not, and shows one button at a time: Take over, then Done, hand back. "
                       "The link alone cannot hand back or clear a hold, so do not try it yourself. While they "
                       "have control, wait with browser_wait_handback.")
         if control else

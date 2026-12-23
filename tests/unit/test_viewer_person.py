@@ -393,3 +393,38 @@ async def test_an_environments_browser_offers_no_login(node):
                                             node.token("control", lane="env/e1-browser")))).text)
     assert "login" in account["paths"]
     assert "login" not in env["paths"] and env["lane"]["id"] == "env/e1-browser"
+
+
+# ---- the owner needs no link of an agent's --------------------------------------------------
+
+
+async def test_the_signed_in_owner_opens_an_expired_link_or_none_on_their_own(node):
+    path, sid = "/view/personal/reddit", session(node.mgr)
+    short = node.tokens.issue(LANE, "view", 30)
+    clock = node.tokens.clock
+    node.tokens.clock = lambda: short.expires_at + 1
+    try:
+        async with client(node, sid) as c:
+            for url in (node.url(path, short.token), f"http://{node.host}{path}"):
+                r = await c.get(url)
+                boot = boot_of(r.text)
+                assert r.status_code == 200 and boot["owner"] and boot["person"] and boot["mode"] == "control"
+                assert boot["token"] != short.token
+            for bad in ("nonsense", node.token("control", lane="personal/cold")):  # a broken link still opens nothing
+                assert (await c.get(node.url(path, bad))).status_code == 403
+    finally:
+        node.tokens.clock = clock
+
+
+async def test_anyone_else_gets_a_way_to_sign_in_that_holds_no_token(node):
+    path = "/view/personal/reddit"
+    for sid in (None, session(node.mgr, member="m1"), session(node.mgr, via="device")):
+        async with client(node, sid) as c:
+            r = await c.get(f"http://{node.host}{path}")
+            assert r.status_code == 403 and "openajar-boot" not in r.text
+            assert f'href="/sign-in?next={path}"' in r.text
+            r = await c.get(node.url(path, "nonsense"))
+            assert r.status_code == 403 and "/sign-in" not in r.text
+    async with client(node) as c:
+        boot = boot_of((await c.get(node.url(path, node.token("control")))).text)
+    assert boot["paths"]["sign_in"] == f"/sign-in?next={path}" and not boot["person"]

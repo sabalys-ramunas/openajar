@@ -8,10 +8,18 @@ All notable changes to openajar are recorded here. The format follows
 
 ## [0.10.1] - 2026-12-23
 
-A fix for older accounts whose browser covers only part of the live view.
+When an agent needs you, the live view now says why and what to do, asks you to sign in when that is what is
+missing, and works on a phone. Also a fix for older accounts whose browser covers only part of the live view.
 
 ### Added
 
+- The live view shows a card when the agent waits for you: a robot check, a security check, a sign-in, a block or
+  the wrong account, with the site's name and one main button at a time (Sign in to openajar, Take over, then Done,
+  hand back). Before, it said only "The agent is stopped by node".
+- Not signed in to openajar? The live view has a Sign in button that brings you back to the same browser. Before,
+  small text named an address to type.
+- Signed in, you can open a browser's live view with an expired link, or with no link at all.
+- On a phone, Zoom in shows the screen at its real size: drag to move it, tap to click.
 - `openajar lane fill-window LANE` makes an older account's browser window fill its screen. An account or device
   set up before 0.10.0 kept the window size it was first given, which could be a third of the live view with the
   rest black, and nothing inside the browser could change it. The command shows what changes, and `--yes` does it:
@@ -19,6 +27,24 @@ A fix for older accounts whose browser covers only part of the live view.
   the browser's fingerprint, every account on the same device gets the new window, and the earlier file is kept
   beside it. A site can read the window's size and may ask you to verify, so nothing changes until you ask.
 - `openajar lane check` and `browser_check` say when an account's window does not fill its screen, with the command.
+
+### Changed
+
+- On a phone, who has control is on one line and the button under it fills the bar. Recording and full screen are in
+  the More menu, and the bar stays above the phone's keyboard. A phone on its side has a side bar that fits.
+- The form that logs a browser in to a site opens from the card when a site signed the browser out, and from the More
+  menu at other times. Its button no longer sits in the bar all the time, where it looked like the openajar sign-in.
+- An agent that hits a hold is told the whole hand-over at once: get the live view link, give it to you with one
+  sentence on what waits there, then wait.
+
+### Fixed
+
+- A hand back that openajar refused, because the page still showed the check, said "Handed back. The agent
+  continues." It now says what is still there and what to do.
+- The login form did not work when you, signed in, opened the link an agent gave you: it kept using the agent's link,
+  which may not log a browser in.
+- Signing in from a link that said where to go next could lose that place.
+- The login form showed the word "null" under its text.
 
 ## [0.10.0] - 2026-12-09
 
