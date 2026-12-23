@@ -75,6 +75,7 @@ OWNER_ONLY = [
     ("GET", "/api/browser-devices"), ("POST", "/api/browser-devices"), ("GET", "/api/browser-devices/x1"),
     ("DELETE", "/api/browser-devices/x1"), ("GET", "/api/lanes/biz-a/instagram/device-move"),
     ("POST", "/api/lanes/biz-a/instagram/device"),
+    ("GET", "/api/lanes/biz-a/instagram/window"), ("POST", "/api/lanes/biz-a/instagram/window"),
 ]
 # the owner-only routes that also need a person in the panel: a bearer token is no person, the node token
 # included, so the owner's token gets presence_required there (docs/THREAT-MODEL.md)

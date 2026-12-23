@@ -71,6 +71,7 @@ KEEP_DONE_S = 10 * 60           # a finished session (and its save offer) stays 
 OPERATION_WAIT_S = 90.0         # a route waits this long for a step to finish, then answers "working"
 REQUEST_COOLDOWN_S = 120.0      # an agent's login request, at most once per lane in this window
 REQUEST_OPEN_S = 86_400.0       # how long a request shows in Needs you when nobody starts a login
+NO_LOGIN_POLL_S = 0.5           # how often a wait on a lane with no login looks whether one started
 VALUE_MAX = 1024
 WHY_MAX = 300
 EVENT_KIND = "login"
@@ -264,9 +265,17 @@ class LoginAssist:
         return s.shot if s is not None else None
 
     async def wait_change(self, lane_id: str, version: int, timeout: float) -> dict[str, Any] | None:
-        """The session once its version is past `version`, or as it is after `timeout` seconds."""
+        """The session once its version is past `version`, or as it is after `timeout` seconds. With no login on
+        the lane it waits too, until one starts or an agent asks for one: an open live view asks again as soon as
+        it is answered, so an answer at once made it ask without end."""
         s = self.session(lane_id)
-        if s is not None and s.version <= version and timeout > 0:
+        if s is None:
+            asked, ends = self._requests.get(lane_id), time.monotonic() + timeout
+            while (left := ends - time.monotonic()) > 0:
+                await asyncio.sleep(min(NO_LOGIN_POLL_S, left))
+                if self.session(lane_id) is not None or self._requests.get(lane_id) is not asked:
+                    break
+        elif s.version <= version and timeout > 0:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(s.changed.wait(), timeout)
         return self.get(lane_id)

@@ -240,7 +240,7 @@ class ViewTokens:
         """Raise TokenError unless `token` is a valid, unexpired link for `lane_id`. The
         signature is checked first, so a tampered token is always "invalid"."""
         if not token:
-            raise TokenError("missing", "This page needs a viewer link. Ask the agent for one with browser_view.")
+            raise TokenError("missing", "This page opens with a link. Ask the agent for one.")
         invalid = TokenError("invalid", "This viewer link is not valid. Ask the agent for a new one.")
         if len(token) > MAX_TOKEN_CHARS or token.count(".") != 1:
             raise invalid
@@ -265,7 +265,7 @@ class ViewTokens:
         if link.lane_id != lane_id:
             raise TokenError("wrong_lane", "This viewer link is for a different lane.")
         if min(link.expires_at, link.hard_until) <= self.clock():
-            raise TokenError("expired", "This viewer link has expired. Ask the agent for a new one with browser_view.")
+            raise TokenError("expired", "This link has expired. Ask the agent for a new one (browser_view).")
         return link
 
 

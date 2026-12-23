@@ -27,6 +27,10 @@ NEEDS = {
     "wrong_account": ("the browser is signed in to another account than the one it is for",
                       "signs in to the right account"),
 }
+# the whole hand-over in one place, so an agent that hits a hold does not have to find the next tool itself
+HAND_OVER = ("Do this now, once: call browser_view, give your user its link with one sentence on what waits there (the "
+             "page asks them to sign in to openajar if they are not, and shows what to do), then call "
+             "browser_wait_handback until agent_may_act is true. Do not retry, and do not ask again in a loop.")
 BACKOFF = {"rate_limited": "the site limited how fast this account may act"}
 
 
@@ -78,5 +82,7 @@ def paused_words(lane_id: str, control: Any) -> str:
     if _until(control):
         return f"{why} Do not retry sooner, and do not ask again in a loop: wait with browser_wait_handback, or tell your user."
     if getattr(control, "reason", None) and _by_openajar(control):
+        if _parts(control)[0] == "needs_human":
+            return f"{why} {HAND_OVER}"
         return f"{why} Tell your user that. Do not retry, and do not ask again in a loop: wait with browser_wait_handback."
     return f"{why} Do not retry, and do not ask again in a loop: wait with browser_wait_handback, or tell your user."

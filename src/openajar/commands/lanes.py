@@ -149,6 +149,43 @@ def lane_list() -> None:
         typer.echo(note)
 
 
+@lane_app.command("fill-window")
+def lane_fill_window(
+    lane_id: LaneIdArg,
+    yes: Annotated[bool, typer.Option("--yes", help="Go ahead: the browser closes, and its sites can see the new "
+                                                    "window size.")] = False,
+) -> None:
+    """Make a lane's browser window fill its screen, when the live view shows the browser in a part of it and
+    black beside it. Lanes made before openajar 0.10.0 can have such a window; newer ones fill it already.
+    Shows what changes; --yes does it. The browser closes and opens again at the new size, still signed in.
+    Only the window changes, not the rest of the fingerprint (the browser details a site sees), and the
+    file as it was is kept. On a device, every lane of the device gets the new window."""
+    cfg = initialized_config()
+    path = lane_api_path(lane_id, "window")
+
+    async def plan(manager):
+        return manager.plan_fill_window(lane_id)
+
+    shown = daemon_request(cfg, "GET", path, absent_ok=True)
+    if not isinstance(shown, dict):
+        shown = run_manager(plan)
+    for line in shown["changes"]:
+        typer.echo(f"  {line}.")
+    for line in shown["warnings"]:
+        typer.echo(f"  Warning: {line}.")
+    if not shown["confirm"]:
+        return
+    if not yes:
+        raise fail(f"Nothing changed. To do it: openajar lane fill-window {lane_id} --yes")
+    done = daemon_request(cfg, "POST", path, {"confirm": True}, absent_ok=True, person=True, timeout=120)
+    # agentosd is not running: in this process, under the same rules
+    done = done["plan"] if isinstance(done, dict) else run_manager(
+        lambda manager: manager.fill_window(lane_id, confirm=True, by="owner"))
+    typer.echo(f"{lane_id}'s window is now {done['to']}. Open the lane again to see it (reload its live view).")
+    if done.get("kept"):
+        typer.echo(f"  The fingerprint as it was: {done['kept']}")
+
+
 @lane_app.command("set-device")
 def lane_set_device(
     lane_id: LaneIdArg,

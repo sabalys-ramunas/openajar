@@ -9,6 +9,8 @@
 const boot = JSON.parse(document.getElementById('openajar-boot').textContent);
 const path = boot.paths && boot.paths.login;
 
+const IDLE_PAUSE_MS = 2000;
+
 const STATE_WORDS = {
   working: 'Working on it',
   ask: 'Your turn',
@@ -28,9 +30,19 @@ let open = false;
 let busy = false;
 let shotUrl = null;
 let shotNo = null;
+let person = Boolean(boot.person); // only a person may log a browser in; viewer.js says when that changes
+let what = /:logged_out\b/.test(boot.lane?.control?.reason || '') ? 'logged_out' : ''; // what the browser waits for ("logged_out"), from the same place
+let following = false;
+
+// The page's own link: the one it was given for the owner (boot.token), which can differ from the agent's in the
+// address, until viewer.js renews it or gets another and puts that in the address. The two scripts may start in
+// either order, so this never relies on viewer.js having run.
+const inAddress = () => new URL(location.href).searchParams.get('t');
+const opened = inAddress();
 
 function token() {
-  return new URL(location.href).searchParams.get('t') || boot.token;
+  const now = inAddress();
+  return now && now !== opened ? now : boot.token;
 }
 
 function url(suffix = '', query = {}) {
@@ -76,8 +88,8 @@ function mount() {
       el('div', {},
         el('h2', { id: 'la-title', text: 'Log in' }),
         el('p', { class: 'la-sub', id: 'la-sub' })),
-      el('button', { type: 'button', class: 'icon-btn la-close', 'aria-label': 'Hide the login form', onclick: () => show(false) },
-        el('span', { 'aria-hidden': 'true', text: '×' }))),
+      el('button', { type: 'button', class: 'round-btn round-btn-small la-close', 'aria-label': 'Hide the login form', onclick: () => show(false) },
+        el('span', { 'aria-hidden': 'true', text: '\u00d7' }))),
     el('div', { class: 'la-body', id: 'la-body' }));
   document.body.append(ui.root);
   // In the bar under the view, before its buttons: floating in the corner it covered "Take control".
@@ -85,6 +97,9 @@ function mount() {
   if (actions) actions.before(ui.launch);
   else document.body.append(ui.launch);
 }
+
+// `append` writes the word "null" for a part that is not there, so those are left out
+const put = (node, ...kids) => node.append(...kids.filter(Boolean));
 
 function show(value) {
   open = value;
@@ -165,18 +180,21 @@ function choiceList(step, primary) {
 
 function render() {
   const has = login && login.state && login.state !== 'none';
-  ui.launch.hidden = open || !boot.paths.login;
+  // in the bar only while a login runs or an agent asked for one: at other times it is in the More menu, and a
+  // browser that waits for a sign-in has its own card (needs.js)
+  const running = has && !['signed_in', 'cancelled', 'done', 'failed'].includes(login.state);
+  ui.launch.hidden = open || !person || !(running || (login && login.requested && what !== 'logged_out'));
   document.getElementById('la-launch-text').textContent = has && !['signed_in', 'cancelled', 'done'].includes(login.state)
     ? (login.state === 'paused' ? 'Back to the login form' : 'Login form') : 'Log in';
-  ui.root.hidden = !open;
-  if (!open) return;
+  ui.root.hidden = !open || !person;
+  if (ui.root.hidden) return;
   const body = document.getElementById('la-body');
   body.replaceChildren();
   const sub = document.getElementById('la-sub');
   sub.textContent = has ? `${login.site_name || login.host || boot.lane.id} · ${STATE_WORDS[login.state] || login.state}`
     : boot.lane.id;
   if (!has) {
-    body.append(
+    put(body,
       el('p', { text: 'Type your email, password or code into a form here. openajar types it into the site for you, at a person’s pace. Nothing you type reaches an agent.' }),
       login && login.requested ? el('p', { class: 'la-note', text: `An agent asked: ${login.requested.why}` }) : null,
       login && login.error ? el('p', { class: 'la-error', role: 'alert', text: login.error }) : null,
@@ -199,10 +217,10 @@ function render() {
   const st = login.state;
   const row = el('div', { class: 'la-actions la-secondary' });
   if (st === 'ask' && step) {
-    if (step.fields.length) body.append(stepForm(step), choiceList(step, false));
-    else body.append(choiceList(step, true));
+    if (step.fields.length) put(body, stepForm(step), choiceList(step, false));
+    else put(body, choiceList(step, true));
   } else if (st === 'waiting' && step) {
-    body.append(choiceList(step, false));
+    put(body, choiceList(step, false));
     row.append(el('button', { type: 'button', class: 'btn btn-primary', disabled: busy, onclick: () => act({ action: 'refresh' }), text: 'I approved it' }));
   } else if (st === 'working') {
     body.append(el('div', { class: 'la-working' }, el('div', { class: 'spinner', 'aria-hidden': 'true' }), el('span', { text: 'One moment' })));
@@ -231,12 +249,14 @@ function render() {
 }
 
 async function follow() {
+  if (following) return;
+  following = true;
   // Long-polls this lane's login: the node answers when it changes, or after 25 seconds.
   for (;;) {
     try {
       const query = version >= 0 ? { after: String(version), wait: '25' } : {};
       const res = await fetch(url('', query), { credentials: 'omit' });
-      if (res.status === 403) return;
+      if (res.status === 403) { following = false; return; } // not a person's link (yet): viewer.js tells when it is
       const data = await res.json();
       const was = login && login.state;
       if (!busy) login = data;
@@ -244,6 +264,8 @@ async function follow() {
       if (!was && data.state && data.state !== 'none' && data.state !== 'paused') open = true;
       if (was === 'paused' && data.state && data.state !== 'paused') open = true; // handed back: the form again
       render();
+      // no login: whatever the node answers, and however fast, this page never asks without a pause
+      if (!data.state || data.state === 'none') await new Promise((r) => setTimeout(r, IDLE_PAUSE_MS));
     } catch {
       await new Promise((r) => setTimeout(r, 4000));
     }
@@ -252,8 +274,19 @@ async function follow() {
 
 if (path && boot.mode === 'control') {
   mount();
+  document.addEventListener('openajar:login', () => show(true));
+  document.addEventListener('openajar:view', (e) => {
+    const signedInNow = e.detail.person && !person;
+    person = e.detail.person;
+    // the browser was signed out while the page is open: the form comes up, as it does on load
+    if (person && e.detail.what === 'logged_out' && what !== 'logged_out') open = true;
+    if (e.detail.ended) open = false;
+    what = e.detail.what;
+    render();
+    if (signedInNow) follow();
+  });
   // Signed out or never signed in: the form comes first, the live view if the person chooses it.
   if (boot.lane && boot.lane.signal === 'logged_out') open = true;
   render();
-  follow();
+  if (person) follow();
 }

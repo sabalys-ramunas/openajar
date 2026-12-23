@@ -326,6 +326,7 @@ MEMBER_ROUTES: dict[tuple[str, str], frozenset[str]] = {
     ("GET", "/api/browser-devices"): frozenset(), ("POST", "/api/browser-devices"): frozenset(),
     ("GET", "/api/browser-devices/{name}"): frozenset(), ("DELETE", "/api/browser-devices/{name}"): frozenset(),
     ("GET", "/api/lanes/{ws}/{name}/device-move"): frozenset(), ("POST", "/api/lanes/{ws}/{name}/device"): frozenset(),
+    ("GET", "/api/lanes/{ws}/{name}/window"): frozenset(), ("POST", "/api/lanes/{ws}/{name}/window"): frozenset(),
     ("GET", "/api/proxies"): frozenset(), ("POST", "/api/proxies"): frozenset(),
     # a workspace's export and import: the owner alone, sealed with a passphrase typed on the computer
     ("POST", "/api/workspaces/{id}/export"): frozenset(), ("POST", "/api/workspaces/import"): frozenset(),

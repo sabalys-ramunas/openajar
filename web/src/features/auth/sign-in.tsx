@@ -12,6 +12,7 @@ import { Field, Input } from '@/components/ui/field';
 import { describeError } from '@/lib/errors';
 import { getPasskey, passkeysAvailable } from '@/lib/webauthn';
 import { CodeForm } from './code-login';
+import { land } from './land';
 import { AuthLayout, authButton, Notice, Or, PromisePicture } from './layout';
 
 const CAPTION = 'Agents work on computers of their own. A post set to ask, a payment or a push to main asks you first.';
@@ -43,7 +44,7 @@ export function SignIn() {
     onSuccess: (session) => {
       setCsrfToken(session.csrf);
       client.setQueryData(keys.session, session);
-      router.history.push(next ?? '/');
+      land(next, (path) => router.history.push(path));
     },
     // A cancelled system prompt is not an error worth a toast.
     onError: () => undefined,

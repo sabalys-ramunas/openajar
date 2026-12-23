@@ -2,7 +2,7 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0a0a0c">
@@ -52,6 +52,18 @@
       </div>
 
       <div class="dock" id="actionbar">
+        <!-- what the person has to do now, with its one main button (needs.js) -->
+        <section class="need" id="need" aria-labelledby="need-title" hidden>
+          <span class="need-dot" aria-hidden="true"></span>
+          <div class="need-words" role="status" aria-live="polite">
+            <h2 class="need-title" id="need-title"></h2>
+            <p class="need-text" id="need-text"></p>
+          </div>
+          <div class="need-actions" id="need-actions">
+            <button type="button" class="btn" id="need-secondary" hidden></button>
+            <button type="button" class="btn btn-primary" id="need-primary" hidden></button>
+          </div>
+        </section>
         <div class="dock-row">
           <div class="pill" id="pill">
             <div class="who" id="who" role="status" aria-live="polite">
@@ -62,19 +74,23 @@
               <span class="sr-only" id="mode-status"></span>
             </div>
             <div class="actions" id="actions">
-              <button type="button" class="btn btn-icon" id="btn-copy-out" title="Copy from the screen: puts what was copied there on this computer's clipboard" hidden>
+              <button type="button" class="btn btn-icon" id="btn-copy-out" data-short="Copy" title="Copy from the screen: puts what was copied there on this computer's clipboard" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg><span class="btn-label">Copy from the screen</span>
               </button>
-              <button type="button" class="btn btn-icon" id="btn-paste" title="Paste text into the screen" hidden>
+              <button type="button" class="btn btn-icon" id="btn-paste" data-short="Paste" title="Paste text into the screen" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="10" height="4" rx="1"/><path d="M8 6H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-2"/></svg><span class="btn-label">Paste text</span>
               </button>
-              <button type="button" class="btn btn-icon" id="btn-keyboard" title="Keyboard: type on the screen" aria-pressed="false" hidden>
+              <button type="button" class="btn btn-icon" id="btn-keyboard" data-short="Type" title="Keyboard: type on the screen" aria-pressed="false" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/></svg><span class="btn-label">Keyboard</span>
               </button>
               <button type="button" class="btn btn-primary" id="btn-take" aria-keyshortcuts="Alt+Shift+T" hidden><span>Take over</span></button>
               <button type="button" class="btn btn-primary" id="btn-handback" aria-keyshortcuts="Alt+Shift+H" hidden><span>Hand back</span></button>
             </div>
           </div>
+          <!-- a phone: the screen at its real size, moved with a finger, so small things can be tapped -->
+          <button type="button" class="round-btn" id="btn-zoom" aria-label="Zoom in" title="Zoom in" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M7.5 10.5h6"/><path class="zoom-plus" d="M10.5 7.5v6"/></svg>
+          </button>
           <!-- records what this page shows of the screen, in this browser, and saves it on this computer -->
           <button type="button" class="round-btn record-btn" id="btn-record" aria-label="Record a clip" title="Record a clip of the screen (R)" aria-keyshortcuts="Alt+Shift+R" aria-pressed="false" hidden>
             <svg class="record-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle class="record-core" cx="12" cy="12" r="4"/></svg>
@@ -103,6 +119,15 @@
               </div>
               <button type="button" class="menu-item menu-danger" id="btn-stop" aria-keyshortcuts="Alt+Shift+S" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span>Stop agent</span>
+              </button>
+              <button type="button" class="menu-item" id="menu-login" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M4 12h11M11 8l4 4-4 4"/></svg><span>Log in to a site with a form</span>
+              </button>
+              <button type="button" class="menu-item phone-only" id="menu-record" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg><span>Record a clip</span>
+              </button>
+              <button type="button" class="menu-item phone-only" id="menu-fullscreen" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Full screen</span>
               </button>
               <button type="button" class="menu-item" id="btn-activity" aria-keyshortcuts="Alt+Shift+A" aria-controls="activity" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg><span>Agent activity</span>

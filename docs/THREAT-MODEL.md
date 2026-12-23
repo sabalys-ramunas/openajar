@@ -132,6 +132,12 @@ nothing more; its input never reaches the lane, since a human's input is never s
 anyone but a person made, 8 hours for an owner link. The owner's control API follows the same rule: a
 hand-back, and a take over of a held lane, need `person`.
 
+The signed-in owner needs no link: with their panel session in that browser, the page's address alone, or a link
+that expired, opens the live view on an owner link of their own (`openajar.node.viewer_pages`), which that session
+could make through the view-link route anyway. It holds for no one else (a member, the device credential, no
+session), and never for a link that was tampered with, revoked or made for another lane. Everyone else gets a
+button to the panel's sign-in, whose `next` is the lane's address with no token in it. A freeze still applies.
+
 **An agent environment's own browser** (`env/<id>-browser`, decided 2026-11-15) is the one exception. It holds
 no account of the owner's but the logins the owner bound to that computer
 ([Logins in an environment's browser](#logins-in-an-environments-browser)), and its traffic leaves from the
